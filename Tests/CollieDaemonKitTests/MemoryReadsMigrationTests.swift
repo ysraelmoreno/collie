@@ -24,9 +24,9 @@ import CollieCore
     /// Raw SQL on the index file, as an index from before the marker would look.
     func sql(_ file: URL, _ text: String) throws {
         var h: OpaquePointer?
-        guard sqlite3_open(file.path, &h) == SQLITE_OK else { throw ProtocolError(code: .internal, message: "open") }
+        guard sqlite3_open(file.path, &h) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
         defer { sqlite3_close(h) }
-        guard sqlite3_exec(h, text, nil, nil, nil) == SQLITE_OK else { throw ProtocolError(code: .internal, message: String(cString: sqlite3_errmsg(h))) }
+        guard sqlite3_exec(h, text, nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
     }
     func userVersion(_ file: URL) -> Int {
         var h: OpaquePointer?, st: OpaquePointer?, v = -1

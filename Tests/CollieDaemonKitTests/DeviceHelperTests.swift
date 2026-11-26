@@ -289,7 +289,7 @@ private func field(_ v: JSONValue, _ k: String) -> JSONValue? { if case .object(
         #expect(await adb.services == "com.other/.Talk:\(HelperProtocol.service)")
     }
 
-    @Test func versionIsThree() { #expect(HelperProtocol.version == 3) }
+    @Test func versionIsFour() { #expect(HelperProtocol.version == 4) }   // wg1: click stops at the first clickable, checks expect
 
     @Test func oldVersionIsReinstalled() async throws {
         let srv = try FakeHelper(installed: true, version: 1); defer { srv.stop() }   // v1: the one that kept the socket

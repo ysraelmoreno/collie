@@ -706,7 +706,8 @@ struct FlowGuardRaceTests {
         let plan = try FlowPlan.parse(Data(#"{"steps":[{"action":"tap","target":"Voltar"},{"action":"text","target":"","text":"oi"},{"action":"key","target":"Enter"},{"action":"tap","target":"150,550"}]}"#.utf8))
         #expect(try await runner.run(plan) == .object(["ok": .bool(true), "steps": .number(4)]))
         let calls = await d.calls
-        #expect(calls == ["read", "device.tap", "read", "read", "device.text", "read", "read", "device.key", "read", "read",
+        // wg3: Enter is an activation key, guarded too (its read)
+        #expect(calls == ["read", "device.tap", "read", "read", "device.text", "read", "read", "read", "device.key", "read", "read",
                           "read", "device.tap"], "\(calls)")   // the last step: nothing after it to settle for
         // without the guard (or confirmed) nothing changes: no settle
         let u = Device()

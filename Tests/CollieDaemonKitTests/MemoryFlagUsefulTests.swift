@@ -35,7 +35,7 @@ import CollieCore
         let e = await mem.lifecycle.entry(r.id)
         #expect(e?.usefulUses.isEmpty ?? true)
         #expect(e?.evidencedUses?.isEmpty ?? true)
-        #expect(LifecycleRules.tier(for: e ?? LifecycleEntry(), now: d2) != .earned)
+        if let e { #expect(LifecycleRules.tier(for: e, now: d2) != .earned) }
         let fs = flagEvents(mem)
         #expect(fs.count == 4 && fs.allSatisfy { $0.reason == "machine" && $0.ids == [] && $0.evidence == nil }, "\(fs)")
         mem.events.flush()

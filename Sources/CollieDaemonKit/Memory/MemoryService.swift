@@ -204,6 +204,10 @@ actor MemoryService {
     /// ponytail: the last `parkedCap` sessions, oldest dropped: a session no loop judges is simply never settled.
     private var parked: [(terminal: UUID, session: String, ids: [UUID])] = []
     static let parkedCap = 64
+    /// mg1: terminals whose session got a prompt of the user's own (`InputProvenance.submit`, as `resolvePending(user:)`),
+    /// and how many `flag --useful` each counted. In memory only; `endSession` clears both.
+    private var userPrompted: Set<UUID> = [], usefulCounted: [UUID: Int] = [:]
+    static let usefulFlagCap = 3
     /// When each terminal's session last started (`context(for:)`): `newRules` brings the user's rules changed after it.
     private var sessionStarted: [UUID: Date] = [:]
     func noteSession(_ terminal: UUID, transcript: String) {
@@ -814,6 +818,7 @@ actor MemoryService {
         injected[terminal] = nil; injectedDocs[terminal] = nil; pending[terminal] = nil; retracted[terminal] = nil; skills[terminal] = nil; sessions[terminal] = nil
         reinjectable[terminal] = nil; reinjected[terminal] = nil
         sessionStarted[terminal] = nil; pendingRecords[terminal] = nil; cited[terminal] = nil
+        userPrompted.remove(terminal); usefulCounted[terminal] = nil
         guard let s else { return }
         let ids = await lifecycle.takePending(session: s)
         parked.removeAll { $0.terminal == terminal }
@@ -852,6 +857,7 @@ actor MemoryService {
     /// are judged by its verdict instead (`settleParked`). `user` has no default: every caller must say who wrote it.
     func resolvePending(for terminal: UUID, correction: Bool, user: Bool, now: Date = Date()) async {
         let named = cited.removeValue(forKey: terminal) ?? [:]
+        if user { userPrompted.insert(terminal) }   // mg1: from now on this session's `flag --useful` may count
         guard let s = sessions[terminal] else { return }
         let ids = await lifecycle.takePending(session: s)
         guard !ids.isEmpty else { return }
@@ -904,7 +910,20 @@ actor MemoryService {
         let sticky = record.map { $0.pinned || $0.reviewed } ?? false
         let day = LifecycleRules.dayFormatter.string(from: now)
         if verdict == .useful {
-            if live { await useWithEvidence("flag", [id], session: session, terminal: terminal, now: now) }
+            // mg1: an agent's own `--useful` alone must not earn a memory. It counts only in a session that got a prompt
+            // of the user's own, at most `usefulFlagCap` a session; otherwise it is recorded (`flagged`) and logged
+            // `used` with reason `machine`/`cap`, counting neither use nor evidence.
+            if live {
+                let t = terminal.flatMap { userPrompted.contains($0) ? $0 : nil }
+                if let t, usefulCounted[t, default: 0] < Self.usefulFlagCap {
+                    usefulCounted[t, default: 0] += 1
+                    await useWithEvidence("flag", [id], session: session, terminal: terminal, now: now)
+                } else {
+                    var e = MemoryEvent(type: .used, terminal: terminal, session: session, ids: [], where: "flag", hits: 1)
+                    e.reason = t == nil ? "machine" : "cap"
+                    events.emit(e)
+                }
+            }
             noteLifecycle(.flagged, id, store: await lifecycle.entry(id)?.store, verdict: verdict.rawValue, terminal: terminal)
             return (false, false)
         }

@@ -8,6 +8,7 @@ public enum AndroidKeys {
         "delete": 112, "forwarddel": 112, "arrowup": 19, "dpadup": 19, "arrowdown": 20, "dpaddown": 20,
         "arrowleft": 21, "dpadleft": 21, "arrowright": 22, "dpadright": 22, "appswitch": 187, "recents": 187, "power": 26,
         "volumeup": 24, "volumedown": 25, "menu": 82,
+        "return": 66, "dpadcenter": 23, "space": 62, "numpadenter": 160,
     ]
 
     public static func keycode(named: String) -> Int32? {

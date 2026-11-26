@@ -272,7 +272,10 @@ actor DeviceService {
         let ios = panel.state["platform"] == .string("ios")
         /// wg2: a guarded tap/swipe resolves the device here, before its classifying read; that read and the touch skip
         /// the check, so nothing but the touch follows the read.
-        let online = (command == "device.tap" || command == "device.swipe") && args["guard"] == .string("destructive")
+        // wf1: `guard: "destructive"` (the FlowRunner's): the target classified in the read this command resolves it in;
+        // wg3: an activation key's focus too (a navigation key: nil, unclassified)
+        let step = ["device.tap", "device.swipe", "device.key"].contains(command) ? try Self.guardStep(command, args, ios: ios) : nil
+        let online = step != nil
         if online { if ios { try await requireBooted(serial) } else { try await requireOnline(serial) } }
         /// `guarded` (wf1): the node a guarded tap touches, classified in the read it came from; never looked up again.
         func act(_ c: String, _ a: [String: JSONValue], _ guarded: UINode? = nil) async throws(ProtocolError) -> JSONValue {
@@ -405,8 +408,6 @@ actor DeviceService {
         }
         let then = try Self.then(args)   // checked before the action: a bad --then must not tap
         let quiet = try Self.quietMs(args)
-        // wf1: `guard: "destructive"` (the FlowRunner's): the target classified in the read this command resolves it in
-        let step = command == "device.tap" || command == "device.swipe" ? try Self.guardStep(command, args) : nil
         /// The read the command resolves its target in; guarded, a failing read refuses (fail-closed).
         func read() async throws(ProtocolError) -> [UINode] {
             do { return try await dump() } catch { throw step == nil ? error : FlowClassifier.unread(error.message) }
@@ -427,6 +428,9 @@ actor DeviceService {
             args["ref"] = touched.map { .string($0.ref) }
             if let step { try FlowClassifier.guardCheck(step, nodes: nodes, touching: touched) }
             if step != nil, panel.state["platform"] != .string("ios"), let t = touched { try FlowClassifier.enabledCheck(t, in: nodes) }   // wg1
+        } else if let step, command == "device.key" {   // wg3: what the key presses, in its own read
+            tree = try await read()
+            try FlowClassifier.keyCheck(step, nodes: tree, ios: ios)
         } else if var step {
             var named: UINode?   // wf2: a ref names a node of the last read; the tap reads again and touches it there
             if case .string(let ref)? = args["ref"] {
@@ -656,7 +660,8 @@ actor DeviceService {
 
     /// wf1: a `device.tap`/`device.swipe` with `guard: "destructive"`: its target as a plan step (`FlowClassifier.labels`'s
     /// vocabulary); nil without `guard`. Any other `guard` value: invalidArgs (never read as off).
-    static func guardStep(_ command: String, _ a: [String: JSONValue]) throws(ProtocolError) -> FlowPlan.Step? {
+    /// wg3: a `device.key` gives a `key` step only for an activation key on that platform (`FlowClassifier.activation`).
+    static func guardStep(_ command: String, _ a: [String: JSONValue], ios: Bool = false) throws(ProtocolError) -> FlowPlan.Step? {
         switch a["guard"] {
         case nil, .null?: return nil
         case .string("destructive")?: break
@@ -667,6 +672,10 @@ actor DeviceService {
             try ks.map { k throws(ProtocolError) in try int(a, k).map(String.init) ?? "" }.joined(separator: ",")
         }
         if command == "device.swipe" { return FlowPlan.Step(action: "swipe", target: try xy(["x1", "y1", "x2", "y2"])) }
+        if command == "device.key" {
+            guard let k = s("key"), FlowClassifier.activation(k, ios: ios) else { return nil }
+            return FlowPlan.Step(action: "key", target: k)
+        }
         let target = if let t = s("text") { t } else if let i = s("id") { "id:" + i } else if let r = s("ref") { "ref:" + r } else { try xy(["x", "y"]) }
         return FlowPlan.Step(action: "tap", target: target)
     }

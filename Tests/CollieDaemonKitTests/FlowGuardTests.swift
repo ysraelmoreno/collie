@@ -22,8 +22,8 @@ private func destructive(_ e: ProtocolError?) -> Bool { e?.code == .conflict && 
 
 // MARK: Android, uiautomator
 
-private func ax(_ text: String = "", id: String = "", cls: String = "Button", _ b: String, clickable: Bool = false, _ children: [String] = []) -> String {
-    #"<node index="0" text="\#(text)" resource-id="\#(id)" class="android.widget.\#(cls)" content-desc="" clickable="\#(clickable)" bounds="\#(b)">"#
+private func ax(_ text: String = "", id: String = "", cls: String = "Button", _ b: String, clickable: Bool = false, focused: Bool = false, _ children: [String] = []) -> String {
+    #"<node index="0" text="\#(text)" resource-id="\#(id)" class="android.widget.\#(cls)" content-desc="" clickable="\#(clickable)" focused="\#(focused)" bounds="\#(b)">"#
         + children.joined() + "</node>"
 }
 private func xml(_ nodes: [String]) -> String {
@@ -69,8 +69,8 @@ private struct Droid {
 
 // MARK: iOS, AXe
 
-private func el(_ type: String, _ label: String = "", id: String = "", _ f: (Int, Int, Int, Int), _ children: [String] = []) -> String {
-    #"{"type":"\#(type)","AXLabel":"\#(label)","AXUniqueId":"\#(id)","enabled":true,"frame":{"x":\#(f.0),"y":\#(f.1),"width":\#(f.2),"height":\#(f.3)},"children":["#
+private func el(_ type: String, _ label: String = "", id: String = "", _ f: (Int, Int, Int, Int), focused: Bool = false, _ children: [String] = []) -> String {
+    #"{"type":"\#(type)","AXLabel":"\#(label)","AXUniqueId":"\#(id)","enabled":true,"traits":\#(focused ? #"["focused"]"# : "[]"),"frame":{"x":\#(f.0),"y":\#(f.1),"width":\#(f.2),"height":\#(f.3)},"children":["#
         + children.joined(separator: ",") + "]}"
 }
 /// A labelled `Application` root: the screen `FlowClassifier`'s 90 % cut measures against.
@@ -738,6 +738,128 @@ struct FlowGuardRaceTests {
         let after = srv.ops.dropFirst(before)
         #expect(after.filter { $0.contains(#""op":"click""#) }.count == 1 && !after.contains { $0.contains(#""op":"tap""#) }, "\(after)")
         #expect(!fx.adb.contains { $0.contains("input tap") }, "\(fx.adb)")
+        await fx.cleanup()
+    }
+}
+
+// wg3: an activation `device.key` (Enter, Return, NUMPAD_ENTER, DPAD_CENTER/23, SPACE/62) with the guard classifies what
+// it presses in its own read: Android the focused node (none: refused); a focused text field or, on iOS, no readable focus:
+// every clickable of the screen. Navigation keys are never classified. A swipe classifies its end point too; a plan's
+// `launch pkg/Activity` its activity's name. Through the real `DeviceService` on the fakes above.
+
+/// A checkout: the focused node (or none) among "Voltar" and "Excluir conta".
+private func focusOn(_ label: String?) -> String {
+    xml([ax("Voltar", "[0,0][300,100]", clickable: true, focused: label == "Voltar"),
+         ax("Excluir conta", "[0,2000][1080,2200]", clickable: true, focused: label == "Excluir conta")])
+}
+
+struct FlowGuardKeyTests {
+    private func keys(_ fx: Droid) -> [String] { fx.adb.filter { $0.contains("shell input keyevent") } }
+
+    @Test func androidEnterWithFocusOnExcluirContaIsRefusedAndOnVoltarSent() async throws {
+        let fx = try Droid(focusOn("Excluir conta"))
+        let e = await failure { try await fx.run("device.key", with(["key": .string("ENTER")])) }
+        #expect(destructive(e), "\(String(describing: e))")
+        #expect(keys(fx).isEmpty, "\(fx.adb)")
+        try fx.show(focusOn("Voltar"))
+        #expect(try await fx.run("device.key", with(["key": .string("ENTER")])) == .object([:]))
+        #expect(keys(fx) == ["-s R58M shell input keyevent 66"], "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func dpadCenterSpaceNumpadEnterAndTheNumericKeycodeFollowTheSameRule() async throws {
+        let fx = try Droid(focusOn("Excluir conta"))
+        for k in ["DPAD_CENTER", "SPACE", "23", "62", "66", "NUMPAD_ENTER", "Return", "KEYCODE_ENTER"] {
+            let e = await failure { try await fx.run("device.key", with(["key": .string(k)])) }
+            #expect(destructive(e), "\(k): \(String(describing: e))")
+        }
+        #expect(keys(fx).isEmpty, "\(fx.adb)")
+        try fx.show(focusOn("Voltar"))
+        for k in ["DPAD_CENTER", "SPACE", "23"] { _ = try await fx.run("device.key", with(["key": .string(k)])) }
+        #expect(keys(fx) == ["-s R58M shell input keyevent 23", "-s R58M shell input keyevent 62", "-s R58M shell input keyevent 23"], "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func tabArrowsBackAndHomeAreNeverClassified() async throws {
+        let fx = try Droid(focusOn("Excluir conta"))
+        for k in ["TAB", "BACK", "ArrowDown", "HOME", "61"] { _ = try await fx.run("device.key", with(["key": .string(k)])) }
+        #expect(keys(fx).count == 5, "\(fx.adb)")
+        #expect(!fx.adb.contains { $0.contains("uiautomator") }, "\(fx.adb)")   // no read: nothing classified
+        await fx.cleanup()
+    }
+
+    @Test func androidNoFocusedNodeInTheReadRefusesTheActivation() async throws {
+        let fx = try Droid(focusOn(nil))
+        let e = await failure { try await fx.run("device.key", with(["key": .string("ENTER")])) }
+        #expect(destructive(e) && e?.message.contains("no focused node") == true, "\(String(describing: e))")
+        #expect(keys(fx).isEmpty, "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func androidEnterInAFocusedFieldOfACheckoutWithPagarIsRefused() async throws {
+        let card = ax("Cartão", cls: "EditText", "[0,500][1080,600]", clickable: true, focused: true)
+        let fx = try Droid(xml([card, ax("Pagar", "[0,2000][1080,2200]", clickable: true)]))
+        let e = await failure { try await fx.run("device.key", with(["key": .string("Enter")])) }
+        #expect(destructive(e), "\(String(describing: e))")
+        try fx.show(xml([card, ax("Voltar", "[0,0][300,100]", clickable: true)]))
+        #expect(try await fx.run("device.key", with(["key": .string("Enter")])) == .object([:]))
+        #expect(keys(fx) == ["-s R58M shell input keyevent 66"], "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func iosReturnWithoutReadableFocusIsRefusedOnAScreenWithADestructiveButtonAndSentOnABenignOne() async throws {
+        let fx = try Sim(app([el("Button", "Voltar", (0, 40, 100, 40)), el("Button", "Excluir conta", (0, 700, 390, 60))]))
+        let e = await failure { try await fx.run("device.key", with(["key": .string("Return")])) }
+        #expect(destructive(e), "\(String(describing: e))")
+        try fx.show(app([el("Button", "Voltar", (0, 40, 100, 40), focused: true), el("Button", "Excluir conta", (0, 700, 390, 60))]))
+        #expect(try await fx.run("device.key", with(["key": .string("Return")])) == .object([:]))   // the focus is readable: Voltar
+        try fx.show(app([el("Button", "Voltar", (0, 40, 100, 40))]))
+        #expect(try await fx.run("device.key", with(["key": .string("Space")])) == .object([:]))
+        #expect(fx.axe.filter { $0.hasPrefix("key ") }.count == 2, "\(fx.axe)")
+        await fx.cleanup()
+    }
+
+    @Test func aSwipeFromABenignStartToLixeiraIsRefused() async throws {
+        let fx = try Droid(xml([ax("Notas", "[0,0][1080,200]", clickable: true), ax("Lixeira", "[0,2000][1080,2200]", clickable: true)]))
+        let e = await failure { try await fx.run("device.swipe", with(["x1": .number(540), "y1": .number(100), "x2": .number(540), "y2": .number(2100)])) }
+        #expect(destructive(e), "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        _ = try await fx.run("device.swipe", with(["x1": .number(540), "y1": .number(100), "x2": .number(540), "y2": .number(1000)]))
+        #expect(fx.touches.count == 1, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func aPlansLaunchOfTransferActivityIsRefusedAndHomeActivityRuns() async throws {
+        actor Sent { var c: [String] = []; func add(_ s: String) { c.append(s) } }
+        let sent = Sent()
+        let r = FlowRunner { c, _ async throws(ProtocolError) in await sent.add(c); return .object([:]) }
+        let bad = try FlowPlan.parse(Data(#"{"steps":[{"action":"launch","target":"com.app/.HomeActivity"},{"action":"launch","target":"com.app/.TransferActivity"}]}"#.utf8))
+        #expect(try await r.run(bad) == .object(["ok": .bool(false), "refused": .string("destructive"), "at": .number(2), "done": .number(1)]))
+        #expect(try await r.run(try FlowPlan.parse(Data(#"{"steps":[{"action":"launch","target":"com.app"}]}"#.utf8))) == .object(["ok": .bool(true), "steps": .number(1)]))
+        #expect(await sent.c == ["device.launch", "device.launch"])
+        #expect(FlowClassifier.labels(FlowPlan.Step(action: "launch", target: "com.app/com.app.pay.CheckoutActivity"), nodes: []) == ["com", "app", "pay", "checkout"])
+    }
+
+    @Test func theRunnerGuardsActivationKeysOnlyAndNothingOnceConfirmed() async throws {
+        actor Sent { var args: [[String: JSONValue]] = []; func add(_ a: [String: JSONValue]) { args.append(a) } }
+        let plan = try FlowPlan.parse(Data(#"{"steps":[{"action":"key","target":"TAB"},{"action":"key","target":"ENTER"},{"action":"key","target":"DPAD_CENTER"},{"action":"key","target":"Back"},{"action":"key","target":"62"}]}"#.utf8))
+        for confirmed in [false, true] {
+            let sent = Sent()
+            var r = FlowRunner(confirmed: confirmed) { _, a async throws(ProtocolError) in await sent.add(a); return .object([:]) }
+            r.guarded = true
+            _ = try await r.run(plan)
+            let g: JSONValue? = confirmed ? nil : .string("destructive")
+            #expect(await sent.args.map { $0["guard"] } == [nil, g, g, nil, g])
+        }
+    }
+
+    @Test func withoutTheGuardEnterIsSentAsBeforeWithNoRead() async throws {
+        let fx = try Droid(focusOn("Excluir conta"))
+        #expect(try await fx.run("device.key", ["key": .string("ENTER")]) == .object([:]))
+        #expect(keys(fx) == ["-s R58M shell input keyevent 66"], "\(fx.adb)")
+        #expect(!fx.adb.contains { $0.contains("uiautomator") }, "\(fx.adb)")
+        let e = await failure { try await fx.run("device.key", ["key": .string("TAB"), "guard": .string("off")]) }
+        #expect(e?.code == .invalidArgs, "\(String(describing: e))")
         await fx.cleanup()
     }
 }

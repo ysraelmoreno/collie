@@ -848,8 +848,9 @@ actor MemoryService {
         var e = MemoryEvent(type: .used, terminal: terminal, session: p.session, ids: [], hits: p.ids.count)
         if firstTryPassed {
             let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: p.session)
-            e.ids = await lifecycle.addUse(p.ids, key: key, now: now)
-            await addEvidence(e.ids, marks: p.marks, key: key, now: now, to: &e)
+            let taken = await lifecycle.addUse(p.ids, key: key, now: now)
+            e.ids = taken
+            await addEvidence(taken, marks: p.marks, key: key, now: now, to: &e)
         } else { e.reason = "loop" }
         events.emit(e)
     }

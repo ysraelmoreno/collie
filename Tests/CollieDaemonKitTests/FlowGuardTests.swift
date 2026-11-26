@@ -704,12 +704,14 @@ struct FlowGuardRaceTests {
         runner.guarded = true
         let plan = try FlowPlan.parse(Data(#"{"steps":[{"action":"tap","target":"Voltar"},{"action":"text","text":"oi"},{"action":"key","target":"Enter"},{"action":"tap","target":"150,550"}]}"#.utf8))
         #expect(try await runner.run(plan) == .object(["ok": .bool(true), "steps": .number(4)]))
-        #expect(await d.calls == ["read", "device.tap", "read", "read", "device.text", "read", "read", "device.key", "read", "read",
-                                  "read", "device.tap"], "\(await d.calls)")   // the last step: nothing after it to settle for
+        let calls = await d.calls
+        #expect(calls == ["read", "device.tap", "read", "read", "device.text", "read", "read", "device.key", "read", "read",
+                          "read", "device.tap"], "\(calls)")   // the last step: nothing after it to settle for
         // without the guard (or confirmed) nothing changes: no settle
         let u = Device()
         _ = try await FlowRunner(classify: { _ in false }) { c, a async throws(ProtocolError) in await u.act(c, a) }.run(plan)
-        #expect(await u.calls == ["device.tap", "device.text", "device.key", "device.tap"], "\(await u.calls)")
+        let plain = await u.calls
+        #expect(plain == ["device.tap", "device.text", "device.key", "device.tap"], "\(plain)")
     }
 
     @Test func theAndroidReFindAfterNodeGoneTakesTheLookAlikeAtTheSameBoundsNotTheFirst() async throws {

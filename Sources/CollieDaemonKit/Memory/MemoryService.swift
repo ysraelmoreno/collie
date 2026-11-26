@@ -202,8 +202,17 @@ actor MemoryService {
     private var pendingRecords: [UUID: [MemoryRecord]] = [:], cited: [UUID: [UUID: Set<String>]] = [:]
     /// ma2 4e: what a session left pending when it ended, kept for the loop's verdict on its attempt (`settleParked`).
     /// ponytail: the last `parkedCap` sessions, oldest dropped: a session no loop judges is simply never settled.
-    private var parked: [(terminal: UUID, session: String, ids: [UUID])] = []
+    /// mg2: with the `cite`/`get` marks its turns left on those ids (`cited`), so the verdict adds their evidence too.
+    private var parked: [(terminal: UUID, session: String, ids: [UUID], marks: [UUID: Set<String>])] = []
     static let parkedCap = 64
+    /// mg2: terminals a loop runs an attempt in (`noteLoopTerminal`, from the loop host's summon), until its verdict
+    /// (`settleParked`). Only these park at `endSession`: a reviewer's or a human's session is judged by no loop, so it
+    /// must not take a `parkedCap` slot. ponytail: capped like `parked`; an attempt a fault drops is forgotten there.
+    private var loopTerminals: [UUID] = []
+    func noteLoopTerminal(_ terminal: UUID) {
+        loopTerminals.removeAll { $0 == terminal }; loopTerminals.append(terminal)
+        if loopTerminals.count > Self.parkedCap { loopTerminals.removeFirst(loopTerminals.count - Self.parkedCap) }
+    }
     /// mg1: terminals whose session got a prompt of the user's own (`InputProvenance.submit`, as `resolvePending(user:)`),
     /// and how many `flag --useful` each counted. In memory only; `endSession` clears both.
     private var userPrompted: Set<UUID> = [], usefulCounted: [UUID: Int] = [:]
@@ -814,7 +823,7 @@ actor MemoryService {
     /// The session's pending uses are not counted (no next prompt: no evidence). ma2 4e: they are parked for the loop's
     /// verdict, if a loop judges this terminal's attempt (`settleParked`); otherwise they are never counted.
     func endSession(_ terminal: UUID) async {
-        let s = sessions[terminal]
+        let s = sessions[terminal], marks = cited[terminal] ?? [:]
         injected[terminal] = nil; injectedDocs[terminal] = nil; pending[terminal] = nil; retracted[terminal] = nil; skills[terminal] = nil; sessions[terminal] = nil
         reinjectable[terminal] = nil; reinjected[terminal] = nil
         sessionStarted[terminal] = nil; pendingRecords[terminal] = nil; cited[terminal] = nil
@@ -822,22 +831,35 @@ actor MemoryService {
         guard let s else { return }
         let ids = await lifecycle.takePending(session: s)
         parked.removeAll { $0.terminal == terminal }
-        guard !ids.isEmpty else { return }
-        parked.append((terminal, s, ids))
+        guard !ids.isEmpty, loopTerminals.contains(terminal) else { return }   // mg2: only a loop's attempt waits a verdict
+        parked.append((terminal, s, ids, marks.filter { ids.contains($0.key) }))
         if parked.count > Self.parkedCap { parked.removeFirst(parked.count - Self.parkedCap) }
     }
 
     /// ma2 4e: the loop's verdict on the attempt `terminal` ran (its session already ended, `endSession`): a task that
     /// passed on its 1st try counts the uses its last injection left, one per (UTC day, session), as a user's next prompt
     /// would; any other verdict drops them (`used`, reason `loop`). Nothing parked: nothing.
+    /// mg2: a 1st-try pass also adds the evidence of the ids the agent cited or read (`get`), with the same key; the
+    /// terminal stops being a loop's either way (keyed by terminal: one lane's verdict never settles another's).
     func settleParked(_ terminal: UUID, firstTryPassed: Bool, now: Date = Date()) async {
+        loopTerminals.removeAll { $0 == terminal }
         guard let i = parked.firstIndex(where: { $0.terminal == terminal }) else { return }
         let p = parked.remove(at: i)
         var e = MemoryEvent(type: .used, terminal: terminal, session: p.session, ids: [], hits: p.ids.count)
         if firstTryPassed {
-            e.ids = await lifecycle.addUse(p.ids, key: UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: p.session), now: now)
+            let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: p.session)
+            e.ids = await lifecycle.addUse(p.ids, key: key, now: now)
+            await addEvidence(e.ids, marks: p.marks, key: key, now: now, to: &e)
         } else { e.reason = "loop" }
         events.emit(e)
+    }
+
+    /// The evidence of the `taken` ids `marks` names, logged on `e` as one pair per id and kind (cite before get): an
+    /// id both cited and read appears twice.
+    private func addEvidence(_ taken: [UUID], marks: [UUID: Set<String>], key: UseKey, now: Date, to e: inout MemoryEvent) async {
+        let ev = await lifecycle.addEvidence(taken.filter { marks[$0] != nil }, key: key, now: now)   // shadow: no rule reads it
+        let pairs = ev.flatMap { id in ["cite", "get"].filter { marks[id]?.contains($0) == true }.map { (id, $0) } }
+        if !pairs.isEmpty { e.evidenced = pairs.map { $0.0 }; e.evidence = pairs.map { $0.1 } }
     }
 
     /// `turn.completed`: which of the session's pending ids the agent's last message names (`UseEvidence`), kept until the
@@ -856,7 +878,9 @@ actor MemoryService {
     /// memory, so the use was empty. A machine prompt drops them (`used`, reason `machine`); a loop attempt's last ones
     /// are judged by its verdict instead (`settleParked`). `user` has no default: every caller must say who wrote it.
     func resolvePending(for terminal: UUID, correction: Bool, user: Bool, now: Date = Date()) async {
-        let named = cited.removeValue(forKey: terminal) ?? [:]
+        // mg2: only the user's prompt consumes the marks; a machine prompt (the loop's nudge, an ask) leaves them for
+        // the next user prompt or the parked session's verdict
+        let named = user ? cited.removeValue(forKey: terminal) ?? [:] : [:]
         if user { userPrompted.insert(terminal) }   // mg1: from now on this session's `flag --useful` may count
         guard let s = sessions[terminal] else { return }
         let ids = await lifecycle.takePending(session: s)
@@ -866,10 +890,7 @@ actor MemoryService {
             let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: s)
             let taken = await lifecycle.addUse(ids, key: key, now: now)
             e.ids = taken
-            let ev = await lifecycle.addEvidence(taken.filter { named[$0] != nil }, key: key, now: now)   // shadow: no rule reads it
-            // one pair per id and kind (cite before get): an id both cited and read appears twice
-            let pairs = ev.flatMap { id in ["cite", "get"].filter { named[id]?.contains($0) == true }.map { (id, $0) } }
-            if !pairs.isEmpty { e.evidenced = pairs.map { $0.0 }; e.evidence = pairs.map { $0.1 } }
+            await addEvidence(taken, marks: named, key: key, now: now, to: &e)
         }
         events.emit(e)
     }

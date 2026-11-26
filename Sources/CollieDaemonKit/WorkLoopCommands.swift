@@ -1086,6 +1086,7 @@ struct RouterLoopHost: LoopHost {
             await router.loopDismiss(id)
             throw ProtocolError(code: .unauthorized, message: "'\(name)' started without a sandbox")
         }
+        await router.memory.noteLoopTerminal(id)   // mg2: its session parks for the verdict (`settleParked`)
         return id
     }
 

@@ -58,6 +58,7 @@ import CollieProtocol
         let r = x()
         let (mem, repo) = try await setup([r])
         _ = await mem.relevant(for: t, cwd: repo.path, prompt: prompt)
+        await mem.noteLoopTerminal(t)   // mg2: a loop's attempt
         await mem.endSession(t)   // the loop dismisses its agent before the verdict
         #expect(await mem.lifecycle.entry(r.id)?.usefulUses.isEmpty ?? true)
         await mem.settleParked(t, firstTryPassed: true, now: Date())
@@ -70,6 +71,7 @@ import CollieProtocol
         let r = x()
         let (mem, repo) = try await setup([r])
         _ = await mem.relevant(for: t, cwd: repo.path, prompt: prompt)
+        await mem.noteLoopTerminal(t)
         await mem.endSession(t)
         await mem.settleParked(t, firstTryPassed: false, now: Date())
         #expect(await mem.lifecycle.entry(r.id)?.usefulUses.isEmpty ?? true)
@@ -84,6 +86,7 @@ import CollieProtocol
             let u = UUID(); ts.append(u)
             await mem.noteSession(u, transcript: "/x/\(u).jsonl")
             await mem.lifecycle.setPending(session: u.uuidString, ids: [UUID()])
+            await mem.noteLoopTerminal(u)
             await mem.endSession(u)
         }
         await mem.settleParked(UUID(), firstTryPassed: false)   // unknown: nothing

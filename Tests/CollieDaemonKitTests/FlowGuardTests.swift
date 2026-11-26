@@ -534,10 +534,20 @@ struct FlowGuardHelperTests {
         let card = dumpOf([hn([0], "Assinar plano", id: "com.shop:id/plan", cls: "LinearLayout", [0, 900, 1080, 1400], clk: true),
                            hn([0, 0], "Continuar", id: "com.shop:id/next", [100, 1200, 980, 1350], clk: true, en: false)])
         let (srv, fx) = try await helped(card); defer { srv.stop() }
+        // the card's "Assinar plano" is destructive and under the centre: refused either way, never the card clicked
         let e = await failure { try await fx.run("device.tap", with(["text": .string("Continuar")])) }
-        #expect(e?.code == .conflict && e?.message.contains("disabled") == true, "\(String(describing: e))")
-        #expect(!destructive(e))
+        #expect(e?.code == .conflict, "\(String(describing: e))")
         #expect(touchedNothing(srv, fx), "\(srv.ops) \(fx.adb)")   // no click (on the card), no gesture at the centre
+        await fx.cleanup()
+    }
+
+    @Test func aDisabledContinuarInsideABenignClickableCardIsRefusedAsDisabled() async throws {
+        let card = dumpOf([hn([0], "Plano básico", id: "com.shop:id/plan", cls: "LinearLayout", [0, 900, 1080, 1400], clk: true),
+                           hn([0, 0], "Continuar", id: "com.shop:id/next", [100, 1200, 980, 1350], clk: true, en: false)])
+        let (srv, fx) = try await helped(card); defer { srv.stop() }
+        let e = await failure { try await fx.run("device.tap", with(["text": .string("Continuar")])) }
+        #expect(e?.code == .conflict && e?.message.contains("disabled") == true && !destructive(e), "\(String(describing: e))")
+        #expect(touchedNothing(srv, fx), "\(srv.ops) \(fx.adb)")
         await fx.cleanup()
     }
 

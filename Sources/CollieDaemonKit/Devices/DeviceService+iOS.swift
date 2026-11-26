@@ -29,13 +29,19 @@ extension DeviceService {
         return (png, CGFloat(size.width) / points.width)
     }
 
-    /// `guarded` (wf1): a guarded tap's node, classified in the read it came from: touched as is, never looked up again.
-    func runIOS(_ command: String, panel: Panel, udid: String, args: [String: JSONValue], cwd: String?,
-                guarded: UINode? = nil) async throws(ProtocolError) -> JSONValue {
-        let sim = sim
+    /// `simctl list` shows `udid` booted, else `.notFound`.
+    func requireBooted(_ udid: String) async throws(ProtocolError) {
         guard try await simulators().contains(where: { $0.udid == udid && $0.state == "booted" }) else {
             throw ProtocolError(code: .notFound, message: "Simulator \(udid) is not booted")
         }
+    }
+
+    /// `guarded` (wf1): a guarded tap's node, classified in the read it came from: touched as is, never looked up again.
+    /// `checked` (wg2): the caller already ran `requireBooted`, so a guarded tap does no I/O between its read and its touch.
+    func runIOS(_ command: String, panel: Panel, udid: String, args: [String: JSONValue], cwd: String?,
+                guarded: UINode? = nil, checked: Bool = false) async throws(ProtocolError) -> JSONValue {
+        let sim = sim
+        if !checked { try await requireBooted(udid) }
         let timeout = Duration.seconds(PluginRegistry.command(command)?.1.timeoutSeconds ?? 30)
         func axe(_ a: [String], cap: Int = 1 << 20) async throws(ProtocolError) -> ProcessResult {
             try await sim.axe(a, udid: udid, timeout: timeout, cap: cap)

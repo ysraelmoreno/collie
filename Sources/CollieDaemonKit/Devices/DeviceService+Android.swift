@@ -93,15 +93,21 @@ extension DeviceService {
         }
     }
 
-    /// `guarded` (wf1): a guarded tap's node, classified in the read it came from: touched as is, never looked up again; a
-    /// stale helper path is read again and the node found again classified in that read, else refused (never its old centre).
-    func runAndroid(_ command: String, panel: Panel, serial: String, args: [String: JSONValue], cwd: String?,
-                    guarded: UINode? = nil) async throws(ProtocolError) -> JSONValue {
-        let tool = try await tool()
-        func alive() throws(ProtocolError) { try self.alive(panel) }
+    /// `adb devices -l` lists `serial` in state `device`, else `.notFound`.
+    func requireOnline(_ serial: String) async throws(ProtocolError) {
         guard try await devices().contains(where: { $0.serial == serial && $0.state == "device" }) else {
             throw ProtocolError(code: .notFound, message: "Device \(serial) is offline")
         }
+    }
+
+    /// `guarded` (wf1): a guarded tap's node, classified in the read it came from: touched as is, never looked up again; a
+    /// stale helper path is read again and the node found again classified in that read, else refused (never its old centre).
+    /// `checked` (wg2): the caller already ran `requireOnline`, so a guarded tap does no I/O between its read and its touch.
+    func runAndroid(_ command: String, panel: Panel, serial: String, args: [String: JSONValue], cwd: String?,
+                    guarded: UINode? = nil, checked: Bool = false) async throws(ProtocolError) -> JSONValue {
+        let tool = try await tool()
+        func alive() throws(ProtocolError) { try self.alive(panel) }
+        if !checked { try await requireOnline(serial) }
         let timeout = Duration.seconds(PluginRegistry.command(command)?.1.timeoutSeconds ?? 30)
         func adb(_ a: [String], cap: Int = 1 << 20) async throws(ProtocolError) -> ProcessResult {
             try await tool.run(a, serial: serial, timeout: timeout, cap: cap)
@@ -192,7 +198,10 @@ extension DeviceService {
                         let fresh = UITree.nodes(d).nodes
                         try alive()
                         refs[panel.id] = fresh
-                        if let m = fresh.first(where: { $0.cls == n.cls && $0.text == n.text && $0.desc == n.desc && $0.id == n.id }), let p = m.path {
+                        // wg2 (m1): guarded, the node found again is `refound` (identity, bounds within tolerance, unique), never the first match
+                        let again = guarded != nil ? FlowClassifier.refound(n, in: fresh)
+                            : fresh.first(where: { $0.cls == n.cls && $0.text == n.text && $0.desc == n.desc && $0.id == n.id })
+                        if let m = again, let p = m.path {
                             // wf1: the node found again is classified in the read it was found in
                             if guarded != nil {
                                 try FlowClassifier.guardCheck(FlowPlan.Step(action: "tap", target: "ref:" + m.ref), nodes: fresh, touching: m)

@@ -269,10 +269,13 @@ actor DeviceService {
             kickHelper(panel: panel.id, serial: serial)
             await helpers[serial]?.recover()   // H7/A1: a fallback is retried along DeviceHelper.retrySchedule (2, 5, 15, then 30 s)
         }
+        let ios = panel.state["platform"] == .string("ios")
+        /// wg2: the device was checked online once, before a guarded command's read; its read and touch skip the check.
+        var online = false
         /// `guarded` (wf1): the node a guarded tap touches, classified in the read it came from; never looked up again.
         func act(_ c: String, _ a: [String: JSONValue], _ guarded: UINode? = nil) async throws(ProtocolError) -> JSONValue {
-            if panel.state["platform"] == .string("ios") { return try await runIOS(c, panel: panel, udid: serial, args: a, cwd: cwd, guarded: guarded) }
-            return try await runAndroid(c, panel: panel, serial: serial, args: a, cwd: cwd, guarded: guarded)
+            if ios { return try await runIOS(c, panel: panel, udid: serial, args: a, cwd: cwd, guarded: guarded, checked: online) }
+            return try await runAndroid(c, panel: panel, serial: serial, args: a, cwd: cwd, guarded: guarded, checked: online)
         }
         func dump() async throws(ProtocolError) -> [UINode] {
             _ = try await act("device.ui", [:])   // the device.ui path: refs updated
@@ -409,8 +412,15 @@ actor DeviceService {
         var args = args
         var viaOCR: OCRRead?
         var touched: UINode?   // guarded: the node the tap touches, from the read it was classified on
+        var tree: [UINode] = []   // guarded: the tree of the classifying read (no OCR items), for wg2's second sig
+        // wg2: guarded, the device is resolved before the read, so nothing but the touch follows the read
+        if step != nil {
+            if ios { try await requireBooted(serial) } else { try await requireOnline(serial) }
+            online = true
+        }
         if command == "device.tap", let pick = try Self.tapPick(args) {
             var nodes = try await read()   // always a fresh dump: cached refs may be stale
+            tree = nodes
             do { touched = try UITree.target(nodes, text: pick.text, id: pick.id, nth: pick.nth) } catch where error.code == .notFound {
                 guard pick.id == nil, let f = await ocrFallback(nodes, ocrMode) else { throw error }
                 nodes = f.nodes
@@ -429,6 +439,7 @@ actor DeviceService {
                 named = n
             }
             let nodes = try await read()   // a ref or a point: classified in a fresh read
+            tree = nodes
             if let named {
                 guard let m = FlowClassifier.refound(named, in: nodes) else {
                     throw ProtocolError(code: .conflict, message: "ref \(step.target.dropFirst(4)) is no longer on the screen read again (the screen changed); tap refused, nothing touched")
@@ -438,11 +449,24 @@ actor DeviceService {
             try FlowClassifier.guardCheck(step, nodes: nodes, touching: touched)
             if command == "device.tap", panel.state["platform"] != .string("ios"), let t = touched { try FlowClassifier.enabledCheck(t, in: nodes) }   // wg1
         }
+        // wg2: a point (x,y, a swipe) or an OCR box has no node identity the touch could check: one more read, and its sig
+        // must be the classified one's, or the screen changed meanwhile and nothing is touched
+        if step != nil, touched == nil || touched?.ocr == true {
+            let sig = { (n: [UINode]) in ScreenSignature.compute(ScreenModel.build(n)) }
+            guard sig(try await read()) == sig(tree) else {
+                throw ProtocolError(code: .conflict, message: "a tela mudou entre a leitura e o toque (the screen changed between the read and the touch); \(command) refused, nothing touched")
+            }
+        }
         var r = try await act(command, args, step == nil ? nil : touched)
         if let read = viaOCR, case .object(var o) = r {
             o.merge(Self.ocrNote, uniquingKeysWith: { _, b in b })
             if Self.timing(args) { o["timingMs"] = Self.ocrTiming(read) }
             r = .object(o)
+        }
+        // wg2: `settle: stable` without `--then` (the FlowRunner's, on a step with no expectSig): the same settle, no screen back
+        if then == nil, args["settle"] == .string("stable"), Self.thenCommands.contains(command), case .object(var o) = r {
+            o["settled"] = .bool(try await wait(Wait(text: nil, gone: false, stable: true, timeoutMs: Self.stableSettleMs, quietMs: quiet)).ok)
+            return .object(o)
         }
         guard let then, Self.thenCommands.contains(command), case .object(var o) = r else { return r }
         if let ms = then.settleMs {

@@ -305,6 +305,11 @@ struct FlowRunner: Sendable {
             var (command, args) = try Self.command(step)
             if step.expectSig != nil { args["then"] = .string("screen"); args["settle"] = .string("stable") }
             if guarded, !confirmed, command == "device.tap" || command == "device.swipe" { args["guard"] = .string("destructive") }
+            // wg2: a touch, swipe, text or key with no expectSig settles too (`settle: stable`, the expectSig rule) before
+            // the next step reads; the last step has no next read
+            if guarded, !confirmed, step.expectSig == nil, i + 1 < plan.steps.count, ["tap", "swipe", "text", "key"].contains(step.action) {
+                args["settle"] = .string("stable")
+            }
             let r: JSONValue
             do { r = try await act(command, args) } catch {
                 if error.code == .conflict, error.message.hasPrefix(FlowClassifier.refusedPrefix) {   // wf1: the command's own guard

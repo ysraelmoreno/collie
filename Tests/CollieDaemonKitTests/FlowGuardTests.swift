@@ -47,7 +47,8 @@ private struct Droid {
         echo "$*" >> '\(log)'
         case "$*" in
           "devices -l") printf 'List of devices attached\\nR58M device product:x\\n' ;;
-          *"uiautomator dump /dev/tty") cat '\(dir.path)/ui.xml'; echo 'UI hierchary dumped to: /dev/tty' ;;
+          *"uiautomator dump /dev/tty") cat '\(dir.path)/ui.xml'; echo 'UI hierchary dumped to: /dev/tty'
+            [ -f '\(dir.path)/next.xml' ] && mv '\(dir.path)/next.xml' '\(dir.path)/ui.xml' ;;
           *"exec-out screencap -p") cat '\(shot.path)' ;;
         esac
         exit 0
@@ -58,6 +59,8 @@ private struct Droid {
         try show(tree)
     }
     func show(_ tree: String) throws { try tree.write(to: dir.appendingPathComponent("ui.xml"), atomically: true, encoding: .utf8) }
+    /// wg2: the screen becomes `tree` right after the next dump (it changed between that read and the touch).
+    func showAfterNextRead(_ tree: String) throws { try tree.write(to: dir.appendingPathComponent("next.xml"), atomically: true, encoding: .utf8) }
     func run(_ c: String, _ a: [String: JSONValue] = [:]) async throws -> JSONValue { try await svc.run(c, panel: panel, args: a, cwd: nil) }
     var adb: [String] { ((try? String(contentsOf: dir.appendingPathComponent("adb.log"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
     var touches: [String] { adb.filter { $0.contains("shell input") } }
@@ -100,7 +103,7 @@ private struct Sim {
         try """
         #!/bin/sh
         echo "$*" >> '\(dir.path)/axe.log'
-        [ "$1" = describe-ui ] && cat '\(dir.path)/ui.json'
+        if [ "$1" = describe-ui ]; then cat '\(dir.path)/ui.json'; [ -f '\(dir.path)/next.json' ] && mv '\(dir.path)/next.json' '\(dir.path)/ui.json'; fi
         exit 0
         """.write(to: axe, atomically: true, encoding: .utf8)
         for f in [xcrun, axe] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path) }
@@ -109,6 +112,8 @@ private struct Sim {
         try show(tree)
     }
     func show(_ tree: String) throws { try tree.write(to: dir.appendingPathComponent("ui.json"), atomically: true, encoding: .utf8) }
+    func showAfterNextRead(_ tree: String) throws { try tree.write(to: dir.appendingPathComponent("next.json"), atomically: true, encoding: .utf8) }
+    var xcrun: [String] { ((try? String(contentsOf: dir.appendingPathComponent("xcrun.log"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
     func run(_ c: String, _ a: [String: JSONValue] = [:]) async throws -> JSONValue { try await svc.run(c, panel: panel, args: a, cwd: nil) }
     var axe: [String] { ((try? String(contentsOf: dir.appendingPathComponent("axe.log"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
     var touches: [String] { axe.filter { $0.hasPrefix("tap ") || $0.hasPrefix("swipe ") } }
@@ -498,7 +503,9 @@ struct FlowGuardRefTests {
         let before = dumps()
         let plan = try FlowPlan.parse(Data(#"{"steps":[{"action":"tap","target":"ref:\#(r)"},{"action":"tap","target":"Menu"},{"action":"tap","target":"150,550"},{"action":"key","target":"Back"}]}"#.utf8))
         #expect(try await runner.run(plan) == .object(["ok": .bool(true), "steps": .number(4)]))
-        #expect(dumps() - before == 3, "\(fx.adb)")   // the three taps' own reads; the key reads none
+        // the three taps' own reads, the point's second sig read (wg2), and each of the three taps' settle (wg2: two equal
+        // dumps, the next step's read comes after it); the key, last, reads and settles none
+        #expect(dumps() - before == 3 + 1 + 3 * 2, "\(fx.adb)")
         #expect(fx.touches == ["-s R58M shell input tap 150 50", "-s R58M shell input tap 150 550", "-s R58M shell input tap 150 550",
                               "-s R58M shell input keyevent 4"], "\(fx.touches)")
         await fx.cleanup()
@@ -609,5 +616,125 @@ struct FlowGuardHelperTests {
         #expect(FlowClassifier.pressed(nodes[2], in: nodes)?.ref == "e1")
         #expect(throws: ProtocolError.self) { try FlowClassifier.enabledCheck(nodes[1], in: nodes) }
         try FlowClassifier.enabledCheck(nodes[2], in: nodes)
+    }
+}
+
+// wg2 (M2 and m1 of rev-fluxos-final): no wait between the read and the touch. A guarded tap/swipe resolves the device
+// (`adb devices -l`, `simctl list`) before its classifying read, so nothing but the touch follows the read; a point or an
+// OCR box is read once more and refused when its sig changed; a guarded plan's step without expectSig settles before the
+// next step reads; the Android re-find after `node gone` is `refound`, never the first look-alike. The fakes log every call.
+struct FlowGuardRaceTests {
+    /// The calls of `log` reduced to what the order is about: the device check, a read, a touch.
+    private func kinds(_ log: [String]) -> [String] {
+        log.compactMap { l in
+            if l == "devices -l" || l.hasPrefix("simctl list") || l.hasPrefix("list devices") { return "devices" }
+            if l.contains("uiautomator dump") || l.hasPrefix("describe-ui") { return "read" }
+            if l.contains("shell input") || l.hasPrefix("tap ") || l.hasPrefix("swipe ") { return "touch" }
+            return nil
+        }
+    }
+    private let screen = xml([ax("Voltar", "[0,0][300,100]", clickable: true), ax("Menu", "[0,500][300,600]", clickable: true)])
+    private let iosScreen = app([el("Button", "Voltar", (0, 40, 100, 40)), el("Button", "Menu", (0, 400, 100, 40))])
+
+    @Test func androidAGuardedTapResolvesTheDeviceBeforeItsReadAndTouchesRightAfter() async throws {
+        let fx = try Droid(screen)
+        _ = try await fx.run("device.tap", with(["text": .string("Menu")]))
+        #expect(kinds(fx.adb) == ["devices", "read", "touch"], "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func iosAGuardedTapResolvesTheSimulatorBeforeItsReadAndTouchesRightAfter() async throws {
+        let fx = try Sim(iosScreen)
+        _ = try await fx.run("device.tap", with(["text": .string("Menu")]))
+        // two logs: xcrun (simctl list) and axe (describe-ui, tap); every simctl list comes before the read
+        #expect(kinds(fx.xcrun) == ["devices"], "\(fx.xcrun)")
+        #expect(kinds(fx.axe) == ["read", "touch"], "\(fx.axe)")
+        await fx.cleanup()
+    }
+
+    @Test func androidAGuardedSwipeResolvesTheDeviceBeforeItsReads() async throws {
+        let fx = try Droid(screen)
+        _ = try await fx.run("device.swipe", with(["x1": .number(540), "y1": .number(1800), "x2": .number(540), "y2": .number(900)]))
+        #expect(kinds(fx.adb) == ["devices", "read", "read", "touch"], "\(fx.adb)")   // the classifying read, the sig read
+        await fx.cleanup()
+    }
+
+    @Test func androidAPointWhoseScreenChangedBetweenTheReadAndTheTouchIsRefusedUntouched() async throws {
+        let fx = try Droid(screen)
+        try fx.showAfterNextRead(xml([ax("Pagar", "[0,0][300,100]", clickable: true), ax("Menu", "[0,500][300,600]", clickable: true)]))
+        let e = await failure { try await fx.run("device.tap", with(["x": .number(150), "y": .number(550)])) }
+        #expect(e?.code == .conflict && e?.message.contains("a tela mudou entre a leitura e o toque") == true, "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func iosAPointWhoseScreenChangedBetweenTheReadAndTheTouchIsRefusedUntouched() async throws {
+        let fx = try Sim(iosScreen)
+        try fx.showAfterNextRead(app([el("Button", "Pagar", (0, 40, 100, 40)), el("Button", "Menu", (0, 400, 100, 40))]))
+        let e = await failure { try await fx.run("device.tap", with(["x": .number(50), "y": .number(420)])) }
+        #expect(e?.code == .conflict && e?.message.contains("a tela mudou") == true, "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func aPointOnAnUnchangedScreenIsTouchedAndWithoutTheGuardNothingChanges() async throws {
+        let fx = try Droid(screen)
+        #expect(try await fx.run("device.tap", with(["x": .number(150), "y": .number(550)])) == .object([:]))
+        #expect(fx.touches == ["-s R58M shell input tap 150 550"], "\(fx.touches)")
+        // unguarded: one device check, no read, as before
+        let before = fx.adb.count
+        _ = try await fx.run("device.tap", ["x": .number(150), "y": .number(550)])
+        #expect(kinds(Array(fx.adb.dropFirst(before))) == ["devices", "touch"], "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func aGuardedPlanStepWithoutExpectSigSettlesBeforeTheNextStepReads() async throws {
+        // a Device stand-in: a guarded tap/swipe reads, then touches; `settle: stable` is two equal reads after the touch
+        actor Device {
+            var calls: [String] = []
+            func act(_ c: String, _ a: [String: JSONValue]) -> JSONValue {
+                if a["guard"] != nil { calls.append("read") }
+                calls.append(c)
+                if a["settle"] == .string("stable") { calls += ["read", "read"] }
+                return .object([:])
+            }
+        }
+        let d = Device()
+        var runner = FlowRunner(classify: { _ in false }) { c, a async throws(ProtocolError) in await d.act(c, a) }
+        runner.guarded = true
+        let plan = try FlowPlan.parse(Data(#"{"steps":[{"action":"tap","target":"Voltar"},{"action":"text","text":"oi"},{"action":"key","target":"Enter"},{"action":"tap","target":"150,550"}]}"#.utf8))
+        #expect(try await runner.run(plan) == .object(["ok": .bool(true), "steps": .number(4)]))
+        #expect(await d.calls == ["read", "device.tap", "read", "read", "device.text", "read", "read", "device.key", "read", "read",
+                                  "read", "device.tap"], "\(await d.calls)")   // the last step: nothing after it to settle for
+        // without the guard (or confirmed) nothing changes: no settle
+        let u = Device()
+        _ = try await FlowRunner(classify: { _ in false }) { c, a async throws(ProtocolError) in await u.act(c, a) }.run(plan)
+        #expect(await u.calls == ["device.tap", "device.text", "device.key", "device.tap"], "\(await u.calls)")
+    }
+
+    @Test func theAndroidReFindAfterNodeGoneTakesTheLookAlikeAtTheSameBoundsNotTheFirst() async throws {
+        let srv = try FakeHelper(installed: true); defer { srv.stop() }
+        let fx = try Helped(srv)
+        await fx.ready()
+        let voltar = hn([1], "Voltar", id: "com.shop:id/back", [0, 0, 300, 100], clk: true)
+        // the fresh read after `node gone`: an identical Voltar first, far away, then the classified one at its bounds
+        let fresh = dumpOf([hn([0], "Voltar", id: "com.shop:id/back", [0, 1800, 300, 1900], clk: true),
+                            hn([2], "Voltar", id: "com.shop:id/back", [1, 1, 301, 101], clk: true)])
+        srv.set(nodes: dumpOf([voltar]), goneClicks: 1)
+        srv.set(dumps: [dumpOf([voltar]), fresh])
+        _ = try await fx.run("device.tap", with(["text": .string("Voltar")]))
+        let c = srv.ops.filter { $0.contains(#""op":"click""#) }
+        #expect(c.count == 2 && c[1].contains(#""path":[2]"#), "\(c)")
+        // two look-alikes both within the tolerance: refused, nothing touched at an old centre
+        srv.set(nodes: dumpOf([voltar]), goneClicks: 1)
+        srv.set(dumps: [dumpOf([voltar]), dumpOf([hn([0], "Voltar", id: "com.shop:id/back", [0, 0, 300, 100], clk: true),
+                                                  hn([2], "Voltar", id: "com.shop:id/back", [2, 2, 302, 102], clk: true)])])
+        let before = srv.ops.count
+        let e = await failure { try await fx.run("device.tap", with(["text": .string("Voltar")])) }
+        #expect(e?.code == .conflict, "\(String(describing: e))")
+        let after = srv.ops.dropFirst(before)
+        #expect(after.filter { $0.contains(#""op":"click""#) }.count == 1 && !after.contains { $0.contains(#""op":"tap""#) }, "\(after)")
+        #expect(!fx.adb.contains { $0.contains("input tap") }, "\(fx.adb)")
+        await fx.cleanup()
     }
 }

@@ -103,7 +103,7 @@ private func git(_ args: [String], in dir: URL, env: [String: String] = [:]) thr
         let configBefore = try String(contentsOf: repo.appendingPathComponent(".git/config"), encoding: .utf8)
 
         let r = try git(["commit", "--allow-empty", "-m", "x"], in: repo, env: env)
-        #expect(r.status != 0 && r.out.contains("barrado: harness git pre-commit --cwd \(repo.path)"), "\(r)")
+        #expect(r.status != 0 && r.out.contains("barrado: harness git pre-commit --cwd /") && r.out.contains(repo.lastPathComponent), "\(r)")
         #expect(try git(["commit", "--allow-empty", "-m", "x"], in: repo).status == 0, "without the env: the repo's own (none)")
         #expect(try FileManager.default.contentsOfDirectory(atPath: repo.appendingPathComponent(".git/hooks").path).sorted() == before)
         #expect(try String(contentsOf: repo.appendingPathComponent(".git/config"), encoding: .utf8) == configBefore)

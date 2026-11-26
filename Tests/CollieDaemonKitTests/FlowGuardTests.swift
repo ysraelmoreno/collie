@@ -276,9 +276,10 @@ struct FlowGuardTests {
         let fx = try Helped(srv)
         await fx.ready()
         let voltar = dumpOf([hn([0], "Voltar", cls: "TextView", [0, 0, 300, 100], clk: true)])
-        let row = dumpOf([hn([0], id: "com.shop:id/row", cls: "LinearLayout", [0, 900, 1080, 1100], clk: true),
-                          hn([0, 0], "Voltar", cls: "TextView", [0, 900, 300, 1000]),
-                          hn([0, 1], "Excluir conta", cls: "TextView", [800, 900, 1080, 1000])])
+        // wg2: the node found again is `refound` (bounds within the tolerance), so it stays where it was, now in the row
+        let row = dumpOf([hn([0], id: "com.shop:id/row", cls: "LinearLayout", [0, 0, 1080, 200], clk: true),
+                          hn([0, 0], "Voltar", cls: "TextView", [0, 0, 300, 100]),
+                          hn([0, 1], "Excluir conta", cls: "TextView", [800, 0, 1080, 100])])
         srv.set(nodes: voltar, goneClicks: 1)
         srv.set(dumps: [voltar, row])
         #expect(destructive(await failure { try await fx.run("device.tap", with(["text": .string("Voltar")])) }))
@@ -702,7 +703,7 @@ struct FlowGuardRaceTests {
         let d = Device()
         var runner = FlowRunner(classify: { _ in false }) { c, a async throws(ProtocolError) in await d.act(c, a) }
         runner.guarded = true
-        let plan = try FlowPlan.parse(Data(#"{"steps":[{"action":"tap","target":"Voltar"},{"action":"text","text":"oi"},{"action":"key","target":"Enter"},{"action":"tap","target":"150,550"}]}"#.utf8))
+        let plan = try FlowPlan.parse(Data(#"{"steps":[{"action":"tap","target":"Voltar"},{"action":"text","target":"","text":"oi"},{"action":"key","target":"Enter"},{"action":"tap","target":"150,550"}]}"#.utf8))
         #expect(try await runner.run(plan) == .object(["ok": .bool(true), "steps": .number(4)]))
         let calls = await d.calls
         #expect(calls == ["read", "device.tap", "read", "read", "device.text", "read", "read", "device.key", "read", "read",

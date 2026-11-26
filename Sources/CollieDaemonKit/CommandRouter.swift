@@ -138,6 +138,11 @@ actor CommandRouter {
     var contextAdvisedAt: [UUID: ContextAdvice.Advised] = [:]
     /// Files each Claude terminal wrote this turn, for the plug-ins' `stop` event (`pluginHook`; dropped with the terminal).
     var pluginTurn = PluginTurn()
+    /// h4: each Claude session's harness state (Stop blocks, pre-check), by `<terminal>/<session_id>`. ponytail: cleared at 500.
+    var harnessSessions: [String: HarnessHook.Session] = [:]
+    /// h4: the harness's check runner and card (tests pass fakes); nil: the terminal's sandboxed check runner, and no card yet.
+    var harnessRun: HarnessHook.Runner?
+    var harnessAsk: HarnessHook.Asker?
     /// Turn notices waiting for each Shepherd to be idle, typed as one block (`noticeTurnEnded`).
     var turnNotices: [UUID: [String]] = [:]
     /// `ask --no-wait` tasks that will type the reply notice, by ask id: `ask result` cancels the notice (the reply was read).
@@ -593,6 +598,8 @@ actor CommandRouter {
                 return Response(id: req.id, ok: true, result: .object([:]))
             case "plugin.hook":
                 return Response(id: req.id, ok: true, result: await pluginHook(req, from: tid))
+            case "guard.hook":
+                return Response(id: req.id, ok: true, result: await harnessHook(req, from: tid))
             default:
                 guard Commands.spec(req.command)?.shepherdOnly == true else {
                     throw ProtocolError(code: .internal, message: "'\(req.command)' not implemented yet")
@@ -663,7 +670,7 @@ actor CommandRouter {
 
     /// C1: the judge: the loop's own `runCheck`, under the target's sandbox profile and `checkEnv` (no COLLIE_*). A sandboxed
     /// target whose profile is gone runs nothing: the check never runs unsandboxed.
-    private func askCheckRunner(for t: TerminalRecord) -> AskCheckRun {
+    func askCheckRunner(for t: TerminalRecord) -> AskCheckRun {
         let sandboxed = sandboxed(t), root = config.paths.root, home = config.sandboxHome, shell = config.shell
         let profile = sandboxed ? SandboxLaunch.profileFile(t.id, root: root) : nil
         let id = t.id

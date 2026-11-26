@@ -1,0 +1,220 @@
+import Foundation
+import CollieCore
+import CollieProtocol
+
+/// h4 (docs/superpowers/specs/harness/h4.md): what Claude's hooks get from the committed harness. Pure: the config, the
+/// runner and the asker come in, so the tests need no process. The hook itself only talks to the daemon (`harness.hook`);
+/// the daemon decides here. Every failure to read the rule is `allow` with a notice: the hook never stops the agent
+/// without a readable rule, except a config already loaded in the session (it keeps guarding).
+public enum HarnessHook {
+    public static let maxOutput = 4096, maxStopSummary = 2048, maxPrecheck = 1024
+    /// Our cap on Stop loops (spike H0: Claude has none, 19 measured): the 4th consecutive Stop is let through.
+    public static let maxBlocks = 3
+    /// `ask` waits this long for the user; no answer is a refusal.
+    public static let askSeconds = 60
+    /// The pre-check runs inside the UserPromptSubmit call: it has to be short.
+    public static let precheckTimeout = HarnessConfig.defaultEditTimeout
+
+    public enum Event: String, Sendable { case pretool, stop, prompt }
+
+    /// What the daemon read at HEAD: the file (nil without one), or why it could not.
+    public enum Loaded: Sendable, Equatable {
+        case file(ProjectWorkConfig?)
+        case unreadable(String)
+    }
+
+    /// One Claude session's state (per terminal and `session_id`), in the daemon's memory.
+    public struct Session: Sendable, Equatable {
+        /// Consecutive Stop blocks; zero when a turn ends without one.
+        public var blocks = 0
+        /// The files of a blocked turn: the continuation's Stop checks them again.
+        public var files: [String] = []
+        /// The state the pre-check was last injected for (nil: not yet in this session).
+        public var precheckState: String?
+        /// The last harness read (with its file): a later unreadable one keeps it.
+        public var config: ProjectWorkConfig?
+        public init() {}
+    }
+
+    public struct Ran: Sendable, Equatable {
+        public var ok: Bool, output: String
+        public init(ok: Bool, output: String) { self.ok = ok; self.output = output }
+    }
+    public typealias Runner = @Sendable (_ command: String, _ timeout: Int) async -> Ran
+    /// The user's answer to a card, or nil when none came in `askSeconds`.
+    public typealias Asker = @Sendable (_ message: String) async -> Bool?
+
+    /// What to tell Claude.
+    public enum Reply: Sendable, Equatable {
+        case none
+        /// PreToolUse refusal (the agent sees the reason).
+        case deny(String)
+        /// Text in the agent's context (PreToolUse advisory, the pre-check).
+        case context(String)
+        /// Stop: the agent goes on with this reason.
+        case block(String)
+        /// Shown to the user without stopping anything.
+        case notice(String)
+
+        public var text: String? {
+            switch self { case .none: nil; case .deny(let s), .context(let s), .block(let s), .notice(let s): s }
+        }
+        public var kind: String {
+            switch self { case .none: "none"; case .deny: "deny"; case .context: "context"; case .block: "block"; case .notice: "notice" }
+        }
+        public init(kind: String, text: String?) {
+            let t = text ?? ""
+            switch kind {
+            case "deny": self = .deny(t)
+            case "context": self = .context(t)
+            case "block": self = .block(t)
+            case "notice": self = .notice(t)
+            default: self = .none
+            }
+            if t.isEmpty { self = .none }
+        }
+
+        /// Claude's hook stdout for `event`; nil prints nothing (Claude goes on as without the hook: never an explicit
+        /// `allow`, which would skip the user's own permission prompts). Clean (no control but newlines) and ≤ 4 KB.
+        public func json(_ event: Event) -> String? {
+            let o: [String: Any]
+            switch (self, event) {
+            case (.none, _): return nil
+            case (.deny(let s), _):
+                o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": HarnessHook.clean(s, 3000)]]
+            case (.context(let s), .pretool):
+                o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "additionalContext": HarnessHook.clean(s, 3000)]]
+            case (.context(let s), _):
+                o = ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": HarnessHook.clean(s, 3000)]]
+            case (.block(let s), _): o = ["decision": "block", "reason": HarnessHook.clean(s, 3000)]
+            case (.notice(let s), _): o = ["systemMessage": HarnessHook.clean(s, 3000)]
+            }
+            guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes, .sortedKeys]),
+                  d.count <= HarnessHook.maxOutput else { return nil }
+            return String(decoding: d, as: UTF8.self)
+        }
+    }
+
+    // MARK: - PreToolUse
+
+    /// `Bash`: the command through `HarnessMatcher` (deny, requireBefore, built-ins, and `protect` on its write targets).
+    /// `Edit`/`Write`/`MultiEdit`: `protects(file_path)`, then the `edit` rules that cover the file as context (their `run`
+    /// is a check after the edit, never run before it). `ask` opens a card; no answer is a refusal.
+    public static func pretool(payload: Data, loaded: Loaded, loopRunning: Bool, root: String, session: inout Session,
+                               checkPassed: (String) -> Bool = { _ in false }, ask: Asker) async -> Reply {
+        if loopRunning { return .none }   // the loop has its own gate
+        let (config, warning) = resolve(loaded, &session)
+        guard let h = config?.harness else { return warning.map { .context($0) } ?? .none }
+        guard let o = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let tool = o["tool_name"] as? String,
+              let input = o["tool_input"] as? [String: Any] else { return .none }
+        var verdict = HarnessVerdict.allow
+        var context: [String] = []
+        switch tool {
+        case "Bash":
+            guard let command = input["command"] as? String else { return .none }
+            verdict = HarnessMatcher.evaluate(command: command, config: h, checkPassed: checkPassed)
+        case "Edit", "Write", "MultiEdit", "NotebookEdit":
+            guard let path = (input["file_path"] ?? input["notebook_path"]) as? String else { return .none }
+            if let g = HarnessMatcher.protects(path: path, config: h, root: root) {
+                verdict = .block("'\(clean(path, 300))' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))
+            }
+            let rel = HarnessMatcher.normalize(path: path, root: root)
+            for e in h.edit where e.paths.contains(where: { fnmatch($0, rel, 0) == 0 }) {
+                context.append("harness.edit: depois desta edição rode `\(e.run)` (\(e.mode.rawValue))")
+            }
+        default: return .none
+        }
+        switch verdict {
+        case .allow: break
+        case .advisory(let m, _): context.insert("harness: \(m)", at: 0)
+        case .ask(let m, _):
+            guard await ask(m) == true else { return .deny("\(m) (a harness pediu confirmação ao usuário e ela não veio em \(askSeconds) s: recusado)") }
+        case .block(let m, _): return .deny(m)
+        }
+        if let warning { context.insert(warning, at: 0) }
+        return context.isEmpty ? .none : .context(context.joined(separator: "\n"))
+    }
+
+    // MARK: - Stop
+
+    /// With `turnEnd` and files changed in the turn: runs its `run` (or the areas of the files) and, failing in `ask`/`block`,
+    /// blocks with the summarized output. At most `maxBlocks` in a row: the next Stop (`stop_hook_active`) is let through.
+    /// A Stop that is not a continuation is a new turn: the count starts over. `ask` blocks too: a card cannot wait inside Stop.
+    public static func stop(payload: Data, loaded: Loaded, loopRunning: Bool, files: [String], session: inout Session,
+                            run: Runner) async -> Reply {
+        let active = HookPayload.claudeStopHookActive(stdinJSON: payload) ?? false
+        if !active { session.blocks = 0; session.files = [] }
+        let all = session.files + files.filter { !session.files.contains($0) }
+        func release() -> Reply { session.blocks = 0; session.files = []; return .none }
+        if loopRunning { return release() }
+        let (config, warning) = resolve(loaded, &session)
+        guard let c = config, let t = c.harness?.turnEnd, !all.isEmpty else {
+            _ = release(); return warning.map { .notice($0) } ?? .none
+        }
+        if session.blocks >= maxBlocks && active {
+            _ = release(); return .notice("harness: turnEnd bloqueou \(maxBlocks) vezes seguidas; o turno foi liberado")
+        }
+        guard let command = turnEndCommand(t, config: c, files: all) else { return release() }
+        let r = await run(command, t.timeout)
+        if r.ok { return release() }
+        let summary = "harness.turnEnd falhou (\(clean(command, 300))):\n" + tail(r.output, maxStopSummary)
+        if t.mode == .advisory { _ = release(); return .notice(summary) }
+        session.blocks += 1; session.files = all
+        return .block(summary + "\nCorrija e termine o turno de novo (bloqueio \(session.blocks) de \(maxBlocks)).")
+    }
+
+    /// `run`, or for `"areas"` the areas the files touch (an area whose name is a component of the file's path, e.g.
+    /// `CollieCore` for `Sources/CollieCore/x.swift`) plus `smoke`; nil when there is nothing to run.
+    /// ponytail: area by path component, a `paths` per area in collie-work.json if names ever stop matching folders
+    static func turnEndCommand(_ t: HarnessConfig.TurnEnd, config c: ProjectWorkConfig, files: [String]) -> String? {
+        guard t.run == HarnessConfig.areasRun else { return t.run }
+        let names = c.areas.keys.sorted().filter { a in files.contains { $0.split(separator: "/").contains(Substring(a)) } }
+        guard case .success(let cmd) = c.composeCheck(areas: names), !cmd.isEmpty else { return nil }
+        return cmd
+    }
+
+    // MARK: - UserPromptSubmit
+
+    /// The `precheck` on the session's first prompt and again only when `state` changed (HEAD, the loop): ≤ 1 KB of
+    /// context. A failing command is a short notice in the context, never a block.
+    public static func prompt(loaded: Loaded, loopRunning: Bool, state: String, session: inout Session, run: Runner) async -> Reply {
+        if loopRunning { return .none }
+        let (config, warning) = resolve(loaded, &session)
+        guard let p = config?.harness?.precheck else { return warning.map { .context($0) } ?? .none }
+        guard session.precheckState != state else { return .none }
+        session.precheckState = state
+        let r = await run(p, precheckTimeout)
+        let text = r.ok ? "pre-check da harness (\(clean(p, 200))):\n" + tail(r.output, maxPrecheck - 250)
+                        : "aviso: o pre-check da harness (\(clean(p, 200))) falhou:\n" + tail(r.output, 400)
+        return .context(String(((warning.map { $0 + "\n" } ?? "") + text).prefix(maxPrecheck)))
+    }
+
+    // MARK: - Helpers
+
+    /// The config to apply and a warning: an unreadable file keeps the session's last config, else allows with a notice.
+    static func resolve(_ loaded: Loaded, _ session: inout Session) -> (ProjectWorkConfig?, String?) {
+        switch loaded {
+        case .file(let c): session.config = c; return (c, nil)
+        case .unreadable(let why):
+            let w = "aviso: a harness do collie-work.json commitado não pôde ser lida (\(clean(why, 300)))"
+            if let kept = session.config { return (kept, w + "; vale a lida antes nesta sessão") }
+            return (nil, w + "; nada foi bloqueado")
+        }
+    }
+
+    /// One line, no control or format characters, at most `max` characters.
+    static func clean(_ s: String, _ max: Int) -> String {
+        let lines = s.split(separator: "\n", omittingEmptySubsequences: false).map { RerailText.plain(String($0)) }
+        let c = lines.joined(separator: "\n")
+        return c.count > max ? String(c.prefix(max)) + "…" : c
+    }
+
+    /// The last `max` bytes (UTF-8) of `s`, cleaned: a check's failure is at its end.
+    static func tail(_ s: String, _ max: Int) -> String {
+        let c = clean(s.trimmingCharacters(in: .whitespacesAndNewlines), Int.max)
+        guard c.utf8.count > max else { return c }
+        var out = Substring(c)
+        while out.utf8.count > max - 3 { out = out.dropFirst() }
+        return "…" + out
+    }
+}

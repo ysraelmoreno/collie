@@ -8,7 +8,10 @@ public enum AgentLaunch {
     /// update: a name is never removed or renamed without a version in between (spec §4; AgentLaunchTests freezes it).
     static let hookSubcommands = ["claude-session-start", "claude-prompt", "cursor-session-start", "claude-tool",
                                   "claude-subagent-stop", "claude-precompact", "claude-session-end", "claude-notification",
-                                  "claude-statusline", "claude-stop", "codex-notify", "generic-stop", "cursor-tool"]
+                                  "claude-statusline", "claude-stop", "codex-notify", "generic-stop", "cursor-tool",
+                                  "claude-pretool"]
+    /// Claude's Stop hook timeout: the harness's longest turnEnd plus the memory and plug-in calls.
+    static let stopTimeout = HarnessConfig.timeoutRange.upperBound + 10
     /// ` hook <sub>` for a launch command; `sub` must be in `hookSubcommands`.
     static func hookCommand(_ collie: URL, _ sub: String) -> String {
         assert(hookSubcommands.contains(sub), "hook \(sub) is not in AgentLaunch.hookSubcommands")
@@ -156,9 +159,12 @@ public enum AgentLaunch {
             var json: [String: Any] = [
                 // plan usage (ClaudeRateLimits): the hook records rate_limits, then runs the user's own statusLine
                 "statusLine": ["type": "command", "command": hookCommand(collie, "claude-statusline"), "padding": 0],
-                "hooks": ["Stop": hook("claude-stop", 12),
+                // h4: Stop also waits for the harness's turnEnd (up to HarnessConfig.timeoutRange's 600 s), run by the daemon
+                "hooks": ["Stop": hook("claude-stop", stopTimeout),
                                                  "SessionStart": hook("claude-session-start", 5),
-                                                 "UserPromptSubmit": hook("claude-prompt", 5),
+                                                 "UserPromptSubmit": hook("claude-prompt", 12),
+                                                 // h4: the harness's guardrails (HarnessHook.pretool); the daemon answers, nothing heavy here
+                                                 "PreToolUse": hook("claude-pretool", 5, matcher: "Bash|Edit|Write|MultiEdit"),
                                                  // the work registry (WorkHookParser; ignores tools it does not know) and the chat body (every tool call)
                                                  "PostToolUse": hook("claude-tool", 8),
                                                  "SubagentStop": hook("claude-subagent-stop", 5),

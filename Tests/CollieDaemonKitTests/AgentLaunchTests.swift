@@ -18,7 +18,7 @@ import CollieProtocol
         let o = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
         let entry = (((o["hooks"] as! [String: Any])["Stop"] as! [[String: Any]])[0]["hooks"] as! [[String: Any]])[0]
         let cmd = entry["command"] as! String
-        #expect(entry["timeout"] as? Int == 12)
+        #expect(entry["timeout"] as? Int == 610)   // h4: the harness's turnEnd (≤ 600 s) runs inside Stop
         #expect(cmd.hasSuffix("hook claude-stop") && cmd.hasPrefix("'/opt/o rq/collie'"))
         let note = (((o["hooks"] as! [String: Any])["Notification"] as! [[String: Any]])[0]["hooks"] as! [[String: Any]])[0]
         #expect((note["command"] as! String).hasSuffix("hook claude-notification") && note["timeout"] as? Int == 5)
@@ -270,7 +270,7 @@ import CollieProtocol
         #expect(AgentLaunch.hookSubcommands == ["claude-session-start", "claude-prompt", "cursor-session-start", "claude-tool",
                                                 "claude-subagent-stop", "claude-precompact", "claude-session-end",
                                                 "claude-notification", "claude-statusline", "claude-stop", "codex-notify",
-                                                "generic-stop", "cursor-tool"])
+                                                "generic-stop", "cursor-tool", "claude-pretool"])
     }
     @Test func hooksUseFrozenNames() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }

@@ -120,12 +120,21 @@ extension DeviceService {
         func acked(_ r: HelperProtocol.Request) async -> Bool { await helped(r, as: HelperProtocol.Reply.self) != nil }
         /// A helper dump with an active window and nodes (an empty one sends the helper to fallback: H7).
         func helperDump() async -> HelperProtocol.Dump? { await helper?.dump() }
-        /// `click` at `path` (the helper climbs to a clickable ancestor, else touches the node's center): true done,
-        /// false `node gone` (the screen changed since the dump), nil not through the helper.
-        func click(_ path: [Int]) async -> Bool? {
-            guard let line = await helper?.send(.click(path: path)) else { return nil }
+        /// `click` on `n` at `path` (the helper clicks its first clickable ancestor, else touches the node's center): true
+        /// done, false `node gone` (the screen changed since the dump), nil not through the helper. wg1, guarded: the click
+        /// carries the helper's "expect" (`n` as classified: another node at `path` is `node gone`), and `not clickable`
+        /// (that first clickable disabled or refusing) is refused, never climbed past nor touched at the centre.
+        func click(_ n: UINode, _ path: [Int]) async throws(ProtocolError) -> Bool? {
+            let expect = guarded == nil ? nil : HelperProtocol.Expect(cls: n.cls, text: n.text, desc: n.desc, id: n.id)
+            guard let line = await helper?.send(.click(path: path, expect: expect)) else { return nil }
             do throws(ProtocolError) { _ = try HelperProtocol.decode(line, as: HelperProtocol.Reply.self); return true }
-            catch { return error.message.contains("node gone") ? false : nil }
+            catch {
+                if error.message.contains("node gone") { return false }
+                if guarded != nil, error.message.contains("not clickable") {
+                    throw ProtocolError(code: .conflict, message: "\(n.ref) is not clickable by the helper (disabled, or the click refused); tap refused, nothing touched")
+                }
+                return nil
+            }
         }
         func tapAt(_ x: Int, _ y: Int) async throws(ProtocolError) -> JSONValue {
             if await acked(.tap(x: Double(x), y: Double(y))) { return .object([:]) }
@@ -178,15 +187,18 @@ extension DeviceService {
                 }
                 // semantic click on a node the helper read; a stale path: one fresh read, the same node found again
                 // (class, text, desc and id), one more click. Still gone, or not clickable by the helper: tap its center.
-                if let path = n.path, var done = await click(path) {
+                if let path = n.path, var done = try await click(n, path) {
                     if !done, let d = await helperDump() {
                         let fresh = UITree.nodes(d).nodes
                         try alive()
                         refs[panel.id] = fresh
                         if let m = fresh.first(where: { $0.cls == n.cls && $0.text == n.text && $0.desc == n.desc && $0.id == n.id }), let p = m.path {
                             // wf1: the node found again is classified in the read it was found in
-                            if guarded != nil { try FlowClassifier.guardCheck(FlowPlan.Step(action: "tap", target: "ref:" + m.ref), nodes: fresh, touching: m) }
-                            n = m; done = await click(p) ?? false
+                            if guarded != nil {
+                                try FlowClassifier.guardCheck(FlowPlan.Step(action: "tap", target: "ref:" + m.ref), nodes: fresh, touching: m)
+                                try FlowClassifier.enabledCheck(m, in: fresh)   // wg1
+                            }
+                            n = m; done = try await click(m, p) ?? false
                         }
                     }
                     if done { return .object([:]) }

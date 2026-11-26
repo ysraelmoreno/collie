@@ -15,4 +15,6 @@ Onda g, achado M1 (`collie ask result e72323f2`; o relatório diz: `HelperServic
 - Caminho feliz: `tap "Voltar"` com guard toca, uma vez.
 - `FlowGuardTests`, `FlowGuardRefTests`, `FlowGuardEdgeTests` e `FlowClassifierFailClosedTests` continuam passando.
 ## Resultado
-(o laço preenche)
+- Helper v4 (`HelperService.VERSION` e `HelperProtocol.version` = 4): `click` só tenta o primeiro ancestral clicável (desabilitado ou ação recusada: `not clickable`) e confere `expect` (`node gone`). **O dono precisa reinstalar o helper**: o bundle embute o APK novo, e o daemon reinstala um helper v3 sozinho pela versão; o APK tem que ser recompilado antes (o check não o compila).
+- Daemon: `click` de tap com guard leva `expect` {cls,text,desc,id}; `not clickable` com guard vira `.conflict` (sem guard, toque no centro como antes). Tap guardado Android cujo nó, ou o clicável que ele aperta (`FlowClassifier.pressed`), tem `enabled == false` é recusado antes de tocar (`FlowClassifier.enabledCheck`), também no nó reencontrado após `node gone`.
+- Decisão: o `enabled` só é checado no Android (o iOS não tem o helper que sobe; fica como está).

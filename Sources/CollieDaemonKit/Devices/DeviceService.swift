@@ -419,6 +419,7 @@ actor DeviceService {
             }
             args["ref"] = touched.map { .string($0.ref) }
             if let step { try FlowClassifier.guardCheck(step, nodes: nodes, touching: touched) }
+            if step != nil, panel.state["platform"] != .string("ios"), let t = touched { try FlowClassifier.enabledCheck(t, in: nodes) }   // wg1
         } else if var step {
             var named: UINode?   // wf2: a ref names a node of the last read; the tap reads again and touches it there
             if case .string(let ref)? = args["ref"] {
@@ -435,6 +436,7 @@ actor DeviceService {
                 touched = m; args["ref"] = .string(m.ref); step.target = "ref:" + m.ref
             }
             try FlowClassifier.guardCheck(step, nodes: nodes, touching: touched)
+            if command == "device.tap", panel.state["platform"] != .string("ios"), let t = touched { try FlowClassifier.enabledCheck(t, in: nodes) }   // wg1
         }
         var r = try await act(command, args, step == nil ? nil : touched)
         if let read = viaOCR, case .object(var o) = r {

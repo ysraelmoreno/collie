@@ -117,9 +117,9 @@ private struct Sim {
 
 // MARK: Android, the helper
 
-private func hn(_ p: [Int]?, _ text: String = "", id: String = "", cls: String = "Button", _ b: [Int], clk: Bool = false) -> String {
+private func hn(_ p: [Int]?, _ text: String = "", id: String = "", cls: String = "Button", _ b: [Int], clk: Bool = false, en: Bool = true) -> String {
     let path = p.map { #""p":\#($0),"# } ?? ""
-    return #"{\#(path)"text":"\#(text)","desc":"","id":"\#(id)","cls":"android.widget.\#(cls)","b":\#(b),"clk":\#(clk),"sel":false,"chk":false,"en":true,"foc":false,"scr":false,"pw":false}"#
+    return #"{\#(path)"text":"\#(text)","desc":"","id":"\#(id)","cls":"android.widget.\#(cls)","b":\#(b),"clk":\#(clk),"sel":false,"chk":false,"en":\#(en),"foc":false,"scr":false,"pw":false}"#
 }
 private func dumpOf(_ nodes: [String]) -> String {
     "[" + ([hn([], id: "android:id/content", cls: "FrameLayout", [0, 0, 1080, 2400])] + nodes).joined(separator: ",") + "]"
@@ -511,5 +511,93 @@ struct FlowGuardRefTests {
             #expect(error.code == .invalidArgs && error.message.contains("unknown key 'pin'"), "\(error)")
         }
         #expect(try FlowRunner.command(FlowPlan.Step(action: "tap", target: "ref:e2")).1 == ["ref": .string("e2")])
+    }
+}
+
+// wg1 (M1 of rev-fluxos-final): the helper clicks only the first clickable ancestor of the classified node and checks it is
+// still that node (`expect`); a guarded tap refuses a disabled clickable, `not clickable` and `node gone`, touching nothing.
+struct FlowGuardHelperTests {
+    private func helped(_ dump: String) async throws -> (FakeHelper, Helped) {
+        let srv = try FakeHelper(installed: true)
+        let fx = try Helped(srv)
+        await fx.ready()
+        srv.set(nodes: dump)
+        return (srv, fx)
+    }
+    private func clicks(_ srv: FakeHelper) -> [String] { srv.ops.filter { $0.contains(#""op":"click""#) } }
+    private func touchedNothing(_ srv: FakeHelper, _ fx: Helped) -> Bool {
+        clicks(srv).isEmpty && !srv.ops.contains { $0.contains(#""op":"tap""#) } && !fx.adb.contains { $0.contains("input tap") }
+    }
+    private let voltar = dumpOf([hn([0], "Voltar", id: "com.shop:id/back", [0, 0, 300, 100], clk: true)])
+
+    @Test func aDisabledContinuarInsideAClickableAssinarPlanoCardIsRefusedTouchingNothing() async throws {
+        let card = dumpOf([hn([0], "Assinar plano", id: "com.shop:id/plan", cls: "LinearLayout", [0, 900, 1080, 1400], clk: true),
+                           hn([0, 0], "Continuar", id: "com.shop:id/next", [100, 1200, 980, 1350], clk: true, en: false)])
+        let (srv, fx) = try await helped(card); defer { srv.stop() }
+        let e = await failure { try await fx.run("device.tap", with(["text": .string("Continuar")])) }
+        #expect(e?.code == .conflict && e?.message.contains("disabled") == true, "\(String(describing: e))")
+        #expect(!destructive(e))
+        #expect(touchedNothing(srv, fx), "\(srv.ops) \(fx.adb)")   // no click (on the card), no gesture at the centre
+        await fx.cleanup()
+    }
+
+    @Test func notClickableFromTheHelperIsRefusedWithTheGuard() async throws {
+        let (srv, fx) = try await helped(voltar); defer { srv.stop() }
+        srv.set(clickError: "not clickable")
+        let e = await failure { try await fx.run("device.tap", with(["text": .string("Voltar")])) }
+        #expect(e?.code == .conflict && e?.message.contains("not clickable") == true, "\(String(describing: e))")
+        #expect(clicks(srv).count == 1, "\(srv.ops)")
+        #expect(!srv.ops.contains { $0.contains(#""op":"tap""#) } && !fx.adb.contains { $0.contains("input tap") }, "\(srv.ops) \(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func notClickableFromTheHelperWithoutTheGuardTapsTheCentreAsToday() async throws {
+        let (srv, fx) = try await helped(voltar); defer { srv.stop() }
+        srv.set(clickError: "not clickable")
+        _ = try await fx.run("device.tap", ["text": .string("Voltar")])
+        #expect(clicks(srv).count == 1, "\(srv.ops)")
+        #expect(srv.ops.contains { $0.contains(#""op":"tap""#) && $0.contains(#""x":150"#) && $0.contains(#""y":50"#) }, "\(srv.ops)")
+        await fx.cleanup()
+    }
+
+    @Test func theGuardedClickCarriesTheClassifiedNodeAsExpectAndAnUnguardedOneDoesNot() async throws {
+        let (srv, fx) = try await helped(voltar); defer { srv.stop() }
+        _ = try await fx.run("device.tap", with(["text": .string("Voltar")]))
+        _ = try await fx.run("device.tap", ["text": .string("Voltar")])
+        let c = clicks(srv)
+        #expect(c.count == 2, "\(srv.ops)")
+        let e = (try JSONSerialization.jsonObject(with: Data(c[0].utf8)) as? [String: Any])?["expect"] as? [String: String]
+        #expect(e == ["cls": "android.widget.Button", "text": "Voltar", "desc": "", "id": "back"], "\(c[0])")
+        #expect(!c[1].contains(#""expect""#), "\(c[1])")
+        await fx.cleanup()
+    }
+
+    @Test func nodeGoneFromTheHelperIsRefusedWithTheGuardNeverTouchingTheOldCentre() async throws {
+        let (srv, fx) = try await helped(voltar); defer { srv.stop() }
+        srv.set(nodes: voltar, goneClicks: 9)   // the screen changed: the node at the path is never the one expected
+        let e = await failure { try await fx.run("device.tap", with(["text": .string("Voltar")])) }
+        #expect(e?.code == .conflict && !destructive(e), "\(String(describing: e))")
+        #expect(!srv.ops.contains { $0.contains(#""op":"tap""#) } && !fx.adb.contains { $0.contains("input tap") }, "\(srv.ops) \(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func theHappyPathTapsVoltarOnce() async throws {
+        let (srv, fx) = try await helped(voltar); defer { srv.stop() }
+        _ = try await fx.run("device.tap", with(["text": .string("Voltar")]))
+        #expect(clicks(srv).count == 1, "\(srv.ops)")
+        #expect(!srv.ops.contains { $0.contains(#""op":"tap""#) } && !fx.adb.contains { $0.contains("input tap") }, "\(srv.ops) \(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func theClickPressedIsTheFirstClickableAncestorAndOnlyItsEnabledCounts() throws {
+        let b = CGRect(x: 0, y: 0, width: 10, height: 10)
+        let nodes = UITree.linkParents([
+            UINode(ref: "e1", cls: "LinearLayout", text: "Assinar plano", desc: "", id: "plan", bounds: b, clickable: true, depth: 1),
+            UINode(ref: "e2", cls: "Button", text: "Continuar", desc: "", id: "next", bounds: b, clickable: true, depth: 2, enabled: false),
+            UINode(ref: "e3", cls: "TextView", text: "Ok", desc: "", id: "", bounds: b, clickable: false, depth: 2)])
+        #expect(FlowClassifier.pressed(nodes[1], in: nodes)?.ref == "e2")
+        #expect(FlowClassifier.pressed(nodes[2], in: nodes)?.ref == "e1")
+        #expect(throws: ProtocolError.self) { try FlowClassifier.enabledCheck(nodes[1], in: nodes) }
+        try FlowClassifier.enabledCheck(nodes[2], in: nodes)
     }
 }

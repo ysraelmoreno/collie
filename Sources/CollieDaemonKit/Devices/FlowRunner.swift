@@ -148,6 +148,22 @@ enum FlowClassifier {
         }
     }
 
+    /// wg1: the node a click on `n` presses, as the helper climbs: `n` when clickable, else its nearest clickable ancestor
+    /// in `nodes` (the read `n` came from); nil: none (the helper then touches the centre).
+    static func pressed(_ n: UINode, in nodes: [UINode]) -> UINode? {
+        var i = nodes.firstIndex { $0.ref == n.ref }
+        while let j = i { if nodes[j].clickable { return nodes[j] }; i = nodes[j].parent }
+        return nil
+    }
+
+    /// wg1: a guarded Android tap on `n` (or on the clickable it presses) that is disabled is refused: the helper no longer
+    /// climbs past it, and a gesture at its centre would reach whatever clickable holds it. Not a destructive refusal.
+    static func enabledCheck(_ n: UINode, in nodes: [UINode]) throws(ProtocolError) {
+        let p = pressed(n, in: nodes)
+        guard !n.enabled || p?.enabled == false else { return }
+        throw ProtocolError(code: .conflict, message: "\(n.ref) ('\(n.text.isEmpty ? n.desc : n.text)') is disabled (or its clickable \(p?.ref ?? "-") is); tap refused, nothing touched")
+    }
+
     /// wf1, fail-closed: a guarded command that cannot read the screen it would classify touches nothing.
     static func unread(_ why: String) -> ProtocolError {
         ProtocolError(code: .conflict, message: "cannot read the screen to classify (\(why)); refused, nothing touched")

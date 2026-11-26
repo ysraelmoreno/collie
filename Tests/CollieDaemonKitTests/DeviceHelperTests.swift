@@ -13,6 +13,7 @@ import CollieProtocol
 /// acknowledged, `click` answering `node gone` while `goneClicks` lasts. `subscribe` is acknowledged and the connection
 /// kept: an event is pushed at each of `pushes` (ms after the ack), then it is closed with `drop`, else held open.
 /// `ops` logs each request line. `set(dumps:)` (wf1): each dump takes the next answer of the list, then the last stays.
+/// `set(clickError:)` (wg1): every `click` answers that error (after `goneClicks`).
 final class FakeHelper: @unchecked Sendable {
     let port: UInt16
     private let lfd: Int32
@@ -57,6 +58,9 @@ final class FakeHelper: @unchecked Sendable {
     }
 
     func set(emptyDumps: Int) { lock.withLock { state.emptyDumps = emptyDumps } }
+
+    func set(clickError: String?) { lock.withLock { self.clickError = clickError } }
+    private var clickError: String?
 
     func set(dumps: [String]) { lock.withLock { queue = dumps.map { $0.replacingOccurrences(of: "\n", with: "") } } }
     private var queue: [String] = []
@@ -110,7 +114,9 @@ final class FakeHelper: @unchecked Sendable {
                 guard gone > 0 else { return false }
                 gone -= 1; return true
             }
-            reply = stale ? #"{"ok":false,"error":"node gone","id":1}"# : #"{"ok":true,"via":"action","id":1}"#
+            let refused = lock.withLock { clickError }
+            reply = stale ? #"{"ok":false,"error":"node gone","id":1}"#
+                : refused.map { #"{"ok":false,"error":"java.lang.IllegalStateException: \#($0)","id":1}"# } ?? #"{"ok":true,"via":"action","id":1}"#
         case "subscribe": subscribed(c); return
         case "tap", "swipe", "text", "global": reply = #"{"ok":true,"id":1}"#
         default: reply = #"{"ok":false,"error":"unknown op"}"#

@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
  * what arrives through adbd. Text of password fields is masked, never sent.
  */
 public class HelperService extends AccessibilityService {
-    static final int VERSION = 3;
+    static final int VERSION = 4;
     static final String SOCKET = "collie-helper";
 
     private final List<Client> subscribers = new CopyOnWriteArrayList<>();
@@ -133,7 +133,7 @@ public class HelperService extends AccessibilityService {
                 case "dump": return dump();
                 case "tap": return gesture(r.getDouble("x"), r.getDouble("y"), r.getDouble("x"), r.getDouble("y"), 50);
                 case "swipe": return gesture(r.getDouble("x1"), r.getDouble("y1"), r.getDouble("x2"), r.getDouble("y2"), r.optLong("ms", 300));
-                case "click": return click(r.getJSONArray("path"));
+                case "click": return click(r.getJSONArray("path"), r.optJSONObject("expect"));
                 case "text": return text(r.getString("value"));
                 case "scroll": return scroll(r.getJSONArray("path"), r.optString("dir", "fwd"));
                 case "global": return global(r.getString("action"));
@@ -202,12 +202,27 @@ public class HelperService extends AccessibilityService {
         return n;
     }
 
-    JSONObject click(JSONArray path) throws Exception {
+    /** v4 (wg1): `expect` ({cls,text,desc,id} as the daemon read and classified the node; id may be the short one after
+     *  the last `/`) not matching the node at `path` is `node gone`. Only the FIRST clickable ancestor (the node included)
+     *  is clicked: disabled, or the action refused, is `not clickable` and nothing above it is tried (the daemon decides).
+     *  The centre gesture stays only for a node with no clickable ancestor. */
+    JSONObject click(JSONArray path, JSONObject expect) throws Exception {
         AccessibilityNodeInfo n = at(path);
+        if (expect != null && !same(n, expect)) throw new IllegalStateException("node gone");
         for (AccessibilityNodeInfo c = n; c != null; c = c.getParent())
-            if (c.isClickable() && c.isEnabled() && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return ok().put("via", "action");
+            if (c.isClickable()) {
+                if (c.isEnabled() && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return ok().put("via", "action");
+                throw new IllegalStateException("not clickable");
+            }
         Rect r = new Rect(); n.getBoundsInScreen(r);
         return gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), 50).put("via", "gesture");
+    }
+
+    /** The node as `walk` reports it (a password's text masked) against the daemon's `expect`. */
+    private static boolean same(AccessibilityNodeInfo n, JSONObject e) {
+        String text = n.isPassword() ? "•••" : s(n.getText()), vid = s(n.getViewIdResourceName()), id = e.optString("id");
+        return s(n.getClassName()).equals(e.optString("cls")) && text.equals(e.optString("text"))
+            && s(n.getContentDescription()).equals(e.optString("desc")) && (vid.equals(id) || (!id.isEmpty() && vid.endsWith("/" + id)));
     }
 
     JSONObject text(String value) throws Exception {

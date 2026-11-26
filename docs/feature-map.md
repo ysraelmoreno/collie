@@ -210,6 +210,14 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   core.hooksPath`, `GIT_CONFIG_*` e `config --unset` só são recusados pelas regras embutidas da h2 no `PreToolUse` (só
   Claude), e o push de verdade só é barrado fora do terminal (proteção de branch no remoto). `ask` sem cartão no app
   ainda: recusado.
+- **Hooks do Cursor na harness (h6):** o plugin do Cursor (`cursorPlugin`) acrescenta ao `preToolUse` o
+  `collie hook cursor-pretool` (array simples por evento; array duplo o Cursor ignora): a mesma decisão da h4
+  (`HarnessHook.cursorPretool`, `Shell` vira `Bash`, as ferramentas de escrita viram `Write`), recusa por
+  `{"permission":"deny","user_message":…}` com exit 0. O `precheck` entra pelo `sessionStart` (`cursor-session-start`),
+  nunca bloqueia. Sem hook de fim de turno: quando o daemon vê o Cursor ocioso com arquivos alterados (`cursorStop`),
+  roda o `turnEnd` e, falhando, digita o resultado como follow-up (no máximo 3 por sessão); `block` vale como
+  `advisory`, com o aviso em `collie harness explain` (tabela `pode bloquear` por camada, Claude e Cursor) e em
+  `collie harness doctor` de um terminal Cursor.
 - **Doutor da fábrica (U3):** `collie factory doctor [--json] [--min 0-3] [--terminal]` (só CLI) dá nota 0 a 3 por
   camada (`static`, `judge`, `verification`, `review`, `prose`, `guardrails`; FRACO 0-1, OK 2, FORTE 3) com evidência
   e próxima ação, lendo `collie-work.json` (com `factory`, U1), os scripts que os comandos citam e os `check-*.sh` (até

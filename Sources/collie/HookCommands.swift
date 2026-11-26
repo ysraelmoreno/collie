@@ -31,11 +31,23 @@ enum HookCommands {
             return
         case "cursor-session-start":
             // Cursor's plugin sessionStart (AgentLaunch.cursorPlugin): the same text as Claude's SessionStart
-            let stdin = FileHandle.standardInput.readDataToEndOfFile()
-            if let out = await MemoryHookClient.output(event: .sessionStart, prompt: nil, transcript: HookPayload.transcriptPath(stdinJSON: stdin),
-                                                       session: HookPayload.sessionId(stdinJSON: stdin), cursor: true, env: ProcessInfo.processInfo.environment, onError: { log("\(a[0]): \($0)") }) {
-                print(out)
+            let stdin = FileHandle.standardInput.readDataToEndOfFile(), env = ProcessInfo.processInfo.environment
+            let memory = await MemoryHookClient.output(event: .sessionStart, prompt: nil, transcript: HookPayload.transcriptPath(stdinJSON: stdin),
+                                                       session: HookPayload.sessionId(stdinJSON: stdin), cursor: true, env: env, onError: { log("\(a[0]): \($0)") })
+            // h6: the harness's pre-check goes in here (Cursor's sessionStart works in the sandbox); never blocks
+            let harness = await HarnessHookClient.reply(event: .cursorStart, payload: stdin, env: env, timeout: 8, onError: { log("cursor-session-start: \($0)") })
+            if let out = HarnessHook.mergeCursorStart(harness, memory: memory) { print(out) }
+            return
+        case "cursor-pretool":
+            // h6: preToolUse against the committed harness; prints `{"permission":"deny","user_message":…}` only (exit 0)
+            let stdin = FileHandle.standardInput
+            let data = try stdin.read(upToCount: WorkHookParser.maxBytes + 1) ?? Data()
+            guard data.count <= WorkHookParser.maxBytes else {
+                while let more = try stdin.read(upToCount: 1 << 16), !more.isEmpty {}
+                log("cursor-pretool: payload over 64 KiB, dropped"); return
             }
+            if let out = HarnessHook.cursorPretoolJSON(await HarnessHookClient.reply(event: .cursorPretool, payload: data, env: ProcessInfo.processInfo.environment,
+                                                                                     onError: { log("cursor-pretool: \($0)") })) { print(out) }
             return
         case "claude-tool", "claude-subagent-stop", "claude-precompact", "claude-session-end", "claude-notification":
             // the work registry and approvals: the raw payload goes to the daemon, which parses it (WorkHookParser, HookPayload)

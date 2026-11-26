@@ -15,7 +15,12 @@ public enum HarnessHook {
     /// The pre-check runs inside the UserPromptSubmit call: it has to be short.
     public static let precheckTimeout = HarnessConfig.defaultEditTimeout
 
-    public enum Event: String, Sendable { case pretool, stop, prompt }
+    public enum Event: String, Sendable {
+        case pretool, stop, prompt
+        /// h6: Cursor's `preToolUse` and `sessionStart` (the pre-check).
+        case cursorPretool = "cursor-pretool", cursorStart = "cursor-start"
+        public var isCursor: Bool { self == .cursorPretool || self == .cursorStart }
+    }
 
     /// What the daemon read at HEAD: the file (nil without one), or why it could not.
     public enum Loaded: Sendable, Equatable {
@@ -33,6 +38,8 @@ public enum HarnessHook {
         public var precheckState: String?
         /// The last harness read (with its file): a later unreadable one keeps it.
         public var config: ProjectWorkConfig?
+        /// h6: follow-ups typed after a Cursor turn's failing `turnEnd`.
+        public var followUps = 0
         public init() {}
     }
 

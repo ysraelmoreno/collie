@@ -270,7 +270,7 @@ import CollieProtocol
         #expect(AgentLaunch.hookSubcommands == ["claude-session-start", "claude-prompt", "cursor-session-start", "claude-tool",
                                                 "claude-subagent-stop", "claude-precompact", "claude-session-end",
                                                 "claude-notification", "claude-statusline", "claude-stop", "codex-notify",
-                                                "generic-stop", "cursor-tool", "claude-pretool"])
+                                                "generic-stop", "cursor-tool", "claude-pretool", "cursor-pretool"])
     }
     @Test func hooksUseFrozenNames() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }

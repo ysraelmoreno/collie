@@ -97,7 +97,7 @@ public enum Commands {
                              ParamSpec("payload", .string, help: "The Claude hook's stdin JSON (64 KiB at most)")],
                     timeoutSeconds: 6, exposedToMCP: false),
         CommandSpec(name: "guard.hook", summary: "Hook: Claude's PreToolUse, Stop and UserPromptSubmit against the committed harness {kind, text?} (terminal only, always ok)",
-                    params: [ParamSpec("event", .string, required: true, help: "pretool|stop|prompt"),
+                    params: [ParamSpec("event", .string, required: true, help: "pretool|stop|prompt (Claude), cursor-pretool|cursor-start (Cursor)"),
                              ParamSpec("payload", .string, help: "The Claude hook's stdin JSON (64 KiB at most)")],
                     timeoutSeconds: 65, exposedToMCP: false),
         CommandSpec(name: "harness.git", summary: "Hook: git's pre-commit/pre-push against the committed harness (commit, requireBefore) {exit, output?}; run by the terminal's git hooks (terminal only)",

@@ -14,8 +14,9 @@ extension CommandRouter {
     }
 
     private func harnessReply(_ r: Request, from tid: UUID) async -> HarnessHook.Reply {
-        guard let me = ws.terminals.first(where: { $0.id == tid }), AgentLaunch.isClaude(me), !reviewerHooksBare(me),
+        guard let me = ws.terminals.first(where: { $0.id == tid }), !reviewerHooksBare(me),
               let event = HarnessHook.Event(rawValue: str(r, "event") ?? ""),
+              event.isCursor ? CommandRouter.agentName(me) == "cursor" : AgentLaunch.isClaude(me),
               let payload = str(r, "payload").map({ Data($0.utf8) }), payload.count <= PluginHooks.maxInput,
               let root = try? await projectRoot(of: me) else { return .none }
         let loopRunning = await harnessLoopRunning(me)
@@ -33,7 +34,10 @@ extension CommandRouter {
             // read before `plugin.hook` (`stop`) takes them: the claude-stop hook asks this first
             reply = await HarnessHook.stop(payload: payload, loaded: loaded, loopRunning: loopRunning, files: pluginTurn.peek(tid),
                                            session: &session, run: run)
-        case .prompt:
+        case .cursorPretool:
+            reply = await HarnessHook.cursorPretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
+                                                    session: &session, ask: harnessAsk ?? { _ in nil })   // as Claude's: no card yet, refused
+        case .prompt, .cursorStart:
             let head = (try? await GitRunner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: root, timeout: .seconds(10)))?.stdout ?? ""
             reply = await HarnessHook.prompt(loaded: loaded, loopRunning: loopRunning,
                                              state: head.trimmingCharacters(in: .whitespacesAndNewlines) + (loopRunning ? "+loop" : ""),
@@ -41,6 +45,18 @@ extension CommandRouter {
         }
         harnessSessions[key] = session
         return reply
+    }
+
+    /// h6: a Cursor turn ended (idle) with `files` changed: the `turnEnd` follow-up to type, or nil. Per terminal (one
+    /// cursor-agent session per terminal).
+    func harnessCursorTurnEnd(_ me: TerminalRecord, files: [String]) async -> String? {
+        guard !files.isEmpty, !reviewerHooksBare(me), let root = try? await projectRoot(of: me) else { return nil }
+        let key = "\(me.id.uuidString)/cursor-turnEnd"
+        var session = harnessSessions[key] ?? HarnessHook.Session()
+        let text = await HarnessHook.cursorTurnEnd(loaded: await Self.harnessLoaded(root: root), loopRunning: await harnessLoopRunning(me),
+                                                   files: files, session: &session, run: harnessRun ?? harnessRunner(for: me, in: root))
+        harnessSessions[key] = session
+        return text
     }
 
     /// h5 `harness.git` (terminal only, any agent): git's `pre-commit`/`pre-push` against the committed harness
@@ -64,9 +80,13 @@ extension CommandRouter {
     }
 
     /// h5 `harness.doctor` (terminal only): the terminal's git hooks dir. Missing or unreadable, git fails open.
-    func harnessDoctor(from tid: UUID) -> JSONValue {
+    /// h6: a Cursor terminal whose committed `turnEnd` is `block` gets the warning (it runs as advisory there).
+    func harnessDoctor(from tid: UUID) async -> JSONValue {
         let d = HarnessGitHooks.dir(tid, root: config.paths.root), problems = HarnessGitHooks.doctor(d)
-        let lines = problems.isEmpty ? ["hooks de git: ok (\(d.path), 0555, pre-commit e pre-push)"] : problems.map { "problema: \($0)" }
+        var lines = problems.isEmpty ? ["hooks de git: ok (\(d.path), 0555, pre-commit e pre-push)"] : problems.map { "problema: \($0)" }
+        if let me = ws.terminals.first(where: { $0.id == tid }), CommandRouter.agentName(me) == "cursor",
+           let root = try? await projectRoot(of: me), case .file(let c?) = await Self.harnessLoaded(root: root),
+           c.harness?.turnEnd?.mode == .block { lines.append("aviso: " + HarnessHook.cursorNoTurnEndHook) }
         let note = "O hook de git segura o agente cooperativo; --no-verify e afins só são recusados no PreToolUse do Claude, e o push de verdade só pela proteção de branch no remoto."
         return .object(["output": .string((lines + [note]).joined(separator: "\n")), "passed": .bool(problems.isEmpty),
                         "path": .string(d.path), "problems": .array(problems.map { .string($0) })])

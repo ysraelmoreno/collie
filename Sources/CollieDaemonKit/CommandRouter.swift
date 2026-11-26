@@ -603,7 +603,7 @@ actor CommandRouter {
             case "harness.git":
                 return Response(id: req.id, ok: true, result: try await harnessGit(req, from: tid))
             case "harness.doctor":
-                return Response(id: req.id, ok: true, result: harnessDoctor(from: tid))
+                return Response(id: req.id, ok: true, result: await harnessDoctor(from: tid))
             default:
                 guard Commands.spec(req.command)?.shepherdOnly == true else {
                     throw ProtocolError(code: .internal, message: "'\(req.command)' not implemented yet")

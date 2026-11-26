@@ -203,7 +203,9 @@ extension CommandRouter {
         if let rule { lines.append("regra: \(RerailText.clean(rule, max: 300))") }
         if let message { lines.append("mensagem: \(message)") }
         if !requires.isEmpty { lines.append("requireBefore exige: \(requires.joined(separator: ", "))") }
-        lines += [note, "Só leitura: nada foi executado."]
+        lines += [note, HarnessHook.layersText]
+        if config.turnEnd?.mode == .block { lines.append("aviso: " + HarnessHook.cursorNoTurnEndHook) }
+        lines.append("Só leitura: nada foi executado.")
         var o: [String: JSONValue] = ["output": .string(lines.joined(separator: "\n")), "command": .string(shown), "mode": .string(mode),
                                       "requires": .array(requires.map { .string(RerailText.clean($0, max: 100)) })]
         if let rule { o["rule"] = .string(RerailText.clean(rule, max: 300)) }

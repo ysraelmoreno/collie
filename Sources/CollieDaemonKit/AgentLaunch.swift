@@ -9,7 +9,7 @@ public enum AgentLaunch {
     static let hookSubcommands = ["claude-session-start", "claude-prompt", "cursor-session-start", "claude-tool",
                                   "claude-subagent-stop", "claude-precompact", "claude-session-end", "claude-notification",
                                   "claude-statusline", "claude-stop", "codex-notify", "generic-stop", "cursor-tool",
-                                  "claude-pretool"]
+                                  "claude-pretool", "cursor-pretool"]
     /// Claude's Stop hook timeout: the harness's longest turnEnd plus the memory and plug-in calls.
     static let stopTimeout = HarnessConfig.timeoutRange.upperBound + 10
     /// ` hook <sub>` for a launch command; `sub` must be in `hookSubcommands`.
@@ -65,9 +65,11 @@ public enum AgentLaunch {
         try write(["name": "collie", "version": "1.0.0", "description": "Collie orientation and tools"],
                   dir.appendingPathComponent(".cursor-plugin/plugin.json"))
         // preToolUse/postToolUse (spike REPORT §11): the in-turn mark, and a write becomes the plug-ins' `edit` (D1)
+        // h6: preToolUse also asks the harness (`cursor-pretool`: deny JSON, exit 0). One flat array per event: an array
+        // inside an array is ignored by cursor-agent without a word
         let tool = [["command": hookCommand(collie, "cursor-tool")]]
         try write(["version": 1, "hooks": ["sessionStart": [["command": hookCommand(collie, "cursor-session-start")]],
-                                           "preToolUse": tool, "postToolUse": tool]],
+                                           "preToolUse": tool + [["command": hookCommand(collie, "cursor-pretool")]], "postToolUse": tool]],
                   dir.appendingPathComponent("hooks/hooks.json"))
         try write(["mcpServers": ["collie": ["command": collie.path, "args": ["mcp"],
                                              "env": Dictionary(uniqueKeysWithValues: mcpEnv.map { ($0, "${env:\($0)}") })]]],

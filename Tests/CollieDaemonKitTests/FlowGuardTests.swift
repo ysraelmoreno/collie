@@ -505,7 +505,7 @@ struct FlowGuardRefTests {
         #expect(try await runner.run(plan) == .object(["ok": .bool(true), "steps": .number(4)]))
         // the three taps' own reads, the point's second sig read (wg2), and each of the three taps' settle (wg2: two equal
         // dumps, the next step's read comes after it); the key, last, reads and settles none
-        #expect(dumps() - before == 3 + 1 + 3 * 2, "\(fx.adb)")
+        #expect(dumps() - before == 10, "\(fx.adb)")   // 3 + 1 + 3 × 2
         #expect(fx.touches == ["-s R58M shell input tap 150 50", "-s R58M shell input tap 150 550", "-s R58M shell input tap 150 550",
                               "-s R58M shell input keyevent 4"], "\(fx.touches)")
         await fx.cleanup()

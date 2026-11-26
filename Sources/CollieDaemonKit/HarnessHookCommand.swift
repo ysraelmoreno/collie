@@ -66,7 +66,10 @@ extension CommandRouter {
             do {
                 let p = try await check(command, root, .seconds(timeout))
                 return HarnessHook.Ran(ok: p.status == 0, output: p.stdout + (p.stderr.isEmpty ? "" : "\n" + p.stderr))
-            } catch { return HarnessHook.Ran(ok: false, output: error.code == .timeout ? "estourou o prazo de \(timeout) s" : error.message) }
+            } catch {
+                let e = error as? ProtocolError
+                return HarnessHook.Ran(ok: false, output: e?.code == .timeout ? "estourou o prazo de \(timeout) s" : e?.message ?? "\(error)")
+            }
         }
     }
 }

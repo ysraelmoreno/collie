@@ -119,7 +119,8 @@ private func isDeny(_ r: HarnessHook.Reply, _ text: String) -> Bool { if case .d
         #expect(reason.contains("error: a.swift:3 falhou") && reason.contains("scripts/turn.sh"))
         #expect(await runs.commands == ["scripts/turn.sh"])
         #expect(s.blocks == 1)
-        let o = try #require(try JSONSerialization.jsonObject(with: Data(try #require(r.json(.stop)).utf8)) as? [String: Any])
+        let stopJSON = try #require(r.json(.stop))
+        let o = try #require(try JSONSerialization.jsonObject(with: Data(stopJSON.utf8)) as? [String: Any])
         #expect(o["decision"] as? String == "block")
     }
 

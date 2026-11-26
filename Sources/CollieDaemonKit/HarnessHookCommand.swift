@@ -43,6 +43,35 @@ extension CommandRouter {
         return reply
     }
 
+    /// h5 `harness.git` (terminal only, any agent): git's `pre-commit`/`pre-push` against the committed harness
+    /// (`HarnessGitHooks.decide`). Answers `{exit, output?}`. A repository other than the terminal's project (a test's
+    /// temporary one) is not this harness's: exit 0.
+    func harnessGit(_ r: Request, from tid: UUID) async throws(ProtocolError) -> JSONValue {
+        guard let hook = HarnessGitHooks.Hook(rawValue: str(r, "hook") ?? "") else {
+            throw ProtocolError(code: .invalidArgs, message: "hook: use pre-commit ou pre-push")
+        }
+        guard let me = ws.terminals.first(where: { $0.id == tid }), let root = try? await projectRoot(of: me) else { return HarnessGitHooks.Outcome.pass.json }
+        if let cwd = str(r, "cwd") {
+            let top = (try? await GitRunner.run(["rev-parse", "--show-toplevel"], in: root, timeout: .seconds(10)))?.stdout
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let top, !top.isEmpty, SignedAppCheck.realPath(URL(fileURLWithPath: top)) == SignedAppCheck.realPath(URL(fileURLWithPath: cwd))
+            else { return HarnessGitHooks.Outcome.pass.json }
+        }
+        let o = await HarnessGitHooks.decide(hook, loaded: await Self.harnessLoaded(root: root), loopRunning: await harnessLoopRunning(me),
+                                             remote: str(r, "remote"), run: harnessRun ?? harnessRunner(for: me, in: root),
+                                             ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet (as h4), an `ask` is refused
+        return o.json
+    }
+
+    /// h5 `harness.doctor` (terminal only): the terminal's git hooks dir. Missing or unreadable, git fails open.
+    func harnessDoctor(from tid: UUID) -> JSONValue {
+        let d = HarnessGitHooks.dir(tid, root: config.paths.root), problems = HarnessGitHooks.doctor(d)
+        let lines = problems.isEmpty ? ["hooks de git: ok (\(d.path), 0555, pre-commit e pre-push)"] : problems.map { "problema: \($0)" }
+        let note = "O hook de git segura o agente cooperativo; --no-verify e afins só são recusados no PreToolUse do Claude, e o push de verdade só pela proteção de branch no remoto."
+        return .object(["output": .string((lines + [note]).joined(separator: "\n")), "passed": .bool(problems.isEmpty),
+                        "path": .string(d.path), "problems": .array(problems.map { .string($0) })])
+    }
+
     /// A loop runs in the terminal's paddock: the hooks allow everything (the loop has its own gate).
     private func harnessLoopRunning(_ me: TerminalRecord) async -> Bool {
         guard let pid = me.paddockId, let all = try? await work.list(includeClosed: false) else { return false }

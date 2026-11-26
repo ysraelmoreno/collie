@@ -65,6 +65,7 @@ enum SandboxLaunch {
 
     static func remove(_ id: UUID, root: URL) {
         try? FileManager.default.removeItem(at: profileFile(id, root: root))
+        HarnessGitHooks.unlock(HarnessGitHooks.dir(id, root: root))   // h5: 0555, its files would stay
         try? FileManager.default.removeItem(at: dir(id, root: root))
     }
 

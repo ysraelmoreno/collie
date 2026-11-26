@@ -172,6 +172,7 @@ enum CLI {
         let cmd: (command: String, args: [String: JSONValue])
         do { cmd = try await parse(argv) } catch { err(error.message); return 2 }
         if let e = RatchetCLI.refusal(cmd.command, cmd.args) { err(e); return 1 }   // F7a: before the measure runs
+        if cmd.command == "harness.git" { return await harnessGit(cmd.args) }
         do {
             let result = try await Client.call(cmd.command, cmd.args)
             if cmd.command == "android.install" && !json { return await followInstall(result) }   // prints the job lines itself
@@ -180,7 +181,7 @@ enum CLI {
                 print(json ? jsonString(o["report"] ?? .null) + "\n" : render(cmd.command, result, json: false), terminator: "")
                 return o["passed"] == .bool(false) ? 1 : 0
             }
-            if cmd.command == "work.plan.lint", case .object(let o) = result {   // F5: refused exits 1
+            if cmd.command == "work.plan.lint" || cmd.command == "harness.doctor", case .object(let o) = result {   // F5, h5: refused exits 1
                 print(render(cmd.command, result, json: json), terminator: "")
                 return o["passed"] == .bool(false) ? 1 : 0
             }
@@ -203,6 +204,28 @@ enum CLI {
             err(error.message)
             return error.code == .daemonUnavailable ? 3 : 1
         }
+    }
+
+    /// h5: git's hook. The daemon's exit and message (stderr); a pass then runs the repository's own hook, which ours
+    /// replaces by env, with git's arguments (stdin inherited). The daemon unreachable: a warning and exit 0 (fail open,
+    /// like the agent hooks).
+    static func harnessGit(_ args: [String: JSONValue]) async -> Int32 {
+        do {
+            let r = try await Client.call("harness.git", args)
+            if case .object(let o) = r {
+                if case .string(let m)? = o["output"], !m.isEmpty { err(m) }
+                if case .number(let n)? = o["exit"], n != 0 { return 1 }
+            }
+        } catch { err("harness git: \(error.message); o hook deixou passar") }
+        func s(_ k: String) -> String? { if case .string(let v)? = args[k] { v } else { nil } }
+        guard let hook = HarnessGitHooks.Hook(rawValue: s("hook") ?? ""),
+              let own = await HarnessGitHooks.ownHook(hook, cwd: URL(fileURLWithPath: s("cwd") ?? FileManager.default.currentDirectoryPath)) else { return 0 }
+        let p = Process()
+        p.executableURL = own
+        p.arguments = hook == .prePush ? [s("remote") ?? "", s("url") ?? ""] : []
+        do { try p.run() } catch { err("harness git: \(own.path): \(error)"); return 1 }
+        p.waitUntilExit()
+        return p.terminationStatus
     }
 
     /// `android.install` (or `design.engine.install`) replied `{job}`: one line per change of `status`'s job (polled each

@@ -600,6 +600,10 @@ actor CommandRouter {
                 return Response(id: req.id, ok: true, result: await pluginHook(req, from: tid))
             case "guard.hook":
                 return Response(id: req.id, ok: true, result: await harnessHook(req, from: tid))
+            case "harness.git":
+                return Response(id: req.id, ok: true, result: try await harnessGit(req, from: tid))
+            case "harness.doctor":
+                return Response(id: req.id, ok: true, result: harnessDoctor(from: tid))
             default:
                 guard Commands.spec(req.command)?.shepherdOnly == true else {
                     throw ProtocolError(code: .internal, message: "'\(req.command)' not implemented yet")
@@ -1196,6 +1200,10 @@ actor CommandRouter {
         if loopReviewers.contains(rec.id) { e["CLAUDE_CODE_AUTO_CONNECT_IDE"] = "false" }
         if sandboxed(rec), let home = config.sandboxHome {
             e = SandboxLaunch.environment(e, id: rec.id, root: config.paths.root, shell: config.shell, home: home)
+        }
+        // h5: the harness's git hooks by env, never .git/config; a failure leaves git with the repository's own hooks
+        if let d = try? HarnessGitHooks.materialize(HarnessGitHooks.dir(rec.id, root: config.paths.root), collie: config.collieExecutable) {
+            e = HarnessGitHooks.environment(e, hooks: d)
         }
         return try AgentLaunch.launchSpec(for: rec, env: e, hooksDir: hooksDir, collie: config.collieExecutable,
                                           shell: config.shell, codexMCP: env["COLLIE_CODEX_MCP"] == "1", innerSandboxOff: sandboxed(rec),

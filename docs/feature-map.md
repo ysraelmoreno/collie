@@ -200,6 +200,16 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   (`turnEnd`, no máximo 3 bloqueios seguidos) e o `precheck` por `UserPromptSubmit` perguntam ao daemon (`guard.hook`,
   `HarnessHook`) com a harness commitada. Laço rodando no cercado ou sem `harness`: libera. `ask` sem cartão no app
   ainda: recusado. Harness ilegível: libera com aviso (salvo a já lida na sessão).
+- **Hooks de git na harness (h5):** o daemon escreve por terminal `sandbox/<id>/git-hooks` (0555, fora do worktree;
+  `HarnessGitHooks`) com `pre-commit` e `pre-push` finos (`collie harness git <hook>`) e entrega `core.hooksPath` por
+  `GIT_CONFIG_COUNT/KEY/VALUE` no env do terminal (nunca `.git/config`). `harness.git` (só terminal) aplica `commit`
+  (`run`/`"gate"`, modos) e o `requireBefore` que casa `git push` (roda o check; falhou: recusa). Laço rodando, sem
+  `harness` ou outro repositório que não o do terminal: exit 0; daemon fora: avisa e deixa. Depois de passar, o CLI roda
+  o hook do próprio repositório (`core.hooksPath` local ou `.git/hooks`). `collie harness doctor` acusa pasta ausente,
+  ilegível (o git falharia aberto) ou gravável. Honestidade: segura o agente cooperativo; `--no-verify`, `-c
+  core.hooksPath`, `GIT_CONFIG_*` e `config --unset` só são recusados pelas regras embutidas da h2 no `PreToolUse` (só
+  Claude), e o push de verdade só é barrado fora do terminal (proteção de branch no remoto). `ask` sem cartão no app
+  ainda: recusado.
 - **Doutor da fábrica (U3):** `collie factory doctor [--json] [--min 0-3] [--terminal]` (só CLI) dá nota 0 a 3 por
   camada (`static`, `judge`, `verification`, `review`, `prose`, `guardrails`; FRACO 0-1, OK 2, FORTE 3) com evidência
   e próxima ação, lendo `collie-work.json` (com `factory`, U1), os scripts que os comandos citam e os `check-*.sh` (até

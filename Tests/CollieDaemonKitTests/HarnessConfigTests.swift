@@ -9,9 +9,9 @@ private func parse(_ harness: String, areas: String = #"{"ask": "swift test --fi
 }
 private func error(_ harness: String, areas: String = #"{"ask": "swift test --filter AskTests"}"#) -> HarnessConfig.HarnessError? {
     switch parse(harness, areas: areas) {
-    case .failure(.invalidHarness(let e)): e
-    case .failure(let e): Issue.record("erro fora da harness: \(e.message)"); nil
-    case .success: nil
+    case .failure(.invalidHarness(let e)): return e
+    case .failure(let e): Issue.record("erro fora da harness: \(e.message)"); return nil
+    case .success: return nil
     }
 }
 private func harness(_ s: String) throws -> HarnessConfig {
@@ -177,7 +177,7 @@ struct HarnessConfigTests {
 
     @Test func fileLimitStillSixteenKB() {
         let pad = String(repeating: "a", count: 200)
-        let deny = (1...40).map { "{\"match\": \"\(pad)\", \"message\": \"\(pad)\"}" }.joined(separator: ",")
+        let deny = (1...40).map { _ in "{\"match\": \"\(pad)\", \"message\": \"\(pad)\"}" }.joined(separator: ",")
         let big = "{\"harness\": {\"guardrails\": {\"deny\": [\(deny)]}}}"
         #expect(big.utf8.count > ProjectWorkConfig.maxBytes)
         #expect(ProjectWorkConfig.parse(Data(big.utf8)).failure == .tooLarge(big.utf8.count))

@@ -169,7 +169,8 @@ public enum HarnessHook {
     static func turnEndCommand(_ t: HarnessConfig.TurnEnd, config c: ProjectWorkConfig, files: [String]) -> String? {
         guard t.run == HarnessConfig.areasRun else { return t.run }
         let names = c.areas.keys.sorted().filter { a in files.contains { $0.lowercased().split(separator: "/").contains(Substring(a)) } }
-        guard case .success(let cmd) = c.composeCheck(areas: names), !cmd.isEmpty else { return nil }
+        guard !names.isEmpty else { return c.smoke }
+        guard case .success(let cmd) = c.composeCheck(areas: names) else { return nil }
         return cmd
     }
 

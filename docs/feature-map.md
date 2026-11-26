@@ -191,6 +191,11 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   com `--check`; sem arquivo, área inexistente ou arquivo inválido = erro). `collie work run` sem `--gate`/`--precheck`
   usa os do arquivo do cercado (a flag vence; arquivo inválido = padrões de hoje e um `warning` no retorno); cartão e
   aviso "Laço iniciado" dizem "portão (collie-work.json)".
+- **Harness fora de laço (h1-h3):** chave `harness` do `collie-work.json` (`HarnessConfig`, leitor estrito; `precheck`,
+  `edit`, `turnEnd`, `commit`, `guardrails.deny/protect/requireBefore`; modos `advisory|ask|block`) e o casador
+  `HarnessMatcher` (segmentos, normalização, fail-closed, regras embutidas contra o contorno do git). `collie work config`
+  lista a harness **commitada** em HEAD; `collie harness explain "<comando>"` (MCP `harness_explain`, qualquer terminal)
+  diz regra, modo, mensagem e o check do `requireBefore` sem executar nada. Só config: os hooks vêm depois.
 - **Doutor da fábrica (U3):** `collie factory doctor [--json] [--min 0-3] [--terminal]` (só CLI) dá nota 0 a 3 por
   camada (`static`, `judge`, `verification`, `review`, `prose`, `guardrails`; FRACO 0-1, OK 2, FORTE 3) com evidência
   e próxima ação, lendo `collie-work.json` (com `factory`, U1), os scripts que os comandos citam e os `check-*.sh` (até

@@ -861,6 +861,49 @@ o `PATH`), traz de volta o erro de aninhamento. O histórico do zsh fica no esta
 registrada no stderr na partida). Sem a flag o `collied` sempre sandboxa, em qualquer `--root` (`swift run collied --root
 <pasta>`; no root padrão sem bundle assinado o admin é sempre recusado).
 
+## Harness fora de laço (`harness` no `collie-work.json`)
+
+Checks e guardrails para o desenvolvimento **fora** de um laço (Claude, Cursor e o próprio dev), definidos pelo dono na
+chave `harness` do `collie-work.json`. Valem só da versão **commitada** em HEAD: um agente não afrouxa a regra editando o
+arquivo na mesma sessão. Leitor estrito (campo desconhecido, modo inválido, timeout fora de 1 a 600 ou regra a mais são
+erro). Sem a chave, nada muda.
+
+```json
+{ "version": 1, "gate": "scripts/ci/lint.sh", "smoke": "scripts/laco-check.sh --smoke",
+  "harness": {
+    "precheck": "scripts/harness-precheck.sh",
+    "edit": [ { "paths": ["Sources/**/*.swift"], "run": "scripts/ci/lint.sh", "mode": "advisory", "timeout": 5 } ],
+    "turnEnd": { "run": "areas", "mode": "ask", "timeout": 120 },
+    "commit": { "run": "gate", "mode": "block" },
+    "guardrails": {
+      "deny": [ { "match": "git push --force*", "mode": "block", "message": "push forçado é do dono" } ],
+      "protect": ["scripts/ci/**", "collie-work.json"],
+      "requireBefore": [ { "match": "git push*", "check": "gate" } ] } } }
+```
+
+**Modos** (por regra; tudo começa `advisory`): `advisory` avisa o agente, `ask` abre um cartão para o usuário no app,
+`block` recusa.
+
+**Camadas:**
+- `precheck`: estado do ambiente no início da sessão (contexto, não bloqueia).
+- `edit`: check rápido nos arquivos tocados que batem com `paths` (padrão 5 s, até 10 regras).
+- `turnEnd`: check no fim do turno; `"areas"` roda as áreas dos arquivos alterados mais o `smoke` (padrão 120 s).
+- `commit`: gate no commit (`"gate"` ou um comando), aplicado pelo hook de git.
+- `guardrails.deny`: glob sobre o comando normalizado (`git push*`), casado em cada segmento (`&&`, `;`, `|`, `sh -c`,
+  `env`, `sudo`, `$(…)`…); vale o mais severo. Comando que não dá para analisar cai no fail-closed.
+- `guardrails.protect`: caminhos que o agente não edita (os próprios checks).
+- `guardrails.requireBefore`: o comando só passa depois do check (`gate`, `smoke` ou uma área).
+- Regras **embutidas**, sempre ligadas e fora do arquivo: `--no-verify`, `git -c core.hooksPath`, `git config …
+  core.hooksPath`, `GIT_CONFIG_*`/`GIT_DIR`/`GIT_WORK_TREE`/`GIT_EXEC_PATH` e `git commit-tree` são `block`.
+
+**Ver e testar.** `collie work config` (só CLI) lista a harness commitada (ou omite quando não há). `collie harness
+explain "<comando>"` (MCP `harness_explain`; qualquer terminal, sem token de admin) diz qual regra bateu, o modo, a
+mensagem e qual check o `requireBefore` exige; não executa nada e mostra o comando limpo. Nenhum comando altera a
+harness: só o dono, commitando o arquivo.
+
+**Nesta versão é só config.** A harness é lida, mostrada e explicada; os hooks que a aplicam (git, Claude, Cursor) vêm
+nas próximas tarefas.
+
 ## Registro de trabalho
 
 O daemon guarda, por terminal, o que o agente está fazendo: um **trabalho** com tarefas, jobs (subagentes e shells em

@@ -270,8 +270,10 @@ actor DeviceService {
             await helpers[serial]?.recover()   // H7/A1: a fallback is retried along DeviceHelper.retrySchedule (2, 5, 15, then 30 s)
         }
         let ios = panel.state["platform"] == .string("ios")
-        /// wg2: the device was checked online once, before a guarded command's read; its read and touch skip the check.
-        var online = false
+        /// wg2: a guarded tap/swipe resolves the device here, before its classifying read; that read and the touch skip
+        /// the check, so nothing but the touch follows the read.
+        let online = (command == "device.tap" || command == "device.swipe") && args["guard"] == .string("destructive")
+        if online { if ios { try await requireBooted(serial) } else { try await requireOnline(serial) } }
         /// `guarded` (wf1): the node a guarded tap touches, classified in the read it came from; never looked up again.
         func act(_ c: String, _ a: [String: JSONValue], _ guarded: UINode? = nil) async throws(ProtocolError) -> JSONValue {
             if ios { return try await runIOS(c, panel: panel, udid: serial, args: a, cwd: cwd, guarded: guarded, checked: online) }
@@ -413,11 +415,6 @@ actor DeviceService {
         var viaOCR: OCRRead?
         var touched: UINode?   // guarded: the node the tap touches, from the read it was classified on
         var tree: [UINode] = []   // guarded: the tree of the classifying read (no OCR items), for wg2's second sig
-        // wg2: guarded, the device is resolved before the read, so nothing but the touch follows the read
-        if step != nil {
-            if ios { try await requireBooted(serial) } else { try await requireOnline(serial) }
-            online = true
-        }
         if command == "device.tap", let pick = try Self.tapPick(args) {
             var nodes = try await read()   // always a fresh dump: cached refs may be stale
             tree = nodes

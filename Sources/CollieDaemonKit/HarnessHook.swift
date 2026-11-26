@@ -77,21 +77,25 @@ public enum HarnessHook {
         /// Claude's hook stdout for `event`; nil prints nothing (Claude goes on as without the hook: never an explicit
         /// `allow`, which would skip the user's own permission prompts). Clean (no control but newlines) and ≤ 4 KB.
         public func json(_ event: Event) -> String? {
-            let o: [String: Any]
-            switch (self, event) {
-            case (.none, _): return nil
-            case (.deny(let s), _):
-                o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": HarnessHook.clean(s, 3000)]]
-            case (.context(let s), .pretool):
-                o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "additionalContext": HarnessHook.clean(s, 3000)]]
-            case (.context(let s), _):
-                o = ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": HarnessHook.clean(s, 3000)]]
-            case (.block(let s), _): o = ["decision": "block", "reason": HarnessHook.clean(s, 3000)]
-            case (.notice(let s), _): o = ["systemMessage": HarnessHook.clean(s, 3000)]
+            guard let raw = text else { return nil }
+            // the text shrinks until the whole reply fits (escaping can double a byte)
+            var budget = HarnessHook.maxOutput - 200
+            while budget > 0 {
+                let s = HarnessHook.prefix(HarnessHook.clean(raw, Int.max), bytes: budget)
+                let o: [String: Any]
+                switch (self, event) {
+                case (.none, _): return nil
+                case (.deny, _): o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": s]]
+                case (.context, .pretool): o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "additionalContext": s]]
+                case (.context, _): o = ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": s]]
+                case (.block, _): o = ["decision": "block", "reason": s]
+                case (.notice, _): o = ["systemMessage": s]
+                }
+                guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes, .sortedKeys]) else { return nil }
+                if d.count <= HarnessHook.maxOutput { return String(decoding: d, as: UTF8.self) }
+                budget -= d.count - HarnessHook.maxOutput + 64
             }
-            guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes, .sortedKeys]),
-                  d.count <= HarnessHook.maxOutput else { return nil }
-            return String(decoding: d, as: UTF8.self)
+            return nil
         }
     }
 
@@ -208,6 +212,18 @@ public enum HarnessHook {
         let lines = s.split(separator: "\n", omittingEmptySubsequences: false).map { RerailText.plain(String($0)) }
         let c = lines.joined(separator: "\n")
         return c.count > max ? String(c.prefix(max)) + "…" : c
+    }
+
+    /// At most `bytes` UTF-8 bytes of `s`, cut on a character.
+    static func prefix(_ s: String, bytes: Int) -> String {
+        guard s.utf8.count > bytes else { return s }
+        var out = "", n = 0
+        for ch in s {
+            let c = String(ch).utf8.count
+            if n + c > bytes - 3 { break }
+            out.append(ch); n += c
+        }
+        return out + "…"
     }
 
     /// The last `max` bytes (UTF-8) of `s`, cleaned: a check's failure is at its end.

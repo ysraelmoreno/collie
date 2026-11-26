@@ -163,12 +163,12 @@ public enum HarnessHook {
         return .block(summary + "\nCorrija e termine o turno de novo (bloqueio \(session.blocks) de \(maxBlocks)).")
     }
 
-    /// `run`, or for `"areas"` the areas the files touch (an area whose name is a component of the file's path, e.g.
-    /// `CollieCore` for `Sources/CollieCore/x.swift`) plus `smoke`; nil when there is nothing to run.
+    /// `run`, or for `"areas"` the areas the files touch (an area whose name is a component of the file's path, any case,
+    /// e.g. `colliecore` for `Sources/CollieCore/x.swift`) plus `smoke`; nil when there is nothing to run.
     /// ponytail: area by path component, a `paths` per area in collie-work.json if names ever stop matching folders
     static func turnEndCommand(_ t: HarnessConfig.TurnEnd, config c: ProjectWorkConfig, files: [String]) -> String? {
         guard t.run == HarnessConfig.areasRun else { return t.run }
-        let names = c.areas.keys.sorted().filter { a in files.contains { $0.split(separator: "/").contains(Substring(a)) } }
+        let names = c.areas.keys.sorted().filter { a in files.contains { $0.lowercased().split(separator: "/").contains(Substring(a)) } }
         guard case .success(let cmd) = c.composeCheck(areas: names), !cmd.isEmpty else { return nil }
         return cmd
     }

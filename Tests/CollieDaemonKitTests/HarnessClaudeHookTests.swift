@@ -9,7 +9,7 @@ import CollieProtocol
 
 private let root = "/repo"
 private let file = """
-{ "version": 1, "smoke": "echo smoke", "areas": { "CollieCore": "swift test --filter Core" },
+{ "version": 1, "smoke": "echo smoke", "areas": { "colliecore": "swift test --filter Core" },
   "harness": { "precheck": "scripts/env-check.sh", "turnEnd": { "run": "scripts/turn.sh", "mode": "block" },
     "edit": [ { "paths": ["Sources/*"], "run": "scripts/ci/lint.sh" } ],
     "guardrails": { "deny": [ { "match": "git push*", "mode": "block", "message": "push é do dono" },
@@ -18,8 +18,10 @@ private let file = """
                     "protect": ["scripts/ci/**"] } } }
 """
 private func config(_ text: String = file) throws -> ProjectWorkConfig {
-    guard case .success(let ok) = ProjectWorkConfig.parse(Data(text.utf8)) else { throw ProtocolError(code: .invalidArgs, message: "bad fixture") }
-    return ok.config
+    switch ProjectWorkConfig.parse(Data(text.utf8)) {
+    case .success(let ok): return ok.config
+    case .failure(let e): throw ProtocolError(code: .invalidArgs, message: "bad fixture: \(e.message)")
+    }
 }
 private func loaded(_ text: String = file) throws -> HarnessHook.Loaded { .file(try config(text)) }
 private func tool(_ name: String, _ input: [String: String]) -> Data {

@@ -64,14 +64,22 @@ public enum HarnessEvidence {
                 if out[path] == nil { out[path] = String(tag) + ":" + contentHash(root.appendingPathComponent(path)) }
             }
         }
-        if let o = try? await GitRunner.run(["ls-files", "-o", "-z", "--exclude-per-directory=.gitignore"], in: root,
+        // hc12: `--directory` lists a folder no `.gitignore` covers (`.venv/`, `node_modules/` only the global excludes hide) as
+        // one entry, hashed as "-", instead of every file in it (which ran past the timeout). Decision: not `--exclude-standard`,
+        // which would drop again the files hc6 brings in (only `info/exclude` hides them). Limit: an edit inside a folder only
+        // `info/exclude`/the global excludes hide is not seen (the sandbox is the boundary)
+        if let o = try? await GitRunner.run(["ls-files", "-o", "-z", "--directory", "--exclude-per-directory=.gitignore"], in: root,
                                             timeout: .seconds(30), cap: 8 << 20), o.status == 0 {
+            let listed = Array(out.keys)
             for f in o.stdout.split(separator: "\0", omittingEmptySubsequences: true) {
                 let path = String(f)
+                // a folder `git status` already lists file by file (untracked, not ignored) adds nothing
+                if path.hasSuffix("/"), listed.contains(where: { $0.hasPrefix(path) }) { continue }
                 if out[path] == nil { out[path] = "??:" + contentHash(root.appendingPathComponent(path)) }
             }
         }
-        return out
+        // hc12: Finder's `.DS_Store` is never the agent's edit; it stays out of the turn and the `treeHash`
+        return out.filter { $0.key.split(separator: "/").last != ".DS_Store" }
     }
 
     /// The paths whose status or content differ between two snapshots, sorted.

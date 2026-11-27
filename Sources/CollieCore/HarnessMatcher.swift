@@ -128,6 +128,8 @@ public enum HarnessMatcher {
             // (`nohup env -i timeout 5 git push` stays on a `git push*` rule)
             if bs.contains(.gitEnvironmentCleared) { take(.block(BuiltIn.gitEnvironmentCleared.message, rule: .builtIn(.gitEnvironmentCleared))) }
         }
+        // hc12 N3: after the commands, so on a tie a rule they hit names the block
+        if textualGitEnv(command) { take(.block(BuiltIn.gitEnvironment.message, rule: .builtIn(.gitEnvironment))) }
         return best
     }
 
@@ -266,6 +268,47 @@ public enum HarnessMatcher {
             && ["--skip-worktree", "--assume-unchanged", "--no-skip-worktree", "--no-assume-unchanged"].contains { $0.hasPrefix(o) }
     }
 
+    /// hc12 N2: a builtin that writes (or removes) a variable whose name is dynamic (`read $v`, `export "$v"=0`,
+    /// `printf -v "$v"`, `let "$v=0"`, `declare -n r=$v`, `unset $v`) may write a git variable: fail-closed. Only the name
+    /// part counts (before `=`), so `export PATH=$HOME/bin` and `read -p "$prompt" LINE` stay allowed.
+    static func dynamicName(_ c: Command) -> Bool {
+        guard let n = c.name else { return false }
+        func dyn(_ s: String) -> Bool { s.prefix { $0 != "=" }.unicodeScalars.contains(marker) }
+        switch n {
+        case "read":
+            var names: [Word] = []
+            let ops = operands(c.args, valued: Set("pdtnNuia")) { o, v in if o == "-a", let v { names.append(v) } }
+            return (names + ops).contains { dyn($0.text) }
+        case "mapfile", "readarray": return operands(c.args, valued: Set("dnOsuCc")).contains { dyn($0.text) }
+        case "getopts": return operands(c.args).dropFirst().first.map { dyn($0.text) } ?? false
+        case "let", "vared": return c.args.contains { dyn($0.text) }
+        case "printf", "print":
+            return c.args.enumerated().contains { i, a in
+                a.text.hasPrefix("-v") && !a.text.hasPrefix("--") && dyn(a.text == "-v" ? (i + 1 < c.args.count ? c.args[i + 1].text : "") : a.text)
+            }
+        case "export", "declare", "typeset", "readonly", "local", "unset", "nameref":
+            let opts = c.args.filter { $0.text.hasPrefix("-") || $0.text.hasPrefix("+") }.map(\.text)
+            let ref = n == "nameref" || (n != "export" && opts.contains { $0.hasPrefix("-") && $0.contains("n") })
+            return c.args.contains { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") && (ref ? $0.text.unicodeScalars.contains(marker) : dyn($0.text)) }
+        default: return false
+        }
+    }
+
+    /// hc12 N3: a protected git variable assigned anywhere in the line once quotes are gone (`$[GIT_DIR=x]`, `a[GIT_DIR=x]=1`,
+    /// `${x:GIT_DIR=x}`, `[[ 1 -eq GIT_DIR=x ]]`, `$(( GIT_DIR = x ))` inside `${…}`), `++`/`--` on one, or `${VAR:=}` of one
+    /// with `set -a`/`allexport`. ponytail: textual, so a message that spells `GIT_DIR=x` blocks too (over-protects, never under);
+    /// this is the last lexical wave: what remains is the sandbox's.
+    static let gitEnvNames = "(?:GIT_CONFIG\\w*|GIT_DIR|GIT_WORK_TREE|GIT_EXEC_PATH|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY)"
+    static let textualAssign = try! NSRegularExpression(pattern:
+        "(?<![$\\w])\(gitEnvNames)\\b\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?:\\+\\+|--)\\s*\(gitEnvNames)\\b|(?<![$\\w])\(gitEnvNames)\\b\\s*(?:\\+\\+|--)")
+    static let allexport = try! NSRegularExpression(pattern: "\\bset\\s+(?:-\\w*a|-o\\s+allexport)|\\ballexport\\b")
+    static let defaultAssign = try! NSRegularExpression(pattern: "\\$\\{\(gitEnvNames):?=")
+    static func textualGitEnv(_ line: String) -> Bool {
+        func hit(_ r: NSRegularExpression, _ s: String) -> Bool { r.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+        let bare = line.filter { $0 != "'" && $0 != "\"" && $0 != "\\" }
+        return hit(textualAssign, bare) || (hit(allexport, bare) && hit(defaultAssign, bare))
+    }
+
     static func builtIns(_ c: Command) -> [BuiltIn] {
         var out: [BuiltIn] = []
         var names = c.assignments, removed = c.unsets
@@ -286,7 +329,7 @@ public enum HarnessMatcher {
                 names += c.args.filter { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") }.flatMap { identifiers($0.text) }
             }
         }
-        if names.contains(where: isGitEnv) { out.append(.gitEnvironment) }
+        if names.contains(where: isGitEnv) || dynamicName(c) { out.append(.gitEnvironment) }
         if removed.contains(where: isGitEnv) || (c.envCleared && c.name == "git") { out.append(.gitEnvironmentCleared) }
         // hc10: ponytail: any `…/info/attributes` target counts (the common dir sits outside the root); a write the lexer
         // cannot see (`python -c`) is the sandbox's, not this net's
@@ -457,6 +500,10 @@ public enum HarnessMatcher {
             if f.text.hasPrefix("--"), let eq = f.text.firstIndex(of: "=") {
                 taken.append((String(f.text[..<eq]), Word(text: String(f.text[f.text.index(after: eq)...]), dynamic: f.dynamic, pattern: f.pattern)))
             } else if valued.contains(f.text), !w.isEmpty { taken.append((f.text, w.removeFirst())) }
+            // hc12 N5: a short group whose last letter takes a value (`exec -ca x`, `sudo -Eu root`) takes the next word
+            else if !f.text.hasPrefix("--"), f.text.count > 2, let last = f.text.last, valued.contains("-\(last)"), !w.isEmpty {
+                taken.append(("-\(last)", w.removeFirst()))
+            }
         }
         return taken
     }
@@ -492,6 +539,12 @@ public enum HarnessMatcher {
             if first.dynamic || first.pattern {
                 let rest = Array(w.dropFirst())
                 c.forms.append(join([Word(text: String(marker), dynamic: true)] + rest))
+                // hc12 N4: `"$(git --exec-path)"/git-push`: the literal name after the last `/` is still `git <sub>`
+                if let base = first.text.split(separator: "/").last, first.text.contains("/"), !base.unicodeScalars.contains(marker),
+                   base.hasPrefix("git-"), gitSubcommands.contains(String(base.dropFirst(4))) {
+                    w = [Word(text: String(base))] + rest
+                    continue resolving
+                }
                 if rest.contains(where: { $0.text == "-c" }) { c.opaque = "comando dinâmico com -c"; break }
                 var scratch = Command()
                 c.git = try gitInfo(rest, &scratch)
@@ -748,16 +801,18 @@ public enum HarnessMatcher {
         var targets: [Word] = []
         let positional = operands(args)
         switch name {
-        case "tee", "rm", "touch", "truncate", "rmdir", "unlink", "shred", "chmod": targets = positional
+        // hc12: `link a b` makes a hard link, so both names are ways to write the file
+        case "tee", "rm", "touch", "truncate", "rmdir", "unlink", "shred", "chmod", "link": targets = positional
         case "mv", "cp", "ln", "install":
             // hb3: `-t dir` (only these four: rsync's `-t` keeps times) is where everything lands
-            var into: [Word] = [], dirs = false
+            var into: [Word] = [], dirs = false, hardLink = false
             let ops = operands(args, valued: ["t", "S", "m", "o", "g"], long: ["--target-directory", "--suffix", "--mode", "--owner", "--group"]) { o, v in
                 if o == "-t" || o == "--target-directory", let v { into.append(v) }
                 if o == "-d" || o == "--directory" { dirs = true }
+                if name == "cp", o == "-l" || o == "--link" { hardLink = true }   // hc12: `cp -l` links, like `ln`
             }
             // hc4: `ln`'s sources count too: a hard or symbolic link to a protected file is a way to write it
-            targets = into + (name == "mv" || name == "ln" || (name == "install" && dirs) ? ops : into.isEmpty ? ops.suffix(1) : [])
+            targets = into + (name == "mv" || name == "ln" || hardLink || (name == "install" && dirs) ? ops : into.isEmpty ? ops.suffix(1) : [])
             if name == "ln", args.contains(where: { $0.text == "--symbolic" || ($0.text.hasPrefix("-") && !$0.text.hasPrefix("--") && $0.text.contains("s")) }) {
                 // hc4: a relative source is read from the link's directory; the link is an alias for the writes after it
                 func base(_ w: Word) -> Word { Word(text: String(w.text.split(separator: "/").last ?? ""), dynamic: w.dynamic, pattern: w.pattern) }
@@ -832,6 +887,7 @@ public enum HarnessMatcher {
                     switch o {
                     case "--stdin" where sub != "hash-object", "--index-info", "--stdin-paths": c.dynamicWrite = true   // paths from the input
                     case "-a", "--all": extra.append(Word(text: "."))
+                    case "-u" where sub == "read-tree": extra.append(Word(text: "."))   // hc12: checks the tree out over the worktree
                     case "-w": write = true
                     case "--prefix": if let v { extra.append(v) }
                     default: break

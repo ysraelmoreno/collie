@@ -90,7 +90,8 @@ extension CommandRouter {
         try LaneWorktree.validate(andar: name)
         var hits = ws.andares.filter { $0.name == name }
         if let key = str(r, "paddock") {
-            let id = UUID(uuidString: key) ?? (try findPaddock(key)).id
+            let id: UUID
+            if let u = UUID(uuidString: key) { id = u } else { id = try findPaddock(key).id }
             hits = hits.filter { $0.paddockId == id }
             guard !hits.isEmpty else { throw ProtocolError(code: .notFound, message: "andar \(name) não existe no cercado \(key)") }
         }

@@ -1051,7 +1051,7 @@ struct FlowGuardActivationTests {
         let e = await failure { try await fx.run("device.text", with(["text": .string("olá\n")])) }
         #expect(destructive(e), "\(String(describing: e))")
         #expect(!fx.axe.contains { $0.hasPrefix("type ") }, "\(fx.axe)")
-        #expect(try await fx.run("device.text", with(["text": .string("olá")])) == .object([:]))
+        #expect(try await fx.run("device.text", with(["text": .string("ola")])) == .object([:]))   // US keyboard only on iOS
         #expect(fx.axe.filter { $0.hasPrefix("type ") }.count == 1, "\(fx.axe)")
         await fx.cleanup()
     }

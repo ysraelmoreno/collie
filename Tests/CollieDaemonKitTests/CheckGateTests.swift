@@ -28,6 +28,14 @@ private actor Entries {
     var order: [String] = [], running = 0, most = 0
     func enter(_ n: String) { order.append(n); running += 1; most = Swift.max(most, running) }
     func leave() { running -= 1 }
+    /// Yields until `ok(running)` (no clock).
+    nonisolated func until(_ ok: @Sendable (Int) -> Bool) async -> Bool {
+        for _ in 0..<2_000_000 {
+            if ok(await running) { return true }
+            await Task.yield()
+        }
+        return false
+    }
 }
 
 private struct Term { var id: String; var token: String; var uuid: UUID { UUID(uuidString: id)! } }
@@ -254,6 +262,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
         #expect(await gateUntil(g) { $0.inUse == 1 && $0.waiting.count == 2 })
         await g.setCapacity(3)
         #expect(await gateUntil(g) { $0.inUse == 3 && $0.waiting.isEmpty })
+        #expect(await log.until { $0 == 3 }, "the three run at once")
         await h.open()
         for t in ts { await t.value }
         #expect(await log.most == 3)

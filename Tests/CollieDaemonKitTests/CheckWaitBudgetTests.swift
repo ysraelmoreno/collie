@@ -148,7 +148,7 @@ actor SlotBlocker {
             let (r, ran, end) = try await Self.run(target: "check-a", greenPreCheck: true, status: { c, n in c == "check-a" && n == 1 ? 1 : 0 }, d, p)
             defer { r.cleanup() }
             #expect(end == .finished)
-            try await Self.expectNotShrunk(r, ran, target: "check-a", asked: Self.full)
+            try await Self.expectNotShrunk(r, ran, target: "check-a", asked: Self.full.filter { $0.key != "check-a" })
             let runs = ran.items.filter { $0.command == "check-a" }
             #expect(runs.count == 2, "\(runs.map(\.timeout))")
             #expect(runs.first?.timeout == WorkLoop.defaultPreCheckTimeout, "the pre-check's own limit, after its wait")

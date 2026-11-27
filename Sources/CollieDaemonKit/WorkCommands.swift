@@ -517,7 +517,8 @@ extension CommandRouter {
         case "work.run": return try await workRun(r, caller: caller, starter: try target())
         case "work.stop": return try await workStop(try target(), now: flag(r, "now"))
 
-        case "work.config": return try workConfig(try target())   // M13.1: read only, runs nothing
+        case "work.config": return try await workConfig(try target())   // M13.1: read only, runs nothing
+        case "harness.explain": return try await harnessExplain(try target(), command: try text("command"))   // h3: reads the rule, runs nothing
         case "factory.doctor":   // U3: routed here for the same reach rules; read only, runs nothing
             return try factoryDoctor(try target(), min: Int(try num(r, "min", min: 0, max: 3) ?? 1))
         case "factory.bait.list", "factory.bait.report":   // U4: read only, runs nothing

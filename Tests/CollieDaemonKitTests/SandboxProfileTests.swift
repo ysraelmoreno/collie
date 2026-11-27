@@ -106,8 +106,19 @@ final class FakeHome {
     func h(_ rel: String) -> String { AgentLaunch.quote(home.appendingPathComponent(rel).path) }
 }
 
+/// Seatbelt can't nest: under an outer sandbox (a run inside a sandboxed Collie terminal, the loop's check) `sandbox_apply`
+/// fails, so the tests that run a profile through `sandbox-exec` are skipped there (as `ControllingTerminalTests`).
+let sandboxNests: Bool = {
+    let p = Process(), out = Pipe()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec"); p.arguments = ["-p", "(version 1)(allow default)", "/bin/echo", "ok"]
+    p.standardOutput = out; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return false }
+    p.waitUntilExit()
+    return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "ok\n"
+}()
+
 @Suite(.serialized) struct SandboxProfileTests {
-    @Test func writesProjectOnly() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func writesProjectOnly() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         #expect(try f.ok(p, "echo a > \(AgentLaunch.quote(f.repo.path))/new && mkdir -p \(AgentLaunch.quote(f.repo.path))/d/e"))
         #expect(try f.ok(p, "echo a > /private/tmp/collie-sp-probe-$$ && rm /private/tmp/collie-sp-probe-$$"))   // temp stays writable
@@ -122,7 +133,7 @@ final class FakeHome {
     }
 
     /// 2Q (user decision): reads outside the project are open.
-    @Test func readsOutsideProjectAllowed() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func readsOutsideProjectAllowed() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         #expect(try f.ok(p, "cat \(AgentLaunch.quote(f.repo.path))/README"))
         #expect(try f.ok(p, "cat \(f.h("Documents/x")) && ls \(f.h("Documents")) >/dev/null"))
@@ -130,7 +141,7 @@ final class FakeHome {
         #expect(try f.ok(p, "ls \(AgentLaunch.quote(f.home.path)) \(f.h("Library")) >/dev/null"))
     }
 
-    @Test func secretsStillDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func secretsStillDenied() throws {
         let f = try FakeHome()
         // even a write grant of the whole home (or a stored read grant) doesn't reopen them
         let p = try f.profile(f.input(grants: [SandboxGrant(path: f.home.path, access: .write, scope: .terminal, owner: f.id),
@@ -144,7 +155,7 @@ final class FakeHome {
     }
 
     /// 2Q review H1: a closed dir that is a symlink (dotfiles) stays closed at its target; L2: plaintext git/pypi credentials.
-    @Test func symlinkedSecretTargetDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func symlinkedSecretTargetDenied() throws {
         let f = try FakeHome(), fm = FileManager.default
         let target = f.home.appendingPathComponent("dotfiles/aws")
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
@@ -175,7 +186,7 @@ final class FakeHome {
     }
 
     /// 2Q (user decision): `git push` over HTTPS runs gh as its credential helper: readable, never writable.
-    @Test func ghConfigReadableNotWritable() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func ghConfigReadableNotWritable() throws {
         let f = try FakeHome()
         let p = try f.profile(f.input(grants: [SandboxGrant(path: f.home.appendingPathComponent(".config/gh").path, access: .write, scope: .terminal, owner: f.id)]))
         #expect(try f.ok(p, "cat \(f.h(".config/gh/hosts.yml"))"))
@@ -186,7 +197,7 @@ final class FakeHome {
     }
 
     /// Every Chromium-family and Firefox profile (Claude Code probes their NativeMessagingHosts), mail, messages, containers.
-    @Test func browserProfilesDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func browserProfilesDenied() throws {
         let f = try FakeHome()
         let closed = ["Library/Application Support/Chromium/NativeMessagingHosts/x.json",
                       "Library/Application Support/Microsoft Edge/NativeMessagingHosts/x.json",
@@ -212,7 +223,7 @@ final class FakeHome {
         #expect(try f.ok(p, "mkdir -p \(f.h("Library/Application Support/Foo")) && echo y > \(f.h("Library/Application Support/Foo/x")) && cat \(f.h("Library/Application Support/Foo/x"))"))
     }
 
-    @Test func collieDataDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func collieDataDenied() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         func c(_ rel: String) -> String { AgentLaunch.quote(f.collie.appendingPathComponent(rel).path) }
         #expect(try !f.ok(p, "cat \(c("admin.token"))"))
@@ -237,7 +248,7 @@ final class FakeHome {
         #expect(try f.ok(p, "/usr/bin/nc -w 1 -U \(AgentLaunch.quote(f.socket.path)) </dev/null"))   // the daemon socket: connect OK
     }
 
-    @Test func gitHooksAndConfigDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func gitHooksAndConfigDenied() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         let g = AgentLaunch.quote(f.repo.appendingPathComponent(".git").path)
         #expect(try !f.ok(p, "echo x > \(g)/hooks/pre-commit"))
@@ -272,7 +283,7 @@ final class FakeHome {
         #expect(try f.ok(q, "echo x > a", cwd: plain))
     }
 
-    @Test func pastureCantWritePaddockWorktree() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func pastureCantWritePaddockWorktree() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         #expect(try f.ok(p, "cat \(AgentLaunch.quote(f.paddock.path))/README"))   // reads stay
         #expect(try !f.ok(p, "echo x > \(AgentLaunch.quote(f.paddock.path))/new"))
@@ -280,7 +291,7 @@ final class FakeHome {
         #expect(try !f.ok(p, "echo x > \(AgentLaunch.quote(f.repo.path))/.git/worktrees/p/HEAD"))   // its git dir
     }
 
-    @Test func paddockCanCommit() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func paddockCanCommit() throws {
         let f = try FakeHome(), p = try f.profile(f.input(paddockTerminal: true))
         #expect(try f.ok(p, "echo y > n && git add n && git commit -qm t && git log --oneline | head -1", cwd: f.paddock))
         #expect(try !f.ok(p, "echo x > \(AgentLaunch.quote(f.repo.path))/README"))   // the pasture's tree
@@ -297,7 +308,7 @@ final class FakeHome {
         #expect(try !f.ok(p, "echo x > \(g)/worktrees/q/HEAD"))
     }
 
-    @Test func globalAgentConfigReadOnlyAndAgentStateWritable() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func globalAgentConfigReadOnlyAndAgentStateWritable() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         // R13 (user decision): ~/.claude.json is writable (Claude rewrites it atomically on every start)
         #expect(try f.ok(p, "echo '{}' > \(f.h(".claude.json.tmp.1")) && mv \(f.h(".claude.json.tmp.1")) \(f.h(".claude.json"))"))
@@ -373,7 +384,7 @@ final class FakeHome {
     }
 
     /// R18: agent-state dirs take writes to their children only; Claude's sourced shell state stays read-only.
-    @Test func agentStateDirsCantBeSwapped() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func agentStateDirsCantBeSwapped() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         let todos = f.h(".claude/todos")
         #expect(try f.ok(p, "echo x > \(todos)/t.json && rm \(todos)/t.json"))
@@ -387,12 +398,12 @@ final class FakeHome {
         }
     }
 
-    @Test func projectAgentConfigWritable() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func projectAgentConfigWritable() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         #expect(try f.ok(p, "mkdir -p .claude .codex .cursor .vscode && echo '{}' > .claude/settings.json && echo '{}' > .mcp.json && echo x > .envrc && echo x > .vscode/settings.json"))
     }
 
-    @Test func launchctlAndOpenExecDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func launchctlAndOpenExecDenied() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         let text = try String(contentsOf: p, encoding: .utf8)
         #expect(text.contains(#"(literal "/bin/launchctl")"#) && text.contains(#"(literal "/usr/bin/open")"#))
@@ -404,7 +415,7 @@ final class FakeHome {
     }
 
     /// R12 (user decision): Claude keeps its Keychain login: the security CLI runs, the keychain files are writable.
-    @Test func securityExecAllowed() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func securityExecAllowed() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         #expect(try f.run(p, "/usr/bin/security help >/dev/null 2>&1").status != 126)
         #expect(!(try String(contentsOf: p, encoding: .utf8)).contains(#"(literal "/usr/bin/security")"#))
@@ -413,7 +424,7 @@ final class FakeHome {
 
     /// Plan 2N: Claude Code reads and saves its login. Only a temp keychain in the fake home, always by explicit path
     /// (never the user's search list); `security` runs under the rendered profile.
-    @Test func keychainReadableAndWritable() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func keychainReadableAndWritable() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         let kc = f.home.appendingPathComponent("Library/Keychains/test.keychain-db").path
         func security(_ args: [String]) throws -> Int32 {
@@ -434,7 +445,7 @@ final class FakeHome {
         _ = try security(["delete-keychain", kc])
     }
 
-    @Test func claudeCredentialsFileWritable() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func claudeCredentialsFileWritable() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         let c = f.h(".claude/.credentials.json"), t = f.h(".claude/.credentials.json.tmp")
         #expect(try f.ok(p, "echo x > \(t) && mv \(t) \(c) && echo y > \(c)"))
@@ -445,7 +456,7 @@ final class FakeHome {
         #expect(try !f.ok(p, "echo x > \(f.h(".claude/settings.json"))"))
     }
 
-    @Test func signalOthersDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func signalOthersDenied() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         let outside = Process()
         outside.executableURL = URL(fileURLWithPath: "/bin/sleep"); outside.arguments = ["30"]
@@ -457,7 +468,7 @@ final class FakeHome {
     }
 
     /// A stored read grant (before 2Q) decodes and renders nothing: reads are open anyway, never writes.
-    @Test func storedReadGrantHarmless() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func storedReadGrantHarmless() throws {
         let f = try FakeHome()
         let p = try f.profile(f.input(grants: [SandboxGrant(path: f.home.appendingPathComponent("Documents").path, access: .read, scope: .terminal, owner: f.id),
                                                SandboxGrant(path: f.home.appendingPathComponent(".ssh").path, access: .read, scope: .terminal, owner: f.id)]))
@@ -466,7 +477,7 @@ final class FakeHome {
         #expect(try !f.ok(p, "cat \(f.h(".ssh/id_ed25519"))"))
     }
 
-    @Test func grantWriteOpensPath() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func grantWriteOpensPath() throws {
         let f = try FakeHome()
         let p = try f.profile(f.input(grants: [SandboxGrant(path: f.other.path, access: .write, scope: .lot, owner: f.id)]))
         #expect(try f.ok(p, "cat \(f.h("code/other/x")) && echo y > \(f.h("code/other/y"))"))
@@ -489,7 +500,7 @@ final class FakeHome {
         #expect(try !f.ok(q, "echo x > \(f.h("code/other/.git/objects/o"))"))   // R27: no git dir beneath a write grant
     }
 
-    @Test func pathsWithSpacesAndUnicode() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func pathsWithSpacesAndUnicode() throws {
         let f = try FakeHome()
         let proj = f.home.appendingPathComponent("code/proj \"é\" ünï ✓ (1)")
         try FakeHome.git(["init", "-q"], in: proj)
@@ -502,7 +513,7 @@ final class FakeHome {
         #expect(try !f.ok(p, "echo x > \(AgentLaunch.quote(sib.path))/y", cwd: proj))   // regex-escaped, not a prefix match
     }
 
-    @Test func symlinkOutOfProjectDenied() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func symlinkOutOfProjectDenied() throws {
         let f = try FakeHome()
         let fm = FileManager.default
         try fm.createSymbolicLink(at: f.repo.appendingPathComponent("docs"), withDestinationURL: f.home.appendingPathComponent("Documents"))
@@ -520,7 +531,7 @@ final class FakeHome {
         #expect(try !f.ok(q, "echo y > \(f.h("Documents/y"))", cwd: link))
     }
 
-    @Test func toolEssentialsReadable() throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func toolEssentialsReadable() throws {
         let f = try FakeHome(), p = try f.profile(f.input())
         #expect(try f.ok(p, "/usr/bin/true && ls /usr/bin >/dev/null && cat \(f.h(".nvm/nvm.sh")) \(f.h(".zshrc")) \(f.h(".gitconfig"))"))
         for d in ["/opt/homebrew", "/Applications/Xcode.app"] where FileManager.default.fileExists(atPath: d) {
@@ -730,7 +741,7 @@ final class OSAllocatedUnfairLockBox: @unchecked Sendable {
 /// A sandboxed terminal launched by the daemon, with a fake home (R2): profile on disk, the shell confined, the
 /// zsh startup putting the shims first and the history in its own file; a free terminal runs unsandboxed.
 @Suite(.serialized) struct SandboxLaunchTests {
-    @Test func daemonLaunchesSandboxed() async throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func daemonLaunchesSandboxed() async throws {
         let f = try FakeHome(git: false, socket: false)
         // the root through /tmp (a symlink): the socket rule must still match the resolved path
         let rootPath = "/tmp" + f.collie.path.dropFirst("/private/tmp".count)
@@ -789,7 +800,7 @@ final class OSAllocatedUnfairLockBox: @unchecked Sendable {
         await d.stop()
     }
 
-    @Test func cttyHelperAppliesTheProfile() async throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func cttyHelperAppliesTheProfile() async throws {
         let f = try FakeHome(git: false)
         let helper = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent(".build/debug/collie-ctty").path
@@ -835,12 +846,12 @@ final class OSAllocatedUnfairLockBox: @unchecked Sendable {
         func plugin(_ r: TerminalRecord) -> String { " --plugin-dir " + AgentLaunch.quote(AgentLaunch.cursorPluginDir(r.id, in: dir).path) }
         let cr = rec(.custom, "cursor-agent --model x")
         let cursor = try AgentLaunch.launchSpec(for: cr, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", innerSandboxOff: true)
-        #expect(cursor.arguments == ["-lc", "cursor-agent --sandbox disabled" + plugin(cr) + " --model x"])
+        #expect(cursor.arguments == ["-lc", "cursor-agent --sandbox disabled --trust" + plugin(cr) + " --model x"])
         let cx = try AgentLaunch.launchSpec(for: rec(.custom, "codex exec hi"), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", innerSandboxOff: true)
         #expect(cx.arguments == ["-lc", #"codex -c 'sandbox_mode="danger-full-access"' exec hi"#])
         let or = rec(.custom, "cursor-agent --sandbox enabled")
         let own = try AgentLaunch.launchSpec(for: or, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", innerSandboxOff: true)
-        #expect(own.arguments == ["-lc", "cursor-agent" + plugin(or) + " --sandbox enabled"])   // the user's own choice
+        #expect(own.arguments == ["-lc", "cursor-agent --trust" + plugin(or) + " --sandbox enabled"])   // the user's own choice
     }
 }
 

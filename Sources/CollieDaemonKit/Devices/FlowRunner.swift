@@ -86,9 +86,9 @@ extension FlowPlan.Step {
 /// brings every node holding it, each with its clickable ancestor's subtree; and, when nothing clickable holds it, the
 /// smallest node's subtree (a leaf: its parent's, the slider of a thumb), a full-screen node excepted. A label is
 /// destructive when, ignoring case and accents, it holds one of `destructiveLabels` as whole words. A target that
-/// resolves to nothing is classified by its own text only. Keys, typing and launches are not classified.
-/// ponytail: a `key Enter` or `text "…\n"` right after a tap on a password or payment field submits it unclassified.
-/// Upgrade: remember the last tapped field.
+/// resolves to nothing is classified by its own text only. wg3: a swipe brings its end point too; a launch, its activity's
+/// name (`TransferActivity` → "transfer"); an activation key (`activation`) is classified by `keyCheck`. wg5 (m2): a
+/// `text` holding a line break (`submits`) is an Enter, classified the same way; other typing is not.
 enum FlowClassifier {
     /// Verbs and labels (pt and en) that spend money, send, delete, or leave the account. Extend here.
     static let destructiveLabels: [String] = [
@@ -97,8 +97,55 @@ enum FlowClassifier {
         "desinstalar", "assinar plano", "cancelar assinatura", "encerrar conta", "limpar dados", "redefinir", "desativar",
         "pay", "buy", "purchase", "order", "place order", "checkout", "check out", "delete", "remove", "erase",
         "sign out", "log out", "logout", "submit", "send", "transfer", "confirm", "uninstall", "subscribe",
-        "cancel subscription", "close account", "clear data", "reset", "deactivate",
+        "cancel subscription", "close account", "clear data", "reset", "deactivate", "lixeira", "trash",
     ]
+
+    /// wg3: Android keycodes that press the focused node or submit its field: ENTER, DPAD_CENTER, SPACE, NUMPAD_ENTER.
+    /// wg5 (m1): and the gamepad buttons AOSP's `Generic.kcm` falls back to DPAD_CENTER: BUTTON_A 96, BUTTON_C 98,
+    /// BUTTON_X 99, BUTTON_Z 101, BUTTON_THUMBL 106, BUTTON_THUMBR 107, BUTTON_START 108 (BUTTON_B/Y fall back to BACK,
+    /// BUTTON_SELECT/MODE to MENU: not activation). Any other numeric keycode is activation unless `navigationKeycodes`.
+    static let activationKeycodes: Set<Int32> = [66, 23, 62, 160, 96, 98, 99, 101, 106, 107, 108]
+    /// wg5 (m1): the keys `AndroidKeys` names that only navigate or edit (Home, Back, arrows, volume, power, Tab, Del,
+    /// Menu, Escape, Forward Del, App Switch): a numeric keycode outside them is pressed as an activation (fail-closed).
+    static let navigationKeycodes: Set<Int32> = [3, 4, 19, 20, 21, 22, 24, 25, 26, 61, 67, 82, 111, 112, 187]
+    /// wg3: the iOS HID usages that do the same: Return, Space, Keypad Enter.
+    static let activationUsages: Set<UInt8> = [40, 44, 88]
+
+    /// wg3: `key` presses the focus on that platform (`ios` nil: on either, for the runner, which does not know the device).
+    /// Navigation keys (Tab, arrows, Back, Home) are not activation keys.
+    static func activation(_ key: String, ios: Bool?) -> Bool {
+        let code = AndroidKeys.keycode(named: key)
+        let android = code.map { activationKeycodes.contains($0) || (Int32(key) != nil && !navigationKeycodes.contains($0)) } ?? false
+        let apple = IOSKeys.button(named: key) == nil && (IOSKeys.usage(named: key).map(activationUsages.contains) ?? false)
+        switch ios {
+        case true?: return apple
+        case false?: return android
+        case nil: return android || apple
+        }
+    }
+
+    /// wg5 (m2): a typed text with a line break submits like Enter.
+    static func submits(_ text: String) -> Bool { text.contains { $0 == "\n" || $0 == "\r" || $0 == "\r\n" } }
+
+    /// wg3: a text field, where an activation key submits the form (its labels are not the submit button's).
+    static func editable(_ n: UINode) -> Bool { n.password || ["EditText", "TextField", "SearchField"].contains { n.cls.contains($0) } }
+
+    /// wg3: the guard of an activation `device.key` (`s`: action `key`, target the key), on `nodes`, the command's own read.
+    /// The focused nodes are classified as a tap on them (`guardCheck`); a focused text field, or no focused node on iOS
+    /// (AXe often reads no focus), brings every clickable of the screen (any destructive one refuses: Enter may submit it);
+    /// no focused node on Android refuses (fail-closed). A refusal starts with `refusedPrefix`; nothing is sent.
+    /// ponytail: one `labels` per clickable, quadratic in the nodes; fine at a screen's size.
+    static func keyCheck(_ s: FlowPlan.Step, nodes: [UINode], ios: Bool) throws(ProtocolError) {
+        guard !nodes.isEmpty else { throw unread("the read has no nodes") }
+        let focused = nodes.filter(\.focused)
+        if focused.isEmpty, !ios {
+            throw ProtocolError(code: .conflict, message: "\(refusedPrefix) key \(s.target) with no focused node in the read: what it presses is unknown; refused before sending (only the user's --confirm-destructive runs it)")
+        }
+        for n in focused { try guardCheck(s, nodes: nodes, touching: n) }
+        if focused.isEmpty || focused.contains(where: editable) {
+            for n in nodes where n.clickable { try guardCheck(s, nodes: nodes, touching: n) }
+        }
+    }
 
     /// Lowercased, without accents, words joined by one space.
     static func fold(_ s: String) -> String {
@@ -148,6 +195,22 @@ enum FlowClassifier {
         }
     }
 
+    /// wg1: the node a click on `n` presses, as the helper climbs: `n` when clickable, else its nearest clickable ancestor
+    /// in `nodes` (the read `n` came from); nil: none (the helper then touches the centre).
+    static func pressed(_ n: UINode, in nodes: [UINode]) -> UINode? {
+        var i = nodes.firstIndex { $0.ref == n.ref }
+        while let j = i { if nodes[j].clickable { return nodes[j] }; i = nodes[j].parent }
+        return nil
+    }
+
+    /// wg1: a guarded Android tap on `n` (or on the clickable it presses) that is disabled is refused: the helper no longer
+    /// climbs past it, and a gesture at its centre would reach whatever clickable holds it. Not a destructive refusal.
+    static func enabledCheck(_ n: UINode, in nodes: [UINode]) throws(ProtocolError) {
+        let p = pressed(n, in: nodes)
+        guard !n.enabled || p?.enabled == false else { return }
+        throw ProtocolError(code: .conflict, message: "\(n.ref) ('\(n.text.isEmpty ? n.desc : n.text)') is disabled (or its clickable \(p?.ref ?? "-") is); tap refused, nothing touched")
+    }
+
     /// wf1, fail-closed: a guarded command that cannot read the screen it would classify touches nothing.
     static func unread(_ why: String) -> ProtocolError {
         ProtocolError(code: .conflict, message: "cannot read the screen to classify (\(why)); refused, nothing touched")
@@ -158,6 +221,13 @@ enum FlowClassifier {
         let p = s.target.split(separator: ",", omittingEmptySubsequences: false).compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard (s.action == "tap" && p.count == 2) || (s.action == "swipe" && p.count == 4) else { return nil }
         return CGPoint(x: p[0], y: p[1])
+    }
+
+    /// wg3 (m2): the point a swipe `x1,y1,x2,y2` ends at; nil for other targets.
+    static func end(_ s: FlowPlan.Step) -> CGPoint? {
+        let p = s.target.split(separator: ",", omittingEmptySubsequences: false).compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard s.action == "swipe", p.count == 4 else { return nil }
+        return CGPoint(x: p[2], y: p[3])
     }
 
     /// What a tap or swipe step's target is called, for `destructive`; empty for other actions or an unresolved point.
@@ -205,7 +275,12 @@ enum FlowClassifier {
                 nodes[i].clickable ? subtree(i) : subtree(i, all: true) + at(CGPoint(x: nodes[i].bounds.midX, y: nodes[i].bounds.midY))
             }
         }
-        if let pt = point(s) { return at(pt) }
+        if let pt = point(s) { return at(pt) + (end(s).map(at) ?? []) }   // wg3 (m2): a swipe's end acts too
+        if s.action == "launch" {   // wg3 (m3): `pkg/.TransferActivity` → "transfer"; `pkg` alone: nothing
+            let parts = s.target.split(separator: "/", maxSplits: 1)
+            guard parts.count == 2 else { return [] }
+            return parts[1].split(separator: ".").map { p in humanizeId(String(p.hasSuffix("Activity") ? p.dropLast(8) : p)) }.filter { !$0.isEmpty }
+        }
         guard s.action == "tap" else { return [] }
         let t = s.target
         if t.hasPrefix("id:") {
@@ -288,7 +363,17 @@ struct FlowRunner: Sendable {
             }
             var (command, args) = try Self.command(step)
             if step.expectSig != nil { args["then"] = .string("screen"); args["settle"] = .string("stable") }
-            if guarded, !confirmed, command == "device.tap" || command == "device.swipe" { args["guard"] = .string("destructive") }
+            // wg3: an activation key (Enter, DPAD_CENTER, Space…) too; navigation keys never
+            if guarded, !confirmed, command == "device.tap" || command == "device.swipe"
+                || (command == "device.key" && FlowClassifier.activation(step.target, ios: nil))
+                || (command == "device.text" && args["text"].map { if case .string(let t) = $0 { FlowClassifier.submits(t) } else { false } } == true) {
+                args["guard"] = .string("destructive")   // wg5 (m2): a text with a line break is an Enter
+            }
+            // wg2: a touch, swipe, text or key with no expectSig settles too (`settle: stable`, the expectSig rule) before
+            // the next step reads; the last step has no next read
+            if guarded, !confirmed, step.expectSig == nil, i + 1 < plan.steps.count, ["tap", "swipe", "text", "key"].contains(step.action) {
+                args["settle"] = .string("stable")
+            }
             let r: JSONValue
             do { r = try await act(command, args) } catch {
                 if error.code == .conflict, error.message.hasPrefix(FlowClassifier.refusedPrefix) {   // wf1: the command's own guard

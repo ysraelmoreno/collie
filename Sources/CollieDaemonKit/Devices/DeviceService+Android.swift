@@ -93,15 +93,21 @@ extension DeviceService {
         }
     }
 
-    /// `guarded` (wf1): a guarded tap's node, classified in the read it came from: touched as is, never looked up again; a
-    /// stale helper path is read again and the node found again classified in that read, else refused (never its old centre).
-    func runAndroid(_ command: String, panel: Panel, serial: String, args: [String: JSONValue], cwd: String?,
-                    guarded: UINode? = nil) async throws(ProtocolError) -> JSONValue {
-        let tool = try await tool()
-        func alive() throws(ProtocolError) { try self.alive(panel) }
+    /// `adb devices -l` lists `serial` in state `device`, else `.notFound`.
+    func requireOnline(_ serial: String) async throws(ProtocolError) {
         guard try await devices().contains(where: { $0.serial == serial && $0.state == "device" }) else {
             throw ProtocolError(code: .notFound, message: "Device \(serial) is offline")
         }
+    }
+
+    /// `guarded` (wf1): a guarded tap's node, classified in the read it came from: touched as is, never looked up again; a
+    /// stale helper path is read again and the node found again classified in that read, else refused (never its old centre).
+    /// `checked` (wg2): the caller already ran `requireOnline`, so a guarded tap does no I/O between its read and its touch.
+    func runAndroid(_ command: String, panel: Panel, serial: String, args: [String: JSONValue], cwd: String?,
+                    guarded: UINode? = nil, checked: Bool = false) async throws(ProtocolError) -> JSONValue {
+        let tool = try await tool()
+        func alive() throws(ProtocolError) { try self.alive(panel) }
+        if !checked { try await requireOnline(serial) }
         let timeout = Duration.seconds(PluginRegistry.command(command)?.1.timeoutSeconds ?? 30)
         func adb(_ a: [String], cap: Int = 1 << 20) async throws(ProtocolError) -> ProcessResult {
             try await tool.run(a, serial: serial, timeout: timeout, cap: cap)
@@ -120,15 +126,40 @@ extension DeviceService {
         func acked(_ r: HelperProtocol.Request) async -> Bool { await helped(r, as: HelperProtocol.Reply.self) != nil }
         /// A helper dump with an active window and nodes (an empty one sends the helper to fallback: H7).
         func helperDump() async -> HelperProtocol.Dump? { await helper?.dump() }
-        /// `click` at `path` (the helper climbs to a clickable ancestor, else touches the node's center): true done,
-        /// false `node gone` (the screen changed since the dump), nil not through the helper.
-        func click(_ path: [Int]) async -> Bool? {
-            guard let line = await helper?.send(.click(path: path)) else { return nil }
+        /// `click` on `n` at `path` (the helper clicks its first clickable ancestor, else touches the node's center): true
+        /// done, false `node gone` (the screen changed since the dump), nil not through the helper. wg1, guarded: the click
+        /// carries the helper's "expect" (`n` as classified: another node at `path` is `node gone`), and `not clickable`
+        /// (that first clickable disabled or refusing) is refused, never climbed past nor touched at the centre.
+        /// wg5 (m3): a guarded command (a classified node, or `guard` in its args: a point).
+        let guarding = guarded != nil || args["guard"] != nil
+        /// The helper's answer to `r` (nil: not through the helper). wg5 (m3), guarded: a request a ready helper took and
+        /// never answered (timeout, connection lost) may have acted, so it is a `.conflict`, never a second touch by `input`.
+        func sent(_ r: HelperProtocol.Request) async throws(ProtocolError) -> Data? {
+            let ready = await helper?.state == .ready
+            if let line = await helper?.send(r) { return line }
+            if guarding, ready {
+                throw ProtocolError(code: .conflict, message: "the helper took the \(command) and gave no answer (it may have acted); refused, not touched again")
+            }
+            return nil
+        }
+        func click(_ n: UINode, _ path: [Int]) async throws(ProtocolError) -> Bool? {
+            let expect = guarded == nil ? nil : HelperProtocol.Expect(cls: n.cls, text: n.text, desc: n.desc, id: n.id)
+            guard let line = try await sent(.click(path: path, expect: expect)) else { return nil }
             do throws(ProtocolError) { _ = try HelperProtocol.decode(line, as: HelperProtocol.Reply.self); return true }
-            catch { return error.message.contains("node gone") ? false : nil }
+            catch {
+                if error.message.contains("node gone") { return false }
+                if guarded != nil, error.message.contains("not clickable") {
+                    throw ProtocolError(code: .conflict, message: "\(n.ref) is not clickable by the helper (disabled, or the click refused); tap refused, nothing touched")
+                }
+                // wg5 (m3): any other helper error, guarded, is not followed by a touch at the centre
+                if guarded != nil {
+                    throw ProtocolError(code: .conflict, message: "the helper's click on \(n.ref) failed (\(error.message)); tap refused, its centre not touched")
+                }
+                return nil
+            }
         }
         func tapAt(_ x: Int, _ y: Int) async throws(ProtocolError) -> JSONValue {
-            if await acked(.tap(x: Double(x), y: Double(y))) { return .object([:]) }
+            if let line = try await sent(.tap(x: Double(x), y: Double(y))), (try? HelperProtocol.decode(line, as: HelperProtocol.Reply.self)) != nil { return .object([:]) }
             return try await shellInput(["tap", "\(x)", "\(y)"])
         }
         switch command {
@@ -178,15 +209,21 @@ extension DeviceService {
                 }
                 // semantic click on a node the helper read; a stale path: one fresh read, the same node found again
                 // (class, text, desc and id), one more click. Still gone, or not clickable by the helper: tap its center.
-                if let path = n.path, var done = await click(path) {
+                if let path = n.path, var done = try await click(n, path) {
                     if !done, let d = await helperDump() {
                         let fresh = UITree.nodes(d).nodes
                         try alive()
                         refs[panel.id] = fresh
-                        if let m = fresh.first(where: { $0.cls == n.cls && $0.text == n.text && $0.desc == n.desc && $0.id == n.id }), let p = m.path {
+                        // wg2 (m1): guarded, the node found again is `refound` (identity, bounds within tolerance, unique), never the first match
+                        let again = guarded != nil ? FlowClassifier.refound(n, in: fresh)
+                            : fresh.first(where: { $0.cls == n.cls && $0.text == n.text && $0.desc == n.desc && $0.id == n.id })
+                        if let m = again, let p = m.path {
                             // wf1: the node found again is classified in the read it was found in
-                            if guarded != nil { try FlowClassifier.guardCheck(FlowPlan.Step(action: "tap", target: "ref:" + m.ref), nodes: fresh, touching: m) }
-                            n = m; done = await click(p) ?? false
+                            if guarded != nil {
+                                try FlowClassifier.guardCheck(FlowPlan.Step(action: "tap", target: "ref:" + m.ref), nodes: fresh, touching: m)
+                                try FlowClassifier.enabledCheck(m, in: fresh)   // wg1
+                            }
+                            n = m; done = try await click(m, p) ?? false
                         }
                     }
                     if done { return .object([:]) }
@@ -207,7 +244,8 @@ extension DeviceService {
                 return v
             }
             let ms = try Self.int(args, "ms", 1...10_000) ?? 300
-            if await acked(.swipe(x1: Double(c[0]), y1: Double(c[1]), x2: Double(c[2]), y2: Double(c[3]), ms: ms)) { return .object([:]) }
+            if let line = try await sent(.swipe(x1: Double(c[0]), y1: Double(c[1]), x2: Double(c[2]), y2: Double(c[3]), ms: ms)),
+               (try? HelperProtocol.decode(line, as: HelperProtocol.Reply.self)) != nil { return .object([:]) }
             return try await shellInput(["swipe"] + c.map { "\($0)" } + ["\(ms)"])
         case "device.text":
             guard case .string(let t)? = args["text"], !t.isEmpty else { throw ProtocolError(code: .invalidArgs, message: "Missing argument 'text'") }

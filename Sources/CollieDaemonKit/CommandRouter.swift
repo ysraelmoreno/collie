@@ -59,6 +59,8 @@ actor CommandRouter {
     var activitySeq = 0, lastToolCall: [UUID: Int] = [:]
     nonisolated let host = PluginHost()
     nonisolated let memory: MemoryService
+    /// a3: andar worktree → its paddock's, for `memory.andarHome`; refreshed on every `persist()`.
+    nonisolated let andarHomes: AndarHomes
     nonisolated let devices: DeviceService
     /// One per daemon: its init clears an orphan staging dir, and `busy` is its own state.
     let android: AndroidInstaller
@@ -138,6 +140,14 @@ actor CommandRouter {
     var contextAdvisedAt: [UUID: ContextAdvice.Advised] = [:]
     /// Files each Claude terminal wrote this turn, for the plug-ins' `stop` event (`pluginHook`; dropped with the terminal).
     var pluginTurn = PluginTurn()
+    /// h4: each Claude session's harness state (Stop blocks, pre-check), by `<terminal>/<session_id>`. ponytail: cleared at 500.
+    var harnessSessions: [String: HarnessHook.Session] = [:]
+    /// h4: the harness's check runner and card (tests pass fakes); nil: the terminal's sandboxed check runner, and no card yet.
+    var harnessRun: HarnessHook.Runner?
+    /// hb5: each terminal's `harness.check` results (by tree), and its tree's state at the start of the current turn.
+    var harnessEvidence = HarnessEvidence.Store()
+    var harnessTurnStart: [UUID: HarnessEvidence.Snapshot] = [:]
+    var harnessAsk: HarnessHook.Asker?
     /// Turn notices waiting for each Shepherd to be idle, typed as one block (`noticeTurnEnded`).
     var turnNotices: [UUID: [String]] = [:]
     /// `ask --no-wait` tasks that will type the reply notice, by ask id: `ask result` cancels the notice (the reply was read).
@@ -213,7 +223,10 @@ actor CommandRouter {
             .filter { SandboxGrantStore.refusal($0.path, op: $0.access.rawValue, home: home, collie: root,
                                                 app: SandboxInput.appBundle(of: config.collieExecutable)) == nil }
         self.usage = UsageService(dir: config.paths.root.appendingPathComponent("usage/providers"))
-        self.memory = MemoryService(globalDir: config.paths.root.appendingPathComponent("memory"), embedder: config.embedder)
+        let andarHomes = AndarHomes(workspace)
+        self.andarHomes = andarHomes
+        self.memory = MemoryService(globalDir: config.paths.root.appendingPathComponent("memory"), embedder: config.embedder,
+                                    andarHome: { andarHomes.home(of: $0) })
         let events = memory.events
         asks.askEvents.set { events.emit($0) }   // ask delivery/end in the memory event log (memory_task obedience)
         let me = WeakRouter()   // the service's events go through this router, which exists only once init is done
@@ -433,6 +446,10 @@ actor CommandRouter {
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await admin(req))
             }
+            if req.command == "harness.adopt" {   // hb1: only the owner loosens a paddock's harness; a terminal's token never
+                try await adminOnly(req, peer: peer)
+                return Response(id: req.id, ok: true, result: try await harnessAdopt(req))
+            }
             if req.command.hasPrefix("paddock.") {   // admin or terminal principal; rules per command
                 return Response(id: req.id, ok: true, result: try await paddockCommand(req, peer: peer))
             }
@@ -448,7 +465,7 @@ actor CommandRouter {
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await chatCommand(req))
             }
-            if (req.command.hasPrefix("work.") && req.command != "work.hook") || req.command == "factory.doctor" || req.command.hasPrefix("factory.ratchet.") || req.command.hasPrefix("factory.bait.") {   // admin or terminal; reach rules in workCommand
+            if (req.command.hasPrefix("work.") && req.command != "work.hook") || req.command == "factory.doctor" || req.command == "harness.explain" || req.command.hasPrefix("factory.ratchet.") || req.command.hasPrefix("factory.bait.") {   // admin or terminal; reach rules in workCommand
                 return Response(id: req.id, ok: true, result: try await workCommand(req, peer: peer))
             }
             if req.command.hasPrefix("lot.") {   // admin or terminal; reach rules in lotCommand
@@ -597,6 +614,14 @@ actor CommandRouter {
                 return Response(id: req.id, ok: true, result: .object([:]))
             case "plugin.hook":
                 return Response(id: req.id, ok: true, result: await pluginHook(req, from: tid))
+            case "guard.hook":
+                return Response(id: req.id, ok: true, result: await harnessHook(req, from: tid))
+            case "harness.git":
+                return Response(id: req.id, ok: true, result: try await harnessGit(req, from: tid))
+            case "harness.doctor":
+                return Response(id: req.id, ok: true, result: await harnessDoctor(from: tid))
+            case "harness.check":
+                return Response(id: req.id, ok: true, result: try await harnessCheck(req, from: tid))
             default:
                 guard Commands.spec(req.command)?.shepherdOnly == true else {
                     throw ProtocolError(code: .internal, message: "'\(req.command)' not implemented yet")
@@ -667,7 +692,7 @@ actor CommandRouter {
 
     /// C1: the judge: the loop's own `runCheck`, under the target's sandbox profile and `checkEnv` (no COLLIE_*). A sandboxed
     /// target whose profile is gone runs nothing: the check never runs unsandboxed.
-    private func askCheckRunner(for t: TerminalRecord) -> AskCheckRun {
+    func askCheckRunner(for t: TerminalRecord) -> AskCheckRun {
         let sandboxed = sandboxed(t), root = config.paths.root, home = config.sandboxHome, shell = config.shell
         let profile = sandboxed ? SandboxLaunch.profileFile(t.id, root: root) : nil
         let id = t.id
@@ -745,7 +770,7 @@ actor CommandRouter {
     }
 
     /// `all`: also the caller's paddock's other (sandboxed) terminals, unreachable, with what to do about them.
-    private func list(from id: UUID, all: Bool = false) async -> JSONValue {
+    func list(from id: UUID, all: Bool = false) async -> JSONValue {
         let reach = ConnectionGraph.reachable(from: id, in: ws)
         let paddock = ws.terminals.first { $0.id == id }?.paddockId
         let others = !all ? [] : ws.terminals.filter { t in
@@ -757,6 +782,7 @@ actor CommandRouter {
             var o: [String: JSONValue] = ["name": .string(t.name), "preset": .string(t.preset.rawValue),
                                           "running": .bool(running), "isShepherd": .bool(t.isShepherd)]
             if let m = t.model { o["model"] = .string(m) }
+            if let a = t.andarId.flatMap({ id in ws.andares.first { $0.id == id } }) { o["andar"] = .string(a.name) }
             if all {
                 let reachable = reach.contains { $0.id == t.id }
                 o["reachable"] = .bool(reachable)
@@ -808,12 +834,12 @@ actor CommandRouter {
         await registry.remove(id)
         await auth.revoke(id)
         AgentLaunch.removeHooks(for: id, in: hooksDir)
-        pluginTurn.drop(id)
+        pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
         await memory.endSession(id)
         await design.callerGone(id.uuidString)
         await jobsGone(terminal: id)
     }
-    func persist() async throws { try await store.save(ws) }
+    func persist() async throws { andarHomes.set(ws); try await store.save(ws) }
     /// Claims `name` for the duration of a launch; the caller releases it (`launching.remove`) with `defer`.
     /// Terminals and panels share one namespace: a panel's name is refused too.
     func reserve(_ name: String) throws(ProtocolError) {
@@ -1078,7 +1104,7 @@ actor CommandRouter {
         let token = await auth.issue(for: rec.id)
         let p: PTYProcess, sb: ScrollbackBuffer?
         do {
-            let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs)
+            let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs, pretool: await harnessPretoolPolicy(rec))
             p = try await registry.spawn(rec, launch: spec, sandbox: sandboxed(rec) ? try prepareSandbox(rec) : nil)
             sb = await registry.scrollback(rec.id)
             if let sb { await asks.attach(rec, process: p, scrollback: sb) }
@@ -1102,7 +1128,7 @@ actor CommandRouter {
 
     private func processExited(_ id: UUID, _ process: ObjectIdentifier) async {
         if await registry.process(id).map(ObjectIdentifier.init) == process {
-            pluginTurn.drop(id)
+            pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
             await memory.endSession(id); await jobsGone(terminal: id); await closeHeadless(of: id)
             await cursorTerminalEnded(id)   // Cursor has no session-end hook: the rest of its conversation now
             // the session's end for agents without a SessionEnd hook (Codex): its learnings become proposals
@@ -1170,7 +1196,8 @@ actor CommandRouter {
     func agentEnv(_ rec: TerminalRecord) async -> [String: String] { rec.preset == .shell ? [:] : await userEnv.current() }
 
     /// `user` (from `agentEnv`) under Collie's keys.
-    func launchSpec(_ rec: TerminalRecord, token: String, user: [String: String], resume: Bool = false, pluginDirs: [URL] = []) throws -> LaunchSpec {
+    func launchSpec(_ rec: TerminalRecord, token: String, user: [String: String], resume: Bool = false, pluginDirs: [URL] = [],
+                    pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy()) throws -> LaunchSpec {
         let env = ProcessInfo.processInfo.environment
         var e: [String: String] = [
             "COLLIE_SOCKET": config.paths.socket.path, "COLLIE_TERMINAL_ID": rec.id.uuidString, "COLLIE_TOKEN": token,
@@ -1196,10 +1223,14 @@ actor CommandRouter {
         if sandboxed(rec), let home = config.sandboxHome {
             e = SandboxLaunch.environment(e, id: rec.id, root: config.paths.root, shell: config.shell, home: home)
         }
+        // h5: the harness's git hooks by env, never .git/config; a failure leaves git with the repository's own hooks
+        if let d = try? HarnessGitHooks.materialize(HarnessGitHooks.dir(rec.id, root: config.paths.root), collie: config.collieExecutable) {
+            e = HarnessGitHooks.environment(e, hooks: d)
+        }
         return try AgentLaunch.launchSpec(for: rec, env: e, hooksDir: hooksDir, collie: config.collieExecutable,
                                           shell: config.shell, codexMCP: env["COLLIE_CODEX_MCP"] == "1", innerSandboxOff: sandboxed(rec),
                                           resume: resume, filesDir: sandboxed(rec) ? SandboxLaunch.filesDir(rec.id, root: config.paths.root) : nil,
-                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec))
+                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec), pretool: pretool)
     }
 
     /// A file the daemon made for a sandboxed caller (an `outputFile` command's `path`, built-in or external) cloned into the terminal's readable

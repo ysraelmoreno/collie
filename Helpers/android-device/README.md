@@ -50,6 +50,8 @@ Operational notes for the daemon (H2):
 - v3 (2026-11-22): each instance closes only its own socket and connections (Android can deliver the old instance's `onUnbind` after the
   new one's `onServiceConnected`, which used to close the NEW socket: `Connection refused`); `dump` falls back to the application windows
   when the active window has no root.
+- v4 (2026-11-26, wg1): `click` tries `ACTION_CLICK` only on the first clickable ancestor (the node included); disabled or refused
+  is `not clickable`, never a click further up. An `expect` ({cls,text,desc,id}) not matching the node at `path` is `node gone`.
 - Blindness after toggling the service (investigated 2026-11-22, emulator API 37): toggling by `settings put secure` and probing once,
   late (3 s), alternates healthy/blind (`getWindows()` empty, the answering instance is the previous one). A client that queries
   EARLY (every 250-300 ms from the moment of enabling) always finds the service healthy in 270-660 ms; from verified blind states the

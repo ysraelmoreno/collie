@@ -78,6 +78,8 @@ struct PluginTurn: Sendable {
     }
     /// The turn's files, once: the turn starts over.
     mutating func take(_ t: UUID) -> [String] { byTerminal.removeValue(forKey: t) ?? [] }
+    /// The turn's files, left in place (h4: the harness's Stop reads them before the plug-ins' `stop` takes them).
+    func peek(_ t: UUID) -> [String] { byTerminal[t] ?? [] }
     mutating func drop(_ t: UUID) { byTerminal[t] = nil; continuedTurns.remove(t) }
 
     /// Cursor has no Stop hook: the daemon ends its turns itself (an ask went idle). The turn's files, or none when this end

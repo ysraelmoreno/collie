@@ -205,14 +205,34 @@ actor MemoryService {
     private var pendingRecords: [UUID: [MemoryRecord]] = [:], cited: [UUID: [UUID: Set<String>]] = [:]
     /// ma2 4e: what a session left pending when it ended, kept for the loop's verdict on its attempt (`settleParked`).
     /// ponytail: the last `parkedCap` sessions, oldest dropped: a session no loop judges is simply never settled.
-    private var parked: [(terminal: UUID, session: String, ids: [UUID])] = []
+    /// mg2: with the `cite`/`get` marks its turns left on those ids (`cited`), so the verdict adds their evidence too.
+    private var parked: [(terminal: UUID, session: String, ids: [UUID], marks: [UUID: Set<String>])] = []
     static let parkedCap = 64
+    /// mg2: terminals a loop runs an attempt in (`noteLoopTerminal`, from the loop host's summon), until its verdict
+    /// (`settleParked`). Only these park at `endSession`: a reviewer's or a human's session is judged by no loop, so it
+    /// must not take a `parkedCap` slot. ponytail: capped like `parked`; an attempt a fault drops is forgotten there.
+    private var loopTerminals: [UUID] = []
+    func noteLoopTerminal(_ terminal: UUID) {
+        loopTerminals.removeAll { $0 == terminal }; loopTerminals.append(terminal)
+        if loopTerminals.count > Self.parkedCap { loopTerminals.removeFirst(loopTerminals.count - Self.parkedCap) }
+    }
+    /// mg1: terminals whose session got a prompt of the user's own (`InputProvenance.submit`, as `resolvePending(user:)`),
+    /// and how many `flag --useful` each counted. In memory only; `endSession` clears both.
+    private var userPrompted: Set<UUID> = [], usefulCounted: [UUID: Int] = [:]
+    /// mg4 (M-b): the pending ids a loop terminal's machine prompts (the nudge, an ask) took, kept for `endSession` to
+    /// park beside the final ones: an id injected and cited before a nudge still waits the attempt's verdict.
+    private var machineTaken: [UUID: [UUID]] = [:]
+    static let usefulFlagCap = 3
     /// When each terminal's session last started (`context(for:)`): `newRules` brings the user's rules changed after it.
     private var sessionStarted: [UUID: Date] = [:]
     func noteSession(_ terminal: UUID, transcript: String) {
         let s = URL(fileURLWithPath: transcript).deletingPathExtension().lastPathComponent
         // another session in this terminal: what the old one got is not this one's
-        if let old = sessions[terminal], old != s { injected[terminal] = nil; reinjectable[terminal] = nil; reinjected[terminal] = nil }
+        // mg4 (m6): without an `endSession` too, so the old session's user prompt and `--useful` cap don't carry over
+        if let old = sessions[terminal], old != s {
+            injected[terminal] = nil; reinjectable[terminal] = nil; reinjected[terminal] = nil
+            userPrompted.remove(terminal); usefulCounted[terminal] = nil; machineTaken[terminal] = nil
+        }
         sessions[terminal] = s
     }
 
@@ -229,8 +249,13 @@ actor MemoryService {
         for id in ids where reinjectable[terminal]?.remove(id) != nil { reinjected[terminal, default: []].insert(id) }
     }
 
-    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil) {
-        self.globalDir = globalDir; self.embedder = embedder
+    /// Andares a3: the toplevel of the worktree of the paddock that owns `toplevel` when `toplevel` is an andar's worktree
+    /// (`Workspace.andares` by `path`), else nil; injected by the `CommandRouter`. A field (and a lane) is never mapped:
+    /// only andares share their paddock's memory (design decision), so a field keeps its own store, as before.
+    nonisolated let andarHome: @Sendable (_ toplevel: String) -> String?
+
+    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil, andarHome: @escaping @Sendable (_ toplevel: String) -> String? = { _ in nil }) {
+        self.globalDir = globalDir; self.embedder = embedder; self.andarHome = andarHome
         scores = ScoreStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/scores.json"))
         lifecycle = LifecycleStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/lifecycle.json"))
         events = MemoryEventLog(dir: globalDir.deletingLastPathComponent().appendingPathComponent("metrics"))
@@ -269,7 +294,8 @@ actor MemoryService {
               g.status == 0 else { return global }
         let lines = g.stdout.split(separator: "\n").map(String.init)
         guard lines.count == 2 else { return global }
-        let top = URL(fileURLWithPath: lines[0])
+        // a3: an andar's worktree keys on its paddock's (store, db, cache); commonDir/dir stay the repository's, the same for both
+        let top = URL(fileURLWithPath: andarHome(lines[0]) ?? lines[0])
         // the folder is the pasture's (a paddock's commonDir is `<pasture>/.git`), so a paddock of an Orq repo keeps `.orq`
         let common = URL(fileURLWithPath: lines[1])
         let dir = LegacyOrq.repoDirName(repoRoot: common.lastPathComponent == ".git" ? common.deletingLastPathComponent() : top)
@@ -299,11 +325,13 @@ actor MemoryService {
         try? await r.run { $0.closeIndex() }
     }
 
-    /// Drops the stores of `path` and below (a deleted paddock), closing their indexes.
+    /// Drops the stores of `path` and below (a deleted paddock), closing their indexes, and every cwd cached under
+    /// `path` (a dropped andar: its cwds mapped to the paddock's store, which stays open).
     func evict(under path: String) async {
-        let gone = byRoot.filter { $0.key == path || $0.key.hasPrefix(path + "/") }
+        func under(_ k: String) -> Bool { k == path || k.hasPrefix(path + "/") }
+        let gone = byRoot.filter { under($0.key) }
         for (k, _) in gone { byRoot[k] = nil }
-        byCwd = byCwd.filter { _, r in !gone.values.contains { $0 === r } }
+        byCwd = byCwd.filter { cwd, r in !under(cwd) && !gone.values.contains { $0 === r } }
         for r in gone.values { try? await r.run { $0.closeIndex() } }
     }
 
@@ -815,29 +843,45 @@ actor MemoryService {
     /// The session's pending uses are not counted (no next prompt: no evidence). ma2 4e: they are parked for the loop's
     /// verdict, if a loop judges this terminal's attempt (`settleParked`); otherwise they are never counted.
     func endSession(_ terminal: UUID) async {
-        let s = sessions[terminal]
+        let s = sessions[terminal], marks = cited[terminal] ?? [:], early = machineTaken.removeValue(forKey: terminal) ?? []
         injected[terminal] = nil; injectedDocs[terminal] = nil; pending[terminal] = nil; retracted[terminal] = nil; skills[terminal] = nil; sessions[terminal] = nil
         reinjectable[terminal] = nil; reinjected[terminal] = nil
         sessionStarted[terminal] = nil; pendingRecords[terminal] = nil; cited[terminal] = nil
+        userPrompted.remove(terminal); usefulCounted[terminal] = nil
         guard let s else { return }
-        let ids = await lifecycle.takePending(session: s)
+        var ids = early   // mg4: every machine prompt's pending ids, then the final ones
+        for id in await lifecycle.takePending(session: s) where !ids.contains(id) { ids.append(id) }
         parked.removeAll { $0.terminal == terminal }
-        guard !ids.isEmpty else { return }
-        parked.append((terminal, s, ids))
+        guard !ids.isEmpty, loopTerminals.contains(terminal) else { return }   // mg2: only a loop's attempt waits a verdict
+        parked.append((terminal, s, ids, marks.filter { ids.contains($0.key) }))
         if parked.count > Self.parkedCap { parked.removeFirst(parked.count - Self.parkedCap) }
     }
 
     /// ma2 4e: the loop's verdict on the attempt `terminal` ran (its session already ended, `endSession`): a task that
     /// passed on its 1st try counts the uses its last injection left, one per (UTC day, session), as a user's next prompt
     /// would; any other verdict drops them (`used`, reason `loop`). Nothing parked: nothing.
+    /// mg2: a 1st-try pass also adds the evidence of the ids the agent cited or read (`get`), with the same key; the
+    /// terminal stops being a loop's either way (keyed by terminal: one lane's verdict never settles another's).
     func settleParked(_ terminal: UUID, firstTryPassed: Bool, now: Date = Date()) async {
+        loopTerminals.removeAll { $0 == terminal }
         guard let i = parked.firstIndex(where: { $0.terminal == terminal }) else { return }
         let p = parked.remove(at: i)
         var e = MemoryEvent(type: .used, terminal: terminal, session: p.session, ids: [], hits: p.ids.count)
         if firstTryPassed {
-            e.ids = await lifecycle.addUse(p.ids, key: UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: p.session), now: now)
+            let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: p.session)
+            let taken = await lifecycle.addUse(p.ids, key: key, now: now)
+            e.ids = taken
+            await addEvidence(taken, marks: p.marks, key: key, now: now, to: &e)
         } else { e.reason = "loop" }
         events.emit(e)
+    }
+
+    /// The evidence of the `taken` ids `marks` names, logged on `e` as one pair per id and kind (cite before get): an
+    /// id both cited and read appears twice.
+    private func addEvidence(_ taken: [UUID], marks: [UUID: Set<String>], key: UseKey, now: Date, to e: inout MemoryEvent) async {
+        let ev = await lifecycle.addEvidence(taken.filter { marks[$0] != nil }, key: key, now: now)   // shadow: no rule reads it
+        let pairs = ev.flatMap { id in ["cite", "get"].filter { marks[id]?.contains($0) == true }.map { (id, $0) } }
+        if !pairs.isEmpty { e.evidenced = pairs.map { $0.0 }; e.evidence = pairs.map { $0.1 } }
     }
 
     /// `turn.completed`: which of the session's pending ids the agent's last message names (`UseEvidence`), kept until the
@@ -856,19 +900,26 @@ actor MemoryService {
     /// memory, so the use was empty. A machine prompt drops them (`used`, reason `machine`); a loop attempt's last ones
     /// are judged by its verdict instead (`settleParked`). `user` has no default: every caller must say who wrote it.
     func resolvePending(for terminal: UUID, correction: Bool, user: Bool, now: Date = Date()) async {
-        let named = cited.removeValue(forKey: terminal) ?? [:]
+        // mg2: only the user's prompt consumes the marks; a machine prompt (the loop's nudge, an ask) leaves them for
+        // the next user prompt or the parked session's verdict
+        let named = user ? cited.removeValue(forKey: terminal) ?? [:] : [:]
+        if user { userPrompted.insert(terminal) }   // mg1: from now on this session's `flag --useful` may count
         guard let s = sessions[terminal] else { return }
         let ids = await lifecycle.takePending(session: s)
         guard !ids.isEmpty else { return }
         var e = MemoryEvent(type: .used, terminal: terminal, session: s, ids: [], hits: ids.count)
-        if correction { e.reason = "correction" } else if !user { e.reason = "machine" } else {
+        if correction { e.reason = "correction" } else if !user {
+            // mg4 (M-b): a loop's attempt keeps them (its marks stay in `cited`) for its verdict (`endSession` parks both)
+            if loopTerminals.contains(terminal) {
+                for id in ids where machineTaken[terminal]?.contains(id) != true { machineTaken[terminal, default: []].append(id) }
+                return
+            }
+            e.reason = "machine"
+        } else {
             let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: s)
             let taken = await lifecycle.addUse(ids, key: key, now: now)
             e.ids = taken
-            let ev = await lifecycle.addEvidence(taken.filter { named[$0] != nil }, key: key, now: now)   // shadow: no rule reads it
-            // one pair per id and kind (cite before get): an id both cited and read appears twice
-            let pairs = ev.flatMap { id in ["cite", "get"].filter { named[id]?.contains($0) == true }.map { (id, $0) } }
-            if !pairs.isEmpty { e.evidenced = pairs.map { $0.0 }; e.evidence = pairs.map { $0.1 } }
+            await addEvidence(taken, marks: named, key: key, now: now, to: &e)
         }
         events.emit(e)
     }
@@ -882,12 +933,18 @@ actor MemoryService {
 
     /// A use and its evidence `kind` (flag) now, logged as its own `used` with `where` = `kind` (not a prompt's: the v1
     /// precision leaves it out). An id this session flagged wrong/outdated takes neither.
-    private func useWithEvidence(_ kind: String, _ ids: [UUID], session s: String, terminal: UUID?, now: Date) async {
+    /// Whether any use counted (a new UseKey): a repeat counts nothing.
+    @discardableResult
+    private func useWithEvidence(_ kind: String, _ ids: [UUID], session s: String, terminal: UUID?, now: Date) async -> Bool {
         let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: s)
+        var fresh: [UUID] = []   // `addUse` takes an id that already holds `key` too: only these are a new use
+        for id in ids where await lifecycle.entry(id)?.usefulUses.contains(key) != true { fresh.append(id) }
         let taken = await lifecycle.addUse(ids, key: key, now: now)
+        let counted = taken.contains { fresh.contains($0) }
         let ev = await lifecycle.addEvidence(taken, key: key, now: now)
-        guard !ev.isEmpty else { return }
+        guard !ev.isEmpty else { return counted }
         events.emit(MemoryEvent(type: .used, terminal: terminal, session: s, ids: taken, where: kind, evidenced: ev, evidence: ev.map { _ in kind }))
+        return counted
     }
 
     /// The caller's session and the injected id `prefix` names (full UUID or a case-insensitive prefix of 4+ characters).
@@ -909,7 +966,21 @@ actor MemoryService {
         let sticky = record.map { $0.pinned || $0.reviewed } ?? false
         let day = LifecycleRules.dayFormatter.string(from: now)
         if verdict == .useful {
-            if live { await useWithEvidence("flag", [id], session: session, terminal: terminal, now: now) }
+            // mg1: an agent's own `--useful` alone must not earn a memory. It counts only in a session that got a prompt
+            // of the user's own, at most `usefulFlagCap` a session; otherwise it is recorded (`flagged`) and logged
+            // `used` with reason `machine`/`cap`, counting neither use nor evidence.
+            if live {
+                let t = terminal.flatMap { userPrompted.contains($0) ? $0 : nil }
+                if let t, usefulCounted[t, default: 0] < Self.usefulFlagCap {
+                    // mg4 (m6): taken before the await (reentrancy: no 4th slips past the cap), given back on a repeat
+                    usefulCounted[t, default: 0] += 1
+                    if !(await useWithEvidence("flag", [id], session: session, terminal: terminal, now: now)) { usefulCounted[t, default: 1] -= 1 }
+                } else {
+                    var e = MemoryEvent(type: .used, terminal: terminal, session: session, ids: [], where: "flag", hits: 1)
+                    e.reason = t == nil ? "machine" : "cap"
+                    events.emit(e)
+                }
+            }
             noteLifecycle(.flagged, id, store: await lifecycle.entry(id)?.store, verdict: verdict.rawValue, terminal: terminal)
             return (false, false)
         }

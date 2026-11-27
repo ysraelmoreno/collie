@@ -20,19 +20,31 @@ enum HookCommands {
             let prompt = isPrompt ? HookPayload.userPromptSubmitPrompt(stdinJSON: stdin) : nil
             if isPrompt && prompt == nil { log("claude-prompt: no prompt in the stdin payload"); return }
             let source = isPrompt ? nil : HookPayload.claudeSessionSource(stdinJSON: stdin)
-            if let out = await MemoryHookClient.output(event: isPrompt ? .userPromptSubmit : .sessionStart, prompt: prompt, source: source,
+            let env = ProcessInfo.processInfo.environment
+            let memory = await MemoryHookClient.output(event: isPrompt ? .userPromptSubmit : .sessionStart, prompt: prompt, source: source,
                                                        transcript: HookPayload.transcriptPath(stdinJSON: stdin),
-                                                       env: ProcessInfo.processInfo.environment, onError: { log("\(a[0]): \($0)") }) {
-                print(out)
-            }
+                                                       env: env, onError: { log("\(a[0]): \($0)") })
+            // h4: the harness's pre-check goes in by UserPromptSubmit (SessionStart fails with EPERM in the sandbox)
+            let harness = isPrompt ? await HarnessHookClient.reply(event: .prompt, payload: stdin, env: env, timeout: 8,
+                                                                   onError: { log("claude-prompt: \($0)") }) : .none
+            if let out = HarnessHookClient.mergePrompt(harness, memory: memory) { print(out) }
             return
         case "cursor-session-start":
             // Cursor's plugin sessionStart (AgentLaunch.cursorPlugin): the same text as Claude's SessionStart
-            let stdin = FileHandle.standardInput.readDataToEndOfFile()
-            if let out = await MemoryHookClient.output(event: .sessionStart, prompt: nil, transcript: HookPayload.transcriptPath(stdinJSON: stdin),
-                                                       session: HookPayload.sessionId(stdinJSON: stdin), cursor: true, env: ProcessInfo.processInfo.environment, onError: { log("\(a[0]): \($0)") }) {
-                print(out)
-            }
+            let stdin = FileHandle.standardInput.readDataToEndOfFile(), env = ProcessInfo.processInfo.environment
+            let memory = await MemoryHookClient.output(event: .sessionStart, prompt: nil, transcript: HookPayload.transcriptPath(stdinJSON: stdin),
+                                                       session: HookPayload.sessionId(stdinJSON: stdin), cursor: true, env: env, onError: { log("\(a[0]): \($0)") })
+            // h6: the harness's pre-check goes in here (Cursor's sessionStart works in the sandbox); never blocks
+            let harness = await HarnessHookClient.reply(event: .cursorStart, payload: stdin, env: env, timeout: 8, onError: { log("cursor-session-start: \($0)") })
+            if let out = HarnessHook.mergeCursorStart(harness, memory: memory) { print(out) }
+            return
+        case "cursor-pretool":
+            // h6: preToolUse against the committed harness; prints `{"permission":"deny","user_message":…}` only (exit 0)
+            // hb6 m1: its wait and fail-closed come in argv (`HarnessHook.PretoolPolicy`, from the harness at launch)
+            let data = try pretoolPayload("cursor-pretool"), o = HarnessHook.PretoolPolicy.parse(a)
+            if let out = HarnessHook.cursorPretoolJSON(await HarnessHookClient.reply(event: .cursorPretool, payload: data, env: ProcessInfo.processInfo.environment,
+                                                                                     timeout: o.timeout, failClosed: o.failClosed,
+                                                                                     onError: { log("cursor-pretool: \($0)") })) { print(out) }
             return
         case "claude-tool", "claude-subagent-stop", "claude-precompact", "claude-session-end", "claude-notification":
             // the work registry and approvals: the raw payload goes to the daemon, which parses it (WorkHookParser, HookPayload)
@@ -63,11 +75,18 @@ enum HookCommands {
             statusline()
             return
         case "claude-stop":
-            // prints the block reply only when a plug-in or the daemon asks for one; every failure is just a log line (fail open)
-            if let out = await PluginHookClient.stopOutput(stdin: FileHandle.standardInput.readDataToEndOfFile(),
-                                                           env: ProcessInfo.processInfo.environment, onError: { log("claude-stop: \($0)") }) {
-                print(out)
-            }
+            // prints the block reply only when the harness, a plug-in or the daemon asks for one; every failure is just a log line (fail open)
+            let stdin = FileHandle.standardInput.readDataToEndOfFile(), env = ProcessInfo.processInfo.environment
+            // h4: the harness first, it reads the turn's files before plugin.hook (`stop`) takes them
+            let harness = await HarnessHookClient.reply(event: .stop, payload: stdin, env: env, timeout: Double(HarnessConfig.timeoutRange.upperBound + 5), onError: { log("claude-stop: \($0)") })
+            let other = await PluginHookClient.stopOutput(stdin: stdin, env: env, onError: { log("claude-stop: \($0)") })
+            if let out = HarnessHookClient.mergeStop(harness, other: other) { print(out) }
+            return
+        case "claude-pretool":
+            // h4: PreToolUse (Bash|Edit|Write|MultiEdit|NotebookEdit): the daemon decides with the committed harness; prints deny/context only
+            let data = try pretoolPayload("claude-pretool"), o = HarnessHook.PretoolPolicy.parse(a)
+            if let out = await HarnessHookClient.reply(event: .pretool, payload: data, env: ProcessInfo.processInfo.environment,
+                                                       timeout: o.timeout, failClosed: o.failClosed, onError: { log("claude-pretool: \($0)") }).json(.pretool) { print(out) }
             return
         case "codex-notify":
             source = "codex"
@@ -98,6 +117,16 @@ enum HookCommands {
         if let out = ClaudeRateLimits.runUserCommand(cmd, stdin: data, env: env.merging(["COLLIE_STATUSLINE_CHILD": "1"]) { $1 }) {
             FileHandle.standardOutput.write(out)
         }
+    }
+
+    /// hb4: a pretool payload up to `HarnessHook.maxPayload`; above it, drained and cut to what decides it (`HarnessHook.oversized`).
+    private static func pretoolPayload(_ hook: String) throws -> Data {
+        let stdin = FileHandle.standardInput
+        let data = try stdin.read(upToCount: HarnessHook.maxPayload + 1) ?? Data()
+        guard data.count > HarnessHook.maxPayload else { return data }
+        while let more = try stdin.read(upToCount: 1 << 16), !more.isEmpty {}   // drained: the agent's write never breaks
+        log("\(hook): payload over 1 MiB, cut to its tool and path")
+        return HarnessHook.oversized(head: data.prefix(HarnessHook.maxPayload))
     }
 
     /// `command` with the terminal's credentials (COLLIE_SOCKET/COLLIE_TERMINAL_ID/COLLIE_TOKEN).

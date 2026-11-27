@@ -189,18 +189,32 @@ extension CommandRouter {
 
     /// F3: who is in a turn in the paddock's worktree `dir`, but the agents of lanes and fields (their own trees) and the
     /// Shepherd `shepherd` when all it has open is waiting (`fieldShepherdOnlyWaits`).
+    /// Andares a4: the terminals of an andar (`andarId` set) work in the andar's own worktree, never the paddock's.
     func fieldPaddockBusy(paddock: UUID, dir: URL, shepherd: UUID?) async -> String? {
-        var skip: UUID?
-        if let s = shepherd {
-            let live = (ownWaits[s]?.values.map { $0 } ?? []).filter { (lastToolCall[s] ?? -1) < $0.seq && Self.clientAlive($0.pid) }.count
-            let waits = live + (await asks.blocking(from: s)) + (fieldLandHolds[s] ?? 0)
-            if Self.fieldShepherdOnlyWaits(open: openRequests[s] ?? 0, waits: waits) { skip = s }
-        }
+        let skip = await shepherdSkip(shepherd)
         for t in Self.loopReaching(ws.terminals, paddock: paddock, starter: skip, dir: dir, reviewers: loopReviewers)
-        where !LaneWorktree.isLane(URL(fileURLWithPath: t.cwd)) {
+        where t.andarId == nil && !LaneWorktree.isLane(URL(fileURLWithPath: t.cwd)) {
             if await targetBusy(t.id) { return t.name }
         }
         return nil
+    }
+
+    /// Andares a4: who is in a turn in the andar `andarId` (its terminals share one worktree), but the Shepherd
+    /// `shepherd` when all it has open is waiting. Sibling of `fieldPaddockBusy`, for the andar's own loop (stage 2).
+    func andarBusy(andarId: UUID, shepherd: UUID?) async -> String? {
+        let skip = await shepherdSkip(shepherd)
+        for t in ws.terminals where t.andarId == andarId && t.id != skip && !loopReviewers.contains(t.id) {
+            if await targetBusy(t.id) { return t.name }
+        }
+        return nil
+    }
+
+    /// The Shepherd to leave out of a busy check: `shepherd` when it only waits (`fieldShepherdOnlyWaits`).
+    private func shepherdSkip(_ shepherd: UUID?) async -> UUID? {
+        guard let s = shepherd else { return nil }
+        let live = (ownWaits[s]?.values.map { $0 } ?? []).filter { (lastToolCall[s] ?? -1) < $0.seq && Self.clientAlive($0.pid) }.count
+        let waits = live + (await asks.blocking(from: s)) + (fieldLandHolds[s] ?? 0)
+        return Self.fieldShepherdOnlyWaits(open: openRequests[s] ?? 0, waits: waits) ? s : nil
     }
 
     /// F3 (spec, answer 6): the Shepherd only waits: every request it has open is an `ask`, a `wait`/`work wait` or a

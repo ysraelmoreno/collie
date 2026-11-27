@@ -22,6 +22,7 @@ extension CommandRouter {
         switch r.command {
         case "summon": return try await summon(r, by: me)
         case "field.list", "field.land", "field.drop": return try await fieldCommand(r, by: me)
+        case "andar.new", "andar.list", "andar.get", "andar.drop": return try await andarCommand(r, by: me)
         case "dismiss":
             let t = try peer("target")
             // a sub-Shepherd only by the one that summoned it; its own summoned go first (the app's Shepherd never)
@@ -146,7 +147,9 @@ extension CommandRouter {
         }
         _ = try connectTargets(r, by: me)   // before the launch: a refused target creates nothing
         // F4: `--field` (or the paddock's `fields.default`): checked before anything is made; never for the loop's own
-        let fieldPick = lane == nil && scratch == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil
+        // andares a2: `--andar` (an existing andar of the paddock), checked before anything is made; no field with it
+        let andarPick = lane == nil && scratch == nil ? try andarWanted(r, by: me, asShepherd: asShepherd) : nil
+        let fieldPick = lane == nil && scratch == nil && andarPick == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil
         let id = UUID()
         var fieldLane: Lane?
         var paddockId = me.paddockId, cwd = me.cwd
@@ -183,6 +186,13 @@ extension CommandRouter {
                 }
             } catch { await unfield(id, fl, paddock: fieldPick.paddock); throw error }
         }
+        if let andarPick {
+            // a2: the andar's worktree (the daemon made it), vetted as a lane: the same strict profile; never created here
+            cwd = try Self.vetLane(URL(fileURLWithPath: andarPick.path), paddock: andarPick.paddock).path
+            guard ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir).path == cwd else {
+                throw ProtocolError(code: .unavailable, message: "andar \(cwd) is not its own project root")
+            }
+        }
         if let scratch {
             // the daemon made the folder itself: no card, as for a lane
             guard lane == nil, str(r, "paddock") == nil, str(r, "cwd") == nil else {
@@ -192,7 +202,7 @@ extension CommandRouter {
         }
         // DX backlog 15, strict mode: outside the project only into a folder the user released to this Shepherd; else a card
         var anywhere = startedOpen(me)
-        if lane == nil, scratch == nil, fieldLane == nil, !anywhere, !ProjectRoot.contains(cwd, root: allowed) {
+        if lane == nil, scratch == nil, fieldLane == nil, andarPick == nil, !anywhere, !ProjectRoot.contains(cwd, root: allowed) {
             let released = SandboxGrantStore.applicable(sandboxGrants, terminal: me.id, project: me.projectRoot, lot: ws.lot(of: me.id)?.id)
                 .contains { $0.access == .write && ProjectRoot.contains(cwd, root: URL(fileURLWithPath: $0.path)) }
             guard released else {
@@ -204,11 +214,12 @@ extension CommandRouter {
             }
             anywhere = true
         }
-        let root = lane != nil || scratch != nil || fieldLane != nil ? URL(fileURLWithPath: cwd)
+        let root = lane != nil || scratch != nil || fieldLane != nil || andarPick != nil ? URL(fileURLWithPath: cwd)
             : try childProject(cwd: cwd, paddock: ws.paddocks.first { $0.id == paddockId }, allowed: allowed, open: anywhere)
         var rec = TerminalRecord(id: id, name: name, preset: preset, command: command,
                                  cwd: cwd, isShepherd: false, paddockId: paddockId, projectRoot: root.path)
         if let fl = fieldLane { rec.field = FieldRef(name: name, branch: fl.branch, base: fl.base, path: cwd) }
+        rec.andarId = andarPick?.andar.id
         rec.model = model
         rec.isShepherd = asShepherd   // before the launch: COLLIE_SHEPHERD and the Shepherd orientation come with the first session
         rec.summonedBy = me.id
@@ -235,6 +246,7 @@ extension CommandRouter {
             // F2 W1: a reviewer joins no lot (no lot_board of the judged agent's group, reviewerNoMcp)
             if scratch == nil, let l = ws.lot(of: me.id) { try await place([rec.id], in: l.id); result["lot"] = .string(l.name) }   // grouping, never reach
         } catch { await unfield(rec.id, fieldLane, paddock: fieldPick?.paddock); try? await remove(rec); throw error }
+        if let a = andarPick?.andar { result["andar"] = .object(["name": .string(a.name), "branch": .string(a.branch), "path": .string(cwd)]) }
         if let fl = fieldLane { result["field"] = .object(["name": .string(name), "branch": .string(fl.branch), "path": .string(cwd)]) }
         if let p = str(r, "prompt"), !p.isEmpty {
             // the summon exists either way: report, don't fail (a retry would hit "already exists")

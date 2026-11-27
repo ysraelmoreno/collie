@@ -1,0 +1,77 @@
+<title>Andares no Collie</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: uma coluna de leitura com três cartões de opção e uma tabela de comparação */
+:root{--bg:#F5F6FA;--surface:#FFFFFF;--ink:#171B2E;--ink2:#4A5272;--muted:#6B7391;--line:#DDE1EE;--accent:#2F6BFF;--ok:#12805C;--font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0E1326;--surface:#161C36;--ink:#E8ECF8;--ink2:#B6BEDB;--muted:#8C95B8;--line:#262E52;--accent:#93A4FF;--ok:#6EE7B7;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0E1326;--surface:#161C36;--ink:#E8ECF8;--ink2:#B6BEDB;--muted:#8C95B8;--line:#262E52;--accent:#93A4FF;--ok:#6EE7B7;color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--font);padding-block:40px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px;text-wrap:balance}
+h2{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+p{margin:0;color:var(--ink2);max-width:68ch}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card h3{margin:0;font-size:17px}
+.card .k{font:12px var(--mono);color:var(--muted)}
+.card ul{margin:0;padding-left:18px;color:var(--ink2);font-size:14px}
+.card li+li{margin-top:4px}
+.go{margin-top:auto;display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:8px;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none;align-self:flex-start}
+.go:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:14px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--ink2)}
+th{color:var(--muted);font-weight:600}
+td:first-child{color:var(--ink);font-weight:600;width:24%}
+.note{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:14px}
+.note b{color:var(--ink)}
+</style>
+<div class="wrap">
+  <header>
+    <h1>Andares no Collie</h1>
+    <p>Três formas de mostrar andares na lateral única. Todas mantêm a lateral e o canvas da opção 2 e mudam onde o andar aparece. Cada uma é um protótipo clicável, com o laço de pagamentos rodando e quatro desfechos de landing para experimentar. A 3 é a que combina as duas primeiras.</p>
+  </header>
+
+  <section aria-labelledby="ops">
+    <h2 id="ops">As opções</h2>
+    <div class="cards">
+      <article class="card">
+        <span class="k">opção 1</span>
+        <h3>Quadros por andar</h3>
+        <p>Todos os andares no mesmo canvas, cada um num quadro com os botões do seu estado.</p>
+        <ul><li>Vê o cercado e os andares lado a lado.</li><li>O canvas fica alto com muitos andares.</li></ul>
+        <a class="go" href="1-quadros.html">Abrir protótipo</a>
+      </article>
+      <article class="card">
+        <span class="k">opção 2</span>
+        <h3>Abas de andar</h3>
+        <p>Um contexto por vez. Abas no topo trocam entre a base e cada andar, e uma barra mostra o estado e as ações.</p>
+        <ul><li>Leitura confortável, escala para muitos andares.</li><li>Não compara dois andares ao mesmo tempo.</li></ul>
+        <a class="go" href="2-abas.html">Abrir protótipo</a>
+      </article>
+      <article class="card">
+        <span class="k">opção 3 · recomendada</span>
+        <h3>Todos e abas</h3>
+        <p>A aba “Todos” é um canvas com um quadro por contexto, como na opção 1. Cada aba de andar é o canvas próprio dele.</p>
+        <ul><li>Visão geral e foco no mesmo lugar.</li><li>Crescer um andar não mexe nos terminais de outro: só os quadros de baixo descem em “Todos”.</li></ul>
+        <a class="go" href="3-hibrido.html">Abrir protótipo</a>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="cmp">
+    <h2 id="cmp">Comparação</h2>
+    <div class="tw">
+      <table>
+        <tr><th></th><th>1 · Quadros</th><th>2 · Abas</th><th>3 · Todos e abas</th></tr>
+        <tr><td>Canvas</td><td>um só, com todos os andares</td><td>um por andar</td><td>um por andar, mais “Todos” com os quadros</td></tr>
+        <tr><td>Se um andar crescer</td><td>passa por cima do de baixo, ou algo se move sozinho</td><td>nada mais se mexe</td><td>o canvas do andar cresce sozinho; em “Todos” só os quadros descem</td></tr>
+        <tr><td>Ver tudo de relance</td><td>sim</td><td>só pelo estado nas abas</td><td>sim, na aba Todos</td></tr>
+        <tr><td>Decisão de risco</td><td>no quadro e em “Precisa de você”</td><td>na barra do andar, ponto na aba</td><td>no quadro em Todos e na barra da aba</td></tr>
+        <tr><td>Custo de implementação</td><td>médio: quadros e zoom no canvas</td><td>baixo: filtra o canvas atual</td><td>médio: abas mais uma aba de composição</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <p class="note"><b>É uma prévia.</b> Nada disso existe no app. A onda 1 do código entrega o modelo e a CLI (<code>andar new|list|get|drop</code>, <code>summon --andar</code>, memória compartilhada, sem pausar o laço do cercado). Quadros, botões e landing ficam para as ondas seguintes. Os protótipos pedem tela de computador (largura mínima de cerca de 1100 px) e têm o botão “Notas de UX”.</p>
+</div>

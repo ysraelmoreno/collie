@@ -491,7 +491,7 @@ actor WorkLoop {
         // the task must not stay `inProgress` with its job running. Like `.reopen`: the task is open again, the attempt
         // is not counted on it, the tree is left as it is, and the loop stops here (no next task on a broken engine).
         let at = host.now(), what = run.fault.map { " (\($0))" } ?? ""
-        if let agent = state.agent { await host.dismiss(agent) }
+        if let agent = state.agent { await host.dismiss(agent); await host.memoryVerdict(agent, firstTryPassed: false) }   // mg2: discarded
         await record(w.id, &run) { x in
             if let i = x.tasks.firstIndex(where: { $0.id == task.id }), x.tasks[i].state == .inProgress { x.tasks[i].state = .open }
             Self.endJob(&x, name, tr("loop: estado inesperado do motor", "loop: unexpected engine state"), at: at)

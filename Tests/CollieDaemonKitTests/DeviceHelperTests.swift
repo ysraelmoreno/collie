@@ -13,6 +13,7 @@ import CollieProtocol
 /// acknowledged, `click` answering `node gone` while `goneClicks` lasts. `subscribe` is acknowledged and the connection
 /// kept: an event is pushed at each of `pushes` (ms after the ack), then it is closed with `drop`, else held open.
 /// `ops` logs each request line. `set(dumps:)` (wf1): each dump takes the next answer of the list, then the last stays.
+/// `set(clickError:)` (wg1): every `click` answers that error (after `goneClicks`).
 final class FakeHelper: @unchecked Sendable {
     let port: UInt16
     private let lfd: Int32
@@ -57,6 +58,12 @@ final class FakeHelper: @unchecked Sendable {
     }
 
     func set(emptyDumps: Int) { lock.withLock { state.emptyDumps = emptyDumps } }
+
+    func set(clickError: String?) { lock.withLock { self.clickError = clickError } }
+    private var clickError: String?
+    /// wg5 (m3): every `click` is read and its connection closed with no answer (it may have acted; the daemon cannot know).
+    func set(dropClicks: Bool) { lock.withLock { self.dropClicks = dropClicks } }
+    private var dropClicks = false
 
     func set(dumps: [String]) { lock.withLock { queue = dumps.map { $0.replacingOccurrences(of: "\n", with: "") } } }
     private var queue: [String] = []
@@ -105,12 +112,15 @@ final class FakeHelper: @unchecked Sendable {
             reply = empty ? #"{"ok":true,"root":true,"nodes":[],"id":1}"#
                 : nodes.map { #"{"ok":true,"root":true,"id":1,"nodes":\#($0)}"# }
                 ?? #"{"ok":true,"root":true,"id":1,"nodes":[{"p":[0],"text":"Combos","desc":"","id":"","cls":"android.widget.TextView","b":[0,0,10,10],"clk":true,"sel":false,"chk":false,"en":true,"foc":false,"scr":false,"pw":false}]}"#
+        case "click" where lock.withLock({ dropClicks }): close(c); return   // wg5: the click taken, never answered
         case "click":
             let stale = lock.withLock { () -> Bool in
                 guard gone > 0 else { return false }
                 gone -= 1; return true
             }
-            reply = stale ? #"{"ok":false,"error":"node gone","id":1}"# : #"{"ok":true,"via":"action","id":1}"#
+            let refused = lock.withLock { clickError }
+            reply = stale ? #"{"ok":false,"error":"node gone","id":1}"#
+                : refused.map { #"{"ok":false,"error":"java.lang.IllegalStateException: \#($0)","id":1}"# } ?? #"{"ok":true,"via":"action","id":1}"#
         case "subscribe": subscribed(c); return
         case "tap", "swipe", "text", "global": reply = #"{"ok":true,"id":1}"#
         default: reply = #"{"ok":false,"error":"unknown op"}"#
@@ -283,7 +293,7 @@ private func field(_ v: JSONValue, _ k: String) -> JSONValue? { if case .object(
         #expect(await adb.services == "com.other/.Talk:\(HelperProtocol.service)")
     }
 
-    @Test func versionIsThree() { #expect(HelperProtocol.version == 3) }
+    @Test func versionIsFour() { #expect(HelperProtocol.version == 4) }   // wg1: click stops at the first clickable, checks expect
 
     @Test func oldVersionIsReinstalled() async throws {
         let srv = try FakeHelper(installed: true, version: 1); defer { srv.stop() }   // v1: the one that kept the socket

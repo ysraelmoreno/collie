@@ -191,6 +191,49 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   com `--check`; sem arquivo, área inexistente ou arquivo inválido = erro). `collie work run` sem `--gate`/`--precheck`
   usa os do arquivo do cercado (a flag vence; arquivo inválido = padrões de hoje e um `warning` no retorno); cartão e
   aviso "Laço iniciado" dizem "portão (collie-work.json)".
+- **Harness fora de laço (h1-h3):** chave `harness` do `collie-work.json` (`HarnessConfig`, leitor estrito; `precheck`,
+  `edit`, `turnEnd`, `commit`, `guardrails.deny/protect/requireBefore`; modos `advisory|ask|block`) e o casador
+  `HarnessMatcher` (segmentos, normalização, fail-closed, regras embutidas contra o contorno do git). `collie work config`
+  lista a harness **commitada** em HEAD; `collie harness explain "<comando>"` (MCP `harness_explain`, qualquer terminal)
+  diz regra, modo, mensagem e o check do `requireBefore` sem executar nada.
+- **Hooks do Claude na harness (h4):** `PreToolUse` (`collie hook claude-pretool`, `Bash|Edit|Write|MultiEdit`), `Stop`
+  (`turnEnd`, no máximo 3 bloqueios seguidos) e o `precheck` por `UserPromptSubmit` perguntam ao daemon (`guard.hook`,
+  `HarnessHook`) com a harness commitada. Laço rodando no cercado ou sem `harness`: libera. `ask` sem cartão no app
+  ainda: recusado. Harness ilegível: libera com aviso (salvo a já lida na sessão).
+- **Hooks de git na harness (h5):** o daemon escreve por terminal `sandbox/<id>/git-hooks` (0555, fora do worktree;
+  `HarnessGitHooks`) com `pre-commit` e `pre-push` finos (`collie harness git <hook>`) e entrega `core.hooksPath` por
+  `GIT_CONFIG_COUNT/KEY/VALUE` no env do terminal (nunca `.git/config`). `harness.git` (só terminal) aplica `commit`
+  (`run`/`"gate"`, modos) e o `requireBefore` que casa `git push` (roda o check; falhou: recusa). Laço rodando, sem
+  `harness` ou outro repositório que não o do terminal: exit 0; daemon fora: avisa e deixa. Depois de passar, o CLI roda
+  o hook do próprio repositório (`core.hooksPath` local ou `.git/hooks`). `collie harness doctor` acusa pasta ausente,
+  ilegível (o git falharia aberto) ou gravável. Honestidade: segura o agente cooperativo; `--no-verify`, `-c
+  core.hooksPath`, `GIT_CONFIG_*` e `config --unset` só são recusados pelas regras embutidas da h2 no `PreToolUse` (só
+  Claude), e o push de verdade só é barrado fora do terminal (proteção de branch no remoto). `ask` sem cartão no app
+  ainda: recusado.
+- **Hooks do Cursor na harness (h6):** o plugin do Cursor (`cursorPlugin`) acrescenta ao `preToolUse` o
+  `collie hook cursor-pretool` (array simples por evento; array duplo o Cursor ignora): a mesma decisão da h4
+  (`HarnessHook.cursorPretool`, `Shell` vira `Bash`, as ferramentas de escrita viram `Write`), recusa por
+  `{"permission":"deny","user_message":…}` com exit 0. O `precheck` entra pelo `sessionStart` (`cursor-session-start`),
+  nunca bloqueia. Sem hook de fim de turno: quando o daemon vê o Cursor ocioso com arquivos alterados (`cursorStop`),
+  roda o `turnEnd` e, falhando, digita o resultado como follow-up (no máximo 3 por sessão); `block` vale como
+  `advisory`, com o aviso em `collie harness explain` (tabela `pode bloquear` por camada, Claude e Cursor) e em
+  `collie harness doctor` de um terminal Cursor.
+- **Linha de base da harness (hb1):** por cercado, fora do worktree (`harness-pins/<cercado>.json` na pasta do daemon;
+  `HarnessPin`): a primeira harness legível e o commit dela. Hooks, `harness explain` e `work config` aplicam a base; um
+  HEAD igual ou mais estrito (`isAtLeastAsStrict`) vira a base sozinho, um mais frouxo (regra removida, modo rebaixado,
+  sem harness, ilegível, HEAD sem commit) é ignorado com aviso. Só `harness.adopt` (admin, do app) troca a base.
+  `collie-work.json` e `.collie/**` são protegidos por padrão (`HarnessMatcher.builtInProtect`).
+- **Env apagado e alias de git (hb2):** embutidas `block` `gitEnvironmentCleared` (`unset`, `env -u`/`--unset`,
+  `export -n`, `declare`/`typeset +x` de `GIT_CONFIG*`/`GIT_DIR`/`GIT_WORK_TREE`/`GIT_EXEC_PATH`; `env -i`/`-`/
+  `--ignore-environment` antes do git) e `gitAlias` (`git -c alias.*`, `git config … alias.*`, valor com `--no-verify`).
+  `env` é lido com todas as opções. Num empate, a regra `deny` do dev dá o nome ao bloqueio.
+- **Evidência de check e arquivos do turno (hb5):** `collie harness check <gate|smoke|área>` (MCP `harness_check`, só
+  terminal) roda o check commitado no runner do terminal e grava `{nome, passou, treeHash}` por terminal
+  (`HarnessEvidence`; `treeHash` = HEAD mais status e hash de cada arquivo sujo ou não rastreado). `requireBefore` (no
+  `PreToolUse` e no `pre-push`) só passa com registro aprovado no mesmo `treeHash`; editar depois pede de novo. A recusa
+  diz "rode `collie harness check <nome>`". O `turnEnd` (Stop do Claude, Cursor ocioso) pega os arquivos por diff de
+  estado (`git status` + hash) entre o início do turno (`UserPromptSubmit`/`sessionStart`, ou o fim do anterior) e o
+  fim, então edição só pelo shell conta; a lista das ferramentas de escrita só ordena. Mais de 500 arquivos: `smoke`.
 - **Doutor da fábrica (U3):** `collie factory doctor [--json] [--min 0-3] [--terminal]` (só CLI) dá nota 0 a 3 por
   camada (`static`, `judge`, `verification`, `review`, `prose`, `guardrails`; FRACO 0-1, OK 2, FORTE 3) com evidência
   e próxima ação, lendo `collie-work.json` (com `factory`, U1), os scripts que os comandos citam e os `check-*.sh` (até

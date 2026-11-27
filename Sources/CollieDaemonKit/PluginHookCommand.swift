@@ -38,6 +38,10 @@ extension CommandRouter {
     /// a prompt; the continuation's own end runs nothing. `guide` is ignored, as for Claude. `run` replaces the helpers (tests).
     func cursorStop(_ tid: UUID, run: (([String]) async -> PluginHooks.Verdict)? = nil) async {
         guard let me = ws.terminals.first(where: { $0.id == tid }) else { return }
+        // h6: the harness's turnEnd first (it reads the turn's files before they are taken); a failure is a follow-up, never a block
+        if run == nil, let followUp = await harnessCursorTurnEnd(me, files: pluginTurn.peek(tid)) {
+            try? await asks.inject(to: tid, prompt: followUp, afterQuiet: true)
+        }
         let files = pluginTurn.cursorEnd(tid)
         guard !files.isEmpty else { return }
         let v: PluginHooks.Verdict

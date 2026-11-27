@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the harness tasks (docs/superpowers/specs/harness/h*.md): scripts/check-harness.sh h1|h2|h3
+# Checks of the harness tasks (docs/superpowers/specs/harness/h*.md): scripts/check-harness.sh h1|h2|h3|h4|h5|h6
 # Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?h1|h2|h3}"
+ID="${1:?h1|h2|h3|h4|h5|h6}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
   local suite=$1 min=$2; shift 2
@@ -19,5 +19,13 @@ case "$ID" in
   h3) suite HarnessCommandTests
       grep -q "harness.explain" Sources/CollieProtocol/Commands.swift || { echo "falta harness.explain em Commands.swift (spec h3)" >&2; exit 1; }
       swift_min HarnessCommandTests 8 --filter ProjectWorkConfigTests --filter HarnessConfigTests --filter HarnessMatcherTests --filter CommandsTests ;;
+  h4) suite HarnessClaudeHookTests
+      grep -q "claude-pretool" Sources/CollieDaemonKit/AgentLaunch.swift || { echo "falta claude-pretool em AgentLaunch.swift (spec h4)" >&2; exit 1; }
+      swift_min HarnessClaudeHookTests 12 --filter HarnessMatcherTests --filter HarnessCommandTests --filter AgentLaunchTests ;;
+  h5) suite HarnessGitHooksTests
+      swift_min HarnessGitHooksTests 8 --filter HarnessClaudeHookTests --filter HarnessCommandTests --filter AgentLaunchTests ;;
+  h6) suite HarnessCursorHookTests
+      grep -q "cursor-pretool" Sources/CollieDaemonKit/AgentLaunch.swift || { echo "falta cursor-pretool em AgentLaunch.swift (spec h6)" >&2; exit 1; }
+      swift_min HarnessCursorHookTests 10 --filter HarnessClaudeHookTests --filter HarnessMatcherTests --filter AgentLaunchTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

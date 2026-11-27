@@ -54,6 +54,13 @@ final class MemoryIndex {
             CREATE TABLE IF NOT EXISTS chunk_vecs(id INTEGER PRIMARY KEY, lang TEXT NOT NULL, v BLOB NOT NULL);
             CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(heading, body, source, tokenize='unicode61 remove_diacritics 2');
             """)
+        // v4 is the `readsMigrated` marker (mg3): the reads counted while injection called noteRead (before ma1) gave
+        // old memories a frozen ×2; they start over once. lastReadAt and missingSince stay; the markdown files are not touched.
+        // mg4 (m8): all or nothing. A failed UPDATE rolls back (user_version stays 3) and the index opens anyway: the
+        // reset is retried on the next open. ponytail: a cache with stale reads beats no memory search.
+        if version < 4, (try? exec("BEGIN IMMEDIATE")) != nil {
+            do { try exec("UPDATE stats SET reads = 0; PRAGMA user_version = 4;"); try exec("COMMIT") } catch { try? exec("ROLLBACK") }
+        }
     }
 
     deinit { sqlite3_close_v2(db) }
@@ -253,8 +260,16 @@ final class MemoryIndex {
         }.joined(separator: " OR ")
     }
 
-    /// Reads (up to ×2) × recency, or ×1.5 pinned (pinned memories don't decay). Its one `?` is now.
-    private static let multiplier = "(1 + 0.1 * min(coalesce(s.reads, 0), 10)) * (CASE WHEN d.pinned THEN 1.5 ELSE collie_recency(? - d.updatedAt) END)"
+    /// Reads (up to ×2, only while the last read is within `readsWindow`) × recency, or ×1.5 pinned (pinned memories
+    /// don't decay). Its two `?` are now.
+    /// Known limit (mg4): the window looks at `lastReadAt` of the last read, not 30 days of each read: one fresh read
+    /// keeps every older read counting. Upgrade path: per-read timestamps (a reads table) if that bonus is gamed.
+    private static let multiplier = """
+        (1 + 0.1 * (CASE WHEN s.lastReadAt >= ? - \(readsWindow) THEN min(coalesce(s.reads, 0), 10) ELSE 0 END)) \
+        * (CASE WHEN d.pinned THEN 1.5 ELSE collie_recency(? - d.updatedAt) END)
+        """
+    /// Reads older than this no longer lift a memory (mg3).
+    static let readsWindow: Double = 30 * 86400
     static let vectorMin = 0.55
     /// Languages whose model may bring hits no word matched. pt is not one: its sentence model scores related and
     /// unrelated text alike (0.66–0.76), so its vectors only re-rank word hits (R3; meaning in pt comes from aliases).
@@ -289,22 +304,23 @@ final class MemoryIndex {
 
     /// `candidates` of this store alone, ranked.
     func search(_ query: String, vector: (lang: String, vector: [Float])? = nil, limit: Int, kinds: Set<MemoryKind>? = nil,
-                includeInactive: Bool = false) -> [MemoryHit] {
-        Array(Self.rank(candidates(query, vector: vector, limit: limit, kinds: kinds, includeInactive: includeInactive), lang: vector?.lang).prefix(limit))
+                includeInactive: Bool = false, now: Date = Date()) -> [MemoryHit] {
+        Array(Self.rank(candidates(query, vector: vector, limit: limit, kinds: kinds, includeInactive: includeInactive, now: now),
+                        lang: vector?.lang).prefix(limit))
     }
 
     /// Word hits (top `limit` by b × m) plus, for a `vectorOnlyLangs` vector, the records whose cosine is ≥ `vectorMin`;
     /// cut to this store's best `limit` before the bodies are read.
     /// ponytail: the cut ranks with this store's own bTop/cosine range; a merge across stores re-ranks on one scale.
     func candidates(_ query: String, vector: (lang: String, vector: [Float])? = nil, limit: Int, kinds: Set<MemoryKind>? = nil,
-                    includeInactive: Bool = false) -> [Candidate] {
+                    includeInactive: Bool = false, now: Date = Date()) -> [Candidate] {
         let match = MemoryIndex.ftsQuery(query)
         guard limit > 0, match != nil || vector != nil else { return [] }
         if let kinds, kinds.isEmpty { return [] }
         let kindList = kinds.map { $0.map(\.rawValue).sorted() } ?? []
         let kindFilter = kindList.isEmpty ? "" : "AND d.kind IN (\(kindList.map { _ in "?" }.joined(separator: ", ")))"
         let kindArgs = kindList.map { $0 as Any? }
-        let now = Date().timeIntervalSince1970
+        let now = now.timeIntervalSince1970
         var cand: [String: (b: Double, m: Double, cos: Double?)] = [:]
         if let match {
             let sql = """
@@ -313,7 +329,7 @@ final class MemoryIndex {
                 WHERE fts MATCH ? AND (? OR d.status = 'active') \(kindFilter)
                 ORDER BY b * m DESC LIMIT ?
                 """
-            try? self.query(sql, [now, match, includeInactive] + kindArgs + [limit]) { row in
+            try? self.query(sql, [now, now, match, includeInactive] + kindArgs + [limit]) { row in
                 cand[text(row, 0)] = (sqlite3_column_double(row, 1), sqlite3_column_double(row, 2), nil)
             }
         }
@@ -331,7 +347,7 @@ final class MemoryIndex {
             WHERE v.lang = ? AND (? OR d.status = 'active') \(kindFilter) \(idFilter)
             """
         var x = [Double](repeating: 0, count: q.count)
-        try? self.query(sql, [now, vector.lang, includeInactive] + kindArgs + only.map { $0 as Any? }) { row in
+        try? self.query(sql, [now, now, vector.lang, includeInactive] + kindArgs + only.map { $0 as Any? }) { row in
             guard qn > 0, let p = sqlite3_column_blob(row, 1) else { return }
             let n = Int(sqlite3_column_bytes(row, 1)) / MemoryLayout<Float>.size
             guard n == q.count else { return }   // another model's dimension
@@ -369,8 +385,8 @@ final class MemoryIndex {
         return out
     }
 
-    func noteRead(_ ids: [UUID]) {
-        let now = Date().timeIntervalSince1970
+    func noteRead(_ ids: [UUID], at date: Date = Date()) {
+        let now = date.timeIntervalSince1970
         for id in ids {
             try? query("""
                 INSERT INTO stats(id, reads, lastReadAt) VALUES(?, 1, ?)

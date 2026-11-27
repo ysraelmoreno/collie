@@ -15,6 +15,8 @@ public struct ProjectWorkConfig: Sendable, Equatable {
     public var factory: FactoryProfile?
     /// F1: the `fields` key (a summoned agent in its own worktree); nil when the file has none.
     public var fields: FieldsConfig?
+    /// h1: the `harness` key (checks and guardrails outside a loop), read strictly by `HarnessConfig`; nil when the file has none.
+    public var harness: HarnessConfig?
 
     public struct FieldsConfig: Sendable, Equatable {
         /// `summon` without a flag uses a field.
@@ -47,6 +49,8 @@ public struct ProjectWorkConfig: Sendable, Equatable {
         indirect case invalidFactory(FactoryProfile.ProfileError)
         /// F1: `fields.max` out of `FieldsConfig.maxRange`.
         case fieldsMax(Int)
+        /// h1: the `harness` key is there and wrong (an unknown field inside it is an error too, like `factory`).
+        indirect case invalidHarness(HarnessConfig.HarnessError)
 
         /// One line, in words. Names and keys come from the file: the renderer cleans them.
         public var message: String {
@@ -67,6 +71,7 @@ public struct ProjectWorkConfig: Sendable, Equatable {
             case .noAreas: tr("nenhuma área pedida", "no area requested")
             case .invalidFactory(let e): e.message
             case .fieldsMax(let n): tr("'fields.max' em collie-work.json é \(n); use de \(FieldsConfig.maxRange.lowerBound) a \(FieldsConfig.maxRange.upperBound)", "'fields.max' in collie-work.json is \(n); use \(FieldsConfig.maxRange.lowerBound) to \(FieldsConfig.maxRange.upperBound)")
+            case .invalidHarness(let e): e.message
             }
         }
     }
@@ -126,9 +131,16 @@ public struct ProjectWorkConfig: Sendable, Equatable {
                 c.fields = fc
                 warnings += f.keys.filter { $0 != "default" && $0 != "max" }.sorted().map { tr("chave desconhecida ignorada: fields.\($0)", "unknown key ignored: fields.\($0)") }
             }
+            // after `areas`: `requireBefore.check` names one of them
+            if let v = o["harness"] {
+                switch HarnessConfig.parse(v, areas: Set(c.areas.keys)) {
+                case .success(let h): c.harness = h
+                case .failure(let e): throw ConfigError.invalidHarness(e)
+                }
+            }
         } catch let e as ConfigError { return .failure(e) }
         catch { return .failure(.notJSON) }
-        let known = Set(commandKeys + ["version", "areas", "factory", "fields"])
+        let known = Set(commandKeys + ["version", "areas", "factory", "fields", "harness"])
         warnings = o.keys.filter { !known.contains($0) }.sorted().map { tr("chave desconhecida ignorada: \($0)", "unknown key ignored: \($0)") } + warnings
         return .success((c, warnings))
     }

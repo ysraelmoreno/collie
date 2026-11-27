@@ -8,7 +8,12 @@ public enum AgentLaunch {
     /// update: a name is never removed or renamed without a version in between (spec §4; AgentLaunchTests freezes it).
     static let hookSubcommands = ["claude-session-start", "claude-prompt", "cursor-session-start", "claude-tool",
                                   "claude-subagent-stop", "claude-precompact", "claude-session-end", "claude-notification",
-                                  "claude-statusline", "claude-stop", "codex-notify", "generic-stop", "cursor-tool"]
+                                  "claude-statusline", "claude-stop", "codex-notify", "generic-stop", "cursor-tool",
+                                  "claude-pretool", "cursor-pretool"]
+    /// Claude's Stop hook timeout: the harness's longest turnEnd plus the memory and plug-in calls.
+    static let stopTimeout = HarnessConfig.timeoutRange.upperBound + 10
+    /// The tools Claude's PreToolUse hook sees (`HarnessHook.pretool` reads `file_path` or `notebook_path`).
+    static let pretoolMatcher = "Bash|Edit|Write|MultiEdit|NotebookEdit"
     /// ` hook <sub>` for a launch command; `sub` must be in `hookSubcommands`.
     static func hookCommand(_ collie: URL, _ sub: String) -> String {
         assert(hookSubcommands.contains(sub), "hook \(sub) is not in AgentLaunch.hookSubcommands")
@@ -53,7 +58,9 @@ public enum AgentLaunch {
     /// sessionStart (§8) and preToolUse/postToolUse (§11) are what cursor-agent 2026.11.22 fires; sessionStart's `additional_context`
     /// (max 10 000 chars) carries the text Claude gets at SessionStart. `commands/` carries `/collie:loop` (`LoopCommand`). A stdio MCP child gets only HOME/LOGNAME/PATH/
     /// SHELL/TERM/USER from cursor, so the COLLIE_* names are listed as `${env:NAME}` (cursor expands them; no values on disk).
-    static func cursorPlugin(_ id: UUID, hooksDir: URL, collie: URL, shepherd: Bool = false) throws -> URL {
+    /// hb6 m1: `pretool` (the harness at launch) sets `cursor-pretool`'s timeout and argv (`HarnessHook.PretoolPolicy`).
+    static func cursorPlugin(_ id: UUID, hooksDir: URL, collie: URL, shepherd: Bool = false,
+                             pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy()) throws -> URL {
         let dir = cursorPluginDir(id, in: hooksDir)
         // a Shepherd's delegation rule is a rule (always applied), not a line of the orientation: that text has a 1500-character
         // cap, where it lost the "then hand over the task" step, and a Cursor Shepherd opened the terminal and did the work itself
@@ -62,9 +69,12 @@ public enum AgentLaunch {
         try write(["name": "collie", "version": "1.0.0", "description": "Collie orientation and tools"],
                   dir.appendingPathComponent(".cursor-plugin/plugin.json"))
         // preToolUse/postToolUse (spike REPORT §11): the in-turn mark, and a write becomes the plug-ins' `edit` (D1)
+        // h6: preToolUse also asks the harness (`cursor-pretool`: deny JSON, exit 0). One flat array per event: an array
+        // inside an array is ignored by cursor-agent without a word
         let tool = [["command": hookCommand(collie, "cursor-tool")]]
         try write(["version": 1, "hooks": ["sessionStart": [["command": hookCommand(collie, "cursor-session-start")]],
-                                           "preToolUse": tool, "postToolUse": tool]],
+                                           "preToolUse": tool + [["command": hookCommand(collie, "cursor-pretool") + pretool.args, "timeout": pretool.timeout]],
+                                           "postToolUse": tool]],
                   dir.appendingPathComponent("hooks/hooks.json"))
         try write(["mcpServers": ["collie": ["command": collie.path, "args": ["mcp"],
                                              "env": Dictionary(uniqueKeysWithValues: mcpEnv.map { ($0, "${env:\($0)}") })]]],
@@ -143,22 +153,27 @@ public enum AgentLaunch {
     /// project `.mcp.json` never loads, and not collie's either (it only judges and writes its JSON). Codex: no collie MCP.
     public static func launchSpec(for rec: TerminalRecord, env: [String: String], hooksDir: URL, collie: URL, shell: String,
                                   codexMCP: Bool = false, innerSandboxOff: Bool = false, resume: Bool = false,
-                                  filesDir: URL? = nil, pluginDirs: [URL] = [], reviewerNoMcp: Bool = false) throws -> LaunchSpec {
+                                  filesDir: URL? = nil, pluginDirs: [URL] = [], reviewerNoMcp: Bool = false,
+                                  pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy()) throws -> LaunchSpec {
         func spec(_ args: [String]) -> LaunchSpec { LaunchSpec(executable: shell, arguments: args, environment: env, cwd: rec.cwd) }
         func claude(_ base: String) throws -> LaunchSpec {
             let f = settingsFile(rec.id, in: hooksDir)
             try FileManager.default.createDirectory(at: hooksDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            func hook(_ sub: String, _ timeout: Int, matcher: String? = nil) -> [[String: Any]] {
-                var e: [String: Any] = ["hooks": [["type": "command", "command": hookCommand(collie, sub), "timeout": timeout]]]
+            func hook(_ sub: String, _ timeout: Int, matcher: String? = nil, args: String = "") -> [[String: Any]] {
+                var e: [String: Any] = ["hooks": [["type": "command", "command": hookCommand(collie, sub) + args, "timeout": timeout]]]
                 if let matcher { e["matcher"] = matcher }
                 return [e]
             }
             var json: [String: Any] = [
                 // plan usage (ClaudeRateLimits): the hook records rate_limits, then runs the user's own statusLine
                 "statusLine": ["type": "command", "command": hookCommand(collie, "claude-statusline"), "padding": 0],
-                "hooks": ["Stop": hook("claude-stop", 12),
+                // h4: Stop also waits for the harness's turnEnd (up to HarnessConfig.timeoutRange's 600 s), run by the daemon
+                "hooks": ["Stop": hook("claude-stop", stopTimeout),
                                                  "SessionStart": hook("claude-session-start", 5),
-                                                 "UserPromptSubmit": hook("claude-prompt", 5),
+                                                 "UserPromptSubmit": hook("claude-prompt", 12),
+                                                 // h4: the harness's guardrails (HarnessHook.pretool); the daemon answers, nothing heavy here
+                                                 // hb6 m1: 65 s with an `ask` rule (the card's 60 s), else 5; m5: NotebookEdit's `notebook_path` too
+                                                 "PreToolUse": hook("claude-pretool", pretool.timeout, matcher: pretoolMatcher, args: pretool.args),
                                                  // the work registry (WorkHookParser; ignores tools it does not know) and the chat body (every tool call)
                                                  "PostToolUse": hook("claude-tool", 8),
                                                  "SubagentStop": hook("claude-subagent-stop", 5),
@@ -190,7 +205,7 @@ public enum AgentLaunch {
             if agent.name == "cursor-agent" {
                 // --trust only under Collie's sandbox (a free terminal keeps the dialog); never a second --model/--trust
                 if innerSandboxOff && !c.contains("--trust") { flags += " --trust" }
-                flags += " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd).path)
+                flags += " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool).path)
                 if let m = rec.model, !c.contains("--model") { flags += " --model " + quote(m) }
             }
             return spec(["-lc", String(c[..<agent.end]) + flags + c[agent.end...]])
@@ -214,7 +229,7 @@ public enum AgentLaunch {
                 throw ProtocolError(code: .invalidArgs, message: tr("cursor-agent não encontrado (instale com: curl https://cursor.com/install -fsS | bash)", "cursor-agent not found (install with: curl https://cursor.com/install -fsS | bash)"))
             }
             return spec(["-lc", "exec cursor-agent" + (innerSandboxOff ? " --sandbox disabled --trust" : "")
-                         + " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd).path)
+                         + " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool).path)
                          + (rec.model.map { " --model " + quote($0) } ?? "")])
         case .custom: throw ProtocolError(code: .invalidArgs, message: "custom preset needs a command")
         }

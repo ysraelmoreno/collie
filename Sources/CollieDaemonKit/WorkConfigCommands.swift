@@ -58,7 +58,7 @@ enum WorkConfigFile: Equatable {
     /// M13.2: the file read and parsed. `.success(nil)`: no file; `.failure`: one line, cleaned, saying why it is not used.
     static func config(root: URL) -> Result<ProjectWorkConfig?, ProtocolError> { parsed(read(root: root)) }
 
-    private static func parsed(_ file: WorkConfigFile) -> Result<ProjectWorkConfig?, ProtocolError> {
+    static func parsed(_ file: WorkConfigFile) -> Result<ProjectWorkConfig?, ProtocolError> {
         func bad(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: RerailText.clean(m, max: 300)) }
         switch file {
         case .absent: return .success(nil)
@@ -77,11 +77,18 @@ extension CommandRouter {
 
     /// `work.config`: the terminal's project's `collie-work.json` (its paddock's worktree root), its warnings and the
     /// check each area becomes. Read only: none of its commands is run. Values are the repository's data, cleaned.
-    func workConfig(_ t: TerminalRecord) throws(ProtocolError) -> JSONValue {
-        let root = ProjectRoot.resolve(cwd: t.cwd, paddock: ws.paddocks.first { $0.id == t.paddockId })
+    func workConfig(_ t: TerminalRecord) async throws(ProtocolError) -> JSONValue {
+        let root = projectRoot(t)
+        let committed = await harnessView(t, root: root)
         let data: Data
         switch WorkConfigFile.read(root: root) {
-        case .absent: return .object(["output": .string(Self.noWorkConfig), "exists": .bool(false)])
+        case .absent:
+            var o: [String: JSONValue] = ["output": .string(Self.noWorkConfig), "exists": .bool(false)]
+            if let hv = Self.harnessView(committed.view, warning: committed.warning) {
+                o["output"] = .string(([Self.noWorkConfig] + hv.lines).joined(separator: "\n"))
+                if let json = hv.json { o["harness"] = json }
+            }
+            return .object(o)
         case .refused(let m): throw ProtocolError(code: .invalidArgs, message: m)
         case .loaded(let d): data = d
         }
@@ -106,11 +113,109 @@ extension CommandRouter {
                 lines.append("  \(name): \(v(check))")
             }
         }
+        let harness = Self.harnessView(committed.view, warning: committed.warning)
+        lines += harness?.lines ?? []
         lines.append(tr("Só leitura: nenhum comando do arquivo foi executado.", "Read only: no command from the file was run."))
         var o: [String: JSONValue] = ["output": .string(lines.joined(separator: "\n")), "exists": .bool(true),
                                       "source": .string("worktree"), "path": .string(v(path)),
                                       "warnings": .array(warnings.map { .string(v($0)) }), "areas": .object(areas)]
         for (k, s) in fields { if let s { o[k] = .string(v(s)) } }
+        if let json = harness?.json { o["harness"] = json }
+        return .object(o)
+    }
+
+    private func projectRoot(_ t: TerminalRecord) -> URL {
+        ProjectRoot.resolve(cwd: t.cwd, paddock: ws.paddocks.first { $0.id == t.paddockId })
+    }
+
+    /// h3, hb1: the harness in force (`harnessLoaded`: the paddock's base or HEAD's committed read), never the tree's: an
+    /// agent does not loosen a rule by editing the file nor by moving HEAD. No commit or no harness anywhere: nil view.
+    func harnessView(_ t: TerminalRecord, root: URL) async -> (view: (head: String, harness: Result<HarnessConfig?, ProtocolError>)?, warning: String?) {
+        let (loaded, sha) = await harnessLoaded(t, root: root)
+        guard let sha else { return (nil, nil) }
+        switch loaded {
+        case .file(let c): return ((sha, .success(c?.harness)), nil)
+        case .pinned(let c, let w): return ((sha, .success(c.harness)), w)
+        case .unreadable(let m): return ((sha, .failure(ProtocolError(code: .invalidArgs, message: RerailText.clean(m, max: 300)))), nil)
+        }
+    }
+
+    /// The lines `work.config` prints for the harness in force and its JSON; nil when there is none (omitted).
+    static func harnessView(_ c: (head: String, harness: Result<HarnessConfig?, ProtocolError>)?, warning: String? = nil) -> (lines: [String], json: JSONValue?)? {
+        guard let c else { return nil }
+        let sha = String(c.head.prefix(7))
+        let h: HarnessConfig
+        switch c.harness {
+        case .success(nil): return nil
+        case .failure(let e): return (["harness: o collie-work.json commitado em \(sha) é inválido: \(e.message)"], nil)
+        case .success(let ok?): h = ok
+        }
+        func v(_ s: String) -> String { RerailText.clean(s, max: ProjectWorkConfig.maxCommand + 10) }
+        var lines = (warning.map { [$0] } ?? []) + ["harness (versão commitada em \(sha); aplicada pelos hooks do Claude e do Cursor e pelos de git; --no-verify é recusado no PreToolUse do Claude e do Cursor):"]
+        var o: [String: JSONValue] = ["head": .string(c.head)]
+        if let warning { o["warning"] = .string(warning) }
+        if let p = h.precheck { lines.append("  precheck: \(v(p))"); o["precheck"] = .string(v(p)) }
+        for e in h.edit { lines.append("  edit \(e.paths.map(v).joined(separator: ", ")): \(v(e.run)) (\(e.mode.rawValue), \(e.timeout) s)") }
+        o["edit"] = .array(h.edit.map { .object(["paths": .array($0.paths.map { .string(v($0)) }), "run": .string(v($0.run)),
+                                                  "mode": .string($0.mode.rawValue), "timeout": .number(Double($0.timeout))]) })
+        if let t = h.turnEnd {
+            lines.append("  turnEnd: \(v(t.run)) (\(t.mode.rawValue), \(t.timeout) s)")
+            o["turnEnd"] = .object(["run": .string(v(t.run)), "mode": .string(t.mode.rawValue), "timeout": .number(Double(t.timeout))])
+        }
+        if let m = h.commit {
+            lines.append("  commit: \(v(m.run)) (\(m.mode.rawValue))")
+            o["commit"] = .object(["run": .string(v(m.run)), "mode": .string(m.mode.rawValue)])
+        }
+        for d in h.deny { lines.append("  deny '\(v(d.match))': \(d.mode.rawValue)" + (d.message.map { " (\(v($0)))" } ?? "")) }
+        if !h.protect.isEmpty { lines.append("  protect: \(h.protect.map(v).joined(separator: ", "))") }
+        for r in h.requireBefore { lines.append("  requireBefore '\(v(r.match))': rode \(v(r.check)) antes") }
+        o["guardrails"] = .object([
+            "deny": .array(h.deny.map { d in .object(["match": .string(v(d.match)), "mode": .string(d.mode.rawValue)]
+                .merging(d.message.map { ["message": .string(v($0))] } ?? [:]) { a, _ in a }) }),
+            "protect": .array(h.protect.map { .string(v($0)) }),
+            "requireBefore": .array(h.requireBefore.map { .object(["match": .string(v($0.match)), "check": .string(v($0.check))]) })])
+        return (lines, .object(o))
+    }
+
+    /// h3 `harness.explain`: which rule of the committed harness (or a built-in one) the command hits, its mode and
+    /// message, and the checks `requireBefore` asks for. Runs nothing; any terminal may ask (it only reads the rule).
+    func harnessExplain(_ t: TerminalRecord, command: String) async throws(ProtocolError) -> JSONValue {
+        let root = projectRoot(t)
+        var config = HarnessConfig(), note = "nenhuma harness no collie-work.json commitado; só as regras embutidas valem"
+        let committed = await harnessView(t, root: root)
+        if let c = committed.view {
+            switch c.harness {
+            case .failure(let e): throw ProtocolError(code: .invalidArgs, message: "collie-work.json do HEAD: \(e.message)")
+            case .success(let h?): config = h; note = "harness commitada em \(c.head.prefix(7))"
+            case .success(nil): break
+            }
+        }
+        if let w = committed.warning { note = w + "\n" + note }
+        var requires: [String] = []
+        // a check is never known as passed here: the verdict is the one before running it, `requires` says which
+        let verdict = HarnessMatcher.evaluate(command: command, config: config) { if !requires.contains($0) { requires.append($0) }; return false }
+        let shown = RerailText.clean(command, max: 300)
+        let mode: String = switch verdict { case .allow: "allow"; case .advisory: "advisory"; case .ask: "ask"; case .block: "block" }
+        let rule: String? = switch verdict.rule {
+        case .deny(let d)?: "guardrails.deny '\(d.match)'"
+        case .requireBefore(let r)?: "guardrails.requireBefore '\(r.match)'"
+        case .protect(let g)?: "guardrails.protect '\(g)'"
+        case .builtIn(let b)?: "embutida \(b.rawValue)"
+        case .unparsable(let why)?: "não analisável (\(why))"
+        case nil: nil
+        }
+        let message = verdict.message.map { RerailText.clean($0, max: 300) }
+        var lines = ["comando: \(shown)", "modo: \(mode)"]
+        if let rule { lines.append("regra: \(RerailText.clean(rule, max: 300))") }
+        if let message { lines.append("mensagem: \(message)") }
+        if !requires.isEmpty { lines.append("requireBefore exige: \(requires.joined(separator: ", "))") }
+        lines += [note, HarnessHook.layersText]
+        if config.turnEnd?.mode == .block { lines.append("aviso: " + HarnessHook.cursorNoTurnEndHook) }
+        lines.append("Só leitura: nada foi executado.")
+        var o: [String: JSONValue] = ["output": .string(lines.joined(separator: "\n")), "command": .string(shown), "mode": .string(mode),
+                                      "requires": .array(requires.map { .string(RerailText.clean($0, max: 100)) })]
+        if let rule { o["rule"] = .string(RerailText.clean(rule, max: 300)) }
+        if let message { o["message"] = .string(message) }
         return .object(o)
     }
 }

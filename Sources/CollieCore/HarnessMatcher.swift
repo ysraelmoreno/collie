@@ -79,7 +79,7 @@ public enum HarnessMatcher {
             case .gitEnvironmentCleared: "apagar GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE ou GIT_EXEC_PATH (ou o env inteiro antes do git) desliga os hooks de git"
             case .gitAlias: "alias de git (ou valor com --no-verify) pode esconder o contorno dos hooks; rode o comando por extenso"
             case .hiddenEdits: "git update-index --skip-worktree/--assume-unchanged esconde edições do git status; não marque arquivos"
-            case .gitFilters: "filter.*, core.attributesFile, core.fsmonitor e info/attributes mudam como o git lê os arquivos; não os configure"
+            case .gitFilters: "filter.*, core.attributesFile, core.fsmonitor, core.checkStat, core.trustctime e info/attributes mudam como o git lê ou compara os arquivos; não os configure"
             }
         }
     }
@@ -251,6 +251,7 @@ public enum HarnessMatcher {
     static func driverKey(_ s: String) -> Bool {
         let l = s.lowercased()
         return l.hasPrefix("filter.") || l.hasPrefix("core.attributesfile") || l.hasPrefix("core.fsmonitor")
+            || l.hasPrefix("core.checkstat") || l.hasPrefix("core.trustctime")   // hc13: `git status` trusting `stat` hides edits
     }
 
     /// `git config` reads that may name an alias without defining one.

@@ -39,7 +39,8 @@ extension CommandRouter {
             // hc4: protected files against the harness base, whoever wrote them
             let changed = await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: loopRunning)
             reply = await HarnessHook.stop(payload: payload, loaded: loaded, loopRunning: loopRunning, files: files,
-                                           session: &session, protectChanged: changed, run: run)
+                                           session: &session, protectChanged: changed.changed,
+                                           protectNotice: HarnessProtect.baseMovedMessage(changed.baseMoved), run: run)
         case .cursorPretool:
             let passed = await harnessCheckPassed(tid, root: root, loaded: loaded, command: HarnessHook.claudePayload(cursor: payload).flatMap(Self.bashCommand))
             reply = await HarnessHook.cursorPretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
@@ -67,7 +68,8 @@ extension CommandRouter {
         let loaded = await harnessLoaded(me, root: root).loaded, loopRunning = await harnessLoopRunning(me)
         guard !loopRunning, let h = loaded.config?.harness, h.turnEnd != nil || !h.protect.isEmpty else { return nil }
         let files = h.turnEnd == nil ? [] : await harnessTurnFiles(me.id, root: root, hint: hint)
-        let changed = await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: loopRunning)   // hc4
+        // hc4; hc13 ponytail: the base-moved warning stays out of Cursor's follow-up (it types a message to fix)
+        let changed = await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: loopRunning).changed
         guard !files.isEmpty || !changed.isEmpty else { return nil }
         let key = HarnessHook.cursorTurnEndKey(me.id)
         let before = harnessSessions[key] ?? HarnessHook.Session()
@@ -168,9 +170,12 @@ extension CommandRouter {
             ran = HarnessHook.Ran(ok: false, output: ran.output + "\na árvore mudou durante o check: o resultado não vale; rode `collie harness check \(HarnessHook.clean(name, 100))` de novo sem editar")
         }
         // hc4: a protected file that differs from the harness base: `block` fails the check, `ask`/`advisory` warn
-        if let m = HarnessProtect.message(await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: false)) {
+        let protect = await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: false)
+        if let m = HarnessProtect.message(protect.changed) {
             ran = HarnessHook.Ran(ok: ran.ok && c.harness?.protectMode != .block, output: ran.output + "\n" + m)   // at the end: the output is tailed
         }
+        // hc13: the owner changed the base: a warning, never a failure
+        if let m = HarnessProtect.baseMovedMessage(protect.baseMoved) { ran.output += "\n" + m }
         harnessEvidence.record(HarnessEvidence.Record(name: name, passed: ran.ok && !tree.isEmpty, treeHash: tree, head: head), for: tid)
         return .object(["name": .string(name), "passed": .bool(ran.ok), "treeHash": .string(tree), "head": .string(head), "command": .string(command),
                         "output": .string(HarnessHook.tail(ran.output, HarnessGitHooks.maxMessage))])

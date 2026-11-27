@@ -16,6 +16,9 @@ enum HarnessPin {
         var data: Data
         /// hc9: the creator's paddock this base was inherited from (said in the warning); nil: read here or adopted.
         var from: String? = nil
+        /// hc13: path → blob id of the protected files when the base was set (`harness.adopt`, or the first `protect`
+        /// read): what `protect` compares with. A stricter HEAD that moves `head` keeps them; only `harness.adopt` moves them.
+        var blobs: [String: String]? = nil
     }
 
     /// hc7 m5: `harness.adopt` of a commit with no harness.
@@ -70,7 +73,10 @@ enum HarnessPin {
     static func effective(_ loaded: HarnessHook.Loaded, sha: String?, data: Data?, pin: Pin?) -> (loaded: HarnessHook.Loaded, sha: String?, save: Pin?) {
         let read: Pin? = if case .file(let c?) = loaded, c.harness != nil, let sha, let data { Pin(head: sha, data: data) } else { nil }
         guard let pin, let base = config(pin) else { return (loaded, sha, read) }   // no base yet: the first harness read is it
-        if let read, let c = loaded.config, c.isAtLeastAsStrict(as: base) { return (loaded, sha, read.data == pin.data ? nil : read) }
+        if var read, let c = loaded.config, c.isAtLeastAsStrict(as: base) {
+            read.blobs = pin.blobs   // hc13: the protected files' base is the owner's, never the agent's commit
+            return (loaded, sha, read.data == pin.data ? nil : read)
+        }
         return (.pinned(base, warning: pin.from.map { looser + " (herdado de \($0))" } ?? looser), pin.head, nil)
     }
 }
@@ -145,7 +151,9 @@ extension CommandRouter {
             throw ProtocolError(code: .invalidArgs, message: "a harness do HEAD não pôde ser lida (\(HarnessHook.clean(why, 300))); a linha de base não mudou")
         case .file(let c?) where c.harness != nil:
             guard let sha = head.sha, let data = head.data else { throw ProtocolError(code: .internal, message: "HEAD sem conteúdo") }
-            for g in [f, repo].compactMap({ $0 }) { HarnessPin.save(HarnessPin.Pin(head: sha, data: data), to: g) }
+            // hc13: the protected files' blobs move here only (none without a `protect`: read at the first check)
+            let blobs = c.harness?.protect.isEmpty == false ? await HarnessProtect.blobs(at: sha, config: c.harness!, git: HarnessProtect.git(in: root)) : nil
+            for g in [f, repo].compactMap({ $0 }) { HarnessPin.save(HarnessPin.Pin(head: sha, data: data, blobs: blobs), to: g) }
             out = "linha de base da harness: a de \(sha.prefix(7))"
         default:
             if HarnessPin.load(f) != nil || repo.flatMap(HarnessPin.load) != nil {

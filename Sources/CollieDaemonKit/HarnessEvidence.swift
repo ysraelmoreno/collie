@@ -42,7 +42,9 @@ public enum HarnessEvidence {
     public static func snapshot(_ root: URL) async -> Snapshot? {
         // hc10: with the repo's own filter drivers off (`loopGit`), so a planted `filter.*.clean` cannot make an edit read
         // as the committed content; under the request's sandbox as before
-        guard let r = try? await RouterLoopHost.loopGit(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: root,
+        // hc13: `stat` as strict as git has it, whatever the repo's config says (`core.checkStat minimal` plus `touch -r`)
+        let strict = ["-c", "core.checkStat=default", "-c", "core.trustctime=true", "-c", "core.fsmonitor=false"]
+        guard let r = try? await RouterLoopHost.loopGit(strict + ["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: root,
                                                         profile: GitRunner.sandbox, timeout: .seconds(30), cap: 8 << 20),
               r.status == 0 else { return nil }
         var out = Snapshot()
@@ -57,9 +59,13 @@ public enum HarnessEvidence {
         // untracked one only `.git/info/exclude` (or the global excludes) hides; both enter by content.
         // ponytail: the clean unflagged tracked files stay out (status already compared them by content); every flagged
         // file is hashed each call, a cache if a repo ever flags thousands
+        // hc13: and every tracked file by content up to `maxTurnFiles` (what `stat` would not tell apart); above, the strict
+        // `stat` above is all (ponytail: a size+mtime cache if a big repo ever needs it hashed)
         if let v = try? await GitRunner.run(["ls-files", "-v", "-z"], in: root, timeout: .seconds(30), cap: 8 << 20), v.status == 0 {
-            for e in v.stdout.split(separator: "\0", omittingEmptySubsequences: true) where e.count > 2 {
-                guard let tag = e.first, tag == "S" || tag.isLowercase else { continue }
+            let entries = v.stdout.split(separator: "\0", omittingEmptySubsequences: true).filter { $0.count > 2 }
+            let all = entries.count <= maxTurnFiles
+            for e in entries {
+                guard let tag = e.first, all || tag == "S" || tag.isLowercase else { continue }
                 let path = String(e.dropFirst(2))
                 if out[path] == nil { out[path] = String(tag) + ":" + contentHash(root.appendingPathComponent(path)) }
             }

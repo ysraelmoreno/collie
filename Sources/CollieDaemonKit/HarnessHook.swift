@@ -230,8 +230,21 @@ public enum HarnessHook {
     /// A Stop that is not a continuation is a new turn: the count starts over. `ask` blocks too: a card cannot wait inside Stop.
     /// hc4: `protectChanged` (the protected files that differ from the harness base, any writer) is `protectMode`'s
     /// decision: `block` blocks the Stop (within the same `maxBlocks`), `ask`/`advisory` warn with the names.
+    /// hc13: `protectNotice` (the base-moved warning) is added to whatever the Stop answers, and never blocks by itself.
     public static func stop(payload: Data, loaded: Loaded, loopRunning: Bool, files: [String], session: inout Session,
-                            protectChanged: [String] = [], run: Runner) async -> Reply {
+                            protectChanged: [String] = [], protectNotice: String? = nil, run: Runner) async -> Reply {
+        let r = await stopReply(payload: payload, loaded: loaded, loopRunning: loopRunning, files: files, session: &session,
+                                protectChanged: protectChanged, run: run)
+        guard let n = protectNotice, !loopRunning else { return r }
+        switch r {
+        case .block(let s): return .block(s + "\n" + n)
+        case .notice(let s): return .notice(s + "\n" + n)
+        default: return .notice(n)
+        }
+    }
+
+    private static func stopReply(payload: Data, loaded: Loaded, loopRunning: Bool, files: [String], session: inout Session,
+                                  protectChanged: [String], run: Runner) async -> Reply {
         let active = HookPayload.claudeStopHookActive(stdinJSON: payload) ?? false
         if !active { session.blocks = 0; session.files = [] }
         let all = session.files + files.filter { !session.files.contains($0) }

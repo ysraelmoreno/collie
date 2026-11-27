@@ -217,7 +217,8 @@ private func rows(_ out: Response) -> [[String: JSONValue]] {
 
     @Test func shepherdSummonIntoAndarStillRefusesShepherd() async throws {
         try await withRig { r in
-            #expect(try await r.andarCmd("admin.andar.new", "x").ok)
+            let made = try await r.andarCmd("admin.andar.new", "x")
+            #expect(made.ok, "\(made)")
             let out = await r.shepherd("summon", ["name": .string("w"), "preset": .string("custom"), "command": .string("/bin/cat"),
                                                   "andar": .string("x"), "shepherd": .bool(true)])
             #expect(out.error?.code == .invalidArgs && out.error?.message.contains("--shepherd") == true, "\(out)")

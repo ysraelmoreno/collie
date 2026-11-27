@@ -61,28 +61,78 @@ extension CommandRouter {
             }
             throw ProtocolError(code: .notFound, message: "andar \(name) não existe; crie com `andar new`")
         }
-        if andarDropping.contains(a.id) { throw andarError("o andar '\(name)' está sendo descartado: a worktree dele vai sumir") }
-        guard LaneWorktree.andarIntact(a, head: true) else {   // x5: the HEAD only here
-            throw andarError("o andar '\(name)' é inválido: \(a.path) não é mais a worktree dele (um symlink, trocada, ou o .git/HEAD dela aponta para outra worktree ou branch); descarte com `andar drop`")
-        }
-        // x4: marked before the summon's first await (the caller unmarks it at its end): `andar drop` refused meanwhile
-        andarSummoning[a.id, default: 0] += 1
+        try claimForSummon(a)
         return (a, p, a.path)
+    }
+
+    /// An andar a new terminal goes into: not being dropped, still its own worktree, then marked as summoning
+    /// (x4: before the caller's first await; the caller unmarks it at its end): `andar drop` refused meanwhile.
+    private func claimForSummon(_ a: Andar) throws(ProtocolError) {
+        if andarDropping.contains(a.id) { throw andarError("o andar '\(a.name)' está sendo descartado: a worktree dele vai sumir") }
+        guard LaneWorktree.andarIntact(a, head: true) else {   // x5: the HEAD only here
+            throw andarError("o andar '\(a.name)' é inválido: \(a.path) não é mais a worktree dele (um symlink, trocada, ou o .git/HEAD dela aponta para outra worktree ou branch); descarte com `andar drop`")
+        }
+        andarSummoning[a.id, default: 0] += 1
+    }
+
+    /// w2-1: `admin.spawn --andar <name>`: the andar (by name, any paddock) the owner's new terminal goes into, or nil
+    /// without the flag. As `summon --andar`, but `--shepherd` is allowed (the owner makes the andar's Shepherd).
+    /// Refused with `--paddock`, `--cwd`, `--field`/`--no-field`, a free sandbox or no terminals' sandbox. Marked
+    /// summoning (the caller unmarks it).
+    func adminAndarWanted(_ r: Request) throws(ProtocolError) -> (andar: Andar, paddock: Paddock)? {
+        guard let name = str(r, "andar") else { return nil }
+        if flag(r, "field") || flag(r, "no-field") { throw andarError("--andar e --field juntos: o andar já é a worktree do terminal") }
+        if str(r, "paddock") != nil || str(r, "cwd") != nil { throw andarError("--andar não aceita --paddock nem --cwd: o terminal nasce na worktree do andar") }
+        guard r.args["sandbox"] != .string("free"), config.sandboxHome != nil else {
+            throw andarError("--andar só com o sandbox de terminais: o terminal do andar roda no sandbox estrito dele")
+        }
+        try LaneWorktree.validate(andar: name)
+        let hits = ws.andares.filter { $0.name == name }
+        guard hits.count <= 1 else { throw ProtocolError(code: .ambiguous, message: "há \(hits.count) andares '\(name)' (de repositórios diferentes)") }
+        guard let a = hits.first else { throw ProtocolError(code: .notFound, message: "andar \(name) não existe") }
+        guard let p = ws.paddocks.first(where: { $0.id == a.paddockId }), !p.isFolder else {
+            throw ProtocolError(code: .notFound, message: "o cercado do andar '\(name)' não existe mais")
+        }
+        try claimForSummon(a)
+        return (a, p)
     }
 
     func andarCommand(_ r: Request, by me: TerminalRecord) async throws -> JSONValue {
         guard let p = ws.paddocks.first(where: { $0.id == me.paddockId }), !p.isFolder else {
             throw andarError("andares vivem num cercado com worktree git: você não está num")
         }
+        return try await andarCommand(r, paddock: p)
+    }
+
+    /// w2-1: `admin.andar.list|new|drop --paddock <id>`: the app's `andar.*` on the paddock it names (an id; a name too).
+    func adminAndarCommand(_ r: Request) async throws -> JSONValue {
+        let key = try need(r, "paddock")
+        let p: Paddock
+        if let id = UUID(uuidString: key) {
+            guard let hit = ws.paddocks.first(where: { $0.id == id }) else { throw ProtocolError(code: .notFound, message: "cercado \(key) não existe") }
+            p = hit
+        } else { p = try findPaddock(key) }
+        guard !p.isFolder else { throw andarError("o cercado '\(p.name)' é uma pasta, não uma worktree git: andares vivem num cercado com worktree") }
+        let out = try await andarCommand(r, paddock: p)
+        // the app's new andar: also its record (id, createdAt), the one the `andar` event carries
+        guard r.command == "admin.andar.new", case .object(var o) = out, let name = str(r, "name"),
+              let a = ws.andares.first(where: { $0.paddockId == p.id && $0.name == name }) else { return out }
+        o["record"] = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(a))
+        return .object(o)
+    }
+
+    /// `andar.*` on the paddock `p` (a worktree one): the Shepherd's (its own paddock) and the app's (`admin.andar.*`).
+    func andarCommand(_ r: Request, paddock p: Paddock) async throws -> JSONValue {
         let git = fieldGit(p)
-        if r.command == "andar.list" {
+        let op = r.command.hasPrefix("admin.") ? String(r.command.dropFirst("admin.".count)) : r.command
+        if op == "andar.list" {
             var rows: [JSONValue] = []
             for a in ws.andares where a.paddockId == p.id { rows.append(await andarRow(a, git: git)) }
             return .object(["andares": .array(rows)])
         }
         let name = try need(r, "name")
         try LaneWorktree.validate(andar: name)
-        switch r.command {
+        switch op {
         case "andar.new":
             // x4: marked before the first await: a `paddock.delete` arriving meanwhile refuses (after its claim)
             if paddockDeleting.contains(p.id) { throw andarError("o cercado '\(p.name)' está sendo apagado: nenhum andar criado") }
@@ -159,6 +209,7 @@ extension CommandRouter {
             _ = try? await git.laneGit(["branch", "-D", lane.branch], in: repo)
             throw error
         }
+        await hub.emit(.andar(a))   // w2-1: once on file, never before
         return .object(["andar": await andarRow(a, git: git)])
     }
 
@@ -199,6 +250,7 @@ extension CommandRouter {
         o["kept"] = .bool(keepBranch)
         ws.andares.removeAll { $0.id == a.id }
         try await persist()
+        await hub.emit(.andarRemoved(a.id))   // w2-1: once on file
         await memory.evict(under: a.path)   // a3: its cwds no longer map to the paddock's store
         return .object(o)
     }

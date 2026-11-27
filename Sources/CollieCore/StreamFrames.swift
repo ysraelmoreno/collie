@@ -112,11 +112,13 @@ public struct WorkspaceSnapshot: Codable, Sendable, Equatable {
     public var build: String?
     /// The daemon's loaded external plug-ins.
     public var plugins: [PluginSpecDTO]
-    public init(terminals: [TerminalRecord], connections: [Connection], badges: [String: StatusBadge], paddocks: [Paddock] = [], panels: [Panel] = [], lots: [Lot] = [], build: String? = nil, plugins: [PluginSpecDTO] = []) {
+    /// The andares of every paddock (`Workspace.andares`); empty from a daemon that predates them.
+    public var andares: [Andar]
+    public init(terminals: [TerminalRecord], connections: [Connection], badges: [String: StatusBadge], paddocks: [Paddock] = [], panels: [Panel] = [], lots: [Lot] = [], build: String? = nil, plugins: [PluginSpecDTO] = [], andares: [Andar] = []) {
         self.terminals = terminals; self.connections = connections; self.badges = badges; self.paddocks = paddocks; self.panels = panels; self.lots = lots; self.build = build
-        self.plugins = plugins
+        self.plugins = plugins; self.andares = andares
     }
-    private enum K: String, CodingKey { case terminals, connections, badges, paddocks, panels, lots, build, plugins }
+    private enum K: String, CodingKey { case terminals, connections, badges, paddocks, panels, lots, build, plugins, andares }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         terminals = try c.decode([TerminalRecord].self, forKey: .terminals)
@@ -127,6 +129,7 @@ public struct WorkspaceSnapshot: Codable, Sendable, Equatable {
         lots = ((try? c.decodeIfPresent([Lossy<Lot>].self, forKey: .lots)) ?? []).compactMap(\.value)
         build = try c.decodeIfPresent(String.self, forKey: .build)
         plugins = ((try? c.decodeIfPresent([Lossy<PluginSpecDTO>].self, forKey: .plugins)) ?? []).compactMap(\.value)
+        andares = ((try? c.decodeIfPresent([Lossy<Andar>].self, forKey: .andares)) ?? []).compactMap(\.value)
     }
 }
 
@@ -161,7 +164,9 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
          /// An app do cercado waits for the user: its approval, or a `confirm` call (`AppCard`); removed once answered.
          appCard(AppCard), appCardRemoved(UUID),
          /// A work was added, changed or removed (`paddock`: its paddock; nil: unknown, a work gone): re-read `work.status`.
-         work(UUID, paddock: UUID?)
+         work(UUID, paddock: UUID?),
+         /// An andar was made or changed (upsert), or dropped (andares, wave 2).
+         andar(Andar), andarRemoved(UUID)
 
     private enum K: String, CodingKey { case t, r, id, code, c, reason, badge, f, message, p, name, payload, by, anchor, frames, paddock, l, d, ok, e, m }
 
@@ -198,6 +203,8 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
         case "leashRequestRemoved": self = .leashRequestRemoved(try id())
         case "appCard": self = .appCard(try c.decode(AppCard.self, forKey: .d))
         case "appCardRemoved": self = .appCardRemoved(try id())
+        case "andar": self = .andar(try c.decode(Andar.self, forKey: .d))
+        case "andarRemoved": self = .andarRemoved(try id())
         case "work": self = .work(try id(), paddock: try c.decodeIfPresent(UUID.self, forKey: .paddock))
         case "remoteReveal":
             self = .remoteReveal(terminal: try c.decodeIfPresent(UUID.self, forKey: .id), artifact: try c.decodeIfPresent(UUID.self, forKey: .e),
@@ -241,6 +248,8 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
         case .leashRequestRemoved(let id): try c.encode("leashRequestRemoved", forKey: .t); try c.encode(id, forKey: .id)
         case .appCard(let x): try c.encode("appCard", forKey: .t); try c.encode(x, forKey: .d)
         case .appCardRemoved(let id): try c.encode("appCardRemoved", forKey: .t); try c.encode(id, forKey: .id)
+        case .andar(let a): try c.encode("andar", forKey: .t); try c.encode(a, forKey: .d)
+        case .andarRemoved(let id): try c.encode("andarRemoved", forKey: .t); try c.encode(id, forKey: .id)
         case .work(let id, let p): try c.encode("work", forKey: .t); try c.encode(id, forKey: .id); try c.encodeIfPresent(p, forKey: .paddock)
         case .remoteReveal(let t, let a, let dev):
             try c.encode("remoteReveal", forKey: .t); try c.encodeIfPresent(t, forKey: .id); try c.encodeIfPresent(a, forKey: .e); try c.encode(dev, forKey: .d)

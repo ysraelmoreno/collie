@@ -408,7 +408,7 @@ actor CommandRouter {
             badges[t.id.uuidString] = running ? live[t.id] : .stopped
         }
         let snap = WorkspaceSnapshot(terminals: ws.terminals, connections: ws.connections, badges: badges, paddocks: ws.paddocks, panels: ws.panels, lots: ws.lots, build: config.build,
-                                     plugins: await pluginManifests())
+                                     plugins: await pluginManifests(), andares: ws.andares)
         return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(snap))
     }
 
@@ -873,7 +873,10 @@ actor CommandRouter {
             let name = try need("name")
             try reserve(name); defer { launching.remove(name.lowercased()) }
             let preset = try Preset.parse(try need("preset"))
-            var fl: Paddock?
+            // w2-1: `--andar`: the andar's worktree, its paddock, the strict profile (`lanePaddock`); marked summoning
+            let andarPick = try adminAndarWanted(r)
+            defer { if let a = andarPick?.andar { Self.unmark(&andarSummoning, a.id) } }
+            var fl: Paddock? = andarPick?.paddock
             if let f = str(r, "paddock") { fl = try findPaddock(f) }
             let sandbox: TerminalSandbox   // the only path to a free terminal: the user, in the app
             switch r.args["sandbox"] {
@@ -889,10 +892,19 @@ actor CommandRouter {
                 }
                 await discard(old.id)
             }
-            let cwd = str(r, "cwd") ?? fl?.path ?? r.cwd ?? NSHomeDirectory()
-            let rec = TerminalRecord(id: old?.id ?? UUID(), name: name, preset: preset, command: str(r, "command"),
+            var cwd = str(r, "cwd") ?? fl?.path ?? r.cwd ?? NSHomeDirectory()
+            var root = ProjectRoot.resolve(cwd: cwd, paddock: fl, home: sandboxHomeDir).path
+            if let pick = andarPick {   // vetted as a lane, as `summon --andar`: its own project root
+                cwd = try Self.vetLane(URL(fileURLWithPath: pick.andar.path), paddock: pick.paddock).path
+                guard ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir).path == cwd else {
+                    throw ProtocolError(code: .unavailable, message: "andar \(cwd) is not its own project root")
+                }
+                root = cwd
+            }
+            var rec = TerminalRecord(id: old?.id ?? UUID(), name: name, preset: preset, command: str(r, "command"),
                                      cwd: cwd, isShepherd: flag(r, "shepherd"), paddockId: fl?.id,
-                                     sandbox: sandbox, projectRoot: ProjectRoot.resolve(cwd: cwd, paddock: fl, home: sandboxHomeDir).path)
+                                     sandbox: sandbox, projectRoot: root)
+            rec.andarId = andarPick?.andar.id
             // M2: relaunched free in place: the old record's leashes and lot go before the free process exists (nothing
             // reaches a free terminal, not even during the launch's awaits); a launch that fails puts them back
             var dropped: [Connection] = [], lot: UUID?
@@ -993,6 +1005,7 @@ actor CommandRouter {
         case "admin.sandbox": return try await setSandboxMode(str(r, "mode"))
         case "admin.fonts": return try setGoogleFonts(str(r, "download"))
         case "admin.paddock.trust-loops": return try await trustLoops(r)
+        case "admin.andar.list", "admin.andar.new", "admin.andar.drop": return try await adminAndarCommand(r)
         case "admin.language": return try setLanguage(str(r, "language"))
         case "admin.loop-model": return try setLoopModel(str(r, "model"))
         case let c where c == "admin.remote" || c.hasPrefix("admin.remote."): return try await remoteCommand(r)

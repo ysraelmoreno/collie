@@ -15,6 +15,8 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     public private(set) var paddocks: [Paddock] = []
     public private(set) var panels: [Panel] = []
     public private(set) var lots: [Lot] = []
+    /// The andares of every paddock (from the snapshot, then `andar`/`andarRemoved`); empty from an older daemon.
+    public private(set) var andares: [Andar] = []
     /// Open access cards (sandbox denials and agents' requests), one per (terminal, op, folder).
     public private(set) var accessCards: [SandboxDenial] = []
     /// Shepherds' open leash requests (`collie leash request`): Conectar / Recusar on the Shepherd's node.
@@ -152,18 +154,9 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
             let result = try await call("ui.snapshot", [:], token: token)
             guard live(gen) else { return "stopped" }
             guard let result else { return "empty snapshot" }
-            let snap = try JSONDecoder().decode(WorkspaceSnapshot.self, from: JSONEncoder().encode(result))
-            terminals = snap.terminals
-            connections = snap.connections
-            paddocks = snap.paddocks
-            panels = snap.panels
-            lots = snap.lots
-            daemonBuild = snap.build
-            setPlugins(snap.plugins)
+            apply(snapshot: try JSONDecoder().decode(WorkspaceSnapshot.self, from: JSONEncoder().encode(result)))
             workspaceId = (try? String(contentsOf: paths.root.appendingPathComponent("default-workspace"), encoding: .utf8))
                 .flatMap { UUID(uuidString: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            if let c = currentPaddock, !paddocks.contains(where: { $0.id == c }) { currentPaddock = nil }   // deleted while away
-            badges = Dictionary(uniqueKeysWithValues: snap.badges.compactMap { k, v in UUID(uuidString: k).map { ($0, v) } })
             state = .connected
             followWork()
             onConnected()
@@ -196,6 +189,20 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 
     /// The pairing dialog answered or gone (only that one: a newer request stays).
     public func clearRemotePairing(_ id: UUID) { if remotePairing?.pairingId == id { remotePairing = nil } }
+
+    /// The mirror replaced by a (re)connect's snapshot. Internal: tests feed snapshots directly.
+    func apply(snapshot snap: WorkspaceSnapshot) {
+        terminals = snap.terminals
+        connections = snap.connections
+        paddocks = snap.paddocks
+        panels = snap.panels
+        lots = snap.lots
+        andares = snap.andares
+        daemonBuild = snap.build
+        setPlugins(snap.plugins)
+        if let c = currentPaddock, !paddocks.contains(where: { $0.id == c }) { currentPaddock = nil }   // deleted while away
+        badges = Dictionary(uniqueKeysWithValues: snap.badges.compactMap { k, v in UUID(uuidString: k).map { ($0, v) } })
+    }
 
     func apply(_ e: WorkspaceEvent) {   // internal: tests feed events directly
         switch e {
@@ -238,6 +245,9 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         case .remotePairing(let r): remotePairing = r
         case .remoteReveal(let t, let a, _): onRemoteReveal?(t, a)
         case .work(let id, let paddock): workFeed.workChanged(paddock: paddock, work: id)
+        case .andar(let a):
+            if let i = andares.firstIndex(where: { $0.id == a.id }) { andares[i] = a } else { andares.append(a) }
+        case .andarRemoved(let id): andares.removeAll { $0.id == id }
         }
     }
     private func setPlugins(_ ms: [PluginManifest]) { guard ms != plugins else { return }; plugins = ms; PluginManifest.register(ms) }   // unchanged: the registry stays
@@ -245,18 +255,46 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 
     // MARK: commands
 
+    /// `andar`: into that andar's worktree (the daemon puts the cwd, the paddock and the strict sandbox; `cwd` and
+    /// `paddock` are not sent with it).
     public func spawn(name: String, preset: Preset, command: String?, cwd: String, shepherd: Bool, paddock: String? = nil,
-                      sandbox: TerminalSandbox = .sandboxed) async throws -> UUID {
+                      sandbox: TerminalSandbox = .sandboxed, andar: String? = nil) async throws -> UUID {
         var args: [String: JSONValue] = ["name": .string(name), "preset": .string(preset.rawValue),
-                                         "cwd": .string(cwd), "shepherd": .bool(shepherd), "sandbox": .string(sandbox.rawValue)]
+                                         "shepherd": .bool(shepherd), "sandbox": .string(sandbox.rawValue)]
         if let command { args["command"] = .string(command) }
-        if let paddock { args["paddock"] = .string(paddock) }
+        if let andar { args["andar"] = .string(andar) } else {
+            args["cwd"] = .string(cwd)
+            if let paddock { args["paddock"] = .string(paddock) }
+        }
         guard case .object(let o)? = try await admin("admin.spawn", args),
               case .string(let s)? = o["id"], let id = UUID(uuidString: s) else {
             throw ProtocolError(code: .internal, message: "malformed spawn reply")
         }
         return id
     }
+    // MARK: andares (w2-1: the app's admin.andar.*)
+
+    /// The rows of `admin.andar.list` for the paddock `paddock`.
+    public func andarInfo(paddock: UUID) async throws -> [AndarInfo] {
+        AndarInfo.rows(try await admin("admin.andar.list", ["paddock": .string(paddock.uuidString)], timeout: 30))
+    }
+    /// A new andar of `paddock`, cut from its HEAD (or `from`). The mirror gets it by the `andar` event too.
+    public func newAndar(paddock: UUID, name: String, from: String? = nil) async throws -> Andar {
+        var args: [String: JSONValue] = ["paddock": .string(paddock.uuidString), "name": .string(name)]
+        if let from { args["from"] = .string(from) }
+        guard case .object(let o)? = try await admin("admin.andar.new", args, timeout: 120), let rec = o["record"],
+              let a = try? JSONDecoder().decode(Andar.self, from: JSONEncoder().encode(rec)) else {
+            throw ProtocolError(code: .internal, message: "malformed admin.andar.new reply")
+        }
+        return a
+    }
+    /// Drops an andar of `paddock` (its terminals dismissed, its work kept as a patch; `keepBranch`: its branch stays).
+    public func dropAndar(paddock: UUID, name: String, keepBranch: Bool = false) async throws {
+        var args: [String: JSONValue] = ["paddock": .string(paddock.uuidString), "name": .string(name)]
+        if keepBranch { args["keep-branch"] = .bool(true) }
+        _ = try await admin("admin.andar.drop", args, timeout: 120)
+    }
+
     public func leash(_ a: String, _ b: String) async throws { _ = try await admin("admin.leash", ["a": .string(a), "b": .string(b)]) }
     public func unleash(_ a: String, _ b: String) async throws { _ = try await admin("admin.unleash", ["a": .string(a), "b": .string(b)]) }
     /// `branch`: also what it summoned, leaves first (a sub-Shepherd's workers go before it).
@@ -514,6 +552,30 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     }
 }
 
+
+/// One row of `admin.andar.list`: `commits` past its base (nil: git could not count), its open terminals' names,
+/// `missing` when its worktree is gone from disk.
+public struct AndarInfo: Sendable, Equatable {
+    public var name: String, branch: String, state: Andar.State, commits: Int?, terminals: [String], missing: Bool
+    public init(name: String, branch: String, state: Andar.State, commits: Int?, terminals: [String], missing: Bool) {
+        self.name = name; self.branch = branch; self.state = state; self.commits = commits; self.terminals = terminals; self.missing = missing
+    }
+    /// One row; nil without a name (a row this build cannot read is skipped, the others stay).
+    public init?(_ v: JSONValue) {
+        guard case .object(let o) = v, case .string(let n)? = o["name"] else { return nil }
+        func s(_ k: String) -> String? { if case .string(let x)? = o[k] { return x }; return nil }
+        name = n; branch = s("branch") ?? ""
+        state = s("state").flatMap(Andar.State.init(rawValue:)) ?? .ativo
+        if case .number(let c)? = o["commits"] { commits = Int(c) } else { commits = nil }
+        if case .array(let ts)? = o["terminals"] { terminals = ts.compactMap { if case .string(let x) = $0 { return x }; return nil } } else { terminals = [] }
+        missing = o["missing"] == .bool(true)
+    }
+    /// The rows of an `andar.list` reply (`{"andares": [...]}`).
+    public static func rows(_ v: JSONValue?) -> [AndarInfo] {
+        guard case .object(let o)? = v, case .array(let rows)? = o["andares"] else { return [] }
+        return rows.compactMap(AndarInfo.init)
+    }
+}
 
 public struct LandResult: Codable, Sendable, Equatable {
     public var mode: LandMode

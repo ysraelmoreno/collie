@@ -20,7 +20,8 @@ private extension CommandRouter {
 /// The `FieldCommandsTests` rig without the sandbox: a daemon over a fake home with a real git repository, the paddock
 /// `p` on record and a Shepherd S (a record, no process). Agents are summoned running `/bin/cat` (a live process the ask
 /// coordinator tracks), standing in the paddock's tree; an andar's terminal gets its `andarId` by hand, as `cut` puts a
-/// field on a record. A turn is the ask coordinator's own `promptSubmitted` (the UserPromptSubmit hook), no clock.
+/// field on a record. Each starts once its badge is idle (the hub's own start window, as `ModelCommandTests`); a turn is
+/// the ask coordinator's own `promptSubmitted` (the UserPromptSubmit hook).
 private final class Rig {
     let f: FakeHome, paths: Paths, paddock: Paddock, ws = UUID()
     var d: Daemon
@@ -51,6 +52,9 @@ private final class Rig {
         let asks = await d.router.asks
         let tracked = await waitFor(10) { await asks.commandState(rec.id) != nil }
         #expect(tracked, "the ask coordinator tracks \(name)")
+        let d = d
+        let idle = await waitFor(10) { await d.badge(rec.id) == .idle }   // its start's output is over: not in a turn
+        #expect(idle, "\(name) settles idle")
         if let andar { await d.router.andarBusySet(rec.id, andar: andar) }
         return try #require(await d.router.andarBusyRecord(name))
     }

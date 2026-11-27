@@ -160,7 +160,8 @@ private func workConfig(_ d: Daemon, _ p: Paths, cwd: URL) async throws -> Respo
             try await withDaemon { d, p in
                 let r = try await workConfig(d, p, cwd: dir)
                 #expect(r.ok, "\(r)")
-                #expect(output(r) == "nenhum collie-work.json neste projeto")
+                // w3-9: the machine's check limit in force shows even with no file
+                #expect(output(r) == "nenhum collie-work.json neste projeto\n" + CommandRouter.checkLimitLine(1))
             }
         }
     }

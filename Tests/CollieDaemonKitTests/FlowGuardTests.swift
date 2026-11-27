@@ -1032,9 +1032,10 @@ struct FlowGuardActivationTests {
         }
         #expect(!fx.adb.contains { $0.contains("shell input") }, "\(fx.adb)")
         // no line break: not classified, no read (device.text is ASCII-only on Android, so "ola")
+        let reads = fx.adb.filter { $0.contains("uiautomator") }.count
         #expect(try await fx.run("device.text", with(["text": .string("ola")])) == .object([:]))
         #expect(fx.adb.filter { $0.contains("shell input text") } == ["-s R58M shell input text 'ola'"], "\(fx.adb)")
-        #expect(fx.adb.filter { $0.contains("uiautomator") }.isEmpty, "\(fx.adb)")
+        #expect(fx.adb.filter { $0.contains("uiautomator") }.count == reads, "\(fx.adb)")
         await fx.cleanup()
     }
 

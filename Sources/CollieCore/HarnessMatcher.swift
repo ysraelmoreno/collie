@@ -178,8 +178,9 @@ public enum HarnessMatcher {
 
     /// hb6 m2: the message names the real reason, never a `block` rule the command may have nothing to do with.
     static func failClosed(_ reason: String, _ config: HarnessConfig) -> HarnessVerdict {
-        if config.deny.contains(where: { $0.mode == .block }) {
-            return .block("comando não analisável (\(reason)); a harness tem regra block e recusa o que não consegue ler", rule: .unparsable(reason))
+        if let d = config.deny.first(where: { $0.mode == .block }) {
+            return .block("comando não analisável (\(reason)): a harness recusa o que não consegue ler, pela regra block '\(d.match)'"
+                          + (d.message.map { ": \($0)" } ?? ""), rule: .deny(d))
         }
         return .ask("comando não analisável (\(reason)); confirme antes de rodar", rule: .unparsable(reason))
     }

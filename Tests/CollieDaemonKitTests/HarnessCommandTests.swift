@@ -48,7 +48,7 @@ private func explain(_ call: (String, [String: JSONValue]) async throws -> Respo
             #expect(out.contains("requireBefore 'git commit*': rode smoke antes"))
             #expect(out.contains("turnEnd: areas (ask, 120 s)"))
             #expect(out.contains("protect: scripts/ci/**"))
-            #expect(out.contains("os hooks que a aplicam vêm depois"))
+            #expect(out.contains("PreToolUse do Claude e do Cursor") && !out.contains("vêm depois"))   // hb6 m4
             guard case .object(let h)? = field(r, "harness"), case .object(let g)? = h["guardrails"] else { Issue.record("sem harness: \(r)"); return }
             #expect(g["protect"] == .array([.string("scripts/ci/**")]))
         }

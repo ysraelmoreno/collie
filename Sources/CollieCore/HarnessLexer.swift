@@ -45,12 +45,17 @@ extension HarnessMatcher {
             var words: [Word] = [], writes: [Word] = [], reads: [Word] = [], cur = Builder(), redirect: Redirect?
             /// hb4: the here-string word, and the `pending` heredocs of this segment.
             var stdin: Word?, heredocs: [Int] = []
+            /// hb6 m2: `case` open in this list: a `)` ends a pattern, not a subshell.
+            var cases = 0
         }
 
         private func endWord(_ st: inout State) {
             guard st.cur.started else { return }
             let w = st.cur.word, quoted = st.cur.quoted
             st.cur = Builder()
+            if st.redirect == nil, !quoted, !w.dynamic, st.words.allSatisfy({ keywords.contains($0.text) }) {
+                if w.text == "case" { st.cases += 1 } else if w.text == "esac", st.cases > 0 { st.cases -= 1 }
+            }
             switch st.redirect {
             case .none: st.words.append(w)
             case .write: st.writes.append(w)
@@ -68,7 +73,8 @@ extension HarnessMatcher {
                 for k in st.heredocs where k < pending.count { pending[k].seg = out.count }
                 out.append(Segment(words: st.words, writes: st.writes, reads: st.reads, stdin: st.stdin))
             }
-            st = State()
+            let cases = st.cases
+            st = State(); st.cases = cases
         }
 
         /// Commands until `end` (`)` or a backtick) or the end of the text; consumes the terminator.
@@ -86,6 +92,9 @@ extension HarnessMatcher {
                 case "(":
                     try endSegment(&st); i += 1
                     try deeper { try list(until: ")") }
+                case ")" where st.cases > 0:
+                    // hb6 m2: `case … in pattern)`: the words up to here are the subject and the pattern, never run
+                    endWord(&st); st.words = []; st.writes = []; st.reads = []; i += 1
                 case ")":
                     guard end == ")" else { throw Unparsable(reason: "')' sem par") }
                     try endSegment(&st); i += 1; return

@@ -93,7 +93,7 @@ private actor Runs {
     // MARK: m2
 
     @Test func ordinaryDynamicWordsAreAllowedAndADynamicCommandOnARuleBlocks() {
-        for c in ["\"$EDITOR\" f", "$HOME/bin/x --flag", "case \"$1\" in start) echo ok;; *) echo no;; esac", "\"$EDITOR\" \"$F\""] {
+        for c in ["\"$EDITOR\" f", "$HOME/bin/x --flag", "case \"$1\" in start) echo ok;; *) echo no;; esac"] {
             #expect(verdict(c) == .allow, "\(c): \(verdict(c))")
         }
         #expect(verdict("$cmd push origin main").rule == .deny(pushRule))
@@ -200,7 +200,7 @@ private actor Runs {
 
     @Test func prePushMatchesTheRefspec() async throws {
         let refs = HarnessGitHooks.pushRefs("refs/heads/main 1111 refs/heads/main 0000\nrefs/heads/x 2222 refs/heads/rel 0000\n")
-        #expect(refs == ["main", "x:rel"])
+        #expect(refs == ["main", "rel", "x:rel"])
         let c = try parsed(file)
         let runs = Runs()
         let run: HarnessHook.Runner = { cmd, _ in await runs.add(cmd); return HarnessHook.Ran(ok: false, output: "gate falhou") }

@@ -48,7 +48,7 @@ private final class Rig {
         catch let e as ProtocolError { out = Response(id: "m", ok: false, error: e) }
         #expect(out.ok, "\(out)")
         let rec = try #require(await d.router.andarBusyRecord(name))
-        let asks = d.router.asks
+        let asks = await d.router.asks
         let tracked = await waitFor(10) { await asks.commandState(rec.id) != nil }
         #expect(tracked, "the ask coordinator tracks \(name)")
         if let andar { await d.router.andarBusySet(rec.id, andar: andar) }

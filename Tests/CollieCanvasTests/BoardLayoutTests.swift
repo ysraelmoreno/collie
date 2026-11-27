@@ -9,7 +9,7 @@ private func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect
     @Test func secondStartsAfterFirstPlusGap() {
         let b = BoardLayout.stack([ctx("a", r(0, 0, 640, 400)), ctx("b", r(0, 0, 640, 400))], width: 1200)
         #expect(b[0].rect.minY == 0)
-        #expect(b[0].rect.height == 48 + 16 + 400 + 16)
+        #expect(b[0].rect.height == 480)   // header 48 + pad 16 + 400 + pad 16
         #expect(b[1].rect.minY == b[0].rect.height + 34)
     }
 
@@ -83,7 +83,7 @@ private func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect
 
     @Test func customGapAndHeader() {
         let b = BoardLayout.stack([ctx("a", r(0, 0, 10, 100)), ctx("b", nil)], width: 300, gap: 10, header: 20, pad: 5, emptyHeight: 50)
-        #expect(b[0].rect.height == 20 + 5 + 100 + 5)
+        #expect(b[0].rect.height == 130)   // 20 + 5 + 100 + 5
         #expect(b[1].rect == r(0, 140, 300, 50))
     }
 }

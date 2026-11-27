@@ -16,6 +16,8 @@ struct CanvasView: NSViewRepresentable {
     let store: PanelViewStore
     /// w2-3: the paddock's tab (what the canvas shows) and each tab's view.
     var tabs = TabViewport()
+    /// w2-5: the Todos boards' andar buttons (the same `AndarActions` as the bar).
+    var andar: AndarActions?
     var onNewTerminal: (CGPoint) -> Void = { _ in }
     var onOpenPanel: (CGPoint) -> Void = { _ in }
     var onEdit: (UUID) -> Void = { _ in }
@@ -33,6 +35,7 @@ struct CanvasView: NSViewRepresentable {
     func updateNSView(_ v: CanvasViewport, context: Context) {
         v.onNewTerminal = onNewTerminal; v.onOpenPanel = onOpenPanel; v.onEdit = onEdit
         v.onApplyHerd = onApplyHerd; v.onSaveHerd = onSaveHerd; v.onOpenLoops = onOpenLoops; v.active = active
+        v.andarActions = andar
     }
     static func dismantleNSView(_ v: CanvasViewport, coordinator: ()) { v.teardown() }
 }
@@ -57,6 +60,10 @@ struct CanvasView: NSViewRepresentable {
     var onSaveHerd: () -> Void = {}
     var onOpenLoops: (LoopsTab) -> Void = { _ in }
     var active = true
+    var andarActions: AndarActions?
+    /// w2-5: Todos' boards: a header host each (above the leashes, below the nodes); the outlines are drawn in `draw`.
+    private var boardHosts: [ContextTab: NSHostingView<BoardHeaderView>] = [:]
+    private var boardOutlines: [(rect: CGRect, dashed: Bool)] = []
     /// L5: one float per running loop, pinned beside its owner node (above the nodes, below the fullscreen bar).
     private var loopFloats: [UUID: LoopFloatHost] = [:]
     private let minimap: Minimap
@@ -213,6 +220,7 @@ struct CanvasView: NSViewRepresentable {
                 .compactMap { self.canvas.frames[$0] }.first
             canvas.place(id, viewport: size, near: creator)
         }
+        syncBoards(tab: tab, paddock: client.paddocks.first { $0.id == current }, width: size.width)
         if let f = canvas.fullscreen, !shown.contains(f), client.state == .connected { canvas.fullscreen = nil }   // closed, another paddock or tab
 
         // Tela cheia: only that node, at the viewport's size (so a terminal's PTY follows); the rest is left as it was.
@@ -232,7 +240,7 @@ struct CanvasView: NSViewRepresentable {
             v.unmount(); v.removeFromSuperview(); views[id] = nil
         }
         for id in visible {
-            guard let node = nodes[id], let f = canvas.frames[id] else { continue }
+            guard let node = nodes[id], let f = canvas.displayed(id) else { continue }
             let v = views[id] ?? {
                 let v = TerminalNodeView(id: id, client: client, canvas: canvas, node: node)
                 addSubview(v, positioned: .below, relativeTo: minimap)
@@ -249,7 +257,7 @@ struct CanvasView: NSViewRepresentable {
         let shownPanels = inView.intersection(panelIds)
         for (id, v) in panelViews where !shownPanels.contains(id) { v.unmount(); v.removeFromSuperview(); panelViews[id] = nil }
         for id in shownPanels {
-            guard let f = canvas.frames[id] else { continue }
+            guard let f = canvas.displayed(id) else { continue }
             let v = panelViews[id] ?? {
                 let v = PanelNodeView(id: id, client: client, canvas: canvas, store: store)
                 addSubview(v, positioned: .below, relativeTo: minimap)
@@ -277,7 +285,7 @@ struct CanvasView: NSViewRepresentable {
         let keep = Set(items.map(\.id))
         for (id, h) in loopFloats where !keep.contains(id) { h.removeFromSuperview(); loopFloats[id] = nil }
         for item in items {
-            let node = item.anchor.flatMap { canvas.frames[$0] }.map {
+            let node = item.anchor.flatMap { canvas.displayed($0) }.map {
                 CGRect(origin: canvas.toScreen($0.origin), size: CGSize(width: $0.width * canvas.zoom, height: $0.height * canvas.zoom))
             }
             let side = LoopFloat.side(node: node, viewport: bounds.size)
@@ -369,6 +377,7 @@ struct CanvasView: NSViewRepresentable {
     override func draw(_ dirtyRect: NSRect) {
         CollieColor.background.setFill()
         dirtyRect.fill()
+        defer { drawBoards() }
         let zoom = canvas.zoom
         guard zoom >= 0.5, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let step = Self.gridStep, a = canvas.toCanvas(dirtyRect.origin)
@@ -390,12 +399,73 @@ struct CanvasView: NSViewRepresentable {
         ctx.fill(dots)   // one call for the whole grid
     }
 
+    /// The Todos boards (the prototype's `.aframe`): dashed for an andar, solid for the base; behind the nodes.
+    private func drawBoards() {
+        for b in boardOutlines {
+            let o = canvas.toScreen(b.rect.origin)
+            let r = CGRect(x: o.x, y: o.y, width: b.rect.width * canvas.zoom, height: b.rect.height * canvas.zoom)
+            let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 12 * canvas.zoom, yRadius: 12 * canvas.zoom)
+            CollieColor.sidebar.withAlphaComponent(0.35).setFill()
+            path.fill()
+            path.lineWidth = 1
+            if b.dashed { path.setLineDash([6, 4], count: 2, phase: 0) }
+            CollieColor.muted.withAlphaComponent(0.6).setStroke()
+            path.stroke()
+        }
+    }
+
+    /// Todos: the projection (`TodosBoards`) goes to `canvas.displayShift`/`boardRects`, each board gets its header.
+    /// Any other tab clears them, so every node is drawn at its own frame again. Recomputed on every sync (a frame,
+    /// the nodes or the andares changed); set only when different, so the observation settles.
+    private func syncBoards(tab: ContextTab, paddock: Paddock?, width: CGFloat) {
+        var proj = TodosBoards.Projection()
+        var headers: [(BoardLayout.Board, TodosBoards.Header)] = []
+        if tab == .todos, let p = paddock, !ContextTabs.andares(client.andares, of: p).isEmpty {
+            let ctxs = TodosBoards.contexts(paddock: p, andares: client.andares, terminals: client.terminals, panels: client.panels)
+            proj = TodosBoards.projection(contexts: ctxs, frames: canvas.frames, width: max(width, 600))
+            headers = proj.boards.compactMap { b in
+                (b.id.base as? ContextTab).flatMap { TodosBoards.header(for: $0, paddock: p, andares: client.andares, terminals: client.terminals) }
+                    .map { (b, $0) }
+            }
+        }
+        if canvas.displayShift != proj.shift { canvas.displayShift = proj.shift }
+        let rects = proj.boards.map(\.rect)
+        if canvas.boardRects != rects { canvas.boardRects = rects }
+        let outlines = headers.map { (rect: $0.0.rect, dashed: $0.1.dashed) }
+        if !outlines.elementsEqual(boardOutlines, by: { $0.rect == $1.rect && $0.dashed == $1.dashed }) {
+            boardOutlines = outlines; needsDisplay = true
+        }
+        let keep = Set(headers.map(\.1.open))
+        for (t, h) in boardHosts where !keep.contains(t) { h.removeFromSuperview(); boardHosts[t] = nil }
+        let zoom = canvas.zoom
+        for (b, header) in headers {
+            let andar: Andar? = if case .andar(let id) = header.open { client.andares.first { $0.id == id } } else { nil }
+            let tabs = tabs, pid = paddock?.id
+            let height = header.empty == nil ? 48 : b.rect.height
+            let size = CGSize(width: b.rect.width, height: height)
+            let view = BoardHeaderView(header: header, andar: andar, actions: andarActions, size: size, zoom: zoom) {
+                tabs.pick(header.open, paddock: pid)
+            }
+            let h = boardHosts[header.open] ?? {
+                let h = NSHostingView(rootView: view)
+                addSubview(h, positioned: .above, relativeTo: leashes)
+                boardHosts[header.open] = h
+                return h
+            }()
+            let r = h.rootView
+            if r.header != header || r.andar != andar || r.size != size || r.zoom != zoom { h.rootView = view }
+            let o = canvas.toScreen(b.rect.origin)
+            let f = CGRect(x: o.x, y: o.y, width: b.rect.width * zoom, height: height * zoom)
+            if h.frame != f { h.frame = f }
+        }
+    }
+
     // MARK: leashes
 
     /// Dragging from node `id`'s handle: a dashed line follows the mouse; releasing over another node connects them.
     private func leashDrag(_ id: UUID, _ windowPoint: CGPoint, _ done: Bool) {
         let p = convert(windowPoint, from: nil)
-        guard let f = canvas.frames[id] else { return }
+        guard let f = canvas.displayed(id) else { return }
         let o = canvas.toScreen(f.origin)
         leashes.pending = done ? nil : (CGPoint(x: o.x + f.width * canvas.zoom, y: o.y + f.height * canvas.zoom / 2), p)
         let frames = views.mapValues(\.frame).merging(panelViews.mapValues(\.frame)) { a, _ in a }
@@ -552,7 +622,7 @@ struct CanvasView: NSViewRepresentable {
         marquee.isHidden = false
         let p0 = canvas.toCanvas(r.origin), p1 = canvas.toCanvas(CGPoint(x: r.maxX, y: r.maxY))
         canvas.selectionState = Selecting.marquee(CGRect(x: p0.x, y: p0.y, width: p1.x - p0.x, height: p1.y - p0.y),
-                                                  frames: canvas.frames, shown: canvas.shown, base: marqueeBase)
+                                                  frames: canvas.displayedFrames, shown: canvas.shown, base: marqueeBase)
     }
 
     override func mouseUp(with e: NSEvent) {
@@ -687,7 +757,7 @@ final class ActionItem: NSMenuItem {
 
     /// Canvas-space rect shown, and the canvas→minimap scale.
     private var mapping: (CGRect, CGFloat) {
-        let u = canvas.shownFrames.reduce(visibleRect_) { $0.union($1) }.insetBy(dx: -40, dy: -40)
+        let u = canvas.shownDisplayedFrames.reduce(visibleRect_) { $0.union($1) }.insetBy(dx: -40, dy: -40)
         return (u, min(bounds.width / max(u.width, 1), bounds.height / max(u.height, 1)))
     }
 
@@ -699,7 +769,7 @@ final class ActionItem: NSMenuItem {
             CGRect(x: (r.minX - u.minX) * s, y: (r.minY - u.minY) * s, width: r.width * s, height: r.height * s)
         }
         CollieColor.muted.setFill()
-        for r in canvas.shownFrames { map(r).fill() }
+        for (id, r) in canvas.displayedFrames where canvas.shown?.contains(id) ?? true { map(r).fill() }
         CollieColor.accent.setStroke()
         let v = NSBezierPath(rect: map(visibleRect_)); v.lineWidth = 1.5; v.stroke()
     }

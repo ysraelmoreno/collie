@@ -25,6 +25,22 @@ public final class CanvasState {
     public var shown: Set<UUID>?
     public var shownFrames: [CGRect] { frames.filter { shown?.contains($0.key) ?? true }.map(\.value) }
 
+    /// w2-5: on the Todos tab each node is drawn moved by its board's shift, the boards behind (`TodosBoards`).
+    /// Display only: `frames` (and layout.json) never change by it; a drag adds its delta to the frame itself.
+    public var displayShift: [UUID: CGSize] = [:]
+    public var boardRects: [CGRect] = []
+    public func displayed(_ id: UUID) -> CGRect? {
+        let s = displayShift[id] ?? .zero
+        return frames[id]?.offsetBy(dx: s.width, dy: s.height)
+    }
+    public var displayedFrames: [UUID: CGRect] {
+        displayShift.isEmpty ? frames : Dictionary(uniqueKeysWithValues: frames.keys.compactMap { id in displayed(id).map { (id, $0) } })
+    }
+    /// What the minimap and fit-all frame: the shown nodes where they are drawn, and the boards.
+    public var shownDisplayedFrames: [CGRect] {
+        displayedFrames.filter { shown?.contains($0.key) ?? true }.map(\.value) + boardRects
+    }
+
     /// Frames asked for before the daemon event that makes the node live (click point of a new node); `place` consumes them.
     public private(set) var pendingFrames: [UUID: CGRect] = [:]
 
@@ -79,7 +95,7 @@ public final class CanvasState {
 
     public func visibleNodes(viewport: CGSize, margin: CGFloat = 200) -> Set<UUID> {
         let r = visibleRect(viewport).insetBy(dx: -margin / zoom, dy: -margin / zoom)
-        return Set(frames.filter { $0.value.intersects(r) }.keys)
+        return Set(displayedFrames.filter { $0.value.intersects(r) }.keys)
     }
 
     /// First free cell of a grid laid over the visible area (step = size + 32, 16 pt inset), scanning row by row.
@@ -107,7 +123,7 @@ public final class CanvasState {
 
     /// Shown nodes in reading order: rows top to bottom, then left to right.
     public var fullscreenOrder: [UUID] {
-        frames.filter { shown?.contains($0.key) ?? true }
+        displayedFrames.filter { shown?.contains($0.key) ?? true }
             .sorted { ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX) }.map(\.key)
     }
 
@@ -119,7 +135,7 @@ public final class CanvasState {
     }
 
     public func fitAll(viewport: CGSize) {
-        let rects = shownFrames
+        let rects = shownDisplayedFrames
         guard let first = rects.first else { offset = .zero; zoom = 1; return }
         let u = rects.dropFirst().reduce(first) { $0.union($1) }
         let pad: CGFloat = 40

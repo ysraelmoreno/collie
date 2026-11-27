@@ -472,7 +472,7 @@ struct ContentView: View {
         // Built once: the shell only adds the sidebar beside it, so collapsing it or opening Preferências keeps the canvas.
         Shell(ctx: shell, collapsed: $sidebarCollapsed) {
             DockShell(client: client, store: store) {
-                CanvasView(client: client, canvas: canvas, root: Config.root, store: store, tabs: tabs,
+                CanvasView(client: client, canvas: canvas, root: Config.root, store: store, tabs: tabs, andar: andarActions,
                            onNewTerminal: { sheet = .newTerminal($0) }, onOpenPanel: { sheet = .openPanel($0) },
                            onEdit: { sheet = .edit($0) },
                            onApplyHerd: { sheet = .herds($0, nil) }, onSaveHerd: { sheet = .saveHerd },

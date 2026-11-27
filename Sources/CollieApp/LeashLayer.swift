@@ -25,13 +25,13 @@ import CollieTheme
 
     /// Reads connections, frames, offset and zoom (call from an observation-tracked `sync`).
     func update() {
-        _ = client.connections; _ = client.terminals; _ = client.panels; _ = client.currentPaddock; _ = canvas.frames; _ = canvas.offset; _ = canvas.zoom; _ = canvas.shown
+        _ = client.connections; _ = client.terminals; _ = client.panels; _ = client.currentPaddock; _ = canvas.frames; _ = canvas.offset; _ = canvas.zoom; _ = canvas.shown; _ = canvas.displayShift
         if let s = selected, !client.connections.contains(s) { selected = nil }
         needsDisplay = true
     }
 
     private func screenFrame(_ id: UUID) -> CGRect? {
-        guard let f = canvas.frames[id] else { return nil }
+        guard let f = canvas.displayed(id) else { return nil }
         let o = canvas.toScreen(f.origin)
         return CGRect(x: o.x, y: o.y, width: f.width * canvas.zoom, height: f.height * canvas.zoom)
     }

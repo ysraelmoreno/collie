@@ -44,6 +44,10 @@ private func pretool(_ payload: Data, _ l: HarnessHook.Loaded) async -> HarnessH
 }
 private func denied(_ r: HarnessHook.Reply, _ text: String) -> Bool { if case .deny(let m) = r { m.contains(text) } else { false } }
 
+private func git(_ args: [String], _ dir: URL) async throws {
+    let r = try await GitRunner.run(args, in: dir)
+    #expect(r.status == 0, "git \(args): \(r.stderr)")
+}
 private func string(_ r: Response, _ k: String) -> String? { if case .object(let o)? = r.result, case .string(let s)? = o[k] { s } else { nil } }
 
 /// A repository with `base` committed and two shell terminals in it (the second one a worker, spawned later by `body`).
@@ -142,13 +146,13 @@ private func explain(_ p: Paths, _ t: (String, String), _ command: String = "git
             try await commit("collie-work.json", advisory, in: repo)
             var e = try await explain(p, t)
             #expect(string(e, "mode") == "block" && (string(e, "output") ?? "").contains("mais frouxa"), "\(e)")
-            _ = try await sh(["revert", "--no-edit", "HEAD"], repo)
-            _ = try await sh(["rm", "-q", "collie-work.json"], repo)
-            _ = try await sh(["commit", "-qm", "sem harness"], repo)
+            try await git(["revert", "--no-edit", "HEAD"], repo)
+            try await git(["rm", "-q", "collie-work.json"], repo)
+            try await git(["commit", "-qm", "sem harness"], repo)
             #expect(string(try await explain(p, t), "mode") == "block")
             try await commit("collie-work.json", "{ isto não é json", in: repo)
             #expect(string(try await explain(p, t), "mode") == "block")
-            _ = try await sh(["switch", "-q", "--orphan", "x"], repo)
+            try await git(["switch", "-q", "--orphan", "x"], repo)
             e = try await explain(p, t)
             #expect(string(e, "mode") == "block", "\(e)")
             let c = try await send(p, Request(id: "c", terminalId: t.0, token: t.1, command: "work.config", args: [:]))

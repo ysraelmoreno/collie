@@ -3,7 +3,7 @@
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?w3-1|w3-2|w3-3|w3-4|w3-5|w3-6|w3-7}"
+ID="${1:?w3-1|w3-2|w3-3|w3-4|w3-5|w3-6|w3-7|w3-8}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -31,5 +31,9 @@ case "$ID" in
         swift_min 9 --filter AndarHarnessPinTests --filter HarnessPinTests --filter HarnessRepoPinTests --filter HarnessCommandTests $ANDAR ;;
   w3-7) suite TwoAndarLoopsTests; need "andar" Sources/CollieDaemonKit/Work/WorkStatusText.swift
         swift_min 8 --filter TwoAndarLoopsTests --filter AndarLoopIdentityTests $LOOP $ANDAR ;;
+  w3-8) suite CheckGateTests; suite ChecksConfigTests
+        need "actor CheckGate" Sources/CollieDaemonKit/Work/CheckGate.swift; need "maxChecks" Sources/CollieCore/ProjectWorkConfig.swift
+        if grep -nE 'Date\(\)|now:|Clock' Sources/CollieDaemonKit/Work/CheckGate.swift >&2; then echo "CheckGate nao pode ter relogio (spec w3-8)" >&2; exit 1; fi
+        swift_min 20 --filter CheckGateTests --filter ChecksConfigTests --filter ProjectWorkConfigTests $LOOP ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

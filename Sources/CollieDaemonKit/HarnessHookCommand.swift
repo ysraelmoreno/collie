@@ -23,7 +23,8 @@ extension CommandRouter {
         let loaded = await harnessLoaded(me, root: root).loaded
         let key = "\(tid.uuidString)/\(HookPayload.sessionId(stdinJSON: payload) ?? "-")"
         if harnessSessions.count > 500 { harnessSessions.removeAll() }
-        var session = harnessSessions[key] ?? HarnessHook.Session()
+        let before = harnessSessions[key] ?? HarnessHook.Session()
+        var session = before
         let run = harnessRun ?? harnessRunner(for: me, in: root)
         let reply: HarnessHook.Reply
         switch event {
@@ -43,6 +44,7 @@ extension CommandRouter {
                                                     session: &session, checkPassed: passed,
                                                     ask: harnessAsk ?? { _ in nil })   // as Claude's: no card yet, refused
         case .prompt, .cursorStart:
+            if event == .cursorStart { HarnessHook.cursorSessionStarted(&harnessSessions, terminal: tid) }   // hb6 m7
             // hb5: the turn starts here: its tree's state, for `turnEnd`'s diff
             if !loopRunning, loaded.config?.harness?.turnEnd != nil, let s = await HarnessEvidence.snapshot(root) { harnessTurnStart[tid] = s }
             let head = (try? await GitRunner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: root, timeout: .seconds(10)))?.stdout ?? ""
@@ -50,7 +52,8 @@ extension CommandRouter {
                                              state: head.trimmingCharacters(in: .whitespacesAndNewlines) + (loopRunning ? "+loop" : ""),
                                              session: &session, run: run)
         }
-        harnessSessions[key] = session
+        // hb6 m6: merged on what is stored now (a parallel call of the session may have written during the awaits), no await
+        harnessSessions[key] = HarnessHook.Session.merge(harnessSessions[key], before: before, after: session)
         return reply
     }
 
@@ -63,11 +66,12 @@ extension CommandRouter {
         guard !loopRunning, loaded.config?.harness?.turnEnd != nil else { return nil }
         let files = await harnessTurnFiles(me.id, root: root, hint: hint)
         guard !files.isEmpty else { return nil }
-        let key = "\(me.id.uuidString)/cursor-turnEnd"
-        var session = harnessSessions[key] ?? HarnessHook.Session()
+        let key = HarnessHook.cursorTurnEndKey(me.id)
+        let before = harnessSessions[key] ?? HarnessHook.Session()
+        var session = before
         let text = await HarnessHook.cursorTurnEnd(loaded: loaded, loopRunning: loopRunning,
                                                    files: files, session: &session, run: harnessRun ?? harnessRunner(for: me, in: root))
-        harnessSessions[key] = session
+        harnessSessions[key] = HarnessHook.Session.merge(harnessSessions[key], before: before, after: session)   // hb6 m6
         return text
     }
 
@@ -87,7 +91,7 @@ extension CommandRouter {
         }
         let loaded = await harnessLoaded(me, root: root).loaded
         let o = await HarnessGitHooks.decide(hook, loaded: loaded, loopRunning: await harnessLoopRunning(me),
-                                             remote: str(r, "remote"), checkPassed: await harnessCheckPassed(tid, root: root, loaded: loaded), run: harnessRun ?? harnessRunner(for: me, in: root),
+                                             remote: str(r, "remote"), refs: HarnessGitHooks.pushRefs(str(r, "refs") ?? ""), checkPassed: await harnessCheckPassed(tid, root: root, loaded: loaded), run: harnessRun ?? harnessRunner(for: me, in: root),
                                              ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet (as h4), an `ask` is refused
         return o.json
     }
@@ -96,11 +100,10 @@ extension CommandRouter {
     /// h6: a Cursor terminal whose committed `turnEnd` is `block` gets the warning (it runs as advisory there).
     func harnessDoctor(from tid: UUID) async -> JSONValue {
         let d = HarnessGitHooks.dir(tid, root: config.paths.root), problems = HarnessGitHooks.doctor(d)
-        var lines = problems.isEmpty ? ["hooks de git: ok (\(d.path), 0555, pre-commit e pre-push)"] : problems.map { "problema: \($0)" }
+        var lines = problems.isEmpty ? ["hooks de git: ok (\(d.path), 0555 e sem escrita deste usuário, pre-commit e pre-push)"] : problems.map { "problema: \($0)" }
         if let me = ws.terminals.first(where: { $0.id == tid }), CommandRouter.agentName(me) == "cursor",
            let root = try? await projectRoot(of: me), await harnessLoaded(me, root: root).loaded.config?.harness?.turnEnd?.mode == .block { lines.append("aviso: " + HarnessHook.cursorNoTurnEndHook) }
-        let note = "O hook de git segura o agente cooperativo; --no-verify e afins só são recusados no PreToolUse do Claude, e o push de verdade só pela proteção de branch no remoto."
-        return .object(["output": .string((lines + [note]).joined(separator: "\n")), "passed": .bool(problems.isEmpty),
+        return .object(["output": .string((lines + [HarnessGitHooks.doctorNote]).joined(separator: "\n")), "passed": .bool(problems.isEmpty),
                         "path": .string(d.path), "problems": .array(problems.map { .string($0) })])
     }
 
@@ -144,10 +147,29 @@ extension CommandRouter {
                         "output": .string(HarnessHook.tail(ran.output, HarnessGitHooks.maxMessage))])
     }
 
-    /// A loop runs in the terminal's paddock: the hooks allow everything (the loop has its own gate).
+    /// The terminal is one a running loop runs: the hooks allow everything (the loop has its own gate).
     private func harnessLoopRunning(_ me: TerminalRecord) async -> Bool {
-        guard let pid = me.paddockId, let all = try? await work.list(includeClosed: false) else { return false }
-        return all.contains { $0.paddockId == pid && $0.loop?.state == .running }
+        guard me.paddockId != nil, let all = try? await work.list(includeClosed: false) else { return false }
+        return Self.harnessLoopRuns(me, in: all)
+    }
+
+    /// hb6 m3: only the terminals a running loop runs (each attempt's and the lanes': a running `.loop` job of a running
+    /// loop in the terminal's paddock, by its terminal id, or by its name when the job has none yet). The Shepherd, the
+    /// `summon` workers and the human terminals of the paddock stay under the harness.
+    static func harnessLoopRuns(_ me: TerminalRecord, in works: [Work]) -> Bool {
+        guard let pid = me.paddockId else { return false }
+        return works.contains { w in
+            w.paddockId == pid && w.loop?.state == .running && w.jobs.contains {
+                $0.kind == .loop && $0.state == .running && ($0.terminal == me.id || ($0.terminal == nil && $0.id == me.name))
+            }
+        }
+    }
+
+    /// hb6 m1: the PreToolUse hook's launch (its timeout, fail-closed) from the harness the terminal's paddock applies now.
+    func harnessPretoolPolicy(_ rec: TerminalRecord) async -> HarnessHook.PretoolPolicy {
+        guard AgentLaunch.isClaude(rec) || CommandRouter.agentName(rec) == "cursor", !reviewerHooksBare(rec),
+              let root = try? await projectRoot(of: rec) else { return HarnessHook.PretoolPolicy() }
+        return HarnessHook.PretoolPolicy(await harnessLoaded(rec, root: root).loaded.config?.harness)
     }
 
     /// The terminal's check runner (its sandbox profile and env, like an ask's check) in the project root.

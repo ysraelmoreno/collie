@@ -6,7 +6,8 @@ import CollieProtocol
 /// minus the process plumbing. Fails open: any error is a line for `onError` and `.none`. The hook only talks to the
 /// socket; the daemon runs whatever runs.
 public enum HarnessHookClient {
-    public static func reply(event: HarnessHook.Event, payload: Data, env: [String: String], timeout: Double = 65,
+    /// hb6 m1: `failClosed` (a PreToolUse launched with a `block` rule loaded): no answer in `timeout` is a refusal.
+    public static func reply(event: HarnessHook.Event, payload: Data, env: [String: String], timeout: Double = 65, failClosed: Bool = false,
                              onError: (String) -> Void = { _ in }) async -> HarnessHook.Reply {
         guard let sock = env["COLLIE_SOCKET"], let tid = env["COLLIE_TERMINAL_ID"], let tok = env["COLLIE_TOKEN"] else {
             onError("COLLIE_SOCKET/COLLIE_TERMINAL_ID/COLLIE_TOKEN missing"); return .none
@@ -22,7 +23,13 @@ public enum HarnessHookClient {
             }
             if case .string(let t)? = o["text"] { return HarnessHook.Reply(kind: kind, text: t) }
             return HarnessHook.Reply(kind: kind, text: nil)
-        } catch { onError("guard.hook: \(error)"); return .none }
+        } catch { onError("guard.hook: \(error)"); return noAnswer(error, failClosed: failClosed, timeout: timeout) }
+    }
+
+    /// hb6 m1: a timeout with `failClosed` refuses; anything else (the daemon down, a bad reply) fails open as before.
+    public static func noAnswer(_ e: ProtocolError, failClosed: Bool, timeout: Double) -> HarnessHook.Reply {
+        guard failClosed, e.code == .timeout else { return .none }
+        return .deny("a harness não respondeu em \(Int(timeout)) s e há regra block nesta sessão: recusado (tente de novo)")
     }
 
     /// Claude's Stop stdout: the harness's block first, then the plug-ins'/memory's (`other`, their JSON) in the same reason;

@@ -8,8 +8,9 @@ import CollieProtocol
 /// `.git/config`). The scripts are thin: `collie harness git <hook>`; the daemon decides here (pure: config, runner and
 /// asker come in).
 /// Honest about what it holds: it stops a cooperative agent. `--no-verify`, `-c core.hooksPath`, `GIT_CONFIG_*` and
-/// `config --unset` get past it; h2's built-in rules refuse those in Claude's PreToolUse only, and a push is really
-/// stopped only outside the terminal (branch protection on the remote).
+/// `config --unset` get past it; h2's built-in rules refuse those in the PreToolUse of Claude and of Cursor (the same
+/// matcher), and a push is really stopped only outside the terminal (branch protection on the remote). hb6 m8: the 0555
+/// holds only under the sandbox profile (which denies the write); the same user outside it can `chmod` the dir back.
 public enum HarnessGitHooks {
     public enum Hook: String, Sendable, CaseIterable { case preCommit = "pre-commit", prePush = "pre-push" }
 
@@ -17,6 +18,8 @@ public enum HarnessGitHooks {
     public static let runTimeout = HarnessConfig.timeoutRange.upperBound
     public static let maxMessage = 2048
     static let honesty = "(o hook de git segura o agente cooperativo; o push de verdade só é barrado pela proteção de branch no remoto)"
+    /// hb6 m4/m8: what `collie harness doctor` says after its lines.
+    public static let doctorNote = "O hook de git segura o agente cooperativo; --no-verify e afins são recusados no PreToolUse do Claude e do Cursor (o mesmo matcher), e o push de verdade só pela proteção de branch no remoto. O 0555 da pasta só segura sob o perfil do sandbox: fora dele o mesmo usuário pode voltar a gravá-la."
 
     public struct Outcome: Sendable, Equatable {
         public var exit: Int32, message: String?
@@ -83,6 +86,12 @@ public enum HarnessGitHooks {
         guard access(d.path, R_OK | X_OK) == 0 else { return ["a pasta de hooks de git \(d.path) está ilegível: \(open)"] }
         var out: [String] = []
         if st.st_mode & 0o222 != 0 { out.append("a pasta de hooks de git \(d.path) é gravável (modo \(String(st.st_mode & 0o777, radix: 8))): o agente pode trocar os hooks") }
+        // hb6 m8: a real write, not the mode: whoever runs this (the daemon, outside the sandbox) could replace the hooks
+        let probe = d.appendingPathComponent(".collie-doctor-\(UUID().uuidString)")
+        if FileManager.default.createFile(atPath: probe.path, contents: nil) {
+            try? FileManager.default.removeItem(at: probe)
+            out.append("a pasta de hooks de git \(d.path) aceita escrita deste usuário fora do sandbox: o 0555 só segura sob o perfil do sandbox")
+        }
         for h in Hook.allCases where access(d.appendingPathComponent(h.rawValue).path, R_OK | X_OK) != 0 {
             out.append("\(h.rawValue) falta ou não é executável em \(d.path): \(open)")
         }
@@ -112,7 +121,8 @@ public enum HarnessGitHooks {
     /// a card in `ask` (no answer: refused). `pre-push`: every `requireBefore` matching `git push` runs its check; one
     /// failing refuses the push. A loop running, no harness or an unreadable one: exit 0. hb5: a check `checkPassed` says
     /// passed on this tree (`harness.check`'s record) is not run again.
-    public static func decide(_ hook: Hook, loaded: HarnessHook.Loaded, loopRunning: Bool, remote: String? = nil,
+    /// hb6 m8: `refs` are the pushed refspecs (`pushRefs`), so `git push <remote> <refspec>` rules match too.
+    public static func decide(_ hook: Hook, loaded: HarnessHook.Loaded, loopRunning: Bool, remote: String? = nil, refs: [String] = [],
                               checkPassed: (String) -> Bool = { _ in false },
                               run: HarnessHook.Runner, ask: HarnessHook.Asker) async -> Outcome {
         if loopRunning { return .pass }   // the loop has its own gate
@@ -147,7 +157,8 @@ public enum HarnessGitHooks {
             var only = HarnessConfig()
             only.requireBefore = h.requireBefore
             var requires: [String] = []
-            for command in ["git push"] + (remote.map { ["git push " + AgentLaunch.quote($0)] } ?? []) {
+            let r = remote.map { ["git push " + AgentLaunch.quote($0)] } ?? []
+            for command in ["git push"] + r + r.flatMap { p in refs.map { p + " " + AgentLaunch.quote($0) } } {
                 _ = HarnessMatcher.evaluate(command: command, config: only) { if !requires.contains($0) { requires.append($0) }; return false }
             }
             for name in requires where !checkPassed(name) {
@@ -162,6 +173,23 @@ public enum HarnessGitHooks {
             }
             return .pass
         }
+    }
+
+    /// hb6 m8: the refspecs of git's pre-push stdin (`<local ref> <local sha> <remote ref> <remote sha>` per line), short
+    /// (`refs/heads/` and `refs/tags/` dropped): `dst`, and `src:dst` when they differ (a delete, `(delete)`, is `:dst`).
+    public static func pushRefs(_ stdin: String) -> [String] {
+        func short(_ r: Substring) -> String {
+            for p in ["refs/heads/", "refs/tags/"] where r.hasPrefix(p) { return String(r.dropFirst(p.count)) }
+            return String(r)
+        }
+        var out: [String] = []
+        for line in stdin.split(separator: "\n") {
+            let f = line.split(separator: " ")
+            guard f.count >= 3 else { continue }
+            let src = f[0] == "(delete)" ? "" : short(f[0]), dst = short(f[2])
+            for x in [dst, src == dst ? nil : src + ":" + dst].compactMap({ $0 }) where !out.contains(x) { out.append(x) }
+        }
+        return out
     }
 
     /// `"gate"`, `"smoke"` or an area's command.

@@ -210,6 +210,11 @@ enum CLI {
     /// replaces by env, with git's arguments (stdin inherited). The daemon unreachable: a warning and exit 0 (fail open,
     /// like the agent hooks).
     static func harnessGit(_ args: [String: JSONValue]) async -> Int32 {
+        var args = args
+        // hb6 m8: pre-push's stdin is the pushed refs: read once, sent to the daemon and handed on to the repository's own hook
+        let isPush = args["hook"] == .string(HarnessGitHooks.Hook.prePush.rawValue)
+        let stdin = isPush ? ((try? FileHandle.standardInput.read(upToCount: 1 << 20)) ?? Data()) : Data()
+        if isPush { args["refs"] = .string(String(decoding: stdin, as: UTF8.self)) }
         do {
             let r = try await Client.call("harness.git", args)
             if case .object(let o) = r {
@@ -223,7 +228,10 @@ enum CLI {
         let p = Process()
         p.executableURL = own
         p.arguments = hook == .prePush ? [s("remote") ?? "", s("url") ?? ""] : []
+        let pipe = Pipe()
+        if isPush { p.standardInput = pipe }
         do { try p.run() } catch { err("harness git: \(own.path): \(error)"); return 1 }
+        if isPush { try? pipe.fileHandleForWriting.write(contentsOf: stdin); try? pipe.fileHandleForWriting.close() }
         p.waitUntilExit()
         return p.terminationStatus
     }

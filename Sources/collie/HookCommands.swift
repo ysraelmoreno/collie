@@ -40,8 +40,10 @@ enum HookCommands {
             return
         case "cursor-pretool":
             // h6: preToolUse against the committed harness; prints `{"permission":"deny","user_message":…}` only (exit 0)
-            let data = try pretoolPayload("cursor-pretool")
+            // hb6 m1: its wait and fail-closed come in argv (`HarnessHook.PretoolPolicy`, from the harness at launch)
+            let data = try pretoolPayload("cursor-pretool"), o = HarnessHook.PretoolPolicy.parse(a)
             if let out = HarnessHook.cursorPretoolJSON(await HarnessHookClient.reply(event: .cursorPretool, payload: data, env: ProcessInfo.processInfo.environment,
+                                                                                     timeout: o.timeout, failClosed: o.failClosed,
                                                                                      onError: { log("cursor-pretool: \($0)") })) { print(out) }
             return
         case "claude-tool", "claude-subagent-stop", "claude-precompact", "claude-session-end", "claude-notification":
@@ -81,10 +83,10 @@ enum HookCommands {
             if let out = HarnessHookClient.mergeStop(harness, other: other) { print(out) }
             return
         case "claude-pretool":
-            // h4: PreToolUse (Bash|Edit|Write|MultiEdit): the daemon decides with the committed harness; prints deny/context only
-            let data = try pretoolPayload("claude-pretool")
+            // h4: PreToolUse (Bash|Edit|Write|MultiEdit|NotebookEdit): the daemon decides with the committed harness; prints deny/context only
+            let data = try pretoolPayload("claude-pretool"), o = HarnessHook.PretoolPolicy.parse(a)
             if let out = await HarnessHookClient.reply(event: .pretool, payload: data, env: ProcessInfo.processInfo.environment,
-                                                       onError: { log("claude-pretool: \($0)") }).json(.pretool) { print(out) }
+                                                       timeout: o.timeout, failClosed: o.failClosed, onError: { log("claude-pretool: \($0)") }).json(.pretool) { print(out) }
             return
         case "codex-notify":
             source = "codex"

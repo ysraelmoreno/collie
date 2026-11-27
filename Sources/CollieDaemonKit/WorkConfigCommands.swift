@@ -151,7 +151,7 @@ extension CommandRouter {
         case .success(let ok?): h = ok
         }
         func v(_ s: String) -> String { RerailText.clean(s, max: ProjectWorkConfig.maxCommand + 10) }
-        var lines = (warning.map { [$0] } ?? []) + ["harness (versão commitada em \(sha); só config nesta versão, os hooks que a aplicam vêm depois):"]
+        var lines = (warning.map { [$0] } ?? []) + ["harness (versão commitada em \(sha); aplicada pelos hooks do Claude e do Cursor e pelos de git; --no-verify é recusado no PreToolUse do Claude e do Cursor):"]
         var o: [String: JSONValue] = ["head": .string(c.head)]
         if let warning { o["warning"] = .string(warning) }
         if let p = h.precheck { lines.append("  precheck: \(v(p))"); o["precheck"] = .string(v(p)) }

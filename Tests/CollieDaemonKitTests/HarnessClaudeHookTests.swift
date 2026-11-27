@@ -261,7 +261,7 @@ private func isDeny(_ r: HarnessHook.Reply, _ text: String) -> Bool { if case .d
         _ = try AgentLaunch.launchSpec(for: rec, env: [:], hooksDir: dir, collie: URL(fileURLWithPath: "/opt/collie"), shell: "/bin/zsh")
         let o = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: AgentLaunch.settingsFile(rec.id, in: dir))) as? [String: Any])
         let pre = try #require(((o["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]])?.first)
-        #expect(pre["matcher"] as? String == "Bash|Edit|Write|MultiEdit")
+        #expect(pre["matcher"] as? String == "Bash|Edit|Write|MultiEdit|NotebookEdit")   // hb6 m5
         let h = try #require((pre["hooks"] as? [[String: Any]])?.first)
         #expect((h["command"] as? String)?.hasSuffix("hook claude-pretool") == true && h["timeout"] as? Int == 5)
     }

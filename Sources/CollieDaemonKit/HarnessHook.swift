@@ -51,6 +51,44 @@ public enum HarnessHook {
         /// h6: follow-ups typed after a Cursor turn's failing `turnEnd`.
         public var followUps = 0
         public init() {}
+
+        /// hb6 m6: what one call changed (`after` against the `before` it read) written over what is stored `now`, field
+        /// by field: two calls of the same session in parallel (a PreToolUse during another) never lose each other's change.
+        /// Synchronous: the router reads, merges and writes with no `await` in between.
+        public static func merge(_ now: Session?, before: Session, after: Session) -> Session {
+            var s = now ?? before
+            if after.blocks != before.blocks || after.files != before.files { s.blocks = after.blocks; s.files = after.files }
+            if after.precheckState != before.precheckState { s.precheckState = after.precheckState }
+            if after.config != before.config { s.config = after.config }
+            if after.followUps != before.followUps { s.followUps = after.followUps }
+            return s
+        }
+    }
+
+    /// hb6 m1: how the PreToolUse hook is launched, from the harness read at launch. 65 s when a `deny` rule can `ask`
+    /// (the card waits `askSeconds`), else 5 s. `failClosed` when a `block` rule is loaded: any harness, since the built-in
+    /// rules are `block`; then a daemon that does not answer in time is a refusal, never a silent allow.
+    public struct PretoolPolicy: Sendable, Equatable {
+        public var ask: Bool, failClosed: Bool
+        public init(ask: Bool = false, failClosed: Bool = false) { self.ask = ask; self.failClosed = failClosed }
+        public init(_ h: HarnessConfig?) { self.init(ask: h?.deny.contains { $0.mode == .ask } ?? false, failClosed: h != nil) }
+        /// The agent's timeout for the hook, in seconds.
+        public var timeout: Int { ask ? askSeconds + 5 : 5 }
+        /// The hook's own wait for the daemon: under the agent's timeout, so the hook answers before it is killed.
+        public var clientTimeout: Int { timeout - 2 }
+        /// After `hook <sub>`; none for the default (no harness at launch).
+        public var args: String { self == PretoolPolicy() ? "" : " --timeout \(clientTimeout)" + (failClosed ? " --fail-closed" : "") }
+        /// What `hook claude-pretool`/`cursor-pretool` reads back from its argv.
+        public static func parse(_ argv: [String]) -> (timeout: Double, failClosed: Bool) {
+            let t = argv.firstIndex(of: "--timeout").flatMap { $0 + 1 < argv.count ? Double(argv[$0 + 1]) : nil }
+            return (t ?? Double(PretoolPolicy().clientTimeout), argv.contains("--fail-closed"))
+        }
+    }
+
+    /// hb6 m7: a new Cursor session in the terminal: its `turnEnd` follow-ups count from zero again.
+    static func cursorTurnEndKey(_ tid: UUID) -> String { "\(tid.uuidString)/cursor-turnEnd" }
+    static func cursorSessionStarted(_ sessions: inout [String: Session], terminal: UUID) {
+        sessions[cursorTurnEndKey(terminal)]?.followUps = 0
     }
 
     public struct Ran: Sendable, Equatable {

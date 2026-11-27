@@ -358,7 +358,30 @@ public actor AskCoordinator {
     /// D1: Cursor's `preToolUse` seen, its `postToolUse` not yet (since when): the terminal is mid-turn even with a quiet screen.
     /// Capped by `heldMax`, so a tool whose post never came (cancelled) does not hold an ask for ever.
     private var toolSince: [UUID: ContinuousClock.Instant] = [:]
-    func cursorTool(_ t: UUID, running: Bool) { toolSince[t] = running ? .now : nil }
+    func cursorTool(_ t: UUID, running: Bool) {
+        toolSince[t] = running ? .now : nil
+        // hb6 m7: a turn the user typed (no ask in flight) ends by idle too, so the router's `cursorStop` hears it
+        guard !running, let tg = targets[t], tg.cursorTUI, tg.inflight == nil, !userTurnWatch.contains(t) else { return }
+        userTurnWatch.insert(t)
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, await self.pollUserTurn(t) else { return }
+            }
+        }
+    }
+    /// hb6 m7: Cursor terminals watched for the idle end of a turn no ask is waiting on.
+    private var userTurnWatch: Set<UUID> = []
+    /// Idle as `pollIdle` sees it (quiet, no working footer, no tool running): the turn ended. An ask taking over stops it
+    /// (its own `pollIdle` tells the router). False stops the poller.
+    private func pollUserTurn(_ to: UUID) -> Bool {
+        guard let t = targets[to], t.inflight == nil else { userTurnWatch.remove(to); return false }
+        guard let last = t.process.lastOutputAt, ContinuousClock.now - last >= idleQuiet, !Self.cursorIsWorking(t.scrollback),
+              toolSince[to] == nil else { return true }
+        userTurnWatch.remove(to)
+        cursorTurnSink.yield(to)
+        return false
+    }
     /// A Cursor turn ended by idle (its ask just closed): the router asks the plug-ins' `stop` (D1). nil: dropped.
     nonisolated let cursorTurnEnds: AsyncStream<UUID>
     private nonisolated let cursorTurnSink: AsyncStream<UUID>.Continuation

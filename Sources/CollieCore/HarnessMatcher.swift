@@ -36,7 +36,8 @@ public enum HarnessVerdict: Sendable, Equatable {
 /// h2 (docs/superpowers/specs/harness/h2.md): the pure matcher of the guardrails. A shell command is split into
 /// segments (operators, substitutions, `sh -c`, `eval`, wrappers like `env`/`sudo`/`xargs`), each one is normalized
 /// (`git -C x push` → `git push`, `/usr/bin/git` → `git`) and matched; the most severe verdict wins, the first on a tie.
-/// What it cannot see through (open quotes, a dynamic command word, too deep, too long, control characters) fails closed.
+/// What it cannot see through (open quotes, a dynamic command word before `-c`, too deep, too long, control characters)
+/// fails closed; hb6: any other dynamic command word stands for a rule's first word.
 /// Known limits, on purpose: interpreters (`python -c`, `node -e`) and scripts run by path are not looked into; git
 /// aliases are not expanded, so defining one is blocked (hb2).
 public enum HarnessMatcher {
@@ -175,9 +176,10 @@ public enum HarnessMatcher {
 
     // MARK: - Verdicts
 
+    /// hb6 m2: the message names the real reason, never a `block` rule the command may have nothing to do with.
     static func failClosed(_ reason: String, _ config: HarnessConfig) -> HarnessVerdict {
-        if let d = config.deny.first(where: { $0.mode == .block }) {
-            return .block("comando não analisável (\(reason)); bloqueado como '\(d.match)'" + (d.message.map { ": \($0)" } ?? ""), rule: .deny(d))
+        if config.deny.contains(where: { $0.mode == .block }) {
+            return .block("comando não analisável (\(reason)); a harness tem regra block e recusa o que não consegue ler", rule: .unparsable(reason))
         }
         return .ask("comando não analisável (\(reason)); confirme antes de rodar", rule: .unparsable(reason))
     }
@@ -396,7 +398,17 @@ public enum HarnessMatcher {
             while let f = w.first, !f.dynamic, keywords.contains(f.text) { w.removeFirst() }
             while let f = w.first, let n = assignmentName(f) { c.assignments.append(n); w.removeFirst() }
             guard let first = w.first else { break }
-            if first.dynamic || first.pattern { c.opaque = "comando dinâmico"; break }
+            // hb6 m2: an unknown command word (`"$EDITOR" f`, `$HOME/bin/x`, `gi? push`) stands for any rule's first word
+            // (`blockGlob`) and, for the built-ins, for git; only a `-c` script after it stays opaque (it may be a shell)
+            if first.dynamic || first.pattern {
+                let rest = Array(w.dropFirst())
+                c.forms.append(join([Word(text: String(marker), dynamic: true)] + rest))
+                if rest.contains(where: { $0.text == "-c" }) { c.opaque = "comando dinâmico com -c"; break }
+                var scratch = Command()
+                c.git = try gitInfo(rest, &scratch)
+                c.args = rest
+                break
+            }
             c.forms.append(join(w))
             let name = first.text.split(separator: "/").last.map(String.init) ?? first.text
             w.removeFirst()

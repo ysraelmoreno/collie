@@ -924,11 +924,14 @@ actor MemoryService {
     @discardableResult
     private func useWithEvidence(_ kind: String, _ ids: [UUID], session s: String, terminal: UUID?, now: Date) async -> Bool {
         let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: s)
+        var fresh: [UUID] = []   // `addUse` takes an id that already holds `key` too: only these are a new use
+        for id in ids where await lifecycle.entry(id)?.usefulUses.contains(key) != true { fresh.append(id) }
         let taken = await lifecycle.addUse(ids, key: key, now: now)
+        let counted = taken.contains { fresh.contains($0) }
         let ev = await lifecycle.addEvidence(taken, key: key, now: now)
-        guard !ev.isEmpty else { return !taken.isEmpty }
+        guard !ev.isEmpty else { return counted }
         events.emit(MemoryEvent(type: .used, terminal: terminal, session: s, ids: taken, where: kind, evidenced: ev, evidence: ev.map { _ in kind }))
-        return true
+        return counted
     }
 
     /// The caller's session and the injected id `prefix` names (full UUID or a case-insensitive prefix of 4+ characters).

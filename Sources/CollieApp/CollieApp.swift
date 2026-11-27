@@ -427,15 +427,18 @@ struct ContentView: View {
     /// Each command runs the same closure as its button.
     private var paletteCommands: [PaletteCommand] {
         let s = shell
-        return [PaletteCommand(id: "terminal", title: tr("Novo terminal", "New terminal"), run: s.newTerminal),
+        let head: [PaletteCommand] = [PaletteCommand(id: "terminal", title: tr("Novo terminal", "New terminal"), run: s.newTerminal),
                 PaletteCommand(id: "panel", title: tr("Abrir painel…", "Open panel…"), run: s.openPanel),
                 PaletteCommand(id: "herd.save", title: tr("Salvar canvas como rebanho…", "Save canvas as herd…"), run: { sheet = .saveHerd }),
                 PaletteCommand(id: "paddock.new", title: tr("Novo cercado…", "New paddock…"), run: paddocks.newPaddock),
                 PaletteCommand(id: "paddock.pasture", title: tr("Ir para o Pasto", "Go to the Pasture"), run: { paddocks.select(nil) })]
             + client.paddocks.map { f in PaletteCommand(id: "paddock.\(f.id)", title: tr("Ir para o cercado \(f.name)", "Go to paddock \(f.name)"), run: { paddocks.select(f.id) }) }
             + (client.paddocks.first { $0.id == client.currentPaddock }.map(paddocks.commands) ?? [])
-            + andarCommands
-            + [PaletteCommand(id: "fit", title: tr("Ajustar à tela", "Fit to screen"), run: s.fit),
+        return head + andarCommands + tail(s)
+    }
+
+    private func tail(_ s: ShellContext) -> [PaletteCommand] {
+        [PaletteCommand(id: "fit", title: tr("Ajustar à tela", "Fit to screen"), run: s.fit),
                PaletteCommand(id: "usage", title: tr("Uso dos agentes", "Agent usage"), run: { usageOpen = true }),
                PaletteCommand(id: "settings", title: tr("Preferências…", "Preferences…"), run: openPreferences)]
             + PaletteEntry.commands(PaletteEntry.allCases.filter { $0 != .factory || factoryPaddock != nil }) { e in

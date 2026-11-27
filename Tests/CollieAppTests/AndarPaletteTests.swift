@@ -70,7 +70,7 @@ private func andar(_ name: String, in p: Paddock, at t: TimeInterval = 0, state:
     }
 }
 
-@Suite(.appPT) struct AndarPaletteTests {
+@MainActor @Suite(.appPT) struct AndarPaletteTests {
     private func cmds(_ andares: [Andar], _ p: Paddock?, selected: Andar? = nil) -> [PaletteCommand] {
         AndarPalette.commands(andares: andares, paddock: p, select: { _ in }, newAndar: {}, selected: selected)
     }

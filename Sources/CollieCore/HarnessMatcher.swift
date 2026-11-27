@@ -28,7 +28,7 @@ public enum HarnessVerdict: Sendable, Equatable {
     public var rule: HarnessRule? {
         switch self { case .allow: nil; case .advisory(_, let r), .ask(_, let r), .block(_, let r): r }
     }
-    static func of(_ mode: HarnessConfig.Mode, _ message: String, _ rule: HarnessRule) -> HarnessVerdict {
+    public static func of(_ mode: HarnessConfig.Mode, _ message: String, _ rule: HarnessRule) -> HarnessVerdict {
         switch mode { case .advisory: .advisory(message, rule: rule); case .ask: .ask(message, rule: rule); case .block: .block(message, rule: rule) }
     }
 }

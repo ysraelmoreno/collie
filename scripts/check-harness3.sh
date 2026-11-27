@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the harness wave h3 (docs/superpowers/specs/harness3/hc*.md): scripts/check-harness3.sh hc1|hc2|hc3|hc4|hc5|hc6|hc7|hc8|hc9|hc10|hc11|hc12|hc13|hc14
+# Checks of the harness wave h3 (docs/superpowers/specs/harness3/hc*.md): scripts/check-harness3.sh hc1|hc2|hc3|hc4|hc5|hc6|hc7|hc8|hc9|hc10|hc11|hc12|hc13|hc14|hc15
 # Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?hc1|hc2|hc3|hc4|hc5|hc6|hc7|hc8|hc9|hc10|hc11|hc12|hc13|hc14}"
+ID="${1:?hc1|hc2|hc3|hc4|hc5|hc6|hc7|hc8|hc9|hc10|hc11|hc12|hc13|hc14|hc15}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
   local suite=$1 min=$2; shift 2
@@ -27,5 +27,6 @@ case "$ID" in
   hc12) suite HarnessDynamicFormsTests; swift_min HarnessDynamicFormsTests 12 --filter HarnessMatcherTests --filter HarnessEnvFormsTests --filter HarnessDashedGitTests ;;
   hc13) suite HarnessPinBlobsTests;     swift_min HarnessPinBlobsTests 10 --filter HarnessHiddenEditsTests --filter HarnessProtectOutcomeTests --filter HarnessPinTests --filter HarnessMatcherTests ;;
   hc14) suite HarnessResidualTests;     swift_min HarnessResidualTests 14 --filter HarnessMatcherTests --filter HarnessEnvFormsTests --filter HarnessDashedGitTests --filter HarnessDynamicFormsTests --filter HarnessProtectOutcomeTests ;;
+  hc15) suite HarnessBaseMovedTests;    swift_min HarnessBaseMovedTests 8 --filter HarnessPinBlobsTests --filter HarnessHiddenEditsTests --filter HarnessProtectOutcomeTests --filter HarnessPinTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

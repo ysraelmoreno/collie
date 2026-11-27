@@ -209,7 +209,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
             let wt = rig.tmp.appendingPathComponent("wt")
             _ = try await git(["worktree", "add", "-q", "-b", "agente", wt.path], rig.root)
             do { _ = try await FactoryBaitRun.baitBase(root: wt, daemonRoot: rig.collie); Issue.record("a worktree's HEAD was taken") }
-            catch { #expect(error.message.contains("recusado"), "\(error.message)") }
+            catch let error as ProtocolError { #expect(error.message.contains("recusado"), "\(error.message)") }
         }
     }
 
@@ -218,7 +218,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
             do {
                 _ = try await r.d.router.factoryBaitRun(Request(id: "b", terminalId: r.s.id.uuidString, command: "factory.bait.run", args: ["id": .string("x")], cwd: r.f.repo.path))
                 Issue.record("ran from a terminal")
-            } catch { #expect(error.code == .unauthorized && error.message.contains("terminal de agente"), "\(error)") }
+            } catch let error as ProtocolError { #expect(error.code == .unauthorized && error.message.contains("terminal de agente"), "\(error)") }
         }
     }
 

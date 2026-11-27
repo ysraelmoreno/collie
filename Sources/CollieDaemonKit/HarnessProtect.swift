@@ -28,7 +28,7 @@ enum HarnessProtect {
         guard !h.protect.isEmpty else { return [] }   // custo zero: no git, no file read
         let git = git ?? Self.git(in: root)
         guard let b = await blobs(at: base, config: h, git: git) else { return [] }
-        return await outcome(baseline: b, tip: nil, config: h, root: root, git: git).changed
+        return await outcome(baseline: b, accepted: [], config: h, root: root, git: git).changed
     }
 
     /// hc13: path → blob id of the files under `config.protect` at commit `rev`; nil when git cannot read it.
@@ -46,13 +46,14 @@ enum HarnessProtect {
     }
 
     /// hc13: the protected files against the pin's blobs (`baseline`). `changed`: the ones that differ (changed, gone, or
-    /// new); `baseMoved`: the ones that differ from the pin but equal the tip of the paddock's base branch (`tip`): the
-    /// owner changed the base, so they only warn.
+    /// new); `baseMoved`: the ones that differ from the pin but equal one of the `accepted` maps (hc15: the tip of the
+    /// paddock's base and its merge-base with HEAD, see `accepted(baseBranch:config:git:)`): the owner changed the base,
+    /// so they only warn.
     struct Outcome: Equatable, Sendable {
         var changed: [String] = [], baseMoved: [String] = []
     }
 
-    static func outcome(baseline inBase: [String: String], tip: [String: String]?, config h: HarnessConfig, root: URL,
+    static func outcome(baseline inBase: [String: String], accepted: [[String: String]], config h: HarnessConfig, root: URL,
                         git: Git) async -> Outcome {
         guard !h.protect.isEmpty else { return Outcome() }
         var paths = Set(inBase.keys)
@@ -79,8 +80,22 @@ enum HarnessProtect {
             for (i, p) in present.enumerated() { now[p] = ok ? hashes![i] : "!" }
         }
         let differ = paths.filter { now[$0] != inBase[$0] }
-        let moved = tip.map { t in differ.filter { now[$0] != "!" && now[$0] == t[$0] } } ?? []
+        let moved = differ.filter { p in now[p] != "!" && accepted.contains { $0[p] == now[p] } }
         return Outcome(changed: differ.subtracting(moved).sorted(), baseMoved: moved.sorted())
+    }
+
+    /// hc15: the blob maps a protected file may equal and only warn: the tip of the base (`refs/heads/<baseBranch>`, or,
+    /// with no base branch, the current branch's `@{upstream}`; never HEAD, which would accept the agent's own commit) and
+    /// the file at `merge-base HEAD <tip>` (what the paddock inherited from the base; the agent's own commit is never an
+    /// ancestor of the tip). No tip: none. A failed merge-base: the tip only.
+    static func accepted(baseBranch: String, config h: HarnessConfig, git: Git) async -> [[String: String]] {
+        let tip: String?
+        if !baseBranch.isEmpty { tip = "refs/heads/" + baseBranch }
+        else { tip = await git(["rev-parse", "--verify", "-q", "@{upstream}"])?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let tip, !tip.isEmpty, let t = await blobs(at: tip, config: h, git: git) else { return [] }
+        guard let mb = await git(["merge-base", "HEAD", tip])?.trimmingCharacters(in: .whitespacesAndNewlines), !mb.isEmpty,
+              let m = await blobs(at: mb, config: h, git: git) else { return [t] }
+        return [t, m]
     }
 
     /// hc13: the warning for files the owner changed in the base (never "restore": the base already has them).
@@ -128,6 +143,7 @@ extension CommandRouter {
     /// or while a loop runs the terminal (the loop has its own gate).
     /// hc13: against the pin's blobs (read once from its commit when the pin has none; then only `harness.adopt` moves
     /// them); a file equal to the tip of the paddock's base branch is `baseMoved` (a warning).
+    /// hc15: a pasture (empty `baseBranch`) takes its `@{upstream}` as the tip; the merge-base with the tip also counts.
     /// Limit (sandbox): the agent that moves its base branch's ref moves the tip; the harness does not watch refs.
     func harnessProtectChanged(_ t: TerminalRecord, root: URL, loaded: HarnessHook.Loaded, loopRunning: Bool) async -> HarnessProtect.Outcome {
         guard !loopRunning, let h = loaded.config?.harness, !h.protect.isEmpty else { return .init() }
@@ -139,10 +155,8 @@ extension CommandRouter {
             pin.blobs = b
             HarnessPin.save(pin, to: f)
         }
-        var tip: [String: String]?
-        if let b = ws.paddocks.first(where: { $0.id == t.paddockId })?.baseBranch, !b.isEmpty {
-            tip = await HarnessProtect.blobs(at: "refs/heads/" + b, config: h, git: git)
-        }
-        return await HarnessProtect.outcome(baseline: pin.blobs ?? [:], tip: tip, config: h, root: root, git: git)
+        let base = ws.paddocks.first(where: { $0.id == t.paddockId })?.baseBranch ?? ""
+        let accepted = await HarnessProtect.accepted(baseBranch: base, config: h, git: git)
+        return await HarnessProtect.outcome(baseline: pin.blobs ?? [:], accepted: accepted, config: h, root: root, git: git)
     }
 }

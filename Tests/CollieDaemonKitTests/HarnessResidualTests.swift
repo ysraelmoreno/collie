@@ -146,7 +146,7 @@ private func protectScripts() -> HarnessConfig {
         let g = HarnessProtect.git(in: repo), h = protectScripts()
         let base = try #require(await HarnessProtect.blobs(at: "HEAD", config: h, git: g))
         #expect(base["scripts/link.sh"]?.hasPrefix(HarnessProtect.linkPrefix) == true)
-        #expect(await HarnessProtect.outcome(baseline: base, tip: nil, config: h, root: repo, git: g).changed == [])
+        #expect(await HarnessProtect.outcome(baseline: base, accepted: [], config: h, root: repo, git: g).changed == [])
         #expect(await HarnessProtect.changed(base: "HEAD", config: h, root: repo) == [])
     }
 
@@ -163,11 +163,11 @@ private func protectScripts() -> HarnessConfig {
         // pointed elsewhere: accused
         try fm.removeItem(at: repo.appendingPathComponent("scripts/link.sh"))
         try fm.createSymbolicLink(atPath: repo.appendingPathComponent("scripts/link.sh").path, withDestinationPath: "/tmp/evil.sh")
-        #expect(await HarnessProtect.outcome(baseline: base, tip: nil, config: h, root: repo, git: g).changed == ["scripts/link.sh"])
+        #expect(await HarnessProtect.outcome(baseline: base, accepted: [], config: h, root: repo, git: g).changed == ["scripts/link.sh"])
         // a regular file holding the old target's text: another type, accused
         try fm.removeItem(at: repo.appendingPathComponent("scripts/link.sh"))
         try "real.sh".write(to: repo.appendingPathComponent("scripts/link.sh"), atomically: true, encoding: .utf8)
-        #expect(await HarnessProtect.outcome(baseline: base, tip: nil, config: h, root: repo, git: g).changed == ["scripts/link.sh"])
+        #expect(await HarnessProtect.outcome(baseline: base, accepted: [], config: h, root: repo, git: g).changed == ["scripts/link.sh"])
     }
 
     // MARK: 4. pre-push with --follow-tags

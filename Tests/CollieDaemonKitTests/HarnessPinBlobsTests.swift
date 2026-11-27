@@ -48,7 +48,7 @@ private func protectedRepo() async throws -> (URL, [String: String]) {
 private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main") async throws -> HarnessProtect.Outcome {
     let g = HarnessProtect.git(in: repo)
     let t = if let tip { await HarnessProtect.blobs(at: "refs/heads/" + tip, config: harness(), git: g) } else { [String: String]?.none }
-    return await HarnessProtect.outcome(baseline: pin, tip: t, config: harness(), root: repo, git: g)
+    return await HarnessProtect.outcome(baseline: pin, accepted: t.map { [$0] } ?? [], config: harness(), root: repo, git: g)
 }
 
 @Suite struct HarnessPinBlobsTests {

@@ -37,7 +37,8 @@ public enum HarnessVerdict: Sendable, Equatable {
 /// segments (operators, substitutions, `sh -c`, `eval`, wrappers like `env`/`sudo`/`xargs`), each one is normalized
 /// (`git -C x push` → `git push`, `/usr/bin/git` → `git`) and matched; the most severe verdict wins, the first on a tie.
 /// What it cannot see through (open quotes, a dynamic command word, too deep, too long, control characters) fails closed.
-/// Known limits, on purpose: interpreters (`python -c`, `node -e`), scripts run by path and git aliases are not looked into.
+/// Known limits, on purpose: interpreters (`python -c`, `node -e`) and scripts run by path are not looked into; git
+/// aliases are not expanded, so defining one is blocked (hb2).
 public enum HarnessMatcher {
     public static let maxBytes = 4096, maxDepth = 8
 
@@ -54,6 +55,11 @@ public enum HarnessMatcher {
         case gitEnvironment
         /// `git commit-tree`: a commit without the commit hooks.
         case commitTree
+        /// hb2: removing the env that carries `core.hooksPath` (h5): `unset`, `env -u`/`--unset`, `export -n`,
+        /// `declare`/`typeset +x` of a git variable, and `env -i`/`--ignore-environment`/`env -` before git.
+        case gitEnvironmentCleared
+        /// hb2: defining a git alias (`git -c alias.*`, `git config … alias.*`), or a `-c`/`config` value with `--no-verify`.
+        case gitAlias
 
         public var message: String {
             switch self {
@@ -62,6 +68,8 @@ public enum HarnessMatcher {
             case .hooksPathConfig: "mudar core.hooksPath no git config desliga os hooks de git"
             case .gitEnvironment: "GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE e GIT_EXEC_PATH contornam os hooks de git"
             case .commitTree: "git commit-tree cria commit sem os hooks; use git commit"
+            case .gitEnvironmentCleared: "apagar GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE ou GIT_EXEC_PATH (ou o env inteiro antes do git) desliga os hooks de git"
+            case .gitAlias: "alias de git (ou valor com --no-verify) pode esconder o contorno dos hooks; rode o comando por extenso"
             }
         }
     }
@@ -79,7 +87,8 @@ public enum HarnessMatcher {
         let firstWords = (config.deny.map(\.match) + config.requireBefore.map(\.match)).map { String($0.prefix { $0 != " " }) }
         for c in commands {
             if let reason = c.opaque { take(failClosed(reason, config)); continue }
-            for b in builtIns(c) { take(.block(b.message, rule: .builtIn(b))) }
+            let bs = builtIns(c)
+            for b in bs where b != .gitEnvironmentCleared { take(.block(b.message, rule: .builtIn(b))) }
             for d in config.deny where c.forms.contains(where: { glob(d.match, $0) }) {
                 take(.of(d.mode, d.message ?? "o comando bate com harness.guardrails.deny '\(d.match)'", .deny(d)))
             }
@@ -92,6 +101,9 @@ public enum HarnessMatcher {
             if c.openArgs, let name = c.name, name == "git" || firstWords.contains(where: { glob($0, name) }) {
                 take(failClosed("argumentos vindos da entrada (xargs/find -exec)", config))
             }
+            // hb2: taken after the deny rules, so on a tie the developer's own rule names the block
+            // (`nohup env -i timeout 5 git push` stays on a `git push*` rule)
+            if bs.contains(.gitEnvironmentCleared) { take(.block(BuiltIn.gitEnvironmentCleared.message, rule: .builtIn(.gitEnvironmentCleared))) }
         }
         return best
     }
@@ -156,17 +168,32 @@ public enum HarnessMatcher {
         return l.contains("core.hookspath") || l.contains("include.path") || l.contains("includeif.")
     }
 
+    /// `git config` reads that may name an alias without defining one.
+    static let readOnlyConfig: Set<String> = ["--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get", "list"]
+    static func aliasOrNoVerify(_ s: String) -> Bool {
+        let l = s.lowercased()
+        return l.hasPrefix("alias.") || l.contains("--no-verify")
+    }
+
     static func builtIns(_ c: Command) -> [BuiltIn] {
         var out: [BuiltIn] = []
-        var names = c.assignments
-        if let n = c.name, ["export", "declare", "typeset", "readonly", "local"].contains(n) {
-            names += c.args.filter { !$0.text.hasPrefix("-") }.map { String($0.text.prefix { $0 != "=" }) }
+        var names = c.assignments, removed = c.unsets
+        if let n = c.name, ["export", "declare", "typeset", "readonly", "local", "unset"].contains(n) {
+            let opts = c.args.filter { $0.text.count > 1 && ($0.text.hasPrefix("-") || $0.text.hasPrefix("+")) }.map(\.text)
+            let listed = c.args.filter { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") }.map { String($0.text.prefix { $0 != "=" }) }
+            let removes = n == "unset" || (n == "export" && opts.contains { $0.hasPrefix("-") && $0.contains("n") })
+                || (["declare", "typeset"].contains(n) && opts.contains { $0.hasPrefix("+") && $0.contains("x") })
+            if removes { removed += listed } else { names += listed }
         }
         if names.contains(where: isGitEnv) { out.append(.gitEnvironment) }
+        if removed.contains(where: isGitEnv) || (c.envCleared && c.name == "git") { out.append(.gitEnvironmentCleared) }
         guard let g = c.git else { return out }
         if g.dirOptions { out.append(.gitEnvironment) }
         if g.configKeys.contains(where: hooksKey) { out.append(.hooksPathOption) }
         if g.sub == "config", g.args.contains(where: { hooksKey($0.text) }) { out.append(.hooksPathConfig) }
+        if g.configKeys.contains(where: aliasOrNoVerify) { out.append(.gitAlias) }
+        if g.sub == "config", !g.args.contains(where: { readOnlyConfig.contains($0.text) }),
+           g.args.contains(where: { aliasOrNoVerify($0.text) }) { out.append(.gitAlias) }
         if g.sub == "commit-tree" { out.append(.commitTree) }
         if g.noVerify { out.append(.noVerify) }
         return out
@@ -188,6 +215,8 @@ public enum HarnessMatcher {
         /// The command line at each wrapper layer, and git's normalized form; a glob matches any of them.
         var forms: [String] = []
         var name: String?, args: [Word] = [], assignments: [String] = []
+        /// hb2: variables `env -u` removes, and whether `env -i` cleared the whole env for what follows.
+        var unsets: [String] = [], envCleared = false
         var git: GitInfo?
         var writes: [String] = [], dynamicWrite = false
         /// Why it cannot be judged (dynamic command word, shell reading stdin…).
@@ -253,15 +282,7 @@ public enum HarnessMatcher {
             let name = first.text.split(separator: "/").last.map(String.init) ?? first.text
             w.removeFirst()
             if name == "env" {
-                while let f = w.first, f.text.hasPrefix("-"), !f.dynamic {
-                    w.removeFirst()
-                    if f.text == "--" { break }
-                    if ["-u", "--unset", "-C", "--chdir"].contains(f.text), !w.isEmpty { w.removeFirst() }
-                    if f.text == "-S" || f.text == "--split-string" {
-                        guard let s = w.first, !s.dynamic else { c.opaque = "env -S dinâmico"; break resolving }
-                        w.removeFirst(); w = (try lex(s.text, depth: depth + 1).first?.words ?? []) + w
-                    }
-                }
+                if let reason = try envOptions(&w, &c, depth: depth) { c.opaque = reason; break resolving }
                 continue
             }
             if let valued = wrappers[name] {
@@ -305,7 +326,59 @@ public enum HarnessMatcher {
             break
         }
         if let name = c.name { try addWrites(name, c.args, &c) }
+        // hb2: what `sh -c`/`find -exec` runs inherits the env `env -i` cleared
+        if c.envCleared { for i in nested.indices { nested[i].envCleared = true } }
         return nested + [c]
+    }
+
+    static let envLong = ["--ignore-environment", "--null", "--unset", "--chdir", "--split-string", "--debug", "--block-signal",
+                          "--default-signal", "--ignore-signal", "--list-signal-handling", "--help", "--version"]
+
+    /// hb2: GNU and BSD `env` options (short clusters, `--opt=v`, unambiguous long prefixes), recording `-u` and `-i`
+    /// on `c` and splicing `-S` back into the words. `NOME=valor` that follows is left for the assignment loop.
+    /// Returns the reason when it cannot tell what is removed or run.
+    static func envOptions(_ w: inout [Word], _ c: inout Command, depth: Int) throws -> String? {
+        func value(_ attached: String?) -> Word? { attached.map { Word(text: $0) } ?? (w.isEmpty ? nil : w.removeFirst()) }
+        func apply(_ opt: String, _ v: Word?) throws -> String? {
+            switch opt {
+            case "u":
+                guard let v, !v.dynamic else { return "env -u dinâmico" }
+                c.unsets.append(v.text)
+            case "S":
+                guard let v, !v.dynamic else { return "env -S dinâmico" }
+                w = (try lex(v.text, depth: depth + 1).first?.words ?? []) + w
+            default: break
+            }
+            return nil
+        }
+        while let f = w.first, f.text.hasPrefix("-"), !f.dynamic {
+            w.removeFirst()
+            let t = f.text
+            if t == "--" { break }
+            if t == "-" { c.envCleared = true; continue }
+            if t.hasPrefix("--") {
+                let flag = String(t.prefix { $0 != "=" })
+                let attached = t.contains("=") ? String(t.drop { $0 != "=" }.dropFirst()) : nil
+                let hits = envLong.filter { $0.hasPrefix(flag) }
+                guard let long = hits.contains(flag) ? flag : (hits.count == 1 ? hits[0] : nil) else { continue }
+                switch long {
+                case "--ignore-environment": c.envCleared = true
+                case "--unset": if let r = try apply("u", value(attached)) { return r }
+                case "--split-string": if let r = try apply("S", value(attached)) { return r }
+                case "--chdir": _ = value(attached)
+                default: break
+                }
+                continue
+            }
+            var rest = Substring(t.dropFirst())
+            while let ch = rest.popFirst() {
+                if ch == "i" { c.envCleared = true; continue }
+                guard "uCSP".contains(ch) else { continue }
+                let v = value(rest.isEmpty ? nil : String(rest)); rest = ""
+                if let r = try apply(String(ch), v) { return r }
+            }
+        }
+        return nil
     }
 
     static func lex(_ text: String, depth: Int) throws -> [Segment] {

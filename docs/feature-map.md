@@ -223,6 +223,10 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   HEAD igual ou mais estrito (`isAtLeastAsStrict`) vira a base sozinho, um mais frouxo (regra removida, modo rebaixado,
   sem harness, ilegível, HEAD sem commit) é ignorado com aviso. Só `harness.adopt` (admin, do app) troca a base.
   `collie-work.json` e `.collie/**` são protegidos por padrão (`HarnessMatcher.builtInProtect`).
+- **Env apagado e alias de git (hb2):** embutidas `block` `gitEnvironmentCleared` (`unset`, `env -u`/`--unset`,
+  `export -n`, `declare`/`typeset +x` de `GIT_CONFIG*`/`GIT_DIR`/`GIT_WORK_TREE`/`GIT_EXEC_PATH`; `env -i`/`-`/
+  `--ignore-environment` antes do git) e `gitAlias` (`git -c alias.*`, `git config … alias.*`, valor com `--no-verify`).
+  `env` é lido com todas as opções. Num empate, a regra `deny` do dev dá o nome ao bloqueio.
 - **Doutor da fábrica (U3):** `collie factory doctor [--json] [--min 0-3] [--terminal]` (só CLI) dá nota 0 a 3 por
   camada (`static`, `judge`, `verification`, `review`, `prose`, `guardrails`; FRACO 0-1, OK 2, FORTE 3) com evidência
   e próxima ação, lendo `collie-work.json` (com `factory`, U1), os scripts que os comandos citam e os `check-*.sh` (até

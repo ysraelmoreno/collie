@@ -526,6 +526,8 @@ extension CommandRouter {
         case "factory.ratchet.check", "factory.ratchet.update", "factory.ratchet.raise":   // U5: runs the ratchet's measure once
             let action = FactoryRatchet.Action(rawValue: String(r.command.dropFirst("factory.ratchet.".count)))!
             return try await factoryRatchet(try target(), action, name: try text("name"), reason: str(r, "reason"))
+        case "factory.verify":   // i2: runs the profile's scenarios (sandboxed); the CLI writes the results file
+            return try await factoryVerify(try target(), area: str(r, "area"))
 
         // F5: the PRD and the plan package; adding and applying are the owner's alone, showing and linting only read
         case "work.prd.add":

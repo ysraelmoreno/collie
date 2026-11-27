@@ -160,6 +160,12 @@ public enum BaselineWriter {
         let dir: Int32
         do { dir = try ConfinedDir.openDir(root: root, rel: rel) } catch { throw Failure(message: error.message) }
         defer { close(dir) }
+        try replace(bytes, in: dir, name: name, rel: rel)
+    }
+
+    /// i2: the file `name` in the open folder `dir` replaced by `bytes` (temporary, mode kept, rename), as `write` does;
+    /// `FactoryResultsWriter` shares it.
+    static func replace(_ bytes: [UInt8], in dir: Int32, name: String, rel: String) throws(Failure) {
         var st = stat(), mode: mode_t = 0o644
         if fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 {
             guard st.st_mode & S_IFMT == S_IFREG else { throw Failure(message: tr("\(rel) não é um arquivo regular (link simbólico?)", "\(rel) is not a regular file (symlink?)")) }

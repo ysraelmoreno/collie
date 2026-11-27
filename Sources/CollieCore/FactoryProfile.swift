@@ -12,9 +12,13 @@ public struct FactoryProfile: Sendable, Equatable {
         public var name: String, measure: String, baseline: String?
         public init(name: String, measure: String, baseline: String? = nil) { self.name = name; self.measure = measure; self.baseline = baseline }
     }
+    /// i2: a scenario is a project command that exercises an `area` at runtime (brings the service up, opens the screen, runs
+    /// the flow) and exits 0 when the behavior holds, non-zero when it does not. `collie factory verify` runs it (sandboxed,
+    /// bounded by `timeout` seconds) and records the result in `FactoryVerification.resultsPath`; the doctor only reads that file.
     public struct Scenario: Sendable, Equatable {
-        public var area: String, command: String
-        public init(area: String, command: String) { self.area = area; self.command = command }
+        public static let defaultTimeout = 120, timeoutRange = 1...600
+        public var area: String, command: String, timeout: Int
+        public init(area: String, command: String, timeout: Int = Scenario.defaultTimeout) { self.area = area; self.command = command; self.timeout = timeout }
     }
     public enum Threshold: String, Sendable, Equatable, CaseIterable { case blocker, major }
     public enum Land: String, Sendable, Equatable, CaseIterable { case manual, factoryPaddock = "factory-paddock" }
@@ -111,9 +115,10 @@ public struct FactoryProfile: Sendable, Equatable {
             if let s = v["scenarios"] {
                 for (i, item) in try list(s, "factory.verification.scenarios", limit: maxScenarios).enumerated() {
                     let ip = "factory.verification.scenarios[\(i)]"
-                    let o = try object(item, ip, known: ["area", "command"])
+                    let o = try object(item, ip, known: ["area", "command", "timeout"])
                     p.scenarios.append(Scenario(area: try areaName(try required(o, "area", ip), "\(ip).area"),
-                                                command: try command(try required(o, "command", ip), "\(ip).command")))
+                                                command: try command(try required(o, "command", ip), "\(ip).command"),
+                                                timeout: try o["timeout"].map { try integer($0, "\(ip).timeout", Scenario.timeoutRange) } ?? Scenario.defaultTimeout))
                 }
             }
         }

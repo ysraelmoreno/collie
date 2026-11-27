@@ -27,9 +27,14 @@ public enum FactoryDoctor {
         /// The root `.gitignore`'s text ("" when absent).
         public var gitignore: String
         public var baits: BaitResults?
+        /// i2: `.collie/factory/verification-results.json` (nil: absent or invalid); `verificationError`: why it is invalid
+        /// (the `verification` layer then loses 1).
+        public var verification: FactoryVerification.Results?
+        public var verificationError: String?
         public init(config: ProjectWorkConfig? = nil, scripts: [String: String] = [:], paths: [String] = [], ci: [String: String] = [:],
-                    gitignore: String = "", baits: BaitResults? = nil) {
+                    gitignore: String = "", baits: BaitResults? = nil, verification: FactoryVerification.Results? = nil, verificationError: String? = nil) {
             self.config = config; self.scripts = scripts; self.paths = paths; self.ci = ci; self.gitignore = gitignore; self.baits = baits
+            self.verification = verification; self.verificationError = verificationError
         }
     }
 
@@ -273,9 +278,25 @@ public enum FactoryDoctor {
             return LayerScore(layer: .verification, score: 0, evidence: [tr("sem verificação em runtime ainda (factory.verification.scenarios vazio)", "no runtime verification yet (factory.verification.scenarios is empty)")] + bare,
                               nextAction: [tr("defina factory.verification.scenarios para as áreas que têm tela ou serviço", "define factory.verification.scenarios for the areas that have a screen or a service")])
         }
-        let ev = [tr("cenários: ", "scenarios: ") + scenarios.map(\.area).joined(separator: ", ")] + bare
-        return LayerScore(layer: .verification, score: bare.isEmpty ? 3 : 2, evidence: ev,
-                          nextAction: bare.isEmpty ? [] : [tr("dê um cenário a cada área de UI", "give each UI area a scenario")])
+        var ev = [tr("cenários: ", "scenarios: ") + scenarios.map(\.area).joined(separator: ", ")] + bare
+        var next = bare.isEmpty ? [] : [tr("dê um cenário a cada área de UI", "give each UI area a scenario")]
+        var score = bare.isEmpty ? 3 : 2
+        // i2: a scenario counts only once `collie factory verify` ran it, with this command, and it passed
+        var pending = false
+        for sc in scenarios {
+            switch FactoryVerification.state(of: sc, in: s.verification) {
+            case .passed: break
+            case .failed: score = min(score, 1); ev.append(tr("cenário \(sc.area) falhou na última execução", "scenario \(sc.area) failed on its last run"))
+            case .stale: pending = true; ev.append(tr("cenário \(sc.area) mudou depois da última execução", "scenario \(sc.area) changed after its last run"))
+            case .never: pending = true; ev.append(tr("cenário \(sc.area) nunca executado", "scenario \(sc.area) never run"))
+            }
+        }
+        if pending { score = min(score, 2); next.append(tr("rode `collie factory verify`", "run `collie factory verify`")) }
+        if let e = s.verificationError {
+            score -= 1; ev.append(tr("erro: \(e)", "error: \(e)"))
+            next.append(tr("corrija ou apague \(FactoryVerification.resultsPath) e rode `collie factory verify`", "fix or delete \(FactoryVerification.resultsPath) and run `collie factory verify`"))
+        }
+        return LayerScore(layer: .verification, score: score, evidence: ev, nextAction: next)
     }
 
     // MARK: review

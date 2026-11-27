@@ -42,6 +42,16 @@ enum FactoryDoctorReader {
                                                     errors: Dictionary(uniqueKeysWithValues: BaitResults.failingLayers(d).map { ($0.rawValue, m) }))
             }
         }
+        // i2: the scenarios' results, under the same rules; an invalid file only lowers the `verification` layer
+        switch data(root, FactoryVerification.resultsPath) {
+        case .failure(let e): s.verificationError = e.message
+        case .success(nil): break
+        case .success(let d?):
+            switch FactoryVerification.parse(d) {
+            case .success(let r): s.verification = r
+            case .failure(let e): s.verificationError = "\(FactoryVerification.resultsPath): \(e.message)"
+            }
+        }
         return .success(s)
     }
 
@@ -463,6 +473,10 @@ extension CommandRouter {
 /// would write where that sandbox may deny (`check` only reads and stays allowed).
 public enum RatchetCLI {
     public static func refusal(_ command: String, _ args: [String: JSONValue]) -> String? {
+        if command == "factory.verify", args["terminal"] != nil {
+            return tr("factory verify com --terminal recusado: o arquivo de resultados é gravado por este processo, fora do sandbox daquele terminal. Rode o comando de dentro do próprio terminal (sem --terminal)",
+                      "factory verify with --terminal refused: the results file is written by this process, outside that terminal's sandbox. Run the command from inside the terminal itself (without --terminal)")
+        }
         guard command == "factory.ratchet.update" || command == "factory.ratchet.raise", args["terminal"] != nil else { return nil }
         return tr("\(command.dropFirst("factory.ratchet.".count)) com --terminal recusado: o baseline é gravado por este processo, fora do sandbox daquele terminal. Rode o comando de dentro do próprio terminal (sem --terminal); `check` com --terminal segue valendo",
         "\(command.dropFirst("factory.ratchet.".count)) with --terminal refused: the baseline is written by this process, outside that terminal's sandbox. Run the command from inside the terminal itself (without --terminal); `check` with --terminal still works")
@@ -492,5 +506,104 @@ public enum RatchetCLI {
             o["wrote"] = .bool(true)
         }
         return (.object(o), o["passed"] == .bool(false) ? 1 : 0)
+    }
+    /// i2: `factory.verify`'s answer: `newResults` written at `FactoryVerification.resultsPath` (the path is fixed here, never the
+    /// daemon's) under the project root this process computes, which must be the daemon's `root`. Exits 1 when a scenario failed.
+    public static func handleVerify(_ result: JSONValue, cwd: String, home: URL = URL(fileURLWithPath: NSHomeDirectory()), err: (String) -> Void,
+                                    write: (String, String, String) throws -> Void = { try FactoryResultsWriter.write($0, root: $1, rel: $2) }) -> (JSONValue, Int32) {
+        guard case .object(var o) = result else { return (result, 0) }
+        let rel = FactoryVerification.resultsPath
+        if case .string(let text)? = o["newResults"] {
+            let mine = ProjectRoot.resolve(cwd: cwd, paddock: nil, home: home).path
+            guard case .string(let root)? = o["root"], SignedAppCheck.realPath(URL(fileURLWithPath: root)) == mine else {
+                err(tr("resultados não gravados: a raiz do daemon não é a raiz do projeto desta pasta (\(mine))",
+                       "results not written: the daemon's root is not this folder's project root (\(mine))")); return (.null, 1)
+            }
+            do { try write(text, mine, rel) } catch {
+                err(tr("resultados não gravados em \(rel): \((error as? FactoryResultsWriter.Failure)?.message ?? "\(error)")",
+                       "results not written in \(rel): \((error as? FactoryResultsWriter.Failure)?.message ?? "\(error)")")); return (.null, 1)
+            }
+            o["wrote"] = .bool(true)
+        }
+        return (.object(o), o["passed"] == .bool(false) ? 1 : 0)
+    }
+}
+
+/// i2: `collie factory verify`: each scenario (filtered by `area`, in the profile's order) run once by `run` (the router passes
+/// `FactoryRatchet.measure`: the calling terminal's sandbox, no profile = refused before anything runs) and timed by `now`
+/// (both injected: tests use no real clock). A run past its timeout (`.timeout`) fails with `timeoutExit` and `seconds` = the
+/// limit. The runs are merged into `previous`; nothing is written here (F6a).
+enum FactoryVerify {
+    struct Outcome: Sendable, Equatable { var output: String, passed: Bool, results: FactoryVerification.Results }
+
+    static func run(_ scenarios: [FactoryProfile.Scenario], area: String?, previous: FactoryVerification.Results, now: () -> Date,
+                    run: (FactoryProfile.Scenario) async throws(ProtocolError) -> ProcessResult) async throws(ProtocolError) -> Outcome {
+        guard !scenarios.isEmpty else {
+            throw ProtocolError(code: .notFound, message: tr("sem cenários em factory.verification.scenarios de collie-work.json; próxima ação: defina um cenário {area, command} para cada área com tela ou serviço",
+                                                             "no scenarios in factory.verification.scenarios of collie-work.json; next action: define a scenario {area, command} for each area with a screen or a service"))
+        }
+        let chosen = scenarios.filter { area == nil || $0.area == area }
+        guard !chosen.isEmpty else {
+            throw ProtocolError(code: .notFound, message: tr("nenhum cenário da área '\(area ?? "")'; existem: \(scenarios.map(\.area).joined(separator: ", "))",
+                                                             "no scenario for area '\(area ?? "")'; available: \(scenarios.map(\.area).joined(separator: ", "))"))
+        }
+        let iso = ISO8601DateFormatter()
+        var runs: [FactoryVerification.Run] = [], lines: [String] = []
+        for sc in chosen {
+            let start = now()
+            let status: Int, seconds: Int, tail: String, late: Bool
+            do {
+                let r = try await run(sc)
+                status = Int(r.status); tail = r.stderr; late = false
+                seconds = min(sc.timeout, max(0, Int(now().timeIntervalSince(start).rounded())))
+            } catch where error.code == .timeout {
+                status = FactoryVerification.timeoutExit; seconds = sc.timeout; tail = ""; late = true
+            }
+            let code = (0...255).contains(status) ? status : 255
+            runs.append(.init(area: sc.area, command: sc.command, passed: code == 0, exitCode: code, date: iso.string(from: start), seconds: seconds))
+            if code == 0 { lines.append(tr("cenário \(sc.area): passou (\(seconds) s)", "scenario \(sc.area): passed (\(seconds) s)")) }
+            else if late {
+                lines.append(tr("cenário \(sc.area): falhou, passou do timeout de \(sc.timeout) s", "scenario \(sc.area): failed, ran past its \(sc.timeout) s timeout"))
+            } else {
+                let why = RerailText.clean(String(tail.suffix(300)), max: 300)
+                lines.append(tr("cenário \(sc.area): falhou (código \(code), \(seconds) s)", "scenario \(sc.area): failed (code \(code), \(seconds) s)") + (why.isEmpty ? "" : ": \(why)"))
+            }
+        }
+        switch FactoryVerification.merged(runs, into: previous) {
+        case .failure(let e): throw ProtocolError(code: .invalidArgs, message: e.message)
+        case .success(let r): return Outcome(output: lines.map { $0 + "\n" }.joined(), passed: runs.allSatisfy(\.passed), results: r)
+        }
+    }
+}
+
+extension CommandRouter {
+    /// `factory.verify` (i2): the profile's scenarios run by `FactoryVerify.run`, each through `FactoryRatchet.measure` (the
+    /// terminal's sandbox) with its own timeout. F6a: writes nothing; `newResults` (the whole file, merged) and `root` go back.
+    func factoryVerify(_ t: TerminalRecord, area: String?) async throws(ProtocolError) -> JSONValue {
+        let root = URL(fileURLWithPath: t.projectRoot ?? ProjectRoot.resolve(cwd: t.cwd, paddock: ws.paddocks.first { $0.id == t.paddockId }, home: sandboxHomeDir).path)
+        let work: ProjectWorkConfig?
+        switch WorkConfigFile.config(root: root) {
+        case .failure(let e): throw e
+        case .success(let c): work = c
+        }
+        let previous: FactoryVerification.Results
+        switch FactoryDoctorReader.data(root, FactoryVerification.resultsPath) {
+        case .failure(let e): throw e
+        case .success(nil): previous = .init()
+        case .success(let d?):
+            switch FactoryVerification.parse(d) {
+            case .failure(let e): throw ProtocolError(code: .invalidArgs, message: tr("\(FactoryVerification.resultsPath): \(e.message); corrija ou apague o arquivo",
+                                                                                     "\(FactoryVerification.resultsPath): \(e.message); fix or delete the file"))
+            case .success(let r): previous = r
+            }
+        }
+        let user = await loopUserEnv(), sandboxHome = config.sandboxHome, collie = config.paths.root, shell = config.shell, on = sandboxed(t), id = t.id
+        let o = try await FactoryVerify.run(work?.factory?.scenarios ?? [], area: area, previous: previous, now: { Date() }) { sc async throws(ProtocolError) in
+            try await FactoryRatchet.measure(sc.command, in: root, sandboxHome: sandboxHome, terminal: id, sandboxed: on, collieRoot: collie, shell: shell, user: user) {
+                (c, d, p, e) async throws(ProtocolError) in try await RouterLoopHost.runCheck(c, in: d, profile: p, env: e, timeout: .seconds(sc.timeout))
+            }
+        }
+        return .object(["output": .string(o.output), "passed": .bool(o.passed), "wrote": .bool(false), "root": .string(root.path),
+                        "rel": .string(FactoryVerification.resultsPath), "newResults": .string(o.results.render())])
     }
 }

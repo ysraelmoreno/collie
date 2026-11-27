@@ -189,6 +189,11 @@ enum CLI {
                 print(render(cmd.command, result, json: json), terminator: "")
                 return o["passed"] == .bool(false) ? 1 : 0
             }
+            if cmd.command == "factory.verify" {   // i2: the daemon only runs the scenarios; the results file is written here
+                let (o, code) = RatchetCLI.handleVerify(result, cwd: FileManager.default.currentDirectoryPath, err: err)
+                if o != .null { print(render(cmd.command, o, json: json), terminator: "") }
+                return code
+            }
             if cmd.command.hasPrefix("factory.ratchet.") {   // U5: worse (or improved, on check) exits 1
                 // F6a/F7a: the daemon only measures; the baseline is written here, confined again (`RatchetCLI`)
                 let (o, code) = RatchetCLI.handleRatchet(result, command: cmd.command, args: cmd.args,

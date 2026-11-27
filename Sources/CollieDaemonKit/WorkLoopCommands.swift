@@ -1104,15 +1104,14 @@ typealias LaneGit = @Sendable (_ args: [String], _ dir: URL, _ profile: URL?, _ 
 /// w3-9: what one loop run's checks waited for a slot of the machine's `CheckGate`, in seconds. Made at the start of
 /// each `WorkLoop.run` and bound to its task (`current`); only `RouterLoopHost.check` adds to it, and only `WorkLoop`
 /// reads it (`left`, `spent`). A check with no box bound (outside a loop) waits all the same and keeps nothing.
-final class CheckWaitBox: @unchecked Sendable {
+final class CheckWaitBox: Sendable {
     @TaskLocal static var current: CheckWaitBox?
-    private let lock = NSLock()
-    private var sum: TimeInterval = 0, base: TimeInterval = 0
-    func add(_ seconds: TimeInterval) { lock.withLock { sum += Swift.max(0, seconds) } }
-    var total: TimeInterval { lock.withLock { sum } }
+    private let state = OSAllocatedUnfairLock(initialState: (sum: TimeInterval(0), base: TimeInterval(0)))
+    func add(_ seconds: TimeInterval) { state.withLock { $0.sum += Swift.max(0, seconds) } }
+    var total: TimeInterval { state.withLock { $0.sum } }
     /// An attempt starts: `sinceMark` counts from here.
-    func mark() { lock.withLock { base = sum } }
-    var sinceMark: TimeInterval { lock.withLock { sum - base } }
+    func mark() { state.withLock { $0.base = $0.sum } }
+    var sinceMark: TimeInterval { state.withLock { $0.sum - $0.base } }
 }
 
 /// w3-9: what runs a check's process: (command, dir, sandbox profile or nil, env, timeout).

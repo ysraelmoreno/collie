@@ -14,3 +14,4 @@ Um **cenário** é um comando do projeto que exercita uma área em runtime (sobe
 - `collie factory doctor` só lê esse arquivo. Camada `verification`: sem cenários, 0; algum cenário falhou, no máximo 1; algum nunca executado ou com `command` mudado depois da última execução, no máximo 2 ("rode `collie factory verify`"); todos passaram e nenhuma área de UI sem cenário, 3. Arquivo inválido: a camada perde 1.
 - O doctor do laço lê o commit HEAD: commite o arquivo de resultados depois de rodar.
 - Passou de 100 registros (cenários antigos com outro `command` se acumulam): o verify recusa; apague o arquivo e rode de novo.
+- Os timeouts dos cenários escolhidos somam mais que o que o CLI espera (3600 s menos 60 de margem; 30 cenários no padrão de 120 s já passam): o verify recusa antes de rodar qualquer um, porque só o CLI grava e um verify interrompido perderia tudo. Rode por área (`--area`) ou diminua os timeouts.

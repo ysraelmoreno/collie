@@ -177,6 +177,23 @@ private final class Calls: @unchecked Sendable { var list: [String] = [] }
         } catch { #expect(error.code == .notFound && error.message.contains("factory.verification.scenarios")) }
     }
 
+    /// Timeouts adding up past what the CLI waits are refused before anything runs (the results would be lost); --area fits.
+    @Test func verifyOverTheClientTimeoutRefusedUpFront() async throws {
+        let s = (0..<30).map { FactoryProfile.Scenario(area: "a\($0)", command: "s\($0).sh") }, calls = Calls()
+        #expect(s.reduce(0) { $0 + $1.timeout } > FactoryVerify.budget)
+        do {
+            _ = try await FactoryVerify.run(s, area: nil, previous: .init(), now: Clock().now) { sc async throws(ProtocolError) in
+                calls.list.append(sc.command); return ProcessResult(status: 0, stdout: "", stderr: "", truncated: false)
+            }
+            Issue.record("ran past the client timeout")
+        } catch { #expect(error.code == .invalidArgs && error.message.contains("--area")) }
+        #expect(calls.list.isEmpty)
+        let o = try await FactoryVerify.run(s, area: "a3", previous: .init(), now: Clock().now) { _ async throws(ProtocolError) in
+            ProcessResult(status: 0, stdout: "", stderr: "", truncated: false)
+        }
+        #expect(o.passed && o.results.runs.count == 1)
+    }
+
     @Test func verifyOverTheRunLimitRefused() async throws {
         let s = try cfg(twoScenarios).factory!.scenarios
         let prev = V.Results(runs: (0..<100).map { run("old", "c\($0).sh") })

@@ -535,6 +535,8 @@ public enum RatchetCLI {
 /// limit. The runs are merged into `previous`; nothing is written here (F6a).
 enum FactoryVerify {
     struct Outcome: Sendable, Equatable { var output: String, passed: Bool, results: FactoryVerification.Results }
+    /// Seconds of scenario timeouts one call may add up to: the command's client timeout minus a 60 s margin (start-up, merge, reply).
+    static let budget = Int(Commands.spec("factory.verify")?.timeoutSeconds ?? 3600) - 60
 
     static func run(_ scenarios: [FactoryProfile.Scenario], area: String?, previous: FactoryVerification.Results, now: () -> Date,
                     run: (FactoryProfile.Scenario) async throws(ProtocolError) -> ProcessResult) async throws(ProtocolError) -> Outcome {
@@ -546,6 +548,13 @@ enum FactoryVerify {
         guard !chosen.isEmpty else {
             throw ProtocolError(code: .notFound, message: tr("nenhum cenário da área '\(area ?? "")'; existem: \(scenarios.map(\.area).joined(separator: ", "))",
                                                              "no scenario for area '\(area ?? "")'; available: \(scenarios.map(\.area).joined(separator: ", "))"))
+        }
+        // The CLI waits `factory.verify`'s fixed timeout and only it writes the results (F6a): scenarios that could outlast it
+        // would run and be thrown away, so a choice whose timeouts add up past it (minus a margin) is refused before anything runs.
+        let total = chosen.reduce(0) { $0 + $1.timeout }
+        guard total <= budget else {
+            throw ProtocolError(code: .invalidArgs, message: tr("os cenários escolhidos somam \(total) s de timeout, acima dos \(budget) s que o CLI espera por factory verify; nada rodou. Próxima ação: rode por área (--area <nome>) ou diminua os timeouts",
+                                                                "the chosen scenarios' timeouts add up to \(total) s, over the \(budget) s the CLI waits for factory verify; nothing ran. Next action: run by area (--area <name>) or lower the timeouts"))
         }
         let iso = ISO8601DateFormatter()
         var runs: [FactoryVerification.Run] = [], lines: [String] = []

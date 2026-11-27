@@ -452,10 +452,20 @@ actor DeviceService {
         }
         // wg2: a point (x,y, a swipe) or an OCR box has no node identity the touch could check: one more read, and its sig
         // must be the classified one's, or the screen changed meanwhile and nothing is touched
-        if step != nil, touched == nil || touched?.ocr == true {
+        if let step, touched == nil || touched?.ocr == true {
             let sig = { (n: [UINode]) in ScreenSignature.compute(ScreenModel.build(n)) }
-            guard sig(try await read()) == sig(tree) else {
+            let second = try await read()
+            guard sig(second) == sig(tree) else {
                 throw ProtocolError(code: .conflict, message: "a tela mudou entre a leitura e o toque (the screen changed between the read and the touch); \(command) refused, nothing touched")
+            }
+            // wg4: the sig has no positions (list rows without id and OCR items are out of it): what lies under the point
+            // is classified again in this read. An OCR box as the point at its centre; a swipe: its start and its end.
+            // A second read with no nodes on an OCR box (a game AXe reads nothing of) was checked by the sig only.
+            if let t = touched {
+                let at = FlowPlan.Step(action: "tap", target: "\(Int(t.bounds.midX.rounded())),\(Int(t.bounds.midY.rounded()))")
+                if !second.isEmpty { try FlowClassifier.guardCheck(at, nodes: second, touching: nil) }
+            } else if FlowClassifier.point(step) != nil {
+                try FlowClassifier.guardCheck(step, nodes: second, touching: nil)
             }
         }
         var r = try await act(command, args, step == nil ? nil : touched)

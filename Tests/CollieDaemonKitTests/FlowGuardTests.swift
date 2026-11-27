@@ -864,3 +864,118 @@ struct FlowGuardKeyTests {
         await fx.cleanup()
     }
 }
+
+// wg4 (M-a of rev-g): the sig of wg2's second read has no positions (list rows without id and OCR items are out of it),
+// so that read classifies what lies under the point again: a destructive label there refuses with `destructive:`.
+// Through the real `DeviceService` on the fakes above.
+
+/// A list without ids: `top` at 1150–1250, `bottom` at 1350–1450 (the rows are out of the sig).
+private func rows(_ top: String, _ bottom: String) -> String {
+    xml([ax("Caixa de entrada", cls: "TextView", "[0,0][1080,120]"),
+         ax(cls: "RecyclerView", "[0,1100][1080,1500]", [ax(top, cls: "TextView", "[0,1150][1080,1250]", clickable: true),
+                                                         ax(bottom, cls: "TextView", "[0,1350][1080,1450]", clickable: true)])])
+}
+private func iosRows(_ top: String, _ bottom: String) -> String {
+    app([el("StaticText", "Caixa de entrada", (0, 40, 390, 40)),
+         el("Table", "", (0, 300, 390, 300), [el("Cell", top, (0, 380, 390, 40)), el("Cell", bottom, (0, 460, 390, 40))])])
+}
+
+struct FlowGuardSecondReadTests {
+    private func reads(_ log: [String]) -> Int { log.filter { $0.contains("uiautomator dump") || $0.hasPrefix("describe-ui") }.count }
+
+    @Test func theSwappedRowsKeepTheSig() {
+        let sig = { (x: String) in ScreenSignature.compute(ScreenModel.build(UITree.parse(Data(x.utf8)).nodes)) }
+        #expect(sig(rows("Arquivar", "Fotos")) == sig(rows("Excluir", "Arquivar")))
+    }
+
+    @Test func androidExcluirUnderThePointOnlyInTheSecondReadIsRefusedUntouched() async throws {
+        let fx = try Droid(rows("Arquivar", "Fotos"))
+        try fx.showAfterNextRead(rows("Excluir", "Arquivar"))
+        let e = await failure { try await fx.run("device.tap", with(["x": .number(540), "y": .number(1200)])) }
+        #expect(destructive(e) && e?.message.contains("Excluir") == true, "\(String(describing: e))")
+        #expect(fx.touches.isEmpty && reads(fx.adb) == 2, "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func iosExcluirUnderThePointOnlyInTheSecondReadIsRefusedUntouched() async throws {
+        let fx = try Sim(iosRows("Arquivar", "Fotos"))
+        try fx.showAfterNextRead(iosRows("Excluir", "Arquivar"))
+        let e = await failure { try await fx.run("device.tap", with(["x": .number(195), "y": .number(400)])) }
+        #expect(destructive(e), "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func androidAnOCRBoxOverADestructiveRowInTheSecondReadIsRefused() async throws {
+        // the OCR box (100,1150)–(500,1230), centre 300,1190: nothing under it in the first read, "Excluir" in the second
+        let fx = try Droid(rows("", ""), ocr: FakeOCR([OCRItem(text: "Iniciar partida", confidence: 0.9, box: CGRect(x: 100, y: 1150, width: 400, height: 80))]))
+        try fx.showAfterNextRead(rows("Excluir", ""))
+        let e = await failure { try await fx.run("device.tap", with(["text": .string("Iniciar partida")])) }
+        #expect(destructive(e) && e?.message.contains("Excluir") == true, "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func iosAnOCRBoxOverADestructiveRowInTheSecondReadIsRefused() async throws {
+        // 1170×2532 px over 390×844 pt: the box (300,1140)–(900,1260) px is (100,380)–(300,420) pt, the top row
+        let fx = try Sim(iosRows("", ""), ocr: FakeOCR([OCRItem(text: "Iniciar partida", confidence: 0.9, box: CGRect(x: 300, y: 1140, width: 600, height: 120))]))
+        _ = try await fx.run("device.ui")   // the point size the OCR scales by
+        try fx.show(iosRows("", ""))
+        try fx.showAfterNextRead(iosRows("Excluir", ""))
+        let e = await failure { try await fx.run("device.tap", with(["text": .string("Iniciar partida")])) }
+        #expect(destructive(e), "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func anOCRBoxWithNoLabelIsStillRefused() {
+        var blank = UINode(ref: "o1", cls: "ocr", text: "", desc: "", id: "", bounds: CGRect(x: 300, y: 2000, width: 400, height: 100),
+                           clickable: true, depth: 0)
+        blank.ocr = true
+        #expect(throws: ProtocolError.self) {
+            try FlowClassifier.guardCheck(FlowPlan.Step(action: "tap", target: "Iniciar"), nodes: UITree.parse(Data(rows("", "").utf8)).nodes, touching: blank)
+        }
+    }
+
+    @Test func androidASwipeEndingOnLixeiraOnlyInTheSecondReadIsRefused() async throws {
+        let fx = try Droid(rows("Fotos", "Arquivar"))
+        try fx.showAfterNextRead(rows("Lixeira", "Arquivar"))
+        let e = await failure { try await fx.run("device.swipe", with(["x1": .number(540), "y1": .number(1400), "x2": .number(540), "y2": .number(1200)])) }
+        #expect(destructive(e) && e?.message.contains("Lixeira") == true, "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func iosASwipeEndingOnLixeiraOnlyInTheSecondReadIsRefused() async throws {
+        let fx = try Sim(iosRows("Fotos", "Arquivar"))
+        try fx.showAfterNextRead(iosRows("Lixeira", "Arquivar"))
+        let e = await failure { try await fx.run("device.swipe", with(["x1": .number(195), "y1": .number(480), "x2": .number(195), "y2": .number(400)])) }
+        #expect(destructive(e), "\(String(describing: e))")
+        #expect(fx.touches.isEmpty, "\(fx.touches)")
+        await fx.cleanup()
+    }
+
+    @Test func androidAnEqualBenignSecondReadTouchesOnce() async throws {
+        let fx = try Droid(rows("Arquivar", "Fotos"))
+        _ = try await fx.run("device.tap", with(["x": .number(540), "y": .number(1200)]))
+        #expect(fx.touches == ["-s R58M shell input tap 540 1200"] && reads(fx.adb) == 2, "\(fx.adb)")
+        await fx.cleanup()
+    }
+
+    @Test func iosAnEqualBenignSecondReadTouchesOnce() async throws {
+        let fx = try Sim(iosRows("Arquivar", "Fotos"))
+        _ = try await fx.run("device.tap", with(["x": .number(195), "y": .number(400)]))
+        #expect(fx.touches.count == 1 && reads(fx.axe) == 2, "\(fx.axe)")
+        await fx.cleanup()
+    }
+
+    @Test func withoutTheGuardNothingChanges() async throws {
+        let fx = try Droid(rows("Arquivar", "Fotos"))
+        try fx.showAfterNextRead(rows("Excluir", "Arquivar"))
+        _ = try await fx.run("device.tap", ["text": .string("Arquivar")])   // one read, as before
+        #expect(reads(fx.adb) == 1 && fx.touches.count == 1, "\(fx.adb)")
+        _ = try await fx.run("device.tap", ["x": .number(540), "y": .number(1200)])   // a point: no read at all
+        #expect(reads(fx.adb) == 1 && fx.touches.count == 2, "\(fx.adb)")
+        await fx.cleanup()
+    }
+}

@@ -1020,7 +1020,7 @@ struct FlowGuardActivationTests {
         let e = await failure { try await fx.run("device.key", with(["key": .string("250")])) }
         #expect(destructive(e), "\(String(describing: e))")
         _ = try await fx.run("device.key", with(["key": .string("4")]))
-        #expect(keys(fx) == ["-s R58M shell input keyevent 4"] || fx.adb.contains { $0.contains("keyevent 4") }, "\(fx.adb)")
+        #expect(keys(fx) == ["-s R58M shell input keyevent 4"], "\(fx.adb)")
         await fx.cleanup()
     }
 

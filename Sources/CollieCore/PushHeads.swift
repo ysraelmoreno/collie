@@ -45,6 +45,8 @@ public struct PushHeads: Sendable, Equatable {
         for line in stdin.split(separator: "\n") {
             let f = line.split(separator: " ")
             guard f.count >= 2 else { continue }
+            // hc14: a ref the remote already has at this sha (an old annotated tag `--follow-tags` lists) sends nothing new
+            if f.count >= 4, f[1] == f[3] { continue }
             let sha = String(f[1])
             out.append(sha.allSatisfy { $0 == "0" } ? .delete : await source(.rev(sha), resolveRev))
         }

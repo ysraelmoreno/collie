@@ -127,9 +127,11 @@ public enum HarnessMatcher {
             // hb2: taken after the deny rules, so on a tie the developer's own rule names the block
             // (`nohup env -i timeout 5 git push` stays on a `git push*` rule)
             if bs.contains(.gitEnvironmentCleared) { take(.block(BuiltIn.gitEnvironmentCleared.message, rule: .builtIn(.gitEnvironmentCleared))) }
+            // hc14: the dotenv idiom exports what the file says: confirm, never block (a literal git name in it still blocks)
+            if c.name == "export", c.args.contains(where: dotenv) { take(.ask(dotenvMessage, rule: .builtIn(.gitEnvironment))) }
         }
-        // hc12 N3: after the commands, so on a tie a rule they hit names the block
-        if textualGitEnv(command) { take(.block(BuiltIn.gitEnvironment.message, rule: .builtIn(.gitEnvironment))) }
+        // hc12 N3: after the commands, so on a tie a rule they hit names the block. hc14: over the commands' scan text
+        if textualGitEnv(commands.map(\.scan).joined(separator: "\n")) { take(.block(BuiltIn.gitEnvironment.message, rule: .builtIn(.gitEnvironment))) }
         return best
     }
 
@@ -290,7 +292,8 @@ public enum HarnessMatcher {
         case "export", "declare", "typeset", "readonly", "local", "unset", "nameref":
             let opts = c.args.filter { $0.text.hasPrefix("-") || $0.text.hasPrefix("+") }.map(\.text)
             let ref = n == "nameref" || (n != "export" && opts.contains { $0.hasPrefix("-") && $0.contains("n") })
-            return c.args.contains { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") && (ref ? $0.text.unicodeScalars.contains(marker) : dyn($0.text)) }
+            return c.args.contains { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") && !(n == "export" && dotenv($0))
+                && (ref ? $0.text.unicodeScalars.contains(marker) : dyn($0.text)) }
         default: return false
         }
     }
@@ -304,11 +307,62 @@ public enum HarnessMatcher {
         "(?<![$\\w])\(gitEnvNames)\\b\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?:\\+\\+|--)\\s*\(gitEnvNames)\\b|(?<![$\\w])\(gitEnvNames)\\b\\s*(?:\\+\\+|--)"
     static let allexport = "\\bset\\s+(?:-\\w*a|-o\\s+allexport)|\\ballexport\\b"
     static let defaultAssign = "\\$\\{\(gitEnvNames):?="
+    /// hc14: `line` is the commands' scan text (`Command.scan`), not the raw line: quotes stay part of a word (bash reads
+    /// them away in `[[ -eq ]]`, subscripts and `((…))`), but a heredoc's body, git's commit/tag/notes message and git's
+    /// paths after `--` count only by their expansions.
     static func textualGitEnv(_ line: String) -> Bool {
         func hit(_ r: String, _ s: String) -> Bool { s.range(of: r, options: .regularExpression) != nil }
         let bare = line.filter { $0 != "'" && $0 != "\"" && $0 != "\\" }
         return hit(textualAssign, bare) || (hit(allexport, bare) && hit(defaultAssign, bare))
     }
+
+    /// hc14: what of a word expands even where its text is data: its `$[…]` (still in `text`, markers inside) and `${…}`.
+    static func expansions(_ w: Word) -> String {
+        let t = w.text as NSString
+        let brackets = (try? NSRegularExpression(pattern: "\\$\\[[^\\]]*\\]"))?.matches(in: w.text, range: NSRange(location: 0, length: t.length))
+            .map { t.substring(with: $0.range) } ?? []
+        return (brackets + [w.exp]).joined(separator: " ")
+    }
+    /// hc14: a word as the textual net reads it: its text and the raw `${…}` it only marks.
+    static func full(_ w: Word) -> String { w.text + " " + w.exp }
+
+    /// hc14: a dynamic word (`$v`, `GIT_CONFIG_COUN${e}T`) that is assigned (`=`, `op=`, `++`, `--`) in an arithmetic text.
+    static let dynamicToken = "[\\w\\x{01}]*\\x{01}[\\w\\x{01}]*"
+    static let dynamicAssign = "\(dynamicToken)\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?:\\+\\+|--)\\s*\(dynamicToken)|\(dynamicToken)\\s*(?:\\+\\+|--)"
+    static func assignsDynamic(_ s: String) -> Bool { s.range(of: dynamicAssign, options: .regularExpression) != nil }
+
+    /// hc14 (N2/N3 dynamic): in an arithmetic context only (`((…))`, `$[…]`, `let`, `[[ … -eq … ]]`, a subscript `a[…]=`, the
+    /// offset or subscript of `${x:…}`/`${a[…]}`), a dynamic word that is assigned may be a git variable: fail-closed.
+    /// `[ "$a" = b ]` and `x=$y` are no arithmetic, so they stay allowed.
+    static func dynamicArith(_ seg: Segment, _ c: Command) -> Bool {
+        if seg.arith, assignsDynamic(join(seg.words)) { return true }
+        if c.name == "let", assignsDynamic(join(c.args)) { return true }
+        func groups(_ pattern: String, _ s: String) -> [String] {
+            let ns = s as NSString
+            return (try? NSRegularExpression(pattern: pattern))?.matches(in: s, range: NSRange(location: 0, length: ns.length))
+                .map { ns.substring(with: $0.range(at: 1)) } ?? []
+        }
+        // `$[…]` (in any word, a heredoc's body too) and `${x:…}`/`${a[…]}` with their `$v` read as dynamic
+        let raw = c.scan.replacingOccurrences(of: "\\$\\{[#!]?\\w+\\}|\\$\\w+|\\$[0-9@*#?$!-]", with: String(marker), options: .regularExpression)
+        if groups("\\$\\[([^\\]]*)\\]", raw).contains(where: assignsDynamic) { return true }
+        if groups("\\$\\{#?\\w+(?::(?![-=?+])|\\[)([^}]*)", raw).contains(where: assignsDynamic) { return true }
+        if seg.words.contains(where: { groups("^[A-Za-z_]\\w*\\[(.*)\\]\\+?=", $0.text).contains(where: assignsDynamic) }) { return true }
+        if seg.words.contains(where: { $0.text == "[[" }) {
+            let ops: Set<String> = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]
+            for (k, w) in seg.words.enumerated() where ops.contains(w.text) {
+                if (k > 0 && assignsDynamic(seg.words[k - 1].text)) || (k + 1 < seg.words.count && assignsDynamic(seg.words[k + 1].text)) { return true }
+            }
+        }
+        return false
+    }
+
+    /// hc14: `export $(… .env … | xargs)`: the whole word is one substitution that reads a `.env` through `xargs`, with no
+    /// protected git name spelled in it.
+    static func dotenv(_ w: Word) -> Bool {
+        w.text == String(marker) && w.sub.range(of: "\\.env\\b", options: .regularExpression) != nil
+            && w.sub.range(of: "\\bxargs\\b", options: .regularExpression) != nil && w.sub.range(of: gitEnvNames, options: .regularExpression) == nil
+    }
+    static let dotenvMessage = "export $(… .env | xargs) exporta o que o arquivo diz, e ele pode ter GIT_CONFIG_*/GIT_DIR; confirme antes de rodar"
 
     static func builtIns(_ c: Command) -> [BuiltIn] {
         var out: [BuiltIn] = []
@@ -330,7 +384,7 @@ public enum HarnessMatcher {
                 names += c.args.filter { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") }.flatMap { identifiers($0.text) }
             }
         }
-        if names.contains(where: isGitEnv) || dynamicName(c) { out.append(.gitEnvironment) }
+        if names.contains(where: isGitEnv) || dynamicName(c) || c.dynamicArith { out.append(.gitEnvironment) }
         if removed.contains(where: isGitEnv) || (c.envCleared && c.name == "git") { out.append(.gitEnvironmentCleared) }
         // hc10: ponytail: any `…/info/attributes` target counts (the common dir sits outside the root); a write the lexer
         // cannot see (`python -c`) is the sandbox's, not this net's
@@ -356,10 +410,12 @@ public enum HarnessMatcher {
     struct Unparsable: Error { let reason: String }
 
     /// hb4: `procSub` is a `<(…)`/`>(…)` word (a path to what another command prints).
-    struct Word { var text: String, dynamic = false, pattern = false, procSub = false }
+    /// hc14: `exp` is the raw text of the word's `${…}`, `sub` of its `$(…)` (`text` only marks them).
+    struct Word { var text: String, dynamic = false, pattern = false, procSub = false, exp = "", sub = "" }
     /// hb4: `stdin` is the here-string or heredoc text the command reads.
     /// hc2: `arith` is a segment inside `((…))`/`$((…))`.
-    struct Segment { var words: [Word], writes: [Word], reads: [Word] = [], stdin: Word? = nil, arith = false }
+    /// hc14: `scan` is extra text for the textual net (a heredoc body's expansions, a `case` subject).
+    struct Segment { var words: [Word], writes: [Word], reads: [Word] = [], stdin: Word? = nil, arith = false, scan = "" }
 
     struct GitInfo {
         var sub: String?, args: [Word] = [], configKeys: [String] = [], dirOptions = false, noVerify = false
@@ -382,6 +438,8 @@ public enum HarnessMatcher {
         var opaque: String?
         /// Gets more arguments at run time (xargs, find -exec).
         var openArgs = false
+        /// hc14: the text the textual net reads (`textualGitEnv`), and a dynamic name assigned in arithmetic (`dynamicArith`).
+        var scan = "", dynamicArith = false
     }
 
     /// hb3: `git apply`/`patch` without a target file: what to read to know what they write.
@@ -501,9 +559,14 @@ public enum HarnessMatcher {
             if f.text.hasPrefix("--"), let eq = f.text.firstIndex(of: "=") {
                 taken.append((String(f.text[..<eq]), Word(text: String(f.text[f.text.index(after: eq)...]), dynamic: f.dynamic, pattern: f.pattern)))
             } else if valued.contains(f.text), !w.isEmpty { taken.append((f.text, w.removeFirst())) }
-            // hc12 N5: a short group whose last letter takes a value (`exec -ca x`, `sudo -Eu root`) takes the next word
-            else if !f.text.hasPrefix("--"), f.text.count > 2, let last = f.text.last, valued.contains("-\(last)"), !w.isEmpty {
-                taken.append(("-\(last)", w.removeFirst()))
+            // hc12 N5: a short group's first letter that takes a value (`exec -ca x`, `sudo -Eu root`) takes the next word;
+            // hc14: unless letters follow it, which are its value (`xargs -II`, `exec -aa`, `sudo -uroot`)
+            else if !f.text.hasPrefix("--"), f.text.count > 2 {
+                let letters = Array(f.text.dropFirst())
+                if let k = letters.firstIndex(where: { valued.contains("-\($0)") }) {
+                    if k + 1 < letters.count { taken.append(("-\(letters[k])", Word(text: String(letters[(k + 1)...])))) }
+                    else if !w.isEmpty { taken.append(("-\(letters[k])", w.removeFirst())) }
+                }
             }
         }
         return taken
@@ -546,6 +609,12 @@ public enum HarnessMatcher {
                     w = [Word(text: String(base))] + rest
                     continue resolving
                 }
+                // hc14: a pattern or dynamic part after the last `/` that may name `git-<sub>` (`git-commi?`, `git-pu?h`) is opaque
+                if let base = first.text.split(separator: "/").last {
+                    let p = String(base).replacingOccurrences(of: String(marker), with: "*")
+                    if p.contains(where: { $0 != "*" }), p.contains(where: { "*?[".contains($0) }),
+                       gitSubcommands.contains(where: { glob(p, "git-" + $0) }) { c.opaque = "nome de git-<sub> com padrão"; break }
+                }
                 if rest.contains(where: { $0.text == "-c" }) { c.opaque = "comando dinâmico com -c"; break }
                 var scratch = Command()
                 c.git = try gitInfo(rest, &scratch)
@@ -570,9 +639,10 @@ public enum HarnessMatcher {
                     var k = 0
                     scan: while k < w.count, !w[k].dynamic, w[k].text.hasPrefix("-"), w[k].text.count > 1, w[k].text != "--" {
                         k += 1
-                        for ch in w[k - 1].text.dropFirst() {
+                        let letters = Array(w[k - 1].text.dropFirst())
+                        for (j, ch) in letters.enumerated() {
                             if ch == "c" { c.envCleared = true }
-                            if ch == "a" { k += 1; continue scan }
+                            if ch == "a" { if j == letters.count - 1 { k += 1 }; continue scan }   // hc14: `-aa`: the value is attached
                         }
                     }
                 }
@@ -634,9 +704,37 @@ public enum HarnessMatcher {
             break
         }
         if let name = c.name { try addWrites(name, c.args, &c) }
+        c.scan = scanText(seg, c)
+        c.dynamicArith = dynamicArith(seg, c)
         // hb2: what `sh -c`/`find -exec` runs inherits the env `env -i` cleared
         if c.envCleared { for i in nested.indices { nested[i].envCleared = true } }
         return nested + [c]
+    }
+
+    /// hc14: the segment's text for the textual net. git's commit/tag/notes message (`-m`, `-F`, `--message`, `--file`,
+    /// `-mtext`, `-am`) and git's paths after `--` count only by their expansions; everything else whole.
+    static func scanText(_ seg: Segment, _ c: Command) -> String {
+        var data = Set<Int>()
+        if let g = c.git, seg.words.count >= g.args.count, seg.words.suffix(g.args.count).map(\.text) == g.args.map(\.text) {
+            let offset = seg.words.count - g.args.count, message = ["commit", "tag", "notes"].contains(g.sub ?? "")
+            var i = 0
+            while i < g.args.count {
+                let t = g.args[i].text
+                if t == "--" { data.formUnion((i + 1)..<g.args.count); break }
+                if message {
+                    if ["-m", "-F", "--message", "--file"].contains(t) { data.insert(i + 1); i += 2; continue }
+                    if t.hasPrefix("--message=") || t.hasPrefix("--file=") { data.insert(i); i += 1; continue }
+                    if t.hasPrefix("-"), !t.hasPrefix("--"), let k = t.dropFirst().firstIndex(where: { $0 == "m" || $0 == "F" }) {
+                        if t.index(after: k) == t.endIndex { data.insert(i + 1); i += 2 } else { data.insert(i); i += 1 }
+                        continue
+                    }
+                }
+                i += 1
+            }
+            data = Set(data.map { $0 + offset })
+        }
+        let words = seg.words.enumerated().map { data.contains($0.offset) ? expansions($0.element) : full($0.element) }
+        return (words + (seg.writes + seg.reads).map(full) + [seg.scan]).joined(separator: " ")
     }
 
     static let envLong = ["--ignore-environment", "--null", "--unset", "--chdir", "--split-string", "--debug", "--block-signal",

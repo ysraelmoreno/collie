@@ -36,6 +36,8 @@ extension HarnessMatcher {
 
         struct Builder {
             var text = String.UnicodeScalarView(), started = false, quoted = false, dynamic = false, pattern = false, brace = false, procSub = false
+            /// hc14: the raw text of the word's `${…}` and of its `$(…)`, which `text` only marks.
+            var exp = "", sub = ""
             mutating func add(_ c: Unicode.Scalar) { text.append(c); started = true }
             /// An unquoted character: glob and brace expansion make the word unknowable as a command.
             mutating func addBare(_ c: Unicode.Scalar) {
@@ -45,7 +47,7 @@ extension HarnessMatcher {
                 if brace, c == "," || c == "." { dynamic = true }
             }
             mutating func dynamicPart() { text.append(HarnessMatcher.marker); started = true; dynamic = true }
-            var word: Word { Word(text: String(text), dynamic: dynamic, pattern: pattern, procSub: procSub) }
+            var word: Word { Word(text: String(text), dynamic: dynamic, pattern: pattern, procSub: procSub, exp: exp, sub: sub) }
             var isFD: Bool { started && !quoted && !dynamic && !text.isEmpty && text.allSatisfy { ("0"..."9").contains($0) } }
         }
 
@@ -57,6 +59,8 @@ extension HarnessMatcher {
             var stdin: Word?, heredocs: [Int] = []
             /// hb6 m2: `case` open in this list: a `)` ends a pattern, not a subshell.
             var cases = 0
+            /// hc14: the text of the words a `case` pattern dropped (its subject still expands).
+            var scan = ""
         }
 
         private func endWord(_ st: inout State) {
@@ -79,9 +83,9 @@ extension HarnessMatcher {
         private func endSegment(_ st: inout State) throws {
             endWord(&st)
             if st.redirect != nil { throw Unparsable(reason: "redirecionamento sem alvo") }
-            if !st.words.isEmpty || !st.writes.isEmpty {
+            if !st.words.isEmpty || !st.writes.isEmpty || !st.scan.isEmpty {
                 for k in st.heredocs where k < pending.count { pending[k].seg = out.count }
-                out.append(Segment(words: st.words, writes: st.writes, reads: st.reads, stdin: st.stdin, arith: arith > 0))
+                out.append(Segment(words: st.words, writes: st.writes, reads: st.reads, stdin: st.stdin, arith: arith > 0, scan: st.scan))
             }
             let cases = st.cases
             st = State(); st.cases = cases
@@ -104,7 +108,8 @@ extension HarnessMatcher {
                     try arithmetic { try list(until: ")") }
                 case ")" where st.cases > 0:
                     // hb6 m2: `case … in pattern)`: the words up to here are the subject and the pattern, never run
-                    endWord(&st); st.words = []; st.writes = []; st.reads = []; i += 1
+                    endWord(&st); st.scan += " " + (st.words + st.writes + st.reads).map(HarnessMatcher.full).joined(separator: " ")
+                    st.words = []; st.writes = []; st.reads = []; i += 1
                 case ")":
                     guard end == ")" else { throw Unparsable(reason: "')' sem par") }
                     try endSegment(&st); i += 1; return
@@ -173,6 +178,9 @@ extension HarnessMatcher {
                 guard sub.depth <= maxDepth else { throw Unparsable(reason: "expansão profunda demais") }
                 var b = Builder()
                 try sub.double(&b, terminated: false)
+                // hc14: the body's literal text is data; its `$[…]` and `${…}` still expand
+                let scan = HarnessMatcher.expansions(b.word)
+                if d.seg >= 0, d.seg < out.count { out[d.seg].scan += " " + scan } else { out.append(Segment(words: [], writes: [], scan: scan)) }
                 out += sub.out
             }
         }
@@ -200,8 +208,12 @@ extension HarnessMatcher {
             i += 1
             guard let n = peek() else { b.add("$"); return }
             switch n {
-            case "(": i += 1; try arithmetic { try list(until: ")") }; b.dynamicPart()
-            case "{": i += 1; try deeper { try braced() }; b.dynamicPart()
+            case "(":
+                let from = i; i += 1; try arithmetic { try list(until: ")") }; b.dynamicPart()
+                b.sub += "$" + String(String.UnicodeScalarView(s[from..<i])) + " "
+            case "{":
+                let from = i; i += 1; try deeper { try braced() }; b.dynamicPart()
+                b.exp += "$" + String(String.UnicodeScalarView(s[from..<i])) + " "
             case "'": // $'…': escapes can spell any word (\x67it is git)
                 i += 1; b.quoted = true; b.started = true
                 while let c = peek() {

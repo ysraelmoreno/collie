@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import CollieCore
 import CollieProtocol
 
@@ -39,7 +40,7 @@ enum HarnessProtect {
             guard let tab = entry.firstIndex(of: "\t") else { continue }
             let meta = entry[..<tab].split(separator: " "), path = String(entry[entry.index(after: tab)...])
             guard meta.count == 3, meta[1] == "blob", HarnessMatcher.userProtect(path, h) != nil else { continue }
-            out[path] = String(meta[2])
+            out[path] = (meta[0] == "120000" ? linkPrefix : "") + String(meta[2])   // hc14: a symlink is its target, by type
         }
         return out
     }
@@ -67,7 +68,8 @@ enum HarnessProtect {
             var st = stat()
             let path = root.appendingPathComponent(p).path
             guard lstat(path, &st) == 0 else { continue }
-            if plainFile(path) { present.append(p) } else { now[p] = "!" }
+            if (st.st_mode & S_IFMT) == S_IFLNK { now[p] = linkBlob(path, like: inBase[p]) ?? "!" }
+            else if plainFile(path) { present.append(p) } else { now[p] = "!" }
         }
         if !present.isEmpty {
             // hc10: `--no-filters`: the raw content, never what a planted `filter.*.clean` makes of it
@@ -87,6 +89,23 @@ enum HarnessProtect {
         let names = files.prefix(10).map { HarnessHook.clean($0, 200) }.joined(separator: ", ")
         return "aviso: a base mudou (" + names + (files.count > 10 ? " e mais \(files.count - 10)" : "")
             + " igual ao da base atual do cercado, não ao da linha de base da harness); peça `harness.adopt` ao dono"
+    }
+
+    /// hc14: a symlink's entry is `l:` and the blob id of its target (git keeps a link as a blob of its target, mode 120000),
+    /// so a committed link is compared by type and target, never by `lstat` of what it points to.
+    static let linkPrefix = "l:"
+
+    /// hc14: `l:` and git's blob id of the link's target (SHA-256 when the base's id is 64 long), nil when unreadable.
+    static func linkBlob(_ path: String, like base: String?) -> String? {
+        var buf = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+        let n = readlink(path, &buf, buf.count - 1)
+        guard n >= 0 else { return nil }
+        let target = Data(buf[0..<n].map { UInt8(bitPattern: $0) })
+        let object = Data("blob \(target.count)\0".utf8) + target
+        let hex: String = base.map { $0.count - linkPrefix.count == 64 } == true
+            ? SHA256.hash(data: object).map { String(format: "%02x", $0) }.joined()
+            : Insecure.SHA1.hash(data: object).map { String(format: "%02x", $0) }.joined()
+        return linkPrefix + hex
     }
 
     /// hc10: a regular file (not followed through a link) the daemon can read.

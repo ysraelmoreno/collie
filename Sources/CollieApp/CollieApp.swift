@@ -40,7 +40,6 @@ enum Config {
 @main struct CollieApp: App {
     @State private var client = DaemonClient(paths: Paths(root: Config.root))
     @State private var canvas = CanvasState()
-    @State private var tabs = TabViewport()
     @State private var consented: Bool
     @State private var error: String?
     @State private var paletteOpen = false
@@ -244,6 +243,8 @@ struct ContentView: View {
     let canvas: CanvasState
     @Binding var error: String?
     @State private var historyOpener: HistoryOpener?
+    /// w2-3: the paddock's canvas tab, shared by the canvas, the tab bar, the sidebar and the new-terminal sheet.
+    @State private var tabs = TabViewport()
     @Binding var paletteOpen: Bool
     @Binding var herdsOpen: Bool
     @AppStorage(CollieApp.sidebarCollapsedKey) private var sidebarCollapsed = false

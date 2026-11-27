@@ -76,7 +76,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
 
     @Test func aTreeChangedDuringTheCheckIsNoEvidence() async throws {
         let racy = #"{ "version": 1, "gate": "echo x >> race.txt", "harness": { "guardrails": { "requireBefore": [ { "match": "git push*", "check": "gate" } ] } } }"#
-        try await rig(racy) { r in
+        try await rig(racy) { r throws in
             let o = try await r.check()
             #expect(o["passed"] == .bool(false), "\(o)")
             if case .string(let out)? = o["output"] { #expect(out.contains("a árvore mudou durante o check"), "\(out)") }
@@ -87,9 +87,9 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     }
 
     @Test func aStableTreeRecordsItsHeadAndThePushOfHEADPasses() async throws {
-        try await rig { r in
-            let o = try await r.check()
-            #expect(o["passed"] == .bool(true) && o["head"] == .string(try await r.head()), "\(o)")
+        try await rig { r throws in
+            let o = try await r.check(), head = try await r.head()
+            #expect(o["passed"] == .bool(true) && o["head"] == .string(head), "\(o)")
             #expect(try await r.pretool("git push origin HEAD:main") == nil)
             #expect(try await r.pretool("git push") == nil)
             #expect(try await r.pretool("git push -u origin main") == nil)
@@ -98,7 +98,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     }
 
     @Test func anEditAfterTheCheckBlocks() async throws {
-        try await rig { r in
+        try await rig { r throws in
             _ = try await r.check()
             try "edited\n".write(to: r.repo.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
             #expect(try await r.pretool("git push origin main") != nil)
@@ -107,7 +107,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     }
 
     @Test func aBranchOnAnotherCommitBlocksWithTheTreeUnchanged() async throws {
-        try await rig { r in
+        try await rig { r throws in
             try await git(["switch", "-c", "x"], r.repo)
             try await commit("g.txt", "other\n", in: r.repo)
             let x = try await r.head()
@@ -123,7 +123,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     // MARK: removals
 
     @Test func removingARemoteBranchNeedsNoCheck() async throws {
-        try await rig { r in
+        try await rig { r throws in
             // no check ran, and `x` exists only on the remote
             #expect(try await r.pretool("git push --delete origin x") == nil)
             #expect(try await r.pretool("git push -d origin x") == nil)
@@ -135,7 +135,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     }
 
     @Test func thePrePushOfARemovalNeedsNoCheck() async throws {
-        try await rig { r in
+        try await rig { r throws in
             #expect(try await r.prePush("(delete) \(zero) refs/heads/x \(try await r.head())\n").exit == .number(0))
         }
     }
@@ -143,10 +143,11 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     // MARK: tags
 
     @Test func anAnnotatedTagOfTheCheckedCommitPasses() async throws {
-        try await rig { r in
+        try await rig { r throws in
             try await git(["tag", "-a", "v1", "-m", "v1"], r.repo)
             let tagObject = try await r.head("v1")
-            #expect(tagObject != (try await r.head()), "an annotated tag is its own object")
+            let head = try await r.head()
+            #expect(tagObject != head, "an annotated tag is its own object")
             _ = try await r.check()
             #expect(try await r.pretool("git push origin v1") == nil)
             #expect(try await r.pretool("git push origin refs/tags/v1") == nil)
@@ -155,7 +156,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     }
 
     @Test func anAnnotatedTagOfAnotherCommitBlocks() async throws {
-        try await rig { r in
+        try await rig { r throws in
             try await git(["tag", "-a", "old", "-m", "old", "HEAD~1"], r.repo)
             _ = try await r.check()
             #expect(try await r.pretool("git push origin old") != nil)
@@ -166,7 +167,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     // MARK: fail-closed
 
     @Test func manyRefsAndRevisionsThatDoNotResolveBlock() async throws {
-        try await rig { r in
+        try await rig { r throws in
             _ = try await r.check()
             #expect(try await r.pretool("git push --all origin") != nil)
             #expect(try await r.pretool("git push --mirror origin") != nil)
@@ -198,7 +199,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     // MARK: a commit in the same line
 
     @Test func aCommitBeforeThePushInTheSameLineAsksForTheCheckAfterIt() async throws {
-        try await rig { r in
+        try await rig { r throws in
             _ = try await r.check()
             #expect(try await r.pretool("git commit -am y && git push origin HEAD:main") == "rode `collie harness check gate` depois do commit")
             #expect(try await r.pretool("git commit -m y; git push") == "rode `collie harness check gate` depois do commit")
@@ -209,7 +210,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     // MARK: pre-push
 
     @Test func thePrePushComparesTheLocalShaWithTheRecordedHead() async throws {
-        try await rig { r in
+        try await rig { r throws in
             let old = try await r.head("HEAD~1")
             _ = try await r.check()
             let refused = try await r.prePush(line("refs/heads/main", old))
@@ -224,7 +225,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
 
     /// The router's heads are the ones that decide: a heads function that always said "ok" would let HEAD~1 out here.
     @Test func theRouterJudgesThePushByTheRecordedHead() async throws {
-        try await rig { r in
+        try await rig { r throws in
             let o = try await r.check()
             let head = try await r.head(), old = try await r.head("HEAD~1")
             #expect(o["head"] == .string(head), "\(o)")
@@ -236,7 +237,7 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     }
 
     @Test func withoutARequireBeforeForThePushNothingChanges() async throws {
-        try await rig(#"{ "version": 1, "gate": "true" }"#) { r in
+        try await rig(#"{ "version": 1, "gate": "true" }"#) { r throws in
             #expect(try await r.pretool("git push origin nope:main") == nil)
             #expect(try await r.pretool("git commit -am y && git push --all origin") == nil)
             #expect(try await r.prePush(line("refs/heads/main", String(repeating: "a", count: 40))).exit == .number(0))

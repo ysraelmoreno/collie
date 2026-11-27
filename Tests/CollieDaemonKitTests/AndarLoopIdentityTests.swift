@@ -17,7 +17,10 @@ private extension CommandRouter {
     }
     func idAndar(_ name: String) -> Andar? { ws.andares.first { $0.name == name } }
     func idRecord(_ id: UUID) -> TerminalRecord? { ws.terminals.first { $0.id == id } }
-    func idHost(_ work: UUID) -> RouterLoopHost? { workLoops[work]?.engine.host as? RouterLoopHost }
+    func idHost(_ work: UUID) async -> RouterLoopHost? {
+        guard let e = workLoops[work]?.engine else { return nil }
+        return await e.host as? RouterLoopHost
+    }
     func idAddPaddock(_ p: Paddock) { ws.paddocks.append(p) }
     func idInsert(_ t: TerminalRecord) { ws.terminals.append(t) }
     func idSet(_ id: UUID, andar: UUID?, cwd: String) {
@@ -124,7 +127,8 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
             try await x.task(p, "T", check: "false")
             let r = try await x.run(p)
             #expect(r.ok, "\(r)")
-            #expect(await x.reserved(a.id) && !(await x.reserved(x.pid)), "the reservation is the andar's")
+            let mine = await x.reserved(a.id), paddock = await x.reserved(x.pid)
+            #expect(mine && !paddock, "the reservation is the andar's")
             let host = try #require(await x.d.router.idHost(id))
             #expect(host.dir.path == a.path && host.andar?.id == a.id && host.context == a.id && host.paddock == x.pid)
             let agent = try #require(await x.attemptAgent(id))
@@ -143,10 +147,12 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
             #expect(try await x.run(p).ok)
             let r = try await x.run(x.s)
             #expect(r.ok, "the paddock's loop starts beside the andar's: \(r)")
-            #expect(await x.reserved(a.id) && x.reserved(x.pid))
+            #expect(await x.reserved(a.id))
+            #expect(await x.reserved(x.pid))
             let pa = try #require(await x.attemptAgent(x.work)), aa = try #require(await x.attemptAgent(id))
             #expect(pa.andarId == nil && aa.andarId == a.id)
-            #expect(try await x.d.router.work.get(x.work)?.loop?.state == .running && x.d.router.work.get(id)?.loop?.state == .running)
+            #expect(try await x.d.router.work.get(x.work)?.loop?.state == .running)
+            #expect(try await x.d.router.work.get(id)?.loop?.state == .running)
             try await x.stop(x.s, x.work)
             #expect(await x.freed(x.pid))
             #expect(try await x.d.router.work.get(id)?.loop?.state == .running, "stopping the paddock's loop leaves the andar's")
@@ -167,7 +173,8 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
             #expect(paddock.ok, "\(paddock)")
             try await x.stop(x.s, x.work)
             try await x.stop(p, id)
-            #expect(await x.freed(a.id) && x.freed(x.pid))
+            #expect(await x.freed(a.id))
+            #expect(await x.freed(x.pid))
         }
     }
 
@@ -216,7 +223,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
                 var card: AppCard?
                 _ = await waitFor(20) { card = await d.router.appCards.first { $0.app == "work-loop" }; return card != nil }
                 let c = try #require(card)
-                #expect(c.call.contains("andar a1"), "the card names the andar: \(c.call)")
+                #expect(c.call?.contains("andar a1") == true, "the card names the andar: \(c.call ?? "")")
                 let r = try await send(x.p, Request(id: "a", token: d.adminToken, command: "admin.app.answer",
                                                     args: ["id": .string(c.id.uuidString), "allow": .bool(allow)]))
                 #expect(r.ok, "\(r)")
@@ -309,8 +316,10 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
         try await withPad { x in
             let (a, p, _) = try await x.andar("a1")
             let pr = try #require(await x.d.router.idRecord(p.uuid)), sr = try #require(await x.d.router.idRecord(x.s.uuid))
-            #expect(await x.d.router.contextId(of: pr) == a.id && x.d.router.contextId(of: sr) == x.pid)
-            #expect(await x.d.router.andarOf(pr)?.andar.id == a.id && x.d.router.andarOf(pr)?.paddock.id == x.pid)
+            #expect(await x.d.router.contextId(of: pr) == a.id)
+            #expect(await x.d.router.contextId(of: sr) == x.pid)
+            #expect(await x.d.router.andarOf(pr)?.andar.id == a.id)
+            #expect(await x.d.router.andarOf(pr)?.paddock.id == x.pid)
             #expect(await x.d.router.andarOf(sr) == nil)
         }
     }

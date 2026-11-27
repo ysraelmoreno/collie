@@ -60,7 +60,7 @@ actor LaneIntegrator {
     /// its own host for its one integration (`integrate(as:)`).
     private var host: any LoopHost
     /// The worktree where the merges happen (w3-2: an andar's integrator, the andar's).
-    let dir: URL
+    nonisolated let dir: URL
     /// M7.2. The loop's work: each box it makes carries it (`<n>.work`), and `clearQuarantine` empties only those.
     private(set) var work: UUID?
     private var busy = false, waiters: [CheckedContinuation<Void, Never>] = []

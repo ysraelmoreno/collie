@@ -104,9 +104,11 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
         let all = PaddockIntegrators(), paddock = UUID(), andar = UUID()
         let a = await all.integrator(context: andar, make: make()), p = await all.integrator(context: paddock, make: make())
         #expect(a !== p)
-        #expect(await all.integrator(context: andar, make: make()) === a)
-        #expect(await all.integrator(context: paddock, make: make()) === p)
-        #expect(await all.integrator(paddock: paddock, make: make()) === p, "the paddock's, by its wrapper too")
+        let a2 = await all.integrator(context: andar, make: make())
+        #expect(a2 === a)
+        let p2 = await all.integrator(context: paddock, make: make()), p3 = await all.integrator(paddock: paddock, make: make())
+        #expect(p2 === p)
+        #expect(p3 === p, "the paddock's, by its wrapper too")
     }
 
     @Test func theLandingIntegratorIsThePaddocksEvenWithAnAndarsAlready() async {
@@ -114,8 +116,9 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
         let a = await all.integrator(context: andar, make: make())
         let landing = await all.landingIntegrator(paddock: paddock, make: make())
         #expect(landing !== a)
-        #expect(await all.integrator(paddock: paddock, make: make()) === landing, "one queue for the landings")
-        #expect(await all.landingIntegrator(paddock: paddock, make: make()) === landing)
+        let p = await all.integrator(paddock: paddock, make: make()), again = await all.landingIntegrator(paddock: paddock, make: make())
+        #expect(p === landing, "one queue for the landings")
+        #expect(again === landing)
     }
 
     @Test func anAndarLoopsIntegratorIsBornInTheAndarsWorktree() async throws {
@@ -123,8 +126,10 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
             let h = r.host(r.a1)
             let i = await h.integrator(dir: URL(fileURLWithPath: r.paddock.path), work: h.work)
             #expect(i.dir.path == r.a1.path)
-            #expect(await r.d.router.integrators.integrator(context: r.a1.id, make: make()) === i)
-            #expect(await r.d.router.integrators.integrator(paddock: r.paddock.id, make: make()) !== i)
+            let all = await r.d.router.integrators
+            let ai = await all.integrator(context: r.a1.id, make: make()), pi = await all.integrator(paddock: r.paddock.id, make: make())
+            #expect(ai === i)
+            #expect(pi !== i)
         }
     }
 
@@ -146,16 +151,21 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
             let pw = UUID(), aw = UUID()
             let p = await r.host(work: pw).integrator(dir: URL(fileURLWithPath: r.paddock.path), work: pw)
             let a = await r.host(r.a1, work: aw).integrator(dir: URL(fileURLWithPath: r.a1.path), work: aw)
-            #expect(await p.work == pw && a.work == aw)
+            let (w1, w2) = (await p.work, await a.work)
+            #expect(w1 == pw && w2 == aw)
             let aw2 = UUID(), pw2 = UUID()
             _ = await r.host(r.a1, work: aw2).integrator(dir: URL(fileURLWithPath: r.a1.path), work: aw2)
-            #expect(await p.work == pw, "the andar's adopt leaves the paddock's")
+            let w3 = await p.work
+            #expect(w3 == pw, "the andar's adopt leaves the paddock's")
             _ = await r.host(work: pw2).integrator(dir: URL(fileURLWithPath: r.paddock.path), work: pw2)
-            #expect(await a.work == aw2, "the paddock's adopt leaves the andar's")
+            let w4 = await a.work
+            #expect(w4 == aw2, "the paddock's adopt leaves the andar's")
             // and the adopted host runs it: a lane merged by the andar's integrator lands on the andar's branch
             let l = try await r.lane(from: r.a1.path, "x.txt", work: aw2)
-            #expect(try await r.integrate(a, l).outcome == .integrated)
-            #expect(await has(r.f.repo, "collie/andar/a1", "x.txt") && !has(r.f.repo, "collie/p", "x.txt"))
+            let lo = try await r.integrate(a, l)
+            #expect(lo.outcome == .integrated, "\(lo)")
+            #expect(await has(r.f.repo, "collie/andar/a1", "x.txt"))
+            #expect(await !has(r.f.repo, "collie/p", "x.txt"))
         }
     }
 
@@ -168,7 +178,8 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
             #expect(await ph.othersWorking() == "X")
             let a = await ah.integrator(dir: URL(fileURLWithPath: r.a1.path), work: ah.work)
             let p = await ph.integrator(dir: URL(fileURLWithPath: r.paddock.path), work: ph.work)
-            #expect(try await r.integrate(a, try await r.lane(from: r.a1.path, "a.txt")).outcome == .integrated)
+            let ao = try await r.integrate(a, try await r.lane(from: r.a1.path, "a.txt"))
+            #expect(ao.outcome == .integrated, "\(ao)")
             let po = try await r.integrate(p, try await r.lane(from: r.paddock.path, "p.txt"))
             #expect(isWait(po.outcome, naming: "X"), "\(po.outcome)")
             #expect(await !has(r.f.repo, "collie/p", "p.txt"))
@@ -181,27 +192,32 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
             await r.turn(y)
             let ah = r.host(r.a1), bh = r.host(r.a2), ph = r.host()
             #expect(await ah.othersWorking() == "Y")
-            #expect(await bh.othersWorking() == nil && ph.othersWorking() == nil)
+            #expect(await bh.othersWorking() == nil)
+            #expect(await ph.othersWorking() == nil)
             let a = await ah.integrator(dir: URL(fileURLWithPath: r.a1.path), work: ah.work)
             let b = await bh.integrator(dir: URL(fileURLWithPath: r.a2.path), work: bh.work)
             let p = await ph.integrator(dir: URL(fileURLWithPath: r.paddock.path), work: ph.work)
             let ao = try await r.integrate(a, try await r.lane(from: r.a1.path, "a.txt"))
             #expect(isWait(ao.outcome, naming: "Y"), "\(ao.outcome)")
-            #expect(try await r.integrate(b, try await r.lane(from: r.a2.path, "b.txt")).outcome == .integrated)
-            #expect(try await r.integrate(p, try await r.lane(from: r.paddock.path, "p.txt")).outcome == .integrated)
+            let bo = try await r.integrate(b, try await r.lane(from: r.a2.path, "b.txt"))
+            #expect(bo.outcome == .integrated, "\(bo)")
+            let po = try await r.integrate(p, try await r.lane(from: r.paddock.path, "p.txt"))
+            #expect(po.outcome == .integrated, "\(po)")
             #expect(await !has(r.f.repo, "collie/andar/a1", "a.txt"))
         }
     }
 
     @Test func anAndarsHostIsNoFactoryPaddockAndItsLandThrows() async throws {
         try await withRig(factory: true) { r in
-            #expect(await r.host().factoryPaddock(), "the paddock is a factory one")
+            let pf = await r.host().factoryPaddock()
+            #expect(pf, "the paddock is a factory one")
             let h = r.host(r.a1)
-            #expect(await !h.factoryPaddock())
+            let af = await h.factoryPaddock()
+            #expect(!af)
             do {
                 _ = try await h.land(mode: .merge, message: "m", base: nil)
                 Issue.record("an andar's loop landed")
-            } catch { #expect(error.code == .unavailable, "\(error)") }
+            } catch let e as ProtocolError { #expect(e.code == .unavailable, "\(e)") }
         }
     }
 
@@ -210,11 +226,15 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
             let h = r.host()
             let i = await h.integrator(dir: URL(fileURLWithPath: r.paddock.path), work: h.work)
             #expect(i.dir.path == r.paddock.path)
-            #expect(await r.d.router.integrators.integrator(paddock: r.paddock.id, make: make()) === i)
-            #expect(await r.d.router.integrators.landingIntegrator(paddock: r.paddock.id, make: make()) === i)
+            let all = await r.d.router.integrators
+            let pi = await all.integrator(paddock: r.paddock.id, make: make()), li = await all.landingIntegrator(paddock: r.paddock.id, make: make())
+            #expect(pi === i)
+            #expect(li === i)
             let l = try await r.lane(from: r.paddock.path, "lane.txt", work: h.work)
-            #expect(try await r.integrate(i, l).outcome == .integrated)
-            #expect(await has(r.f.repo, "collie/p", "lane.txt") && !has(r.f.repo, "collie/andar/a1", "lane.txt"))
+            let io = try await r.integrate(i, l)
+            #expect(io.outcome == .integrated, "\(io)")
+            #expect(await has(r.f.repo, "collie/p", "lane.txt"))
+            #expect(await !has(r.f.repo, "collie/andar/a1", "lane.txt"))
         }
     }
 }

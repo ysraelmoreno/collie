@@ -56,7 +56,11 @@ final class MemoryIndex {
             """)
         // v4 is the `readsMigrated` marker (mg3): the reads counted while injection called noteRead (before ma1) gave
         // old memories a frozen ×2; they start over once. lastReadAt and missingSince stay; the markdown files are not touched.
-        if version < 4 { try exec("BEGIN; UPDATE stats SET reads = 0; PRAGMA user_version = 4; COMMIT;") }
+        // mg4 (m8): all or nothing. A failed UPDATE rolls back (user_version stays 3) and the index opens anyway: the
+        // reset is retried on the next open. ponytail: a cache with stale reads beats no memory search.
+        if version < 4, (try? exec("BEGIN IMMEDIATE")) != nil {
+            do { try exec("UPDATE stats SET reads = 0; PRAGMA user_version = 4;"); try exec("COMMIT") } catch { try? exec("ROLLBACK") }
+        }
     }
 
     deinit { sqlite3_close_v2(db) }
@@ -258,6 +262,8 @@ final class MemoryIndex {
 
     /// Reads (up to ×2, only while the last read is within `readsWindow`) × recency, or ×1.5 pinned (pinned memories
     /// don't decay). Its two `?` are now.
+    /// Known limit (mg4): the window looks at `lastReadAt` of the last read, not 30 days of each read: one fresh read
+    /// keeps every older read counting. Upgrade path: per-read timestamps (a reads table) if that bonus is gamed.
     private static let multiplier = """
         (1 + 0.1 * (CASE WHEN s.lastReadAt >= ? - \(readsWindow) THEN min(coalesce(s.reads, 0), 10) ELSE 0 END)) \
         * (CASE WHEN d.pinned THEN 1.5 ELSE collie_recency(? - d.updatedAt) END)

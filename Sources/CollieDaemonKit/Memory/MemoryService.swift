@@ -216,13 +216,20 @@ actor MemoryService {
     /// mg1: terminals whose session got a prompt of the user's own (`InputProvenance.submit`, as `resolvePending(user:)`),
     /// and how many `flag --useful` each counted. In memory only; `endSession` clears both.
     private var userPrompted: Set<UUID> = [], usefulCounted: [UUID: Int] = [:]
+    /// mg4 (M-b): the pending ids a loop terminal's machine prompts (the nudge, an ask) took, kept for `endSession` to
+    /// park beside the final ones: an id injected and cited before a nudge still waits the attempt's verdict.
+    private var machineTaken: [UUID: [UUID]] = [:]
     static let usefulFlagCap = 3
     /// When each terminal's session last started (`context(for:)`): `newRules` brings the user's rules changed after it.
     private var sessionStarted: [UUID: Date] = [:]
     func noteSession(_ terminal: UUID, transcript: String) {
         let s = URL(fileURLWithPath: transcript).deletingPathExtension().lastPathComponent
         // another session in this terminal: what the old one got is not this one's
-        if let old = sessions[terminal], old != s { injected[terminal] = nil; reinjectable[terminal] = nil; reinjected[terminal] = nil }
+        // mg4 (m6): without an `endSession` too, so the old session's user prompt and `--useful` cap don't carry over
+        if let old = sessions[terminal], old != s {
+            injected[terminal] = nil; reinjectable[terminal] = nil; reinjected[terminal] = nil
+            userPrompted.remove(terminal); usefulCounted[terminal] = nil; machineTaken[terminal] = nil
+        }
         sessions[terminal] = s
     }
 
@@ -823,13 +830,14 @@ actor MemoryService {
     /// The session's pending uses are not counted (no next prompt: no evidence). ma2 4e: they are parked for the loop's
     /// verdict, if a loop judges this terminal's attempt (`settleParked`); otherwise they are never counted.
     func endSession(_ terminal: UUID) async {
-        let s = sessions[terminal], marks = cited[terminal] ?? [:]
+        let s = sessions[terminal], marks = cited[terminal] ?? [:], early = machineTaken.removeValue(forKey: terminal) ?? []
         injected[terminal] = nil; injectedDocs[terminal] = nil; pending[terminal] = nil; retracted[terminal] = nil; skills[terminal] = nil; sessions[terminal] = nil
         reinjectable[terminal] = nil; reinjected[terminal] = nil
         sessionStarted[terminal] = nil; pendingRecords[terminal] = nil; cited[terminal] = nil
         userPrompted.remove(terminal); usefulCounted[terminal] = nil
         guard let s else { return }
-        let ids = await lifecycle.takePending(session: s)
+        var ids = early   // mg4: every machine prompt's pending ids, then the final ones
+        for id in await lifecycle.takePending(session: s) where !ids.contains(id) { ids.append(id) }
         parked.removeAll { $0.terminal == terminal }
         guard !ids.isEmpty, loopTerminals.contains(terminal) else { return }   // mg2: only a loop's attempt waits a verdict
         parked.append((terminal, s, ids, marks.filter { ids.contains($0.key) }))
@@ -887,7 +895,14 @@ actor MemoryService {
         let ids = await lifecycle.takePending(session: s)
         guard !ids.isEmpty else { return }
         var e = MemoryEvent(type: .used, terminal: terminal, session: s, ids: [], hits: ids.count)
-        if correction { e.reason = "correction" } else if !user { e.reason = "machine" } else {
+        if correction { e.reason = "correction" } else if !user {
+            // mg4 (M-b): a loop's attempt keeps them (its marks stay in `cited`) for its verdict (`endSession` parks both)
+            if loopTerminals.contains(terminal) {
+                for id in ids where machineTaken[terminal]?.contains(id) != true { machineTaken[terminal, default: []].append(id) }
+                return
+            }
+            e.reason = "machine"
+        } else {
             let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: s)
             let taken = await lifecycle.addUse(ids, key: key, now: now)
             e.ids = taken
@@ -905,12 +920,15 @@ actor MemoryService {
 
     /// A use and its evidence `kind` (flag) now, logged as its own `used` with `where` = `kind` (not a prompt's: the v1
     /// precision leaves it out). An id this session flagged wrong/outdated takes neither.
-    private func useWithEvidence(_ kind: String, _ ids: [UUID], session s: String, terminal: UUID?, now: Date) async {
+    /// Whether any use counted (a new UseKey): a repeat counts nothing.
+    @discardableResult
+    private func useWithEvidence(_ kind: String, _ ids: [UUID], session s: String, terminal: UUID?, now: Date) async -> Bool {
         let key = UseKey(day: LifecycleRules.dayFormatter.string(from: now), session: s)
         let taken = await lifecycle.addUse(ids, key: key, now: now)
         let ev = await lifecycle.addEvidence(taken, key: key, now: now)
-        guard !ev.isEmpty else { return }
+        guard !ev.isEmpty else { return !taken.isEmpty }
         events.emit(MemoryEvent(type: .used, terminal: terminal, session: s, ids: taken, where: kind, evidenced: ev, evidence: ev.map { _ in kind }))
+        return true
     }
 
     /// The caller's session and the injected id `prefix` names (full UUID or a case-insensitive prefix of 4+ characters).
@@ -938,8 +956,9 @@ actor MemoryService {
             if live {
                 let t = terminal.flatMap { userPrompted.contains($0) ? $0 : nil }
                 if let t, usefulCounted[t, default: 0] < Self.usefulFlagCap {
+                    // mg4 (m6): taken before the await (reentrancy: no 4th slips past the cap), given back on a repeat
                     usefulCounted[t, default: 0] += 1
-                    await useWithEvidence("flag", [id], session: session, terminal: terminal, now: now)
+                    if !(await useWithEvidence("flag", [id], session: session, terminal: terminal, now: now)) { usefulCounted[t, default: 1] -= 1 }
                 } else {
                     var e = MemoryEvent(type: .used, terminal: terminal, session: session, ids: [], where: "flag", hits: 1)
                     e.reason = t == nil ? "machine" : "cap"

@@ -154,9 +154,9 @@ private func rig(_ text: String = base, _ body: (Rig) async throws -> Void) asyn
         let wt = FileManager.default.temporaryDirectory.appendingPathComponent("collie-repopin-wt-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: wt) }
         try await git(["worktree", "add", "-q", "-b", "w", wt.path], repo)
-        let a = await HarnessPin.repoFile(root: repo, daemonRoot: daemon)
-        #expect(a != nil && a == (await HarnessPin.repoFile(root: wt, daemonRoot: daemon)))
-        #expect(a != (await HarnessPin.repoFile(root: other, daemonRoot: daemon)))
+        let a = await HarnessPin.repoFile(root: repo, daemonRoot: daemon), w = await HarnessPin.repoFile(root: wt, daemonRoot: daemon)
+        let o = await HarnessPin.repoFile(root: other, daemonRoot: daemon)
+        #expect(a != nil && a == w && a != o)
         #expect(await HarnessPin.repoFile(root: plain, daemonRoot: daemon) == nil)
     }
 

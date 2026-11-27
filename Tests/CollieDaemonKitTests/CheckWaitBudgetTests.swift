@@ -218,7 +218,7 @@ actor SlotBlocker {
             let box = CheckWaitBox(), blocker = SlotBlocker()
             await blocker.arm(d.router.checkGate, wait: 70) { skew.seconds += $0 }
             await CheckWaitBox.$current.withValue(box) {
-                do { _ = try await host.check("c", in: p.root, timeout: .seconds(300)); Issue.record("no error") }
+                do throws(ProtocolError) { _ = try await host.check("c", in: p.root, timeout: .seconds(300)); Issue.record("no error") }
                 catch { #expect(error.code == .timeout) }
             }
             #expect(box.total == 70)

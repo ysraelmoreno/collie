@@ -180,7 +180,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
         let a = hold(g, .loop, "a", log, first)
         #expect(await gateUntil(g) { $0.inUse == 1 })
         let gone = Task { () async -> ProtocolError? in
-            do { try await g.withSlot(.loop) { await log.enter("gone") }; return nil } catch { return error }
+            do throws(ProtocolError) { try await g.withSlot(.loop) { await log.enter("gone") }; return nil } catch { return error }
         }
         #expect(await gateUntil(g) { $0.waiting.count == 1 })
         let c = hold(g, .loop, "c", log, rest)
@@ -206,7 +206,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
 
     @Test func anErrorInTheBodyFreesTheSlot() async {
         let g = CheckGate()
-        do {
+        do throws(ProtocolError) {
             try await g.withSlot(.loop) { () async throws(ProtocolError) in throw ProtocolError(code: .timeout, message: "x") }
             Issue.record("no error")
         } catch { #expect(error.code == .timeout) }
@@ -293,7 +293,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
             #expect(await x.ended(x.work))
             let cfg = try await call(x.d, x.p, x.s, "work.config")
             guard case .object(let o)? = cfg.result, case .string(let out)? = o["output"] else { Issue.record("\(cfg)"); return }
-            #expect(out.contains(CommandRouter.checkLimitLine(2)) && out.contains("andares.maxChecks: 2"), out)
+            #expect(out.contains(CommandRouter.checkLimitLine(2)) && out.contains("andares.maxChecks: 2"), "\(out)")
         }
     }
 
@@ -312,12 +312,12 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
             // `work config` shows the limit in force with no key, and with no file at all
             let cfg = try await call(x.d, x.p, x.s, "work.config")
             guard case .object(let o)? = cfg.result, case .string(let out)? = o["output"] else { Issue.record("\(cfg)"); return }
-            #expect(out.contains(CommandRouter.checkLimitLine(1)), out)
+            #expect(out.contains(CommandRouter.checkLimitLine(1)), "\(out)")
         }
         try await withPad { x in
             let cfg = try await call(x.d, x.p, x.s, "work.config")
             guard case .object(let o)? = cfg.result, case .string(let out)? = o["output"] else { Issue.record("\(cfg)"); return }
-            #expect(out.contains(CommandRouter.noWorkConfig) && out.contains(CommandRouter.checkLimitLine(1)), out)
+            #expect(out.contains(CommandRouter.noWorkConfig) && out.contains(CommandRouter.checkLimitLine(1)), "\(out)")
             #expect(o["maxChecks"] == .number(1))
         }
     }
@@ -345,7 +345,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
             #expect(await log.order.count == 1)
             let st = try await call(x.d, x.p, pb, "work.status")
             guard case .object(let o)? = st.result, case .string(let out)? = o["output"] else { Issue.record("\(st)"); return }
-            #expect(out.contains(tr("Checks na fila: 1 (limite 1)", "Checks queued: 1 (limit 1)")), out)
+            #expect(out.contains(tr("Checks na fila: 1 (limite 1)", "Checks queued: 1 (limit 1)")), "\(out)")
             await first.open()
             #expect(await x.ended(wa), "both loops end")
             #expect(await x.ended(wb), "both loops end")

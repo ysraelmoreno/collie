@@ -46,7 +46,7 @@ actor CommandRouter {
     let integrators = PaddockIntegrators()
     /// w3-9: the machine's limit of checks at once, one for every loop of every paddock and andar (capacity 1 until a
     /// loop approved with `andares.maxChecks` starts).
-    let checkGate = CheckGate()
+    nonisolated let checkGate = CheckGate()
     /// w3-9: the tests' window: what runs the checks of the loops this router starts (nil: `RouterLoopHost.runCheck`).
     var loopCheckRunner: CheckRunner?
     /// F3: `field land` requests in flight, per Shepherd: a wait like an `ask` (`fieldShepherdOnlyWaits`).

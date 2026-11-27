@@ -299,12 +299,12 @@ public enum HarnessMatcher {
     /// with `set -a`/`allexport`. ponytail: textual, so a message that spells `GIT_DIR=x` blocks too (over-protects, never under);
     /// this is the last lexical wave: what remains is the sandbox's.
     static let gitEnvNames = "(?:GIT_CONFIG\\w*|GIT_DIR|GIT_WORK_TREE|GIT_EXEC_PATH|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY)"
-    static let textualAssign = try! NSRegularExpression(pattern:
-        "(?<![$\\w])\(gitEnvNames)\\b\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?:\\+\\+|--)\\s*\(gitEnvNames)\\b|(?<![$\\w])\(gitEnvNames)\\b\\s*(?:\\+\\+|--)")
-    static let allexport = try! NSRegularExpression(pattern: "\\bset\\s+(?:-\\w*a|-o\\s+allexport)|\\ballexport\\b")
-    static let defaultAssign = try! NSRegularExpression(pattern: "\\$\\{\(gitEnvNames):?=")
+    static let textualAssign =
+        "(?<![$\\w])\(gitEnvNames)\\b\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?:\\+\\+|--)\\s*\(gitEnvNames)\\b|(?<![$\\w])\(gitEnvNames)\\b\\s*(?:\\+\\+|--)"
+    static let allexport = "\\bset\\s+(?:-\\w*a|-o\\s+allexport)|\\ballexport\\b"
+    static let defaultAssign = "\\$\\{\(gitEnvNames):?="
     static func textualGitEnv(_ line: String) -> Bool {
-        func hit(_ r: NSRegularExpression, _ s: String) -> Bool { r.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+        func hit(_ r: String, _ s: String) -> Bool { s.range(of: r, options: .regularExpression) != nil }
         let bare = line.filter { $0 != "'" && $0 != "\"" && $0 != "\\" }
         return hit(textualAssign, bare) || (hit(allexport, bare) && hit(defaultAssign, bare))
     }

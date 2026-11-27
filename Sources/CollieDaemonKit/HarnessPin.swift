@@ -16,7 +16,26 @@ enum HarnessPin {
         var data: Data
     }
 
-    static let looser = "aviso: a harness do HEAD é mais frouxa que a em vigor; ignorada"
+    static let looser = "aviso: a harness do HEAD é mais frouxa que a em vigor; ignorada (só o dono troca a base: harness.adopt)"
+
+    /// hc1: the repository's base (`repo-<hash of the canonical git common dir>.json`, same folder, same rules): a new
+    /// paddock's first base comes from it, never from the branch its creator is on. nil: not a git repository.
+    static func repoFile(root: URL, daemonRoot: URL) async -> URL? {
+        guard let r = try? await GitRunner.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: root, timeout: .seconds(10)),
+              r.status == 0 else { return nil }
+        let common = SignedAppCheck.realPath(URL(fileURLWithPath: r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+        return file("repo-" + SHA256.hash(data: Data(common.utf8)).map { String(format: "%02x", $0) }.joined(), daemonRoot: daemonRoot)
+    }
+
+    /// hc1: a paddock with no base of its own takes the repository's (written to its file: later adopts of the repository
+    /// do not move it). Returns the paddock's base. ponytail: the repository's base is written only when it has none yet
+    /// (the first harness read anywhere in it) and by `harness.adopt`; a stricter read stays the paddock's.
+    static func seeded(_ f: URL, repo: URL?) -> Pin? {
+        if let own = load(f) { return own }
+        guard let repo, let p = load(repo) else { return nil }
+        save(p, to: f)
+        return p
+    }
 
     /// The paddock's id; a terminal outside any paddock: its project root (hashed, a file name).
     static func key(_ t: TerminalRecord, root: URL) -> String {
@@ -71,13 +90,25 @@ extension CommandRouter {
     func harnessLoaded(_ t: TerminalRecord, root: URL) async -> (loaded: HarnessHook.Loaded, sha: String?) {
         let head = await Self.harnessHead(root: root)
         let f = HarnessPin.file(HarnessPin.key(t, root: root), daemonRoot: config.paths.root)
-        let e = HarnessPin.effective(head.loaded, sha: head.sha, data: head.data, pin: HarnessPin.load(f))
+        let repo = await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
+        let pin = HarnessPin.seeded(f, repo: repo)
+        let e = HarnessPin.effective(head.loaded, sha: head.sha, data: head.data, pin: pin)
         if let p = e.save { HarnessPin.save(p, to: f) }
+        if let repo, HarnessPin.load(repo) == nil, let p = e.save ?? pin { HarnessPin.save(p, to: repo) }   // the repository's first base
         return (e.loaded, e.sha)
     }
 
-    /// hb1 `harness.adopt` (the app alone): the paddock's base becomes HEAD's harness now, looser or not. HEAD without
-    /// a harness clears the base (the next harness read becomes it); an unreadable one changes nothing.
+    /// hc1: `paddock.create` (worktree or `--folder`) gives the new paddock the repository's base before any terminal
+    /// is summoned there.
+    func seedHarnessPin(_ p: Paddock) async {
+        let root = ProjectRoot.resolve(cwd: p.path, paddock: p)
+        _ = HarnessPin.seeded(HarnessPin.file(p.id.uuidString, daemonRoot: config.paths.root),
+                              repo: await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root))
+    }
+
+    /// hb1 `harness.adopt` (the app alone): the paddock's base becomes HEAD's harness now, looser or not, and so does the
+    /// repository's (hc1). hc1: HEAD without a harness never clears a base (refused); with no base anywhere, nothing to do.
+    /// An unreadable one changes nothing.
     func harnessAdopt(_ r: Request) async throws(ProtocolError) -> JSONValue {
         let root: URL, key: String
         if let id = str(r, "paddock") {
@@ -88,17 +119,20 @@ extension CommandRouter {
         } else { throw ProtocolError(code: .invalidArgs, message: "harness.adopt pede paddock ou terminal") }
         let head = await Self.harnessHead(root: root)
         let f = HarnessPin.file(key, daemonRoot: config.paths.root)
+        let repo = await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
         let out: String
         switch head.loaded {
         case .unreadable(let why):
             throw ProtocolError(code: .invalidArgs, message: "a harness do HEAD não pôde ser lida (\(HarnessHook.clean(why, 300))); a linha de base não mudou")
         case .file(let c?) where c.harness != nil:
             guard let sha = head.sha, let data = head.data else { throw ProtocolError(code: .internal, message: "HEAD sem conteúdo") }
-            HarnessPin.save(HarnessPin.Pin(head: sha, data: data), to: f)
+            for g in [f, repo].compactMap({ $0 }) { HarnessPin.save(HarnessPin.Pin(head: sha, data: data), to: g) }
             out = "linha de base da harness: a de \(sha.prefix(7))"
         default:
-            try? FileManager.default.removeItem(at: f)
-            out = "HEAD sem harness: a linha de base foi apagada; a próxima harness lida vira a base"
+            if HarnessPin.load(f) != nil || repo.flatMap(HarnessPin.load) != nil {
+                throw ProtocolError(code: .invalidArgs, message: "harness.adopt: o HEAD não tem harness; um commit sem harness não apaga a linha de base (comite uma harness e rode harness.adopt de novo)")
+            }
+            out = "HEAD sem harness: não há linha de base"
         }
         return .object(["output": .string(out)])
     }

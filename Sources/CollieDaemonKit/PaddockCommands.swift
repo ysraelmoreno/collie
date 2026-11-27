@@ -134,6 +134,7 @@ extension CommandRouter {
             try? await PaddockManager.delete(f, force: true)
             throw error
         }
+        await seedHarnessPin(f)   // hc1: before any terminal is summoned there
         await hub.emit(.paddock(f))
         return f
     }
@@ -148,6 +149,7 @@ extension CommandRouter {
         f.factory = factory
         ws.paddocks.append(f)
         do { try await persist() } catch { ws.paddocks.removeAll { $0.id == f.id }; throw error }
+        await seedHarnessPin(f)   // hc1: before any terminal is summoned there
         await hub.emit(.paddock(f))
         return f
     }

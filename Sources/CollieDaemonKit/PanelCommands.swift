@@ -64,7 +64,12 @@ extension CommandRouter {
             guard let storage = StorageScope(rawValue: str(r, "storage") ?? "isolated") else {
                 throw ProtocolError(code: .invalidArgs, message: "storage must be isolated|workspace|global")
             }
+            // w3-5: an `avd:` another context holds is refused before resolveSerial boots it; decided again under the gate
+            if pluginId == "device", let s = str(r, "serial"), s.hasPrefix("avd:") { try await refuseHeldDevice(s, caller: caller) }
             let device = pluginId == "device" ? try await devices.resolveSerial(str(r, "serial")) : nil
+            if device != nil { await deviceLease.acquire() }
+            defer { if device != nil { Task { await deviceLease.release() } } }   // after the panel is in ws.panels
+            if let device { try refuseHeld(device.serial, caller: caller) }
             var name = str(r, "name") ?? ""
             if r.args["name"] == nil { name = freePanelName(pluginId) }
             guard !name.isEmpty else { throw ProtocolError(code: .invalidArgs, message: "Missing argument 'name'") }
@@ -77,6 +82,9 @@ extension CommandRouter {
             if let device {   // frame: DeviceFrame, `bare` when the type could not be read
                 state["serial"] = .string(device.serial); state["platform"] = .string(device.platform)
                 state["frame"] = .string(device.frame.rawValue)
+                // w3-5: the context that holds it, kept by the panel (its terminal may go before it)
+                if let a = caller?.andarId { state["andarId"] = .string(a.uuidString) }
+                if let pid = caller?.paddockId { state["paddockId"] = .string(pid.uuidString) }
             }
             let (p, designWarning, _) = try await openPanel(name: name, pluginId: pluginId, placement: placement, state: state,
                                                          file: pluginId == "design" ? try need(r, "file") : nil,

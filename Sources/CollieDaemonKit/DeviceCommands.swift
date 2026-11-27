@@ -13,6 +13,10 @@ extension CommandRouter {
             func names(_ serial: String) -> JSONValue {
                 .array(visible.filter { $0.pluginId == "device" && $0.state["serial"] == .string(serial) }.map(\.name).sorted().map { .string($0) })
             }
+            func held(_ row: [String: JSONValue], _ serial: String) -> JSONValue {   // w3-5: who holds it, when held
+                guard let h = DeviceLease.heldBy(serial: serial, panels: ws.panels, andares: ws.andares, paddocks: ws.paddocks) else { return .object(row) }
+                var o = row; o["heldBy"] = .string(h.name); return .object(o)
+            }
             var adbError: ProtocolError?, rows: [JSONValue] = []
             async let adbR = DeviceService.attempt { () async throws(ProtocolError) in try await self.devices.devices() }   // concurrent: a cold CoreSimulator must not slow adb
             async let avdR = self.devices.avds()
@@ -20,9 +24,9 @@ extension CommandRouter {
             switch await adbR {
             case .success(let list):
                 rows = list.map { dev in
-                    .object(["serial": .string(dev.serial), "state": .string(dev.state),
-                             "model": dev.model.map { .string($0) } ?? .null, "product": dev.product.map { .string($0) } ?? .null,
-                             "platform": .string("android"), "panels": names(dev.serial)])
+                    held(["serial": .string(dev.serial), "state": .string(dev.state),
+                          "model": dev.model.map { .string($0) } ?? .null, "product": dev.product.map { .string($0) } ?? .null,
+                          "platform": .string("android"), "panels": names(dev.serial)], dev.serial)
                 }
             case .failure(let e): adbError = e
             }
@@ -33,8 +37,8 @@ extension CommandRouter {
             }
             guard case .success(let sims) = await simR else { if let adbError, off.isEmpty { throw adbError }; return .array(rows) }
             return .array(rows + sims.map { s in
-                .object(["serial": .string(s.udid), "state": .string(s.state), "model": .string(s.name), "product": .string(s.runtime),
-                         "platform": .string("ios"), "panels": names(s.udid)])
+                held(["serial": .string(s.udid), "state": .string(s.state), "model": .string(s.name), "product": .string(s.runtime),
+                      "platform": .string("ios"), "panels": names(s.udid)], s.udid)
             })
         }
         if r.command == "device.lite.create" || r.command == "device.lite.remove" {
@@ -45,6 +49,7 @@ extension CommandRouter {
         if r.command == "device.helper" {
             let action = str(r, "action") ?? "status"
             guard action == "status" || caller == nil else { throw ProtocolError(code: .unauthorized, message: "device helper \(action) is admin only") }
+            try await refuseHeldDevice(str(r, "serial"), caller: caller)   // w3-5: before helperCommand boots an `avd:`
             return try await devices.helperCommand(action, serial: str(r, "serial"))
         }
         let panel = try ConnectionGraph.resolvePanel(name: str(r, "panel"), plugin: "device", from: caller?.id, in: ws)
@@ -74,6 +79,7 @@ extension CommandRouter {
             guard let p = reach.first(where: { $0.pluginId == "device" && $0.state["serial"] == .string(serial) }) else {
                 throw ProtocolError(code: .notFound, message: "No device panel showing \(serial) reachable. Open one with `panel open device`.")
             }
+            try refuseHeld(serial, caller: caller)   // w3-5
             target = p
         } else {
             target = try ConnectionGraph.resolvePanel(name: str(r, "panel"), plugin: "device", from: caller?.id, in: ws)
@@ -86,6 +92,33 @@ extension CommandRouter {
         runner.guarded = true   // wf1: each tap/swipe classifies what it touches, in its own read (no flag turns it off)
         if let gone = ClientHangup.current { runner.hungUp = { gone.isSet } }   // c2: the socket's hangup, read between steps
         return try await runner.run(plan)
+    }
+
+    /// w3-5: refuses `serial` when another context's open device panel shows it (`DeviceLease.decide`).
+    func refuseHeld(_ serial: String, caller: TerminalRecord?) throws(ProtocolError) {
+        let who = DeviceLease.requester(caller, andares: ws.andares, paddocks: ws.paddocks)
+        if case .heldBy(let h) = DeviceLease.decide(serial: serial, requester: who, panels: ws.panels, andares: ws.andares, paddocks: ws.paddocks) {
+            throw DeviceLease.refusal(serial, h)
+        }
+    }
+
+    /// `refuseHeld` for a serial as a command takes it, read without side effects: `avd:<name>` is that AVD's running
+    /// emulator (one that is off has no panel: nothing holds it), nil the only online device (looked up only while a
+    /// device panel is open, so the commands of a canvas without one run as before).
+    func refuseHeldDevice(_ s: String?, caller: TerminalRecord?) async throws(ProtocolError) {
+        guard ws.panels.contains(where: { $0.pluginId == "device" }) else { return }
+        let serial: String
+        if let s, s.hasPrefix("avd:") {
+            let name = String(s.dropFirst(4))
+            guard let running = await devices.avds().first(where: { $0.name == name })?.serial else { return }
+            serial = running
+        } else if let s {
+            serial = s
+        } else {
+            guard let only = try? await devices.resolveSerial(nil).serial else { return }   // helperCommand reports it itself
+            serial = only
+        }
+        try refuseHeld(serial, caller: caller)
     }
 
     /// The flow log of paddock `id` (d5); nil without one. On or off is read when writing.

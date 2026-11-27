@@ -70,6 +70,8 @@ actor CommandRouter {
     /// a3: andar worktree → its paddock's, for `memory.andarHome`; refreshed on every `persist()`.
     nonisolated let andarHomes: AndarHomes
     nonisolated let devices: DeviceService
+    /// w3-5: the gate around a device panel's "decide + open" (the lease itself is the open panels).
+    nonisolated let deviceLease = DeviceLease()
     /// One per daemon: its init clears an orphan staging dir, and `busy` is its own state.
     let android: AndroidInstaller
     /// HTTP(S) capture of Android emulators (`network.*`), through mitmdump.

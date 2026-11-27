@@ -14,6 +14,8 @@ enum HarnessPin {
         var head: String
         /// `collie-work.json` as committed there (the bytes: the commit may later be gone).
         var data: Data
+        /// hc9: the creator's paddock this base was inherited from (said in the warning); nil: read here or adopted.
+        var from: String? = nil
     }
 
     /// hc7 m5: `harness.adopt` of a commit with no harness.
@@ -69,7 +71,7 @@ enum HarnessPin {
         let read: Pin? = if case .file(let c?) = loaded, c.harness != nil, let sha, let data { Pin(head: sha, data: data) } else { nil }
         guard let pin, let base = config(pin) else { return (loaded, sha, read) }   // no base yet: the first harness read is it
         if let read, let c = loaded.config, c.isAtLeastAsStrict(as: base) { return (loaded, sha, read.data == pin.data ? nil : read) }
-        return (.pinned(base, warning: looser), pin.head, nil)
+        return (.pinned(base, warning: pin.from.map { looser + " (herdado de \($0))" } ?? looser), pin.head, nil)
     }
 }
 
@@ -102,11 +104,20 @@ extension CommandRouter {
     }
 
     /// hc1: `paddock.create` (worktree or `--folder`) gives the new paddock the repository's base before any terminal
-    /// is summoned there.
+    /// is summoned there. hc9: a repository with no base (a clone: a new git common dir) and a creator with a harness in
+    /// force: the creator's base seeds both the repository's and the paddock's, never the clone's first read (which may
+    /// be a commit with no harness). No creator (the admin) or none in force: hc1's.
     func seedHarnessPin(_ p: Paddock) async {
         let root = ProjectRoot.resolve(cwd: p.path, paddock: p)
-        _ = HarnessPin.seeded(HarnessPin.file(p.id.uuidString, daemonRoot: config.paths.root),
-                              repo: await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root))
+        let f = HarnessPin.file(p.id.uuidString, daemonRoot: config.paths.root)
+        let repo = await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
+        guard HarnessPin.seeded(f, repo: repo) == nil,
+              let me = ws.terminals.first(where: { $0.id == p.createdBy }), let mine = try? await projectRoot(of: me) else { return }
+        _ = await harnessLoaded(me, root: mine)   // the creator's base as it applies now (a stricter HEAD included)
+        guard var pin = HarnessPin.load(HarnessPin.file(HarnessPin.key(me, root: mine), daemonRoot: config.paths.root)),
+              HarnessPin.config(pin) != nil else { return }
+        pin.from = ws.paddocks.first(where: { $0.id == me.paddockId })?.name ?? mine.lastPathComponent
+        for g in [f, repo].compactMap({ $0 }) { HarnessPin.save(pin, to: g) }
     }
 
     /// hb1 `harness.adopt` (the app alone): the paddock's base becomes HEAD's harness now, looser or not, and so does the

@@ -22,6 +22,7 @@ extension CommandRouter {
         switch r.command {
         case "summon": return try await summon(r, by: me)
         case "field.list", "field.land", "field.drop": return try await fieldCommand(r, by: me)
+        case "andar.new", "andar.list", "andar.get", "andar.drop": return try await andarCommand(r, by: me)
         case "dismiss":
             let t = try peer("target")
             // a sub-Shepherd only by the one that summoned it; its own summoned go first (the app's Shepherd never)

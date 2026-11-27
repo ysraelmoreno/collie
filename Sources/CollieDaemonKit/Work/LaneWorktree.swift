@@ -27,6 +27,10 @@ struct Lane: Codable, Sendable, Equatable {
     var isField: Bool {
         path.lastPathComponent.hasPrefix(LaneWorktree.fieldDirPrefix) && branch.hasPrefix(LaneWorktree.fieldBranchPrefix)
     }
+    /// Andares: an `andar-…` folder on a `collie/andar/…` branch, both (as `isField`).
+    var isAndar: Bool {
+        path.lastPathComponent.hasPrefix(LaneWorktree.andarDirPrefix) && branch.hasPrefix(LaneWorktree.andarBranchPrefix)
+    }
 }
 
 /// M3c.1: one worktree operation at a time per repository (`create`, `remove` and its `prune`). `git worktree add -b`
@@ -76,11 +80,17 @@ enum LaneWorktree {
     /// field leaves only by `field drop` or its agent's dismissal.
     static let fieldBranchPrefix = "collie/field/"
     static let fieldDirPrefix = "field-"
+    /// Andares: an andar's branch and folder (`collie/andar/<name>`, `andar-<name>`). As a field's, never swept; it
+    /// leaves only by `andar drop`.
+    static let andarBranchPrefix = "collie/andar/"
+    static let andarDirPrefix = "andar-"
 
-    /// A folder name with a lane's or a field's prefix.
-    private static func hasWorktreePrefix(_ name: String) -> Bool { name.hasPrefix(dirPrefix) || name.hasPrefix(fieldDirPrefix) }
+    /// A folder name with a lane's, a field's or an andar's prefix.
+    private static func hasWorktreePrefix(_ name: String) -> Bool {
+        name.hasPrefix(dirPrefix) || name.hasPrefix(fieldDirPrefix) || name.hasPrefix(andarDirPrefix)
+    }
 
-    /// M3.3: `path` has a lane's (or, F2, a field's) shape: a `lane-*`/`field-*` folder of a `paddocks` folder. By name
+    /// M3.3: `path` has a lane's (or, F2, a field's; or an andar's) shape: a `lane-*`/`field-*`/`andar-*` folder of a `paddocks` folder. By name
     /// only (no file is read): the same answer for a lane already removed.
     static func isLane(_ path: URL) -> Bool {
         hasWorktreePrefix(path.lastPathComponent) && path.deletingLastPathComponent().lastPathComponent == "paddocks"
@@ -98,6 +108,13 @@ enum LaneWorktree {
     static func validate(field name: String) throws(ProtocolError) {
         guard name.range(of: "^[a-z0-9][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
             throw fail("nome de field inválido '\(name)' (use a-z, 0-9 e '-', começando por letra ou dígito, até 40)")
+        }
+    }
+
+    /// Andares: the name lands in a path and a branch, so it is checked before any git (the field's rule).
+    static func validate(andar name: String) throws(ProtocolError) {
+        guard name.range(of: "^[a-z0-9][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
+            throw fail("nome de andar inválido '\(name)' (use a-z, 0-9 e '-', começando por letra ou dígito, até 40)")
         }
     }
 
@@ -173,6 +190,16 @@ enum LaneWorktree {
         return try await serial(repoRoot) { () async throws(ProtocolError) -> Lane in
             try await addLocked(repoRoot: repoRoot, base: base, dir: fieldDirPrefix + name, branch: fieldBranchPrefix + name,
                                 mark: "field \(owner.uuidString.lowercased())", host: host)
+        }
+    }
+
+    /// Andares: the andar `name` on the new branch `collie/andar/<name>`, in `andar-<name>`, cut from the sha `base`,
+    /// marked `andar <name>`. The field's birth; no warm copy, so its first build is cold.
+    static func createAndar(repoRoot: URL, base: String, name: String, host: some LoopHost) async throws(ProtocolError) -> Lane {
+        try validate(andar: name)
+        return try await serial(repoRoot) { () async throws(ProtocolError) -> Lane in
+            try await addLocked(repoRoot: repoRoot, base: base, dir: andarDirPrefix + name, branch: andarBranchPrefix + name,
+                                mark: "andar \(name)", host: host)
         }
     }
 
@@ -285,8 +312,9 @@ enum LaneWorktree {
     }
 
     private static func removeLocked(_ lane: Lane, host: some LoopHost) async throws(ProtocolError) {
-        let field = lane.branch.hasPrefix(fieldBranchPrefix)
-        guard lane.branch.hasPrefix(branchPrefix) || lane.isField else { throw fail("'\(lane.branch)' is not a lane branch") }
+        // a field's and an andar's branch stay: their callers decide (`field drop`, `andar drop`)
+        let field = lane.branch.hasPrefix(fieldBranchPrefix), andar = lane.isAndar
+        guard lane.branch.hasPrefix(branchPrefix) || lane.isField || andar else { throw fail("'\(lane.branch)' is not a lane branch") }
         let root = lane.repoRoot
         // M3c.3: a lane folder swapped for a symlink (or moved out) is never removed, whatever it points at
         if lexists(lane.path), !ownsPath(lane.path, repoRoot: root) { throw fail("lane folder \(lane.path.path) is not the lane's own (a symlink, or moved)") }
@@ -299,14 +327,14 @@ enum LaneWorktree {
         }
         // what is left on disk: only a `lane-…` (a field's: `field-…`) folder of the paddocks folder that no worktree owns
         let real = SignedAppCheck.realPath(lane.path)
-        let ours = lane.path.lastPathComponent.hasPrefix(field ? fieldDirPrefix : dirPrefix)
+        let ours = lane.path.lastPathComponent.hasPrefix(field ? fieldDirPrefix : andar ? andarDirPrefix : dirPrefix)
             && lane.path.deletingLastPathComponent().standardizedFileURL.path == paddocksDir(root).standardizedFileURL.path
         if ours, FileManager.default.fileExists(atPath: lane.path.path),
            !(try await worktrees(root, host)).contains(where: { SignedAppCheck.realPath(URL(fileURLWithPath: $0.path)) == real }) {
             do { try FileManager.default.removeItem(at: lane.path) } catch { throw fail("cannot delete lane folder \(lane.path.path): \(error)") }
         }
         try await git(["worktree", "prune"], in: root, host)
-        if !field, try await hasBranch(lane.branch, in: root, host) { try await git(["branch", "-D", lane.branch], in: root, host) }
+        if !field, !andar, try await hasBranch(lane.branch, in: root, host) { try await git(["branch", "-D", lane.branch], in: root, host) }
     }
 
     /// The lanes (branches under `collie/lane/`) whose work's short id `pick` takes. Empty when git cannot answer.
@@ -349,7 +377,8 @@ enum LaneWorktree {
         let owner = await host.laneOwner(), common = URL(fileURLWithPath: c)
         for lane in lanes {
             // F2: a field leaves only by `field drop` or its agent's dismissal, never by a sweep
-            if lane.isField || lane.branch.hasPrefix(fieldBranchPrefix) || lane.path.lastPathComponent.hasPrefix(fieldDirPrefix) {
+            if lane.isField || lane.branch.hasPrefix(fieldBranchPrefix) || lane.path.lastPathComponent.hasPrefix(fieldDirPrefix)
+                || lane.branch.hasPrefix(andarBranchPrefix) || lane.path.lastPathComponent.hasPrefix(andarDirPrefix) {
                 out.spared.append(lane); continue
             }
             // M3c.3: a folder that is not the lane's own (a symlink: its mark would be read through the link) is refused first

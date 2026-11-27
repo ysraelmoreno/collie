@@ -79,6 +79,22 @@ public struct FieldRef: Codable, Sendable, Equatable {
     }
 }
 
+/// Andares: a long work context inside a paddock, its own worktree `<repo>/.collie/paddocks/andar-<name>` on
+/// `collie/andar/<name>`, cut from the commit `base`. Kept in the workspace so it outlives a daemon restart.
+public struct Andar: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable {
+        case ativo, pronto, verificando, bloqueado, aguardandoPR, aterrissado, descartado
+        /// An unknown value (a newer build's state) is `ativo`: the andar stays, the workspace loads.
+        public init(from d: Decoder) throws { self = State(rawValue: try d.singleValueContainer().decode(String.self)) ?? .ativo }
+    }
+    public var id: UUID, name: String, paddockId: UUID, branch: String, base: String, path: String, createdAt: Date, state: State
+    public init(id: UUID = UUID(), name: String, paddockId: UUID, branch: String, base: String, path: String,
+                createdAt: Date, state: State = .ativo) {
+        self.id = id; self.name = name; self.paddockId = paddockId; self.branch = branch; self.base = base
+        self.path = path; self.createdAt = createdAt; self.state = state
+    }
+}
+
 /// `idle`: every agent stopped and nothing to land (computed only; see PaddockAutoStatus in the daemon).
 public enum PaddockStatus: String, Codable, Sendable { case working, blocked, review, done, idle }
 public enum LandMode: String, Codable, Sendable { case merge, squash, rebase, pr }
@@ -172,12 +188,13 @@ public struct Workspace: Codable, Sendable, Equatable {
     public var designSystem: UUID?   // active design system of pasture and of paddocks without their own
     public var designFirst: DesignFirst = .artifact   // set only by `design.prefer` / Preferences
     public var lots: [Lot] = []
+    public var andares: [Andar] = []
     /// Before the mode became one Collie-wide preference (`<root>/preferences.json`): read once and moved there.
     public var terminalSandbox: SandboxMode?
     public init(id: UUID, name: String, terminals: [TerminalRecord] = [], connections: [Connection] = [], paddocks: [Paddock] = [], panels: [Panel] = []) {
         self.id = id; self.name = name; self.terminals = terminals; self.connections = connections; self.paddocks = paddocks; self.panels = panels
     }
-    private enum K: String, CodingKey { case schemaVersion, id, name, terminals, connections, paddocks, panels, designSystem, designFirst, lots, terminalSandbox }
+    private enum K: String, CodingKey { case schemaVersion, id, name, terminals, connections, paddocks, panels, designSystem, designFirst, lots, terminalSandbox, andares }
     private enum Legacy: String, CodingKey { case floors }   // before the herding vocabulary
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -192,6 +209,7 @@ public struct Workspace: Codable, Sendable, Equatable {
         terminalSandbox = c.contains(.terminalSandbox)   // present but unreadable: strict (fail closed), never the workspace lost
             ? (try? c.decodeIfPresent(SandboxMode.self, forKey: .terminalSandbox)) ?? .strict : nil
         lots = ((try? c.decodeIfPresent([Lossy<Lot>].self, forKey: .lots)) ?? []).compactMap(\.value)   // a bad entry is dropped, never the workspace
+        andares = (try? c.decodeIfPresent([Andar].self, forKey: .andares)) ?? []   // missing or unreadable: none, never the workspace
     }
     // schemaVersion always writes the current version (a decoded v1 file is re-saved as 3).
     public func encode(to encoder: Encoder) throws {
@@ -200,6 +218,7 @@ public struct Workspace: Codable, Sendable, Equatable {
         try c.encode(terminals, forKey: .terminals); try c.encode(connections, forKey: .connections); try c.encode(paddocks, forKey: .paddocks)
         try c.encode(panels, forKey: .panels); try c.encodeIfPresent(designSystem, forKey: .designSystem)
         if !lots.isEmpty { try c.encode(lots, forKey: .lots) }
+        if !andares.isEmpty { try c.encode(andares, forKey: .andares) }
         try c.encodeIfPresent(terminalSandbox, forKey: .terminalSandbox)
         if designFirst != .artifact { try c.encode(designFirst, forKey: .designFirst) }   // ponytail: the default is never written
     }

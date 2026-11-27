@@ -51,7 +51,8 @@ public enum HarnessMatcher {
         case hooksPathOption
         /// `git config … core.hooksPath …` (set or unset), also `include.path`/`includeIf`.
         case hooksPathConfig
-        /// Assigning `GIT_CONFIG_*`, `GIT_DIR`, `GIT_WORK_TREE` or `GIT_EXEC_PATH` (prefix, `env`, `export`), or the
+        /// Writing `GIT_CONFIG_*`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_EXEC_PATH`, `GIT_INDEX_FILE` or `GIT_OBJECT_DIRECTORY` (prefix,
+        /// `env`, `export`; hc2: `read`, `printf -v`, `let`, `mapfile`, `getopts`, `for`/`select`, `((…))`, nameref), or the
         /// equivalent `git --git-dir`/`--work-tree`/`--exec-path=`.
         case gitEnvironment
         /// `git commit-tree`: a commit without the commit hooks.
@@ -67,7 +68,7 @@ public enum HarnessMatcher {
             case .noVerify: "--no-verify (ou -n no git commit) pula os hooks de git; rode sem ele"
             case .hooksPathOption: "git -c core.hooksPath troca os hooks de git; rode sem ele"
             case .hooksPathConfig: "mudar core.hooksPath no git config desliga os hooks de git"
-            case .gitEnvironment: "GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE e GIT_EXEC_PATH contornam os hooks de git"
+            case .gitEnvironment: "escrever em GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE, GIT_EXEC_PATH, GIT_INDEX_FILE ou GIT_OBJECT_DIRECTORY (atribuição, read, printf -v, let, for, ((…)), nameref) contorna os hooks de git"
             case .commitTree: "git commit-tree cria commit sem os hooks; use git commit"
             case .gitEnvironmentCleared: "apagar GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE ou GIT_EXEC_PATH (ou o env inteiro antes do git) desliga os hooks de git"
             case .gitAlias: "alias de git (ou valor com --no-verify) pode esconder o contorno dos hooks; rode o comando por extenso"
@@ -200,7 +201,14 @@ public enum HarnessMatcher {
     }
     static func globFold(_ pattern: String, _ s: String) -> Bool { fnmatch(pattern, s, FNM_CASEFOLD) == 0 }
 
-    static let gitEnv: Set<String> = ["GIT_DIR", "GIT_WORK_TREE", "GIT_EXEC_PATH"]
+    static let gitEnv: Set<String> = ["GIT_DIR", "GIT_WORK_TREE", "GIT_EXEC_PATH", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]
+    /// hc2: the variable-like words of an arithmetic expression or an argument (`n=GIT_DIR+1` → n, GIT_DIR, 1).
+    static func identifiers(_ s: String) -> [String] {
+        s.split { !($0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_")) }.map(String.init)
+    }
+    /// hc2: builtins whose arguments name variables they write (`read`, `let`…); ponytail: every word counts, so a
+    /// prompt or a value that names a git variable blocks too (over-protects, never under).
+    static let varWriters: Set<String> = ["read", "let", "mapfile", "readarray", "getopts", "vared"]
     static func isGitEnv(_ name: String) -> Bool { name.hasPrefix("GIT_CONFIG") || gitEnv.contains(name) }
     static func hooksKey(_ s: String) -> Bool {
         let l = s.lowercased()
@@ -217,12 +225,22 @@ public enum HarnessMatcher {
     static func builtIns(_ c: Command) -> [BuiltIn] {
         var out: [BuiltIn] = []
         var names = c.assignments, removed = c.unsets
-        if let n = c.name, ["export", "declare", "typeset", "readonly", "local", "unset"].contains(n) {
+        if let n = c.name, varWriters.contains(n) { names += c.args.flatMap { identifiers($0.text) } }
+        if let n = c.name, n == "printf" || n == "print" {
+            for (i, a) in c.args.enumerated() where a.text.hasPrefix("-v") && !a.text.hasPrefix("--") {
+                names += identifiers(a.text == "-v" ? (i + 1 < c.args.count ? c.args[i + 1].text : "") : String(a.text.dropFirst(2)))
+            }
+        }
+        if let n = c.name, ["export", "declare", "typeset", "readonly", "local", "unset", "nameref"].contains(n) {
             let opts = c.args.filter { $0.text.count > 1 && ($0.text.hasPrefix("-") || $0.text.hasPrefix("+")) }.map(\.text)
             let listed = c.args.filter { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") }.map { String($0.text.prefix { $0 != "=" }) }
             let removes = n == "unset" || (n == "export" && opts.contains { $0.hasPrefix("-") && $0.contains("n") })
                 || (["declare", "typeset"].contains(n) && opts.contains { $0.hasPrefix("+") && $0.contains("x") })
             if removes { removed += listed } else { names += listed }
+            // hc2: a nameref (`declare -n r=GIT_DIR`) writes the variable it points to
+            if n == "nameref" || (n != "export" && opts.contains { $0.hasPrefix("-") && $0.contains("n") }) {
+                names += c.args.filter { !$0.text.hasPrefix("-") && !$0.text.hasPrefix("+") }.flatMap { identifiers($0.text) }
+            }
         }
         if names.contains(where: isGitEnv) { out.append(.gitEnvironment) }
         if removed.contains(where: isGitEnv) || (c.envCleared && c.name == "git") { out.append(.gitEnvironmentCleared) }
@@ -245,7 +263,8 @@ public enum HarnessMatcher {
     /// hb4: `procSub` is a `<(…)`/`>(…)` word (a path to what another command prints).
     struct Word { var text: String, dynamic = false, pattern = false, procSub = false }
     /// hb4: `stdin` is the here-string or heredoc text the command reads.
-    struct Segment { var words: [Word], writes: [Word], reads: [Word] = [], stdin: Word? = nil }
+    /// hc2: `arith` is a segment inside `((…))`/`$((…))`.
+    struct Segment { var words: [Word], writes: [Word], reads: [Word] = [], stdin: Word? = nil, arith = false }
 
     struct GitInfo {
         var sub: String?, args: [Word] = [], configKeys: [String] = [], dirOptions = false, noVerify = false
@@ -395,8 +414,16 @@ public enum HarnessMatcher {
             if t.dynamic { c.opaque = "entrada de \(name) dinâmica"; return }
             nested += try analyze(t.text, depth: depth + 1)
         }
+        if seg.arith { c.assignments += seg.words.flatMap { identifiers($0.text) } }
         resolving: while true {
-            while let f = w.first, !f.dynamic, keywords.contains(f.text) { w.removeFirst() }
+            while let f = w.first, !f.dynamic, keywords.contains(f.text) || f.text == "for" {
+                w.removeFirst()
+                // hc2: `for VAR in …` / `select VAR in …` assign VAR; the list is not run
+                if f.text == "for" || f.text == "select" {
+                    if let v = w.first { c.assignments += identifiers(v.text) }
+                    w = []
+                }
+            }
             while let f = w.first, let n = assignmentName(f) { c.assignments.append(n); w.removeFirst() }
             guard let first = w.first else { break }
             // hb6 m2: an unknown command word (`"$EDITOR" f`, `$HOME/bin/x`, `gi? push`) stands for any rule's first word
@@ -418,6 +445,17 @@ public enum HarnessMatcher {
                 continue
             }
             if let valued = wrappers[name] {
+                // hc2: `exec -c` runs the command with an empty env (`-a NAME` takes a value)
+                if name == "exec" {
+                    var k = 0
+                    scan: while k < w.count, !w[k].dynamic, w[k].text.hasPrefix("-"), w[k].text.count > 1, w[k].text != "--" {
+                        k += 1
+                        for ch in w[k - 1].text.dropFirst() {
+                            if ch == "c" { c.envCleared = true }
+                            if ch == "a" { k += 1; continue scan }
+                        }
+                    }
+                }
                 for (o, v) in skipOptions(&w, valued: valued) where name == "script" && (o == "-c" || o == "--command") {
                     guard !v.dynamic else { c.opaque = "script -c dinâmico"; break resolving }
                     nested += try analyze(v.text, depth: depth + 1)

@@ -7,6 +7,8 @@ extension HarnessMatcher {
     final class Lexer {
         private let s: [Unicode.Scalar]
         private var i = 0, nest = 0
+        /// hc2: open `((`/`$((`: the segments ended inside are arithmetic (they can assign any variable).
+        private var arith = 0
         private let depth: Int
         /// hb4: `seg` is the index in `out` of the segment the heredoc feeds (-1: none), set when that segment ends.
         private var pending: [(delim: String, strip: Bool, expand: Bool, seg: Int)] = []
@@ -22,6 +24,14 @@ extension HarnessMatcher {
             nest += 1; defer { nest -= 1 }
             guard depth + nest <= maxDepth else { throw Unparsable(reason: "expansão profunda demais") }
             return try body()
+        }
+
+        /// hc2: `deeper`, marking what is inside as arithmetic when a second `(` follows (`((…))`, `$((…))`).
+        private func arithmetic(_ body: () throws -> Void) throws {
+            let a = peek() == "("
+            if a { arith += 1 }
+            defer { if a { arith -= 1 } }
+            try deeper(body)
         }
 
         struct Builder {
@@ -71,7 +81,7 @@ extension HarnessMatcher {
             if st.redirect != nil { throw Unparsable(reason: "redirecionamento sem alvo") }
             if !st.words.isEmpty || !st.writes.isEmpty {
                 for k in st.heredocs where k < pending.count { pending[k].seg = out.count }
-                out.append(Segment(words: st.words, writes: st.writes, reads: st.reads, stdin: st.stdin))
+                out.append(Segment(words: st.words, writes: st.writes, reads: st.reads, stdin: st.stdin, arith: arith > 0))
             }
             let cases = st.cases
             st = State(); st.cases = cases
@@ -91,7 +101,7 @@ extension HarnessMatcher {
                 case "|": try endSegment(&st); i += (peek(1) == "|" || peek(1) == "&") ? 2 : 1
                 case "(":
                     try endSegment(&st); i += 1
-                    try deeper { try list(until: ")") }
+                    try arithmetic { try list(until: ")") }
                 case ")" where st.cases > 0:
                     // hb6 m2: `case … in pattern)`: the words up to here are the subject and the pattern, never run
                     endWord(&st); st.words = []; st.writes = []; st.reads = []; i += 1
@@ -190,7 +200,7 @@ extension HarnessMatcher {
             i += 1
             guard let n = peek() else { b.add("$"); return }
             switch n {
-            case "(": i += 1; try deeper { try list(until: ")") }; b.dynamicPart()
+            case "(": i += 1; try arithmetic { try list(until: ")") }; b.dynamicPart()
             case "{": i += 1; try deeper { try braced() }; b.dynamicPart()
             case "'": // $'…': escapes can spell any word (\x67it is git)
                 i += 1; b.quoted = true; b.started = true

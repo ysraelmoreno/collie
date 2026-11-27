@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import CollieCore
 import CollieProtocol
 
@@ -173,9 +174,8 @@ extension CommandRouter {
 
 /// a3: each andar's worktree (real path) → its paddock's worktree, read by `MemoryService.andarHome` off the router actor.
 /// Only andares: a field or a lane is never here, so its memory stays its own.
-final class AndarHomes: @unchecked Sendable {   // `map` is touched only under `lock`
-    private let lock = NSLock()
-    private var map: [String: String] = [:]
+final class AndarHomes: Sendable {
+    private let map = Mutex<[String: String]>([:])
     init(_ ws: Workspace) { set(ws) }
     func set(_ ws: Workspace) {
         var m: [String: String] = [:]
@@ -183,10 +183,10 @@ final class AndarHomes: @unchecked Sendable {   // `map` is touched only under `
             guard let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { continue }
             m[SignedAppCheck.realPath(URL(fileURLWithPath: a.path))] = SignedAppCheck.realPath(URL(fileURLWithPath: p.path))
         }
-        lock.withLock { map = m }
+        map.withLock { $0 = m }
     }
     func home(of toplevel: String) -> String? {
         let k = SignedAppCheck.realPath(URL(fileURLWithPath: toplevel))
-        return lock.withLock { map[k] }
+        return map.withLock { $0[k] }
     }
 }

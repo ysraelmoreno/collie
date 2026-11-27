@@ -52,7 +52,7 @@ private final class Calls: @unchecked Sendable { var list: [String] = [] }
         guard case .success(let d) = try profile(scen("")) else { Issue.record("no timeout"); return }
         #expect(d.scenarios[0].timeout == 120)
         for bad in ["0", "601"] {
-            guard case .failure(let e) = try profile(scen(#", "timeout": \#(bad)"#)) else { Issue.record(bad); continue }
+            guard case .failure(let e) = try profile(scen(#", "timeout": \#(bad)"#)) else { Issue.record("\(bad)"); continue }
             #expect(e.message.contains("factory.verification.scenarios[0].timeout") && e.message.contains("1 a 600"), "\(e.message)")
         }
     }
@@ -71,9 +71,10 @@ private final class Calls: @unchecked Sendable { var list: [String] = [] }
         let ok = #"{"area": "api", "command": "x", "passed": true, "exitCode": 0, "date": "d", "seconds": 1"#
         #expect(parseError(#"{"version": 1, "runs": [\#(ok), "extra": 1}]}"#)?.contains("runs[0].extra") == true)
         #expect(parseError(#"{"version": 2, "runs": []}"#)?.contains("version") == true)
-        #expect(parseError(#"{"version": 1, "runs": [\#(ok.replacingOccurrences(of: "\"passed\": true", with: "\"passed\": 1"))}]}"#)?.contains("runs[0].passed") == true)
-        let long = String(repeating: "a", count: 1001)
-        #expect(parseError(#"{"version": 1, "runs": [\#(ok.replacingOccurrences(of: "\"command\": \"x\"", with: "\"command\": \"\#(long)\""))}]}"#)?.contains("runs[0].command") == true)
+        let notBool = ok.replacingOccurrences(of: #""passed": true"#, with: #""passed": 1"#)
+        #expect(parseError(#"{"version": 1, "runs": [\#(notBool)}]}"#)?.contains("runs[0].passed") == true)
+        let long = ok.replacingOccurrences(of: #""command": "x""#, with: #""command": ""# + String(repeating: "a", count: 1001) + #"""#)
+        #expect(parseError(#"{"version": 1, "runs": [\#(long)}]}"#)?.contains("runs[0].command") == true)
         #expect(parseError(#"{"version": 1, "runs": [\#(ok)}]}"#) == nil)
     }
 
@@ -241,7 +242,8 @@ private final class Calls: @unchecked Sendable { var list: [String] = [] }
             let answer: JSONValue = .object(["output": .string("x"), "passed": .bool(false), "root": .string(dir.path), "newResults": .string(text)])
             let (o, code) = RatchetCLI.handleVerify(answer, cwd: dir.path, err: { errs.append($0) })
             #expect(code == 1 && errs.isEmpty && o != .null)
-            #expect(try String(contentsOf: dir.appendingPathComponent(V.resultsPath), encoding: .utf8) == text)
+            let written = try String(contentsOf: dir.appendingPathComponent(V.resultsPath), encoding: .utf8)
+            #expect(written == text)
             let other: JSONValue = .object(["passed": .bool(true), "root": .string("/tmp"), "newResults": .string(text)])
             #expect(RatchetCLI.handleVerify(other, cwd: dir.path, err: { errs.append($0) }).1 == 1 && errs.count == 1)
         }
@@ -265,7 +267,9 @@ private final class Calls: @unchecked Sendable { var list: [String] = [] }
             try FileManager.default.removeItem(at: dir.appendingPathComponent(V.resultsPath))
             try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent(V.resultsPath), withDestinationURL: outside)
             #expect(throws: FactoryResultsWriter.Failure.self) { try FactoryResultsWriter.write("x", root: dir.path, rel: V.resultsPath) }
-            #expect(try String(contentsOf: outside, encoding: .utf8) == "intocado" && files() == ["bait-results.json", "verification-results.json"])
+            #expect(try String(contentsOf: outside, encoding: .utf8) == "intocado")
+            let left = try files()
+            #expect(left == ["bait-results.json", "verification-results.json"])
             // a link as the folder: refused, nothing written where it points
             let elsewhere = dir.appendingPathComponent("elsewhere")
             try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)

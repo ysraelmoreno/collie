@@ -1121,9 +1121,11 @@ struct RouterLoopHost: LoopHost {
         return forLane(lane)
     }
     func laneGone(_ lane: Lane) async { SandboxLaunch.remove(CommandRouter.laneSandboxId(work, lane), root: root) }
-    /// F3: the paddock's one integrator (`PaddockIntegrators`), adopted by this loop.
+    /// F3: the context's one integrator (`PaddockIntegrators`), adopted by this loop. w3-2: an andar's loop takes the
+    /// andar's (born in the andar's worktree: the lanes merge on the andar's branch), never the paddock's.
     func integrator(dir: URL, work: UUID) async -> LaneIntegrator {
-        let i = await router.integrators.integrator(paddock: paddock) { LaneIntegrator(host: self, dir: dir, work: work) }
+        let tree = andar.map { URL(fileURLWithPath: $0.path) } ?? dir
+        let i = await router.integrators.integrator(context: context) { LaneIntegrator(host: self, dir: tree, work: work) }
         await i.adopt(host: self, work: work)
         return i
     }
@@ -1205,8 +1207,10 @@ struct RouterLoopHost: LoopHost {
     func dismissReaping(_ terminal: UUID) async { await router.loopDismissReaping(terminal) }
     func taskEnded(_ line: String) async { try? await router.asks.inject(to: starter, prompt: line, afterQuiet: true) }
     func memoryVerdict(_ agent: UUID, firstTryPassed: Bool) async { await router.memory.settleParked(agent, firstTryPassed: firstTryPassed) }
-    func factoryPaddock() async -> Bool { await router.loopFactory(paddock) }
+    /// w3-2: an andar's loop never auto-lands on the base: its host is no factory paddock, and its `land` refuses.
+    func factoryPaddock() async -> Bool { andar == nil ? await router.loopFactory(paddock) : false }
     func land(mode: LandMode, message: String, base: String?) async throws(ProtocolError) -> (before: String, after: String, late: String?, unrecorded: String?) {
+        if andar != nil { throw ProtocolError(code: .unavailable, message: tr("o landing do andar chega na onda 4", "an andar's landing comes in wave 4")) }
         try await router.loopLand(paddock, mode: mode, message: message, base: base)
     }
     func notifyOwner(_ line: String) async { await router.hub.emit(.notify(starter, message: String(line.prefix(2000)))) }

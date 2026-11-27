@@ -59,9 +59,10 @@ actor LaneIntegrator {
     /// F3: one integrator per paddock (`PaddockIntegrators`): the loop that takes it `adopt`s it, a field's land lends
     /// its own host for its one integration (`integrate(as:)`).
     private var host: any LoopHost
-    private let dir: URL
+    /// The worktree where the merges happen (w3-2: an andar's integrator, the andar's).
+    let dir: URL
     /// M7.2. The loop's work: each box it makes carries it (`<n>.work`), and `clearQuarantine` empties only those.
-    private var work: UUID?
+    private(set) var work: UUID?
     private var busy = false, waiters: [CheckedContinuation<Void, Never>] = []
     /// M3d.3. The untracked files the last gates made, by path: their `git hash-object` right after the gate.
     private var gateMade: [String: String] = [:]

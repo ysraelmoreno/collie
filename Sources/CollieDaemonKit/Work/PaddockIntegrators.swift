@@ -2,17 +2,31 @@ import Foundation
 import CollieCore
 import CollieProtocol
 
-/// F3: one `LaneIntegrator` per paddock, so the loop's lanes and the fields land through one FIFO queue on the paddock's
-/// branch; and the fields landing now (one land per field at a time).
+/// F3: one `LaneIntegrator` per loop context, so the loop's lanes and the fields land through one FIFO queue on the
+/// context's branch; and the fields landing now (one land per field at a time).
+/// w3-2: the key is the context (`contextId`: the andar, else the paddock): an andar's loop integrates its lanes on the
+/// andar's branch in a queue of its own, never the paddock's; the landing of an andar to the base (wave 4) is the
+/// paddock's integrator, one per paddock, which serialises the landings (`landingIntegrator`).
 actor PaddockIntegrators {
-    private var byPaddock: [UUID: LaneIntegrator] = [:], landing: Set<String> = []
+    private var byContextId: [UUID: LaneIntegrator] = [:], landing: Set<String> = []
 
-    /// The paddock's integrator: `make`'s, the first time.
-    func integrator(paddock: UUID, make: @Sendable () -> LaneIntegrator) -> LaneIntegrator {
-        if let i = byPaddock[paddock] { return i }
+    /// The context's integrator (`contextId`: an andar's id, else a paddock's): `make`'s, the first time.
+    func integrator(context contextId: UUID, make: @Sendable () -> LaneIntegrator) -> LaneIntegrator {
+        if let i = byContextId[contextId] { return i }
         let i = make()
-        byPaddock[paddock] = i
+        byContextId[contextId] = i
         return i
+    }
+
+    /// The paddock's own integrator (the context is the paddock): `field land`, `paddock land`, the paddock's loop.
+    func integrator(paddock: UUID, make: @Sendable () -> LaneIntegrator) -> LaneIntegrator {
+        integrator(context: paddock, make: make)
+    }
+
+    /// w3-2: the landing's seam (wave 4): always the paddock's integrator, whoever asks (an andar's landing too), so
+    /// the landings of one paddock wait in one queue.
+    func landingIntegrator(paddock: UUID, make: @Sendable () -> LaneIntegrator) -> LaneIntegrator {
+        integrator(context: paddock, make: make)
     }
 
     /// The field (`branch`) starts landing; false: it already is.

@@ -49,7 +49,7 @@ private struct Repo {
 }
 
 private func rec(_ title: String) -> MemoryRecord {
-    MemoryRecord(kind: .decision, subject: "db", title: title, body: "postgres pool sizing for \(title)")
+    MemoryRecord(kind: .decision, subject: "db-\(title)", title: title, body: "postgres pool sizing for \(title)")
 }
 
 @discardableResult
@@ -101,7 +101,7 @@ private func titles(_ m: MemoryService, _ cwd: URL, _ query: String) async throw
 
     @Test(arguments: ["field", "lane", "plain"]) func otherCwdsKeepTheirOwnStore(_ which: String) async throws {
         let r = try await Repo.make()
-        let cwd = which == "field" ? r.field : which == "lane" ? r.lane : try await makeRepo()
+        let cwd = which == "field" ? r.field : which == "lane" ? r.lane : URL(fileURLWithPath: SignedAppCheck.realPath(try await makeRepo()))
         try await save(r.mem, r.paddock, rec("PaddockOnly"))
         let s = try await save(r.mem, cwd, rec("Own"))
         #expect(s.root?.path == cwd.path)

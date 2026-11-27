@@ -74,8 +74,8 @@ private struct Rig {
             #expect(o.caught == true && o.run?.layer == .static && o.run?.caught == true && o.run?.bait == "quebra")
             #expect(o.run?.costSeconds == 3)   // the injected clock, no real time
             #expect(o.newResults?.runs.count == 1 && o.newResults?.runs.first == o.run)
-            // the gate ran in the copy, with the committed gate, on the patched file
-            #expect(seen.commands == ["bash gate.sh"] && seen.dirs.count == 1 && seen.dirs[0].path.hasPrefix(rig.collie.path))
+            // the gate ran in the copy, with the committed gate, clean first (x5) then on the patched file
+            #expect(seen.commands == ["bash gate.sh", "bash gate.sh"] && seen.dirs.count == 2 && seen.dirs.allSatisfy { $0.path.hasPrefix(rig.collie.path) })
         }
     }
 
@@ -154,7 +154,11 @@ private struct Rig {
 
     @Test func gateTimeoutCountsAsCaught() async throws {
         try await Rig.with { rig in
-            let o = try await rig.run("quebra", timeout: 7, gate: { _, _, _ async throws(ProtocolError) in throw ProtocolError(code: .timeout, message: "late") })
+            let o = try await rig.run("quebra", timeout: 7, gate: { _, d, _ async throws(ProtocolError) in
+                // x5: the clean copy passes; only the patched one hangs
+                guard (try? String(contentsOf: d.appendingPathComponent("src.txt"), encoding: .utf8))?.contains("ruim") == true else { return ok() }
+                throw ProtocolError(code: .timeout, message: "late")
+            })
             #expect(o.caught == true && o.run?.costSeconds == 7 && o.output.contains("timeout"))
             #expect(rig.copies.isEmpty)
         }

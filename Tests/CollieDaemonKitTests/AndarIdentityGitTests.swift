@@ -198,9 +198,10 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
             #expect(try await FactoryBaitRun.baitBase(root: rig.root, daemonRoot: rig.collie) == adopted)
             let seen = Box()
             let o = try await FactoryBaitRun.run(id: "isca", root: rig.root, collieRoot: rig.collie, timeout: 30, base: adopted, now: { Date() }, git: git,
-                                                 gate: { (c, _, _) async throws(ProtocolError) -> ProcessResult in
+                                                 gate: { (c, d, _) async throws(ProtocolError) -> ProcessResult in
                 seen.r = ProcessResult(status: 0, stdout: c, stderr: "", truncated: false)
-                return ProcessResult(status: c == "bash gate.sh" ? 1 : 0, stdout: "", stderr: "", truncated: false)
+                let patched = (try? String(contentsOf: d.appendingPathComponent("gate.sh"), encoding: .utf8))?.contains("exit 1") == true   // x5: clean first
+                return ProcessResult(status: c == "bash gate.sh" && patched ? 1 : 0, stdout: "", stderr: "", truncated: false)
             })
             #expect(seen.r?.stdout == "bash gate.sh", "the adopted commit's gate, not HEAD's")
             #expect(o.caught == true)
@@ -257,8 +258,11 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
         try await withRig { r in
             let a = try await r.new("x")
             try FakeHome.git(["checkout", "-q", "-b", "outra"], in: URL(fileURLWithPath: a.path))
-            #expect(!LaneWorktree.andarIntact(a))
-            #expect(await r.row("x")?["invalid"] == .bool(true))
+            // x5: the HEAD is the summon's check alone; `list` still shows the andar
+            #expect(!LaneWorktree.andarIntact(a, head: true) && LaneWorktree.andarIntact(a))
+            #expect(await r.row("x")?["invalid"] == nil)
+            let out = await r.summon("w1", andar: "x")
+            #expect(out.error?.message.contains("inválido") == true, "\(out)")
         }
     }
 

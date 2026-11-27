@@ -126,24 +126,29 @@ enum LaneWorktree {
     /// path, and is named `andar-<name>`. An agent of the paddock writes the paddocks folder's `andar-x` (the profile
     /// opens `subpath(project)`): one swapped for a link to a field or lane of the repository would pass `vetLane` and
     /// put the next `summon --andar` (and the andar's memory) in that other worktree.
-    static func andarIntact(_ a: Andar) -> Bool {
+    /// x5: `head` (the summon alone, `andarWanted`) also checks the HEAD (`gitIdentity`'s `branch`). `AndarHomes` and
+    /// `andar list` check only the folder and the git dir: a `git rebase` stopped on a conflict or a `git checkout <sha>`
+    /// must not drop the andar from the memory map (its `.collie`, ignored by git, would go with `andar drop`).
+    static func andarIntact(_ a: Andar, head: Bool = false) -> Bool {
         let u = URL(fileURLWithPath: a.path)
         let type = (try? FileManager.default.attributesOfItem(atPath: a.path))?[.type] as? FileAttributeType
         return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path && u.lastPathComponent == andarDirPrefix + a.name
-            && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: andarBranchPrefix + a.name, recorded: a.gitDir))
+            && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: head ? andarBranchPrefix + a.name : nil, recorded: a.gitDir))
     }
 
     /// x4: the git identity of the worktree `path`: its `.git` points at a git dir of the repository's `worktrees` named
     /// as the folder (`andar-x` → `<common>/worktrees/andar-x`), the one `recorded` at its birth when known, and (with
-    /// `branch`) that git dir's HEAD is `refs/heads/<branch>`. An agent rewrites its own `.git`; one pointing it at
+    /// `branch`) that git dir's HEAD is `refs/heads/<branch>`, detached, or mid-rebase (x5). An agent rewrites its own `.git`; one pointing it at
     /// another field's or lane's git dir would get write access to that git dir through `SandboxInput.gitDirs`.
     /// `andarIntact` checks it only when a `.git` is there: without one no git dir is granted, and `vetLane` refuses the summon.
     static func gitIdentity(_ path: URL, branch: String?, recorded: String?) -> Bool {
         guard let wt = SandboxInput.gitDirs(of: path).worktree, wt.lastPathComponent == path.lastPathComponent else { return false }
         if let recorded, SignedAppCheck.realPath(URL(fileURLWithPath: recorded)) != wt.path { return false }
         guard let branch else { return true }
-        let head = try? String(contentsOf: wt.appendingPathComponent("HEAD"), encoding: .utf8)
-        return head?.trimmingCharacters(in: .whitespacesAndNewlines) == "ref: refs/heads/\(branch)"
+        guard let head = (try? String(contentsOf: wt.appendingPathComponent("HEAD"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        // x5: a detached HEAD (a sha: `checkout <sha>`, a rebase) and a rebase in progress are the andar's own work, accepted
+        let rebasing = ["rebase-merge", "rebase-apply"].contains { lexists(wt.appendingPathComponent($0)) }
+        return head == "ref: refs/heads/\(branch)" || !head.hasPrefix("ref:") || rebasing
     }
 
     static func paddocksDir(_ repoRoot: URL) -> URL {

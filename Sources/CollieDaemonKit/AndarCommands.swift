@@ -62,7 +62,7 @@ extension CommandRouter {
             throw ProtocolError(code: .notFound, message: "andar \(name) não existe; crie com `andar new`")
         }
         if andarDropping.contains(a.id) { throw andarError("o andar '\(name)' está sendo descartado: a worktree dele vai sumir") }
-        guard LaneWorktree.andarIntact(a) else {
+        guard LaneWorktree.andarIntact(a, head: true) else {   // x5: the HEAD only here
             throw andarError("o andar '\(name)' é inválido: \(a.path) não é mais a worktree dele (um symlink, trocada, ou o .git/HEAD dela aponta para outra worktree ou branch); descarte com `andar drop`")
         }
         // x4: marked before the summon's first await (the caller unmarks it at its end): `andar drop` refused meanwhile

@@ -77,6 +77,16 @@ enum FactoryBaitRun {
         case .success(nil): throw ProtocolError(code: .invalidArgs, message: tr("patch da isca \(id) (\(bait.patch)) não existe no commit; nada registrado", "bait \(id)'s patch (\(bait.patch)) is not in the commit; nothing recorded"))
         case .success: break
         }
+        // x5: the gate first on the clean copy, same profile: one that already fails there (offline: `npm ci`, a `swift build`
+        // with dependencies out of the cache) would "catch" any patch. Decision: a clean timeout is inconclusive too.
+        let clean: Int32
+        do { clean = try await gate(gateCommand, copy, timeout).status }
+        catch where error.code == .timeout { clean = -1 }
+        guard clean == 0 else {
+            let code = clean == -1 ? "timeout" : "código \(clean)"
+            throw ProtocolError(code: .invalidArgs, message: tr("inconclusivo: o gate falha sem o defeito (\(code)); nada registrado",
+                                                                "inconclusive: the gate fails without the defect (\(clean == -1 ? "timeout" : "code \(clean)")); nothing recorded"))
+        }
         let patch = copy.appendingPathComponent(bait.patch).path
         for args in [["apply", "--check", patch], ["apply", patch]] {
             let a = try await git(args, copy)
@@ -120,7 +130,8 @@ enum FactoryBaitRun {
     }
 
     /// x4: the gate under the strict sandbox profile with the copy as its project, offline (`SandboxInput.offline`): it
-    /// writes only in the copy (temp and caches under its `.git`), no network, no `~/.ssh` keys nor Collie's data (the
+    /// writes in the copy (temp and caches under its `.git`) and, like an agent, in the home paths agents write (`~/.npm`,
+    /// `~/.cache`, `~/.claude.json`, Keychains; no privilege an agent lacks), no network, no `~/.ssh` keys nor Collie's data (the
     /// admin token). The patch may rewrite the script the gate calls; whatever it does, it does in here.
     static func sandboxedGate(collieRoot: URL, home: URL, socket: URL, collie: URL, shell: String, user: [String: String]) -> Gate {
         { (command, dir, seconds) async throws(ProtocolError) -> ProcessResult in

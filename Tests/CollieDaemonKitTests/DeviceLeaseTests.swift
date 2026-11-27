@@ -48,11 +48,11 @@ private extension CommandRouter {
     func leaseForget(_ id: UUID) { ws.terminals.removeAll { $0.id == id } }   // the record gone, its panel left open
 }
 
-private struct Term { var id: String; var token: String }
+private struct Term: Sendable { var id: String; var token: String }
 
 /// A daemon over the fake adb/emulator with paddock `p`, its andares `A` and `B`, and the Shepherds `SA` (andar A),
 /// `SB` (andar B) and `SP` (the paddock, no andar), each a running shell.
-private final class Rig {
+private final class Rig: @unchecked Sendable {   // its terms are set once, in init
     let d: Daemon, p: Paths, paddock: Paddock, a: Andar, b: Andar
     var sa: Term!, sb: Term!, sp: Term!
     init(_ d: Daemon, _ p: Paths, root: String) async throws {
@@ -104,7 +104,7 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
         var st: [String: JSONValue] = ["serial": .string(serial)]
         if let andar { st["andarId"] = .string(andar.uuidString) }
         if let inState { st["paddockId"] = .string(inState.uuidString) }
-        return Panel(id: UUID(), name: "d", pluginId: "device", placement: .dock(.right), paddockId: paddock, state: st)
+        return Panel(id: UUID(), name: "d", pluginId: "device", placement: .dockRight, paddockId: paddock, state: st)
     }
 
     @Test func theAndarRecordedHoldsAndAGoneAndarFallsBackToThePaddock() {
@@ -129,7 +129,7 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
         let paddockPanel = [panel("e", paddock: pid)]   // …and not by a paddock
         #expect(DeviceLease.decide(serial: "e", requester: nil, panels: paddockPanel, andares: andares, paddocks: paddocks) == .granted)
         // a plugin that isn't a device holds nothing
-        let browser = Panel(id: UUID(), name: "w", pluginId: "browser", placement: .dock(.right), state: ["serial": .string("e"), "andarId": .string(a.uuidString)])
+        let browser = Panel(id: UUID(), name: "w", pluginId: "browser", placement: .dockRight, state: ["serial": .string("e"), "andarId": .string(a.uuidString)])
         #expect(DeviceLease.decide(serial: "e", requester: b, panels: [browser], andares: andares, paddocks: paddocks) == .granted)
     }
 
@@ -162,9 +162,11 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
             let r = try await rig.open(rig.sa, "emulator-5554")
             guard case .object(let o)? = r.result, case .string(let name)? = o["name"] else { Issue.record("\(r)"); return }
             await rig.d.router.leaseForget(UUID(uuidString: rig.sa.id)!)   // the terminal gone, its panel still open
-            #expect(heldMessage(try await rig.open(rig.sb, "emulator-5554"), "A"))
+            let h1 = try await rig.open(rig.sb, "emulator-5554")
+            #expect(heldMessage(h1, "A"), "\(h1)")
             await rig.d.router.leaseRemoveAndar(rig.a.id)                   // the andar gone: the paddock holds it, not nobody
-            #expect(heldMessage(try await rig.open(rig.sb, "emulator-5554"), "p"))
+            let h2 = try await rig.open(rig.sb, "emulator-5554")
+            #expect(heldMessage(h2, "p"), "\(h2)")
             #expect(try await rig.admin("panel.close", ["name": .string(name)]).ok)
             #expect(try await rig.open(rig.sb, "emulator-5554").ok)
         }
@@ -173,9 +175,11 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
     @Test func thePaddockAndAnAndarRefuseEachOtherBothWays() async throws {
         try await withRig { rig, _ in
             #expect(try await rig.open(rig.sp, "emulator-5554").ok)
-            #expect(heldMessage(try await rig.open(rig.sa, "emulator-5554"), "p"))
+            let h3 = try await rig.open(rig.sa, "emulator-5554")
+            #expect(heldMessage(h3, "p"), "\(h3)")
             #expect(try await rig.open(rig.sa, "emulator-5556").ok)
-            #expect(heldMessage(try await rig.open(rig.sp, "emulator-5556"), "A", "emulator-5556"))
+            let h4 = try await rig.open(rig.sp, "emulator-5556")
+            #expect(heldMessage(h4, "A", "emulator-5556"), "\(h4)")
         }
     }
 

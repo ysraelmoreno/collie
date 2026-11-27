@@ -94,7 +94,7 @@ public enum HarnessMatcher {
         var best = HarnessVerdict.allow
         func take(_ v: HarnessVerdict) { if v.severity > best.severity { best = v } }
         let firstWords = (config.deny.map(\.match) + config.requireBefore.map(\.match)).map { String($0.prefix { $0 != " " }) }
-        var scope = PathScope(root: root, cwd: cwd)
+        var scope = PathScope(root: root, cwd: cwd), headMoved = false
         for c in commands {
             defer { scope.follow(c) }
             if let reason = c.opaque { take(failClosed(reason, config)); continue }
@@ -103,9 +103,15 @@ public enum HarnessMatcher {
             for d in config.deny where c.forms.contains(where: { d.mode == .block ? blockGlob(d.match, $0) : glob(d.match, $0) }) {
                 take(.of(d.mode, d.message ?? "o comando bate com harness.guardrails.deny '\(d.match)'", .deny(d)))
             }
-            for r in config.requireBefore where c.forms.contains(where: { glob(r.match, $0) }) && !checkPassed(r.check) {
-                take(.block("rode `collie harness check \(r.check)` antes", rule: .requireBefore(r)))   // hb5: the exact command
+            let push = PushHeads.refs(c)
+            for r in config.requireBefore where c.forms.contains(where: { glob(r.match, $0) }) {
+                // hc8: removing a remote branch or tag sends nothing local: no check owed
+                if let push, push.allSatisfy({ $0 == .delete }) { continue }
+                // hc8: a commit earlier in the line moves HEAD past the check's `head`
+                if push != nil, headMoved { take(.block("rode `collie harness check \(r.check)` depois do commit", rule: .requireBefore(r))); continue }
+                if !checkPassed(r.check) { take(.block("rode `collie harness check \(r.check)` antes", rule: .requireBefore(r))) }   // hb5: the exact command
             }
+            if let sub = c.git?.sub, PushHeads.movesHead.contains(sub) { headMoved = true }
             // hb1: `builtInProtect` is always on, so a write target it cannot see is never let through
             if c.dynamicWrite { take(failClosed("alvo de escrita dinâmico", config)) }
             let (hits, unknown) = scope.protectedWrites(c, config)

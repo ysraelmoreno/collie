@@ -122,8 +122,10 @@ public enum HarnessGitHooks {
     /// failing refuses the push. A loop running, no harness or an unreadable one: exit 0. hb5: a check `checkPassed` says
     /// passed on this tree (`harness.check`'s record) is not run again.
     /// hb6 m8: `refs` are the pushed refspecs (`pushRefs`), so `git push <remote> <refspec>` rules match too.
+    /// hc8: `heads` are what the pre-push stdin sends (`PushHeads.resolve(prePush:)`): only removals pass without a check;
+    /// otherwise a check not passed on exactly the commit that goes out is refused, never run on the worktree instead.
     public static func decide(_ hook: Hook, loaded: HarnessHook.Loaded, loopRunning: Bool, remote: String? = nil, refs: [String] = [],
-                              checkPassed: (String) -> Bool = { _ in false },
+                              heads: PushHeads? = nil, checkPassed: (String) -> Bool = { _ in false },
                               run: HarnessHook.Runner, ask: HarnessHook.Asker) async -> Outcome {
         if loopRunning { return .pass }   // the loop has its own gate
         let c: ProjectWorkConfig
@@ -153,7 +155,7 @@ public enum HarnessGitHooks {
                 return Outcome(exit: 0, message: m + "\n(o usuário deixou o commit seguir)")
             }
         case .prePush:
-            guard !h.requireBefore.isEmpty else { return .pass }
+            guard !h.requireBefore.isEmpty, heads?.onlyDeletes != true else { return .pass }
             var only = HarnessConfig()
             only.requireBefore = h.requireBefore
             var requires: [String] = []
@@ -162,6 +164,9 @@ public enum HarnessGitHooks {
                 _ = HarnessMatcher.evaluate(command: command, config: only) { if !requires.contains($0) { requires.append($0) }; return false }
             }
             for name in requires where !checkPassed(name) {
+                if heads?.isPush == true {
+                    return Outcome(exit: 1, message: "harness.guardrails.requireBefore: o git push pede \(HarnessHook.clean(name, 100)) no commit que sai: rode `collie harness check \(HarnessHook.clean(name, 100))` nele (sem editar depois). " + honesty)
+                }
                 guard let command = checkCommand(name, c) else {
                     return Outcome(exit: 1, message: "harness.guardrails.requireBefore: o git push pede \(HarnessHook.clean(name, 100)) antes, e o collie-work.json não o define. " + honesty)
                 }

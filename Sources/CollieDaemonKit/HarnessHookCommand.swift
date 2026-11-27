@@ -29,7 +29,7 @@ extension CommandRouter {
         let reply: HarnessHook.Reply
         switch event {
         case .pretool:
-            let passed = await harnessCheckPassed(tid, root: root, loaded: loaded)
+            let passed = await harnessCheckPassed(tid, root: root, loaded: loaded, command: Self.bashCommand(payload))
             reply = await HarnessHook.pretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
                                               session: &session, checkPassed: passed,
                                               ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet, an `ask` is refused
@@ -41,7 +41,7 @@ extension CommandRouter {
             reply = await HarnessHook.stop(payload: payload, loaded: loaded, loopRunning: loopRunning, files: files,
                                            session: &session, protectChanged: changed, run: run)
         case .cursorPretool:
-            let passed = await harnessCheckPassed(tid, root: root, loaded: loaded)
+            let passed = await harnessCheckPassed(tid, root: root, loaded: loaded, command: HarnessHook.claudePayload(cursor: payload).flatMap(Self.bashCommand))
             reply = await HarnessHook.cursorPretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
                                                     session: &session, checkPassed: passed,
                                                     ask: harnessAsk ?? { _ in nil })   // as Claude's: no card yet, refused
@@ -94,8 +94,12 @@ extension CommandRouter {
             else { return HarnessGitHooks.Outcome.pass.json }
         }
         let loaded = await harnessLoaded(me, root: root).loaded
+        // hc8: what the push sends (git's stdin), resolved by the same function as the PreToolUse's
+        let stdin = str(r, "refs") ?? ""
+        let heads = hook == .prePush && !stdin.isEmpty ? await PushHeads.resolve(prePush: stdin, resolveRev: HarnessEvidence.resolver(root)) : nil
         let o = await HarnessGitHooks.decide(hook, loaded: loaded, loopRunning: await harnessLoopRunning(me),
-                                             remote: str(r, "remote"), refs: HarnessGitHooks.pushRefs(str(r, "refs") ?? ""), checkPassed: await harnessCheckPassed(tid, root: root, loaded: loaded), run: harnessRun ?? harnessRunner(for: me, in: root),
+                                             remote: str(r, "remote"), refs: HarnessGitHooks.pushRefs(stdin), heads: heads,
+                                             checkPassed: await harnessCheckPassed(tid, root: root, loaded: loaded, heads: heads), run: harnessRun ?? harnessRunner(for: me, in: root),
                                              ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet (as h4), an `ask` is refused
         return o.json
     }
@@ -121,11 +125,21 @@ extension CommandRouter {
     }
 
     /// hb5: `requireBefore`'s check: a `harness.check` of this terminal that passed on the tree as it is now. The tree is
-    /// hashed only when the harness has a `requireBefore`.
-    func harnessCheckPassed(_ tid: UUID, root: URL, loaded: HarnessHook.Loaded) async -> @Sendable (String) -> Bool {
+    /// hashed only when the harness has a `requireBefore`. hc8: a push (the PreToolUse's `command`, or the pre-push's
+    /// `heads`) also sends only the record's `head` (`PushHeads`, fail-closed).
+    func harnessCheckPassed(_ tid: UUID, root: URL, loaded: HarnessHook.Loaded, command: String? = nil,
+                            heads given: PushHeads? = nil) async -> @Sendable (String) -> Bool {
         guard loaded.config?.harness?.requireBefore.isEmpty == false else { return { _ in false } }
-        let tree = await HarnessEvidence.treeHash(root), store = harnessEvidence
-        return { store.passed($0, for: tid, tree: tree) }
+        var heads = given
+        if heads == nil, let command { heads = await PushHeads.resolve(command: command, resolveRev: HarnessEvidence.resolver(root)) }
+        let tree = await HarnessEvidence.treeHash(root), store = harnessEvidence, pushed = heads
+        return { store.passed($0, for: tid, tree: tree, heads: pushed) }
+    }
+
+    /// The `Bash` command of a Claude PreToolUse payload, or nil.
+    static func bashCommand(_ payload: Data) -> String? {
+        guard let o = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], o["tool_name"] as? String == "Bash" else { return nil }
+        return (o["tool_input"] as? [String: Any])?["command"] as? String
     }
 
     /// hb5 `harness.check <gate|smoke|area>` (terminal only): runs the committed check with the terminal's runner (its
@@ -144,15 +158,21 @@ extension CommandRouter {
         guard let command = HarnessGitHooks.checkCommand(name, c) else {
             throw ProtocolError(code: .invalidArgs, message: "o collie-work.json commitado não define '\(HarnessHook.clean(name, 100))' (gate, smoke ou uma área)")
         }
-        // the tree the check ran on: hashed before it runs (an edit while it runs is a new tree)
+        // the tree the check ran on: hashed before it runs and again after (hc8: a change while it runs is no evidence), and
+        // the commit it ran on (`head`), which a push must send
         let tree = await HarnessEvidence.treeHash(root) ?? ""
+        let head = await HarnessEvidence.resolver(root)("HEAD^{commit}") ?? ""
         var ran = await (harnessRun ?? harnessRunner(for: me, in: root))(command, HarnessGitHooks.runTimeout)
+        let after = await HarnessEvidence.treeHash(root) ?? ""
+        if tree.isEmpty || after != tree {
+            ran = HarnessHook.Ran(ok: false, output: ran.output + "\na árvore mudou durante o check: o resultado não vale; rode `collie harness check \(HarnessHook.clean(name, 100))` de novo sem editar")
+        }
         // hc4: a protected file that differs from the harness base: `block` fails the check, `ask`/`advisory` warn
         if let m = HarnessProtect.message(await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: false)) {
             ran = HarnessHook.Ran(ok: ran.ok && c.harness?.protectMode != .block, output: ran.output + "\n" + m)   // at the end: the output is tailed
         }
-        harnessEvidence.record(HarnessEvidence.Record(name: name, passed: ran.ok && !tree.isEmpty, treeHash: tree), for: tid)
-        return .object(["name": .string(name), "passed": .bool(ran.ok), "treeHash": .string(tree), "command": .string(command),
+        harnessEvidence.record(HarnessEvidence.Record(name: name, passed: ran.ok && !tree.isEmpty, treeHash: tree, head: head), for: tid)
+        return .object(["name": .string(name), "passed": .bool(ran.ok), "treeHash": .string(tree), "head": .string(head), "command": .string(command),
                         "output": .string(HarnessHook.tail(ran.output, HarnessGitHooks.maxMessage))])
     }
 

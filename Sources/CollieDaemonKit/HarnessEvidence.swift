@@ -10,9 +10,12 @@ public enum HarnessEvidence {
     /// Above this many files a turn is "many": `turnEnd` `"areas"` runs `smoke` instead of picking areas.
     public static let maxTurnFiles = 500
 
+    /// hc8: `head` is the commit (sha) the check ran on; a push must send exactly it.
     public struct Record: Sendable, Equatable {
-        public var name: String, passed: Bool, treeHash: String
-        public init(name: String, passed: Bool, treeHash: String) { self.name = name; self.passed = passed; self.treeHash = treeHash }
+        public var name: String, passed: Bool, treeHash: String, head: String
+        public init(name: String, passed: Bool, treeHash: String, head: String = "") {
+            self.name = name; self.passed = passed; self.treeHash = treeHash; self.head = head
+        }
     }
 
     /// The last result of each check, per terminal: another terminal never inherits one. In the daemon's memory.
@@ -20,10 +23,12 @@ public enum HarnessEvidence {
         private var byTerminal: [UUID: [String: Record]] = [:]
         public init() {}
         public mutating func record(_ r: Record, for t: UUID) { byTerminal[t, default: [:]][r.name] = r }
-        /// A record of `name` that passed on `tree` (nil: no tree to compare, nothing passes).
-        public func passed(_ name: String, for t: UUID, tree: String?) -> Bool {
-            guard let tree, let r = byTerminal[t]?[name] else { return false }
-            return r.passed && r.treeHash == tree
+        /// A record of `name` that passed on `tree` (nil: no tree to compare, nothing passes). hc8: with `heads` of a push,
+        /// every commit it sends is the record's `head` too (`PushHeads.pushes(only:)`: fail-closed on what does not resolve).
+        public func passed(_ name: String, for t: UUID, tree: String?, heads: PushHeads? = nil) -> Bool {
+            guard let tree, let r = byTerminal[t]?[name], r.passed, r.treeHash == tree else { return false }
+            guard let heads, heads.isPush else { return true }
+            return heads.pushes(only: r.head)
         }
         public mutating func drop(_ t: UUID) { byTerminal[t] = nil }
     }
@@ -83,10 +88,19 @@ public enum HarnessEvidence {
     /// nil outside a repository. Equivalent to hashing `git diff HEAD` and the untracked files, without a diff to cap.
     public static func treeHash(_ root: URL) async -> String? {
         guard let s = await snapshot(root) else { return nil }
-        let head = (try? await GitRunner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: root, timeout: .seconds(10)))?.stdout
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let head = await resolver(root)("HEAD^{commit}") ?? ""
         let text = ([head] + s.sorted { $0.key < $1.key }.map { $0.key + "\0" + $0.value }).joined(separator: "\n")
         return hex(SHA256.hash(data: Data(text.utf8)))
+    }
+
+    /// hc8: `PushHeads`' resolver in `root`: the sha `rev` names, nil when it does not resolve (or reads as an option).
+    public static func resolver(_ root: URL) -> PushHeads.Resolver {
+        { rev in
+            guard !rev.hasPrefix("-"), let r = try? await GitRunner.run(["rev-parse", "--verify", "--quiet", rev], in: root, timeout: .seconds(10)),
+                  r.status == 0 else { return nil }
+            let sha = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            return sha.isEmpty ? nil : sha
+        }
     }
 
     /// A file's SHA-256 ("-" when it cannot be read: gone, or a folder).

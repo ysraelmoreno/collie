@@ -125,7 +125,9 @@ enum SidebarModel {
                               missing: missing,
                               agents: tree(terminals: terminals, connections: connections, badges: badges, pending: pending,
                                            panels: panels, paddock: p.id, collapsed: collapsed, andar: a.id),
-                              activity: activity(mine, badges: badges, pending: pending), isSelected: a.id == selected)
+                              activity: AndarNeeds.waiting(andar: a, terminals: mine, badges: badges, pending: pending)
+                                ? .waiting : activity(mine, badges: badges, pending: pending),
+                              isSelected: a.id == selected)
         }
     }
 

@@ -153,12 +153,8 @@ struct ContextTabBar: View {
         let p = client.paddocks.first { $0.id == client.currentPaddock }
         let selected = ctx.tabs.tab(paddock: p, andares: client.andares)
         let pending = AgentTree.pending(accessCards: client.accessCards, leashRequests: client.leashRequests, appCards: client.appCards)
-        let here = client.terminals.filter { $0.paddockId == p?.id }
-        // ponytail: the dot is "an agent there waits" until w2-6 brings AndarNeeds
-        let candidates = [ContextTab.todos, .base] + ContextTabs.andares(client.andares, of: p).map { .andar($0.id) }
-        let waiting = Set(candidates.filter { t in
-            SidebarModel.activity(here.filter { t.holds($0.andarId) }, badges: client.badges, pending: pending) == .waiting
-        })
+        let waiting = AndarNeeds.waitingTabs(andares: ContextTabs.andares(client.andares, of: p),
+                                             terminals: client.terminals.filter { $0.paddockId == p?.id }, badges: client.badges, pending: pending)
         let items = ContextTabs.tabs(paddock: p, andares: client.andares, terminals: client.terminals, selected: selected, waiting: waiting)
         if let p, !items.isEmpty, ctx.canvas.fullscreen == nil {
             HStack(spacing: 4) {

@@ -66,7 +66,7 @@ enum AndarBar {
         facts.append(mine.count == 1 ? tr("1 agente", "1 agent") : tr("\(mine.count) agentes", "\(mine.count) agents"))
         if info?.missing == true { facts.append(tr("worktree ausente", "worktree missing")) }
         return Bar(name: andar.name, branch: andar.branch, state: andar.state, chip: andar.state.chip, facts: facts, actions: order,
-                   waiting: SidebarModel.activity(mine, badges: badges, pending: pending) == .waiting)
+                   waiting: AndarNeeds.waiting(andar: andar, terminals: mine, badges: badges, pending: pending))
     }
 
     /// The bar of `.todos` and `.base`: a title and the prototype's tip, never an andar action. nil for an andar tab.

@@ -13,6 +13,8 @@ enum NeedsYou {
         let agent: String?
         let phrase: String
         let request: NodeRequest
+        /// w2-6: "· andar x" / "· cercado base" (`AndarNeeds.label`); nil while the paddock has no andar.
+        var context: String? = nil
         var at: Date { request.at }
         var id: String { request.key + "|" + (terminal?.uuidString ?? "user") }
     }
@@ -20,7 +22,7 @@ enum NeedsYou {
     /// Oldest first. Every card the client holds, also an app card with no terminal (`by == nil`, the user's own).
     /// A card Collie refused on purpose is `.refused`: only **Dispensar**, as in the node's strip.
     static func items(accessCards: [SandboxDenial], leashRequests: [LeashRequest], appCards: [AppCard],
-                      terminals: [TerminalRecord]) -> [Item] {
+                      terminals: [TerminalRecord], andares: [Andar] = []) -> [Item] {
         func name(_ id: UUID) -> String { terminals.first { $0.id == id }?.name ?? "?" }
         let access = accessCards.map { c in
             Item(terminal: c.terminal, agent: name(c.terminal),
@@ -38,7 +40,11 @@ enum NeedsYou {
                                             : tr("app \(c.name) pede aprovação", "app \(c.name) asks for approval"),
                  request: .app(c))
         }
-        return (access + leash + apps).sorted { $0.at < $1.at }
+        return (access + leash + apps).map { i in
+            var i = i
+            i.context = i.terminal.flatMap { id in terminals.first { $0.id == id } }.flatMap { AndarNeeds.label(of: $0, andares: andares) }
+            return i
+        }.sorted { $0.at < $1.at }
     }
 
     /// The highest window of any provider, for "Uso n%"; nil when none has a number.
@@ -57,7 +63,7 @@ struct SidebarFooter: View {
     var body: some View {
         let client = ctx.client
         let items = NeedsYou.items(accessCards: client.accessCards, leashRequests: client.leashRequests,
-                                   appCards: client.appCards, terminals: client.terminals)
+                                   appCards: client.appCards, terminals: client.terminals, andares: client.andares)
         VStack(alignment: collapsed ? .center : .leading, spacing: 2) {
             if case .disconnected(let reason) = client.state { disconnected(reason) }
             if !items.isEmpty { needs(items) }
@@ -161,6 +167,7 @@ private struct NeedsYouList: View {
                                 else { Text(verbatim: item.phrase) }
                             }
                             .font(.collieUI(12)).foregroundStyle(Color.collieText).lineLimit(2)
+                            if let c = item.context { Text(c).font(.collieUI(11)).foregroundStyle(Color.collieMuted).lineLimit(1) }
                             Spacer(minLength: 4)
                             if let t = item.terminal {
                                 Button(tr("Ver no canvas", "Show on canvas")) { reveal(t) }

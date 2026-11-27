@@ -67,6 +67,8 @@ enum TodosBoards {
         /// The andar bar's (`AndarBar.order`, the same `AndarActions`); none on the base.
         var actions: [AndarAction] = []
         var empty: String?
+        /// w2-6: the context waits (`AndarNeeds.waitingTabs`).
+        var waiting = false
         var dashed: Bool { open != .base }
     }
 
@@ -105,6 +107,7 @@ struct BoardHeaderView: View {
             HStack(spacing: 8) {
                 Image(systemName: header.icon).font(.system(size: 12)).foregroundStyle(Color.collieSecondary).accessibilityHidden(true)
                 Text(header.title).font(.collieUI(14, .semibold)).lineLimit(1)
+                if header.waiting { Circle().fill(Color.collieAttention).frame(width: 7, height: 7).help(tr("espera você", "waiting for you")) }
                 if let chip = header.chip, let s = header.state {
                     Text(s.label).font(.collieUI(10, .medium)).foregroundStyle(chip.color).lineLimit(1)
                         .padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().strokeBorder(chip.color.opacity(0.5)))

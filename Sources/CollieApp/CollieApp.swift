@@ -269,8 +269,11 @@ struct ContentView: View {
         case loops(LoopsTab)
         /// ⌘K's Lotes… and Fábrica… (the sidebar ⋯ menu's, for the current paddock).
         case lots, factory(UUID)
+        /// w2-6: ⌘K's "Novo andar…".
+        case newAndar(Paddock)
         var id: String {
             switch self {
+            case .newAndar(let p): "new andar \(p.id)"
             case .tour: "tour"
             case .loops: "loops"
             case .lots: "lots"
@@ -431,6 +434,7 @@ struct ContentView: View {
                 PaletteCommand(id: "paddock.pasture", title: tr("Ir para o Pasto", "Go to the Pasture"), run: { paddocks.select(nil) })]
             + client.paddocks.map { f in PaletteCommand(id: "paddock.\(f.id)", title: tr("Ir para o cercado \(f.name)", "Go to paddock \(f.name)"), run: { paddocks.select(f.id) }) }
             + (client.paddocks.first { $0.id == client.currentPaddock }.map(paddocks.commands) ?? [])
+            + andarCommands
             + [PaletteCommand(id: "fit", title: tr("Ajustar à tela", "Fit to screen"), run: s.fit),
                PaletteCommand(id: "usage", title: tr("Uso dos agentes", "Agent usage"), run: { usageOpen = true }),
                PaletteCommand(id: "settings", title: tr("Preferências…", "Preferences…"), run: openPreferences)]
@@ -446,6 +450,15 @@ struct ContentView: View {
                 case .diagnostics: { openPreferences(on: .diagnostico) }
                 }
             }
+    }
+
+    /// w2-6: go to an andar / Todos / the base, "Novo andar…", and the selected andar's enabled `AndarAction`s.
+    private var andarCommands: [PaletteCommand] {
+        let p = client.paddocks.first { $0.id == client.currentPaddock }
+        let selected: Andar? = if case .andar(let id) = tabs.tab(paddock: p, andares: client.andares) { client.andares.first { $0.id == id } } else { nil }
+        return AndarPalette.commands(andares: client.andares, paddock: p, select: { [tabs] in tabs.pick($0, paddock: p?.id) },
+                                     newAndar: { if let p { sheet = .newAndar(p) } }, selected: selected,
+                                     perform: { [andarActions] act, a in if let n = andarActions.perform(act, on: a) { andarActions.message = n } })
     }
 
     /// The current paddock when it can be a factory one (a git paddock: the Pasture and folders cannot).
@@ -527,6 +540,7 @@ struct ContentView: View {
             case .tour: FeatureTourView(store: tour) { tourAction = $0 }
             case .loops(let tab): LoopsSheet(ctx: shell, initial: tab)
             case .lots: LotsSheet(client: client) { sheet = nil }
+            case .newAndar(let p): NewAndarSheet(actions: andarActions, paddock: p) { sheet = nil }
             case .factory(let id):
                 if let p = client.paddocks.first(where: { $0.id == id }) {
                     VStack(alignment: .trailing, spacing: 12) {
@@ -610,11 +624,20 @@ struct ContentView: View {
                     (store.instance(for: id) as? MemoryPanel)?.refresh(learning: true)
                 }
             }
-            notifier.onFocus = { [canvas, client, paddocks] id in
+            notifier.onFocus = { [canvas, client, paddocks, tabs] id in
                 if client.accessCards.contains(where: { $0.terminal == id }) { AccessPopoverState.shared.open.insert(id) }   // only with cards: a stale id would pop open later
                 // a node on another paddock: switch to its paddock first
                 if let t = client.terminals.first(where: { $0.id == id }), t.paddockId != client.currentPaddock {
                     paddocks.select(t.paddockId)
+                }
+                // w2-6: then the tab of its context (an andar's terminal is off the base tab), entered now so the
+                // canvas sync does not restore that tab's old view over the centering below
+                if let t = client.terminals.first(where: { $0.id == id }), let pid = t.paddockId,
+                   let p = client.paddocks.first(where: { $0.id == pid }), !ContextTabs.andares(client.andares, of: p).isEmpty {
+                    let tab = AndarNeeds.context(of: t, andares: client.andares)
+                    tabs.pick(tab, paddock: pid)
+                    canvas.shown = CanvasScope.shownIds(tab: tab, paddock: pid, terminals: client.terminals, panels: client.panels)
+                    tabs.enter(.init(paddock: pid, tab: tab), canvas: canvas, viewport: viewport)
                 }
                 guard let f = canvas.frames[id] else { return }
                 canvas.offset = CGPoint(x: f.midX - viewport.width / canvas.zoom / 2, y: f.midY - viewport.height / canvas.zoom / 2)

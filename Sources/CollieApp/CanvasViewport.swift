@@ -423,9 +423,12 @@ struct CanvasView: NSViewRepresentable {
         if tab == .todos, let p = paddock, !ContextTabs.andares(client.andares, of: p).isEmpty {
             let ctxs = TodosBoards.contexts(paddock: p, andares: client.andares, terminals: client.terminals, panels: client.panels)
             proj = TodosBoards.projection(contexts: ctxs, frames: canvas.frames, width: max(width, 600))
+            let pending = AgentTree.pending(accessCards: client.accessCards, leashRequests: client.leashRequests, appCards: client.appCards)
+            let waiting = AndarNeeds.waitingTabs(andares: ContextTabs.andares(client.andares, of: p),
+                                                 terminals: client.terminals.filter { $0.paddockId == p.id }, badges: client.badges, pending: pending)
             headers = proj.boards.compactMap { b in
                 (b.id.base as? ContextTab).flatMap { TodosBoards.header(for: $0, paddock: p, andares: client.andares, terminals: client.terminals) }
-                    .map { (b, $0) }
+                    .map { h in var h = h; h.waiting = waiting.contains(h.open); return (b, h) }
             }
         }
         if canvas.displayShift != proj.shift { canvas.displayShift = proj.shift }

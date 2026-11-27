@@ -1260,8 +1260,11 @@ actor CommandRouter {
         if sandboxed(rec), let home = config.sandboxHome {
             e = SandboxLaunch.environment(e, id: rec.id, root: config.paths.root, shell: config.shell, home: home)
         }
-        // h5: the harness's git hooks by env, never .git/config; a failure leaves git with the repository's own hooks
-        if let d = try? HarnessGitHooks.materialize(HarnessGitHooks.dir(rec.id, root: config.paths.root), collie: config.collieExecutable) {
+        // h5: the harness's git hooks by env, never .git/config; a failure leaves git with the repository's own hooks.
+        // w3-1: only with a `collie` to exec: a hook of a missing binary fails every commit and decides nothing (the test
+        // daemons' `/tmp/collie`)
+        if FileManager.default.isExecutableFile(atPath: config.collieExecutable.path),
+           let d = try? HarnessGitHooks.materialize(HarnessGitHooks.dir(rec.id, root: config.paths.root), collie: config.collieExecutable) {
             e = HarnessGitHooks.environment(e, hooks: d)
         }
         return try AgentLaunch.launchSpec(for: rec, env: e, hooksDir: hooksDir, collie: config.collieExecutable,

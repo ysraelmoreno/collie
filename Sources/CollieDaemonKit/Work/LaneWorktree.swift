@@ -133,12 +133,11 @@ enum LaneWorktree {
             && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: andarBranchPrefix + a.name, recorded: a.gitDir))
     }
 
-    /// (`andarIntact` checks it only when a `.git` is there: without one no git dir is granted, and `vetLane` refuses
-    /// the summon.)
     /// x4: the git identity of the worktree `path`: its `.git` points at a git dir of the repository's `worktrees` named
     /// as the folder (`andar-x` → `<common>/worktrees/andar-x`), the one `recorded` at its birth when known, and (with
     /// `branch`) that git dir's HEAD is `refs/heads/<branch>`. An agent rewrites its own `.git`; one pointing it at
     /// another field's or lane's git dir would get write access to that git dir through `SandboxInput.gitDirs`.
+    /// `andarIntact` checks it only when a `.git` is there: without one no git dir is granted, and `vetLane` refuses the summon.
     static func gitIdentity(_ path: URL, branch: String?, recorded: String?) -> Bool {
         guard let wt = SandboxInput.gitDirs(of: path).worktree, wt.lastPathComponent == path.lastPathComponent else { return false }
         if let recorded, SignedAppCheck.realPath(URL(fileURLWithPath: recorded)) != wt.path { return false }

@@ -157,8 +157,10 @@ private func explain(_ call: (String, [String: JSONValue]) async throws -> Respo
     @Test func explainIsTheOnlyHarnessCommandAndAnyTerminalMayCallIt() throws {
         let spec = try #require(Commands.spec("harness.explain"))
         #expect(spec.exposedToMCP && !spec.shepherdOnly && spec.params.map(\.name) == ["command", "terminal"])
-        // no agent command writes the harness: explain, h5's git hook and doctor read; hb1's adopt is the app's (admin) alone
-        #expect(Commands.all.map(\.name).filter { $0.lowercased().contains("harness") }.sorted() == ["harness.adopt", "harness.doctor", "harness.explain", "harness.git"])
+        // no agent command writes the harness: explain, h5's git hook and doctor read; hb5's check only records evidence;
+        // hb1's adopt is the app's (admin) alone
+        #expect(Commands.all.map(\.name).filter { $0.lowercased().contains("harness") }.sorted()
+                == ["harness.adopt", "harness.check", "harness.doctor", "harness.explain", "harness.git"])
         #expect(Commands.spec("harness.adopt")?.exposedToMCP == false)
         let r = try ArgvParser.parse(["harness", "explain", "git push origin main"])
         #expect(r.command == "harness.explain" && r.args["command"] == .string("git push origin main"))

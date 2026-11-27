@@ -615,7 +615,8 @@ extension CommandRouter {
     /// The `work.status` text: the work, its tasks by state (done ones last, the 5 newest), live jobs, the 5 newest notes and commits.
     private func workSummary(_ w: Work, now: Date, checks: (capacity: Int, waiting: Int)) -> String {
         let who = ws.terminals.first { $0.id == w.terminalId }?.name ?? "?"
-        var lines = ["\(w.title) — \(who)" + (w.branch.map { ", branch \($0)" } ?? "") + (w.closedBy.map { ", closed by \($0)" } ?? "")
+        let andar = WorkStatusText.andarTag(w, name: ws.andares.first { $0.id == w.andarId }?.name)   // w3-7
+        var lines = ["\(w.title) — \(who)" + (andar.map { ", \($0)" } ?? "") + (w.branch.map { ", branch \($0)" } ?? "") + (w.closedBy.map { ", closed by \($0)" } ?? "")
                      + " [\(w.id.uuidString.lowercased())]"]
         if let l = WorkStatusText.loopLine(w, now: now) { lines.append(l) }
         lines += WorkStatusText.laneLines(w, now: now)   // M3.6: none without lanes

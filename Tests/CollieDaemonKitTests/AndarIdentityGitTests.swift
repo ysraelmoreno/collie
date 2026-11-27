@@ -129,7 +129,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
 @Suite(.serialized, .timeLimit(.minutes(5))) struct AndarIdentityGitTests {
     // MARK: bait run
 
-    @Test func baitGateCannotWriteOutsideTheCopy() async throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func baitGateCannotWriteOutsideTheCopy() async throws {
         let tmp = URL(fileURLWithPath: SignedAppCheck.realPath(FileManager.default.temporaryDirectory))
         let out = tmp.appendingPathComponent("aig-out-\(UUID().uuidString.prefix(8)).txt")
         defer { try? FileManager.default.removeItem(at: out) }
@@ -144,7 +144,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
         }
     }
 
-    @Test func baitGateCannotReadSshKeys() async throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func baitGateCannotReadSshKeys() async throws {
         try await BaitRig.with(line: "exit 0") { rig in
             // the key's path is the rig's: the patch rewritten with it, then committed again
             let line = "grep -q SECRET \(rig.home.appendingPathComponent(".ssh/id_ed25519").path) && exit 0 || exit 9"
@@ -158,7 +158,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
         }
     }
 
-    @Test func gateRewrittenByThePatchRunsInsideTheCopy() async throws {
+    @Test(.enabled(if: sandboxNests, "already inside a sandbox: sandbox-exec can't nest")) func gateRewrittenByThePatchRunsInsideTheCopy() async throws {
         try await BaitRig.with(line: "echo here > inside.txt || exit 7; test -f inside.txt || exit 8") { rig in
             let box = Box()
             let o = try await rig.run { box.r = $0 }
@@ -180,7 +180,11 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
         #expect(!open.contains("(deny network*)") && off.hasSuffix("(deny network*)\n"))
         #expect(open.contains("(subpath \"/private/tmp\")") && !off.contains("(subpath \"/private/tmp\")"))
         // the copy, inside Collie's closed data, opened again (as a reviewer's folder) only offline
-        #expect(off.contains("(allow file-read* file-write* (subpath \"/private/tmp/c/\(FactoryBaitRun.folder)/x\"))"))
+        func reopened(_ text: String) -> Bool {
+            let l = text.components(separatedBy: "\n")
+            return l.indices.dropFirst().contains { l[$0].trimmingCharacters(in: .whitespaces) == "(subpath \"/private/tmp/c/\(FactoryBaitRun.folder)/x\"))" && l[$0 - 1] == "(allow file-read* file-write*" }
+        }
+        #expect(reopened(off) && !reopened(open))
     }
 
     @Test func copyComesFromTheAdoptedBase() async throws {

@@ -192,13 +192,17 @@ public struct Workspace: Codable, Sendable, Equatable {
     public var designFirst: DesignFirst = .artifact   // set only by `design.prefer` / Preferences
     public var lots: [Lot] = []
     public var andares: [Andar] = []
+    /// x3: the `andares` entries that could not be read on load, by name (or `#index` when even that is unreadable).
+    /// Never written: the next save drops them, so whoever loads the workspace says so (the daemon logs them).
+    public var unreadableAndares: [String] = []
     /// Before the mode became one Collie-wide preference (`<root>/preferences.json`): read once and moved there.
     public var terminalSandbox: SandboxMode?
     public init(id: UUID, name: String, terminals: [TerminalRecord] = [], connections: [Connection] = [], paddocks: [Paddock] = [], panels: [Panel] = []) {
         self.id = id; self.name = name; self.terminals = terminals; self.connections = connections; self.paddocks = paddocks; self.panels = panels
     }
     private enum K: String, CodingKey { case schemaVersion, id, name, terminals, connections, paddocks, panels, designSystem, designFirst, lots, terminalSandbox, andares }
-    private enum Legacy: String, CodingKey { case floors }   // before the herding vocabulary
+    private enum Legacy: String, CodingKey { case floors }
+    private struct AndarName: Decodable { let name: String }   // before the herding vocabulary
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
@@ -212,7 +216,14 @@ public struct Workspace: Codable, Sendable, Equatable {
         terminalSandbox = c.contains(.terminalSandbox)   // present but unreadable: strict (fail closed), never the workspace lost
             ? (try? c.decodeIfPresent(SandboxMode.self, forKey: .terminalSandbox)) ?? .strict : nil
         lots = ((try? c.decodeIfPresent([Lossy<Lot>].self, forKey: .lots)) ?? []).compactMap(\.value)   // a bad entry is dropped, never the workspace
-        andares = (try? c.decodeIfPresent([Andar].self, forKey: .andares)) ?? []   // missing or unreadable: none, never the workspace
+        // x3: a bad entry is dropped alone, named in `unreadableAndares`; the key unreadable as a whole: none, never the workspace
+        let entries = (try? c.decodeIfPresent([Lossy<Andar>].self, forKey: .andares)) ?? []
+        andares = entries.compactMap(\.value)
+        if entries.contains(where: { $0.value == nil }) {
+            let names = (try? c.decodeIfPresent([Lossy<AndarName>].self, forKey: .andares)) ?? []
+            unreadableAndares = entries.indices.filter { entries[$0].value == nil }
+                .map { i in (i < names.count ? names[i].value?.name : nil) ?? "#\(i)" }
+        }
     }
     // schemaVersion always writes the current version (a decoded v1 file is re-saved as 3).
     public func encode(to encoder: Encoder) throws {

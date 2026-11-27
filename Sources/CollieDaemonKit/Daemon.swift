@@ -195,6 +195,9 @@ public final class Daemon: Sendable {
         let loaded = (try? Data(contentsOf: wsDir.appendingPathComponent("workspace.json")))
             .flatMap { try? JSONDecoder().decode(Workspace.self, from: $0) }
         var ws = loaded ?? Workspace(id: config.workspaceId, name: "default")
+        if let bad = loaded?.unreadableAndares, !bad.isEmpty {   // x3: the next save drops them; say so
+            FileHandle.standardError.write(Data("collied: unreadable andares dropped from workspace.json: \(bad.joined(separator: ", "))\n".utf8))
+        }
         // repair: a canvas panel left on a paddock that no longer exists (before paddock.delete moved them) goes to pasture
         let paddockIds = Set(ws.paddocks.map(\.id))
         for i in ws.panels.indices where ws.panels[i].paddockId.map({ !paddockIds.contains($0) }) == true { ws.panels[i].paddockId = nil }

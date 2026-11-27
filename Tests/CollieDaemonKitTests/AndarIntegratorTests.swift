@@ -45,9 +45,10 @@ private final class Rig {
             _ = try await git(dir, "config", "user.name", "T"); _ = try await git(dir, "config", "user.email", "t@t")
         }
         let head = try await git(f.repo, "rev-parse", "HEAD")
+        let repo = f.repo
         func andar(_ n: String) async throws -> Andar {
-            let tree = f.repo.appendingPathComponent(".collie/paddocks/andar-\(n)")
-            _ = try await git(f.repo, "worktree", "add", "-q", "-b", "collie/andar/\(n)", tree.path, head)
+            let tree = repo.appendingPathComponent(".collie/paddocks/andar-\(n)")
+            _ = try await git(repo, "worktree", "add", "-q", "-b", "collie/andar/\(n)", tree.path, head)
             return Andar(name: n, paddockId: p.id, branch: "collie/andar/\(n)", base: head, path: SignedAppCheck.realPath(tree), createdAt: Date())
         }
         a1 = try await andar("a1"); a2 = try await andar("a2")

@@ -872,7 +872,7 @@ struct FlowGuardKeyTests {
 /// A list without ids: `top` at 1150–1250, `bottom` at 1350–1450 (the rows are out of the sig).
 private func rows(_ top: String, _ bottom: String) -> String {
     xml([ax("Caixa de entrada", cls: "TextView", "[0,0][1080,120]"),
-         ax(cls: "RecyclerView", "[0,1100][1080,1500]", [ax(top, cls: "TextView", "[0,1150][1080,1250]", clickable: true),
+         ax(id: "com.mail:id/list", cls: "RecyclerView", "[0,1100][1080,1500]", [ax(top, cls: "TextView", "[0,1150][1080,1250]", clickable: true),
                                                          ax(bottom, cls: "TextView", "[0,1350][1080,1450]", clickable: true)])])
 }
 private func iosRows(_ top: String, _ bottom: String) -> String {

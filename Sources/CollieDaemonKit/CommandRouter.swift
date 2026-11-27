@@ -761,7 +761,7 @@ actor CommandRouter {
     }
 
     /// `all`: also the caller's paddock's other (sandboxed) terminals, unreachable, with what to do about them.
-    private func list(from id: UUID, all: Bool = false) async -> JSONValue {
+    func list(from id: UUID, all: Bool = false) async -> JSONValue {
         let reach = ConnectionGraph.reachable(from: id, in: ws)
         let paddock = ws.terminals.first { $0.id == id }?.paddockId
         let others = !all ? [] : ws.terminals.filter { t in
@@ -773,6 +773,7 @@ actor CommandRouter {
             var o: [String: JSONValue] = ["name": .string(t.name), "preset": .string(t.preset.rawValue),
                                           "running": .bool(running), "isShepherd": .bool(t.isShepherd)]
             if let m = t.model { o["model"] = .string(m) }
+            if let a = t.andarId.flatMap({ id in ws.andares.first { $0.id == id } }) { o["andar"] = .string(a.name) }
             if all {
                 let reachable = reach.contains { $0.id == t.id }
                 o["reachable"] = .bool(reachable)

@@ -127,6 +127,7 @@ public enum Commands {
                              ParamSpec("shepherd", .flag, help: "Make it a sub-Shepherd: it summons its own (up to 6, no --paddock; depth 2). You may dismiss it, with everything it summoned"),
                              ParamSpec("field", .flag, help: "Its own worktree (field-<name>, branch collie/field/<name>) cut from your paddock's HEAD; sandboxed agents only, no --paddock/--cwd. Back with collie field land"),
                              ParamSpec("no-field", .flag, help: "No field, even when collie-work.json's fields.default is true"),
+                             ParamSpec("andar", .string, help: "Into the andar <name> of your paddock (made with collie andar new): its worktree and branch, shared with its other terminals; sandboxed agents only, no --field/--paddock/--cwd"),
                              ParamSpec("connect", .string, help: "Connect the new agent/panel to these terminals or canvas panels you reach (comma list; repeatable)", repeatable: true),
                              ParamSpec("prompt", .rest, positional: true, help: "First prompt, sent without waiting for a reply")],
                     timeoutSeconds: 60, shepherdOnly: true),

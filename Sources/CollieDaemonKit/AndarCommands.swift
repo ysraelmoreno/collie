@@ -15,11 +15,12 @@ extension CommandRouter {
         Lane(repoRoot: URL(fileURLWithPath: p.repoRoot), path: URL(fileURLWithPath: a.path), branch: a.branch, base: a.base)
     }
 
-    /// The terminals standing in the andar `a`: their folder is its worktree or inside it.
-    /// ponytail: by cwd; a2 puts `andarId` on the record.
+    /// The terminals standing in the andar `a`: summoned into it (`andarId`, a2), or their folder is its worktree or
+    /// inside it (one put there another way).
     func andarTerminals(_ a: Andar) -> [TerminalRecord] {
         let root = SignedAppCheck.realPath(URL(fileURLWithPath: a.path))
         return ws.terminals.filter { t in
+            if t.andarId == a.id { return true }
             let cwd = SignedAppCheck.realPath(URL(fileURLWithPath: t.cwd))
             return cwd == root || cwd.hasPrefix(root + "/")
         }
@@ -36,6 +37,29 @@ extension CommandRouter {
         ]
         if !FileManager.default.fileExists(atPath: a.path) { o["missing"] = .bool(true) }
         return .object(o)
+    }
+
+    /// a2: `summon --andar <name>`: the andar of the Shepherd's paddock to summon into, or nil without the flag.
+    /// Refused with `--field`/`--no-field`, `--paddock`, `--cwd` or `--shepherd`, without the terminals' sandbox, for
+    /// an andar of another paddock, and (`notFound`) for one that does not exist: `summon` never makes an andar.
+    func andarWanted(_ r: Request, by me: TerminalRecord, asShepherd: Bool) throws(ProtocolError) -> (andar: Andar, paddock: Paddock, path: String)? {
+        guard let name = str(r, "andar") else { return nil }
+        if flag(r, "field") || flag(r, "no-field") { throw andarError("--andar e --field juntos: o andar já é a worktree do terminal") }
+        if str(r, "paddock") != nil || str(r, "cwd") != nil { throw andarError("--andar não aceita --paddock nem --cwd: o terminal nasce na worktree do andar") }
+        if asShepherd { throw andarError("--andar não aceita --shepherd: um sub-Pastor fica no cercado") }
+        guard sandboxed(me) else { throw andarError("--andar só com o sandbox de terminais: o terminal do andar roda no sandbox estrito dele") }
+        try LaneWorktree.validate(andar: name)
+        guard let p = ws.paddocks.first(where: { $0.id == me.paddockId }), !p.isFolder else {
+            throw andarError("--andar precisa de um cercado com worktree git: você não está num")
+        }
+        guard let a = ws.andares.first(where: { $0.paddockId == p.id && $0.name == name }) else {
+            if let other = ws.andares.first(where: { $0.name == name }) {
+                let where_ = ws.paddocks.first { $0.id == other.paddockId }?.name ?? "?"
+                throw andarError("o andar '\(name)' é do cercado '\(where_)', não do seu ('\(p.name)')")
+            }
+            throw ProtocolError(code: .notFound, message: "andar \(name) não existe; crie com `andar new`")
+        }
+        return (a, p, a.path)
     }
 
     func andarCommand(_ r: Request, by me: TerminalRecord) async throws -> JSONValue {

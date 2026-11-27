@@ -40,7 +40,10 @@ public enum HarnessEvidence {
     /// The worktree's changes against HEAD now; nil outside a repository.
     /// ponytail: hashes every dirty file each call (O(dirty bytes)); a size+mtime cache if a huge dirty tree ever shows up
     public static func snapshot(_ root: URL) async -> Snapshot? {
-        guard let r = try? await GitRunner.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: root, timeout: .seconds(30), cap: 8 << 20),
+        // hc10: with the repo's own filter drivers off (`loopGit`), so a planted `filter.*.clean` cannot make an edit read
+        // as the committed content; under the request's sandbox as before
+        guard let r = try? await RouterLoopHost.loopGit(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: root,
+                                                        profile: GitRunner.sandbox, timeout: .seconds(30), cap: 8 << 20),
               r.status == 0 else { return nil }
         var out = Snapshot()
         var fields = r.stdout.split(separator: "\0", omittingEmptySubsequences: true).makeIterator()
@@ -103,9 +106,10 @@ public enum HarnessEvidence {
         }
     }
 
-    /// A file's SHA-256 ("-" when it cannot be read: gone, or a folder).
+    /// A file's SHA-256 ("-" when it cannot be read: gone, or a folder). hc10: "-" for anything but a regular file too, so a
+    /// FIFO or a device is never opened (it would block).
     static func contentHash(_ f: URL) -> String {
-        guard let d = try? Data(contentsOf: f, options: .mappedIfSafe) else { return "-" }
+        guard HarnessProtect.plainFile(f.path), let d = try? Data(contentsOf: f, options: .mappedIfSafe) else { return "-" }
         return hex(SHA256.hash(data: d))
     }
 

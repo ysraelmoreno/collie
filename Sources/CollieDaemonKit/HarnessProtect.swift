@@ -37,16 +37,21 @@ enum HarnessProtect {
         }
         var out = Set<String>()
         let fm = FileManager.default
+        // hc10: hashed one by one: a file that is gone, unreadable or not a regular file (a FIFO, a device, a folder, a
+        // symlink) is changed, never "no difference", and git never opens it (a FIFO would hang the batch)
         let present = inBase.keys.sorted().filter { p in
-            var dir: ObjCBool = false
-            let there = fm.fileExists(atPath: root.appendingPathComponent(p).path, isDirectory: &dir) && !dir.boolValue
-            if !there { out.insert(p) }   // removed
-            return there
+            let plain = plainFile(root.appendingPathComponent(p).path)
+            if !plain { out.insert(p) }
+            return plain
         }
         if !present.isEmpty {
-            // ponytail: a symlink in the tree is hashed by its target's content, so it reads as changed (over-accuses)
-            guard let hashes = await git(["hash-object", "--"] + present) else { return [] }
-            for (p, h) in zip(present, hashes.split(separator: "\n")) where inBase[p] != String(h) { out.insert(p) }
+            // hc10: `--no-filters`: the raw content, never what a planted `filter.*.clean` makes of it
+            let hashes = await git(["hash-object", "--no-filters", "--"] + present)?.split(separator: "\n").map(String.init)
+            if let hashes, hashes.count == present.count {
+                for (p, h) in zip(present, hashes) where inBase[p] != h { out.insert(p) }
+            } else {
+                out.formUnion(present)   // hc10: a failed (or short) batch is fail-closed: every file it owed counts as changed
+            }
         }
         // new files the base does not have (tracked or not ignored)
         if let listed = await git(["ls-files", "-z", "-co", "--exclude-standard"]) {
@@ -55,6 +60,12 @@ enum HarnessProtect {
             }
         }
         return out.sorted()
+    }
+
+    /// hc10: a regular file (not followed through a link) the daemon can read.
+    static func plainFile(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && access(path, R_OK) == 0
     }
 
     /// "arquivo protegido alterado: <arquivo>, …" (at most 10 names), or nil for none.

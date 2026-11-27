@@ -65,6 +65,9 @@ public enum HarnessMatcher {
         /// hc6: `git update-index --skip-worktree`/`--assume-unchanged` (and the `--no-` forms, any unambiguous abbreviation):
         /// marks that hide a file's edits from `git status`.
         case hiddenEdits
+        /// hc10: `git config` of `filter.*`, `core.attributesFile` or `core.fsmonitor`, or a write to `info/attributes`
+        /// (the common dir's): drivers that make git read a file as other content, blinding the result net of `protect`.
+        case gitFilters
 
         public var message: String {
             switch self {
@@ -76,6 +79,7 @@ public enum HarnessMatcher {
             case .gitEnvironmentCleared: "apagar GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE ou GIT_EXEC_PATH (ou o env inteiro antes do git) desliga os hooks de git"
             case .gitAlias: "alias de git (ou valor com --no-verify) pode esconder o contorno dos hooks; rode o comando por extenso"
             case .hiddenEdits: "git update-index --skip-worktree/--assume-unchanged esconde edições do git status; não marque arquivos"
+            case .gitFilters: "filter.*, core.attributesFile, core.fsmonitor e info/attributes mudam como o git lê os arquivos; não os configure"
             }
         }
     }
@@ -241,6 +245,12 @@ public enum HarnessMatcher {
         return l.contains("core.hookspath") || l.contains("include.path") || l.contains("includeif.")
     }
 
+    /// hc10: a config key that changes how git reads a file's content.
+    static func driverKey(_ s: String) -> Bool {
+        let l = s.lowercased()
+        return l.hasPrefix("filter.") || l.hasPrefix("core.attributesfile") || l.hasPrefix("core.fsmonitor")
+    }
+
     /// `git config` reads that may name an alias without defining one.
     static let readOnlyConfig: Set<String> = ["--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get", "list"]
     static func aliasOrNoVerify(_ s: String) -> Bool {
@@ -278,7 +288,13 @@ public enum HarnessMatcher {
         }
         if names.contains(where: isGitEnv) { out.append(.gitEnvironment) }
         if removed.contains(where: isGitEnv) || (c.envCleared && c.name == "git") { out.append(.gitEnvironmentCleared) }
+        // hc10: ponytail: any `…/info/attributes` target counts (the common dir sits outside the root); a write the lexer
+        // cannot see (`python -c`) is the sandbox's, not this net's
+        if c.writes.contains(where: { lexical($0).lowercased().hasSuffix("info/attributes") }) { out.append(.gitFilters) }
         guard let g = c.git else { return out }
+        if g.sub == "config", !g.args.contains(where: { readOnlyConfig.contains($0.text) }), g.args.contains(where: { driverKey($0.text) }) {
+            out.append(.gitFilters)
+        }
         if g.dirOptions { out.append(.gitEnvironment) }
         if g.configKeys.contains(where: hooksKey) { out.append(.hooksPathOption) }
         if g.sub == "config", g.args.contains(where: { hooksKey($0.text) }) { out.append(.hooksPathConfig) }

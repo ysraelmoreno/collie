@@ -5,19 +5,13 @@ import CollieProtocol
 @testable import CollieDaemonKit
 
 /// hc8 (docs/superpowers/specs/harness3/hc8.md): the check's record is not forgeable (the tree before and after, and its
-/// `head`) and a push is judged by what it sends. Every test goes through the daemon's own paths: `harness.check` and
-/// `harness.git` by request, the PreToolUse's `checkPassed` by the router's `harnessCheckPassed` (the function `guard.hook`
-/// hands `HarnessHook.pretool`). Real git in a temporary repository; no clock.
+/// `head`) and a push is judged by what it sends. Every test goes through the daemon's own requests: `harness.check`,
+/// `harness.git` (the pre-push hook) and `guard.hook` (Claude's `pretool`, Cursor's `cursor-pretool`), from a real agent
+/// terminal. Real git in a temporary repository; no clock.
 
 private let pushGate = #"{ "version": 1, "gate": "true", "harness": { "guardrails": { "requireBefore": [ { "match": "git push*", "check": "gate" } ] } } }"#
 private let zero = String(repeating: "0", count: 40)
 
-private func loaded(_ text: String) throws -> HarnessHook.Loaded {
-    switch ProjectWorkConfig.parse(Data(text.utf8)) {
-    case .success(let ok): return .file(ok.config)
-    case .failure(let e): throw ProtocolError(code: .invalidArgs, message: "bad fixture: \(e.message)")
-    }
-}
 @discardableResult
 private func git(_ args: [String], _ dir: URL) async throws -> String {
     let r = try await GitRunner.run(args, in: dir)
@@ -25,9 +19,9 @@ private func git(_ args: [String], _ dir: URL) async throws -> String {
     return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// One shell terminal in `repo` (with `file` committed) under a daemon.
+/// One agent terminal (Claude by default, a stand-in process) in `repo` under a daemon.
 private struct Rig {
-    let d: Daemon, p: Paths, repo: URL, id: String, tid: UUID, token: String, file: String
+    let d: Daemon, p: Paths, repo: URL, id: String, tid: UUID, token: String, cursor: Bool
 
     func call(_ command: String, _ args: [String: JSONValue] = [:]) async throws -> [String: JSONValue] {
         let r = try await send(p, Request(id: "c", terminalId: id, token: token, command: command, args: args), timeoutSeconds: 60)
@@ -42,31 +36,43 @@ private struct Rig {
         if case .string(let m)? = o["output"] { return (o["exit"], m) }
         return (o["exit"], "")
     }
-    /// The PreToolUse of a Bash `command`, with the router's own `checkPassed`. nil: allowed; else the refusal.
+    /// The agent's PreToolUse of a shell `command`, by `guard.hook` (Cursor's payload on a Cursor terminal). nil: allowed;
+    /// else the refusal's text.
     func pretool(_ command: String) async throws -> String? {
-        let l = try loaded(file)
-        let passed = await d.router.harnessCheckPassed(tid, root: repo, loaded: l, command: command)
-        let payload = try JSONSerialization.data(withJSONObject: ["session_id": "s", "tool_name": "Bash", "tool_input": ["command": command]])
-        var s = HarnessHook.Session()
-        let r = await HarnessHook.pretool(payload: payload, loaded: l, loopRunning: false, root: repo.path, session: &s, checkPassed: passed, ask: { _ in nil })
-        switch r {
-        case .none: return nil
-        case .deny(let m): return m
-        default: return "\(r)"
-        }
+        let payload: [String: Any] = cursor
+            ? ["conversation_id": "s", "hook_event_name": "preToolUse", "tool_name": "Shell", "tool_input": ["command": command, "cwd": repo.path]]
+            : ["session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": ["command": command]]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+        let o = try await call("guard.hook", ["event": .string(cursor ? "cursor-pretool" : "pretool"), "payload": .string(json)])
+        if o["kind"] == .string("none") { return nil }
+        if case .string(let t)? = o["text"] { return t }
+        return "\(o)"
     }
     func head(_ rev: String = "HEAD") async throws -> String { try await git(["rev-parse", rev], repo) }
 }
 
-private func rig(_ file: String = pushGate, _ body: (Rig) async throws -> Void) async throws {
-    let repo = try await makeRepo()
+/// `committed: false`: a repository with no commit at all, whose harness is the repository's base (adopted earlier).
+private func rig(_ file: String = pushGate, cursor: Bool = false, committed: Bool = true, _ body: (Rig) async throws -> Void) async throws {
+    let repo: URL
+    if committed {
+        repo = try await makeRepo()
+        try await commit("collie-work.json", file, in: repo)
+    } else {
+        repo = FileManager.default.temporaryDirectory.appendingPathComponent("hpe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try await git(["init", "-b", "main"], repo)
+        try "x\n".write(to: repo.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
+    }
     defer { try? FileManager.default.removeItem(at: repo) }
-    try await commit("collie-work.json", file, in: repo)
     try await withDaemon { d, p in
+        if !committed, let f = await HarnessPin.repoFile(root: repo, daemonRoot: p.root) {
+            HarnessPin.save(HarnessPin.Pin(head: String(repeating: "c", count: 40), data: Data(file.utf8)), to: f)
+        }
         let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
-                                          args: ["name": .string("A"), "preset": .string("shell"), "cwd": .string(repo.path)]))
+                                          args: ["name": .string("A"), "preset": .string(cursor ? "cursor" : "claude"), "cwd": .string(repo.path),
+                                                 "command": .string("echo T=$COLLIE_TOKEN; exec cat")]))
         guard case .object(let o)? = r.result, case .string(let id)? = o["id"], let tid = UUID(uuidString: id) else { throw ProtocolError(code: .internal, message: "\(r)") }
-        try await body(Rig(d: d, p: p, repo: repo, id: id, tid: tid, token: try await tokenOf(d, id), file: file))
+        try await body(Rig(d: d, p: p, repo: repo, id: id, tid: tid, token: try await tokenOf(d, id, echo: false), cursor: cursor))
     }
 }
 private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref) \(zero)\n" }
@@ -179,21 +185,14 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
     }
 
     @Test func aRepositoryWithoutACommitNeverPasses() async throws {
-        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("hpe-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: repo) }
-        try await git(["init", "-b", "main"], repo)
-        let tree = try #require(await HarnessEvidence.treeHash(repo))
-        // a record made there has an empty `head`: the push of HEAD (or of anything) does not resolve to it
-        var store = HarnessEvidence.Store()
-        let t = UUID()
-        store.record(HarnessEvidence.Record(name: "gate", passed: true, treeHash: tree, head: ""), for: t)
-        for line in ["git push origin main", "git push", "git push origin HEAD:main"] {
-            let heads = await PushHeads.resolve(command: line, resolveRev: HarnessEvidence.resolver(repo))
-            #expect(heads.isPush && !store.passed("gate", for: t, tree: tree, heads: heads), "\(line): \(heads)")
+        try await rig(committed: false) { r throws in
+            let o = try await r.check()
+            #expect(o["head"] == .string(""), "no commit: nothing for a push to match \(o)")
+            for line in ["git push origin main", "git push", "git push origin HEAD:main", "git push --all origin"] {
+                #expect(try await r.pretool(line) != nil, "\(line)")
+            }
+            #expect(try await r.prePush(line("refs/heads/main", String(repeating: "b", count: 40))).exit == .number(1))
         }
-        let none = await PushHeads.resolve(prePush: "refs/heads/main \(String(repeating: "b", count: 40)) refs/heads/main \(zero)", resolveRev: HarnessEvidence.resolver(repo))
-        #expect(!store.passed("gate", for: t, tree: tree, heads: none))
     }
 
     // MARK: a commit in the same line
@@ -233,6 +232,18 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
             #expect(try await r.prePush(line("refs/heads/main", head)).exit == .number(0))
             #expect(try await r.pretool("git push origin HEAD~1:main") != nil)
             #expect(try await r.pretool("git push origin \(head):main") == nil)
+        }
+    }
+
+    /// Cursor's `preToolUse` reaches the same heads (its Shell command is read out of its own payload).
+    @Test func cursorsPretoolJudgesThePushByTheRecordedHead() async throws {
+        try await rig(cursor: true) { r throws in
+            #expect(try await r.pretool("git push origin HEAD:main")?.contains("rode `collie harness check gate`") == true)
+            let o = try await r.check()
+            #expect(o["head"] == .string(try await r.head()), "\(o)")
+            #expect(try await r.pretool("git push origin HEAD:main") == nil)
+            #expect(try await r.pretool("git push origin HEAD~1:main") != nil)
+            #expect(try await r.pretool("git push --delete origin x") == nil)
         }
     }
 

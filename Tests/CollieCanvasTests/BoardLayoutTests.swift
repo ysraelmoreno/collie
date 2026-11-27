@@ -3,7 +3,7 @@ import Testing
 @testable import CollieCanvas
 
 private func ctx(_ id: String, _ content: CGRect?) -> BoardLayout.Context { .init(id: id, content: content) }
-private let r = { (x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) in CGRect(x: x, y: y, width: w, height: h) }
+private func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
 
 @Suite struct BoardLayoutTests {
     @Test func secondStartsAfterFirstPlusGap() {
@@ -25,7 +25,8 @@ private let r = { (x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) in CGRect(x: 
         for x in b {
             #expect(x.rect.height == 200)
             #expect(x.shift == .zero)
-            #expect([x.rect.minX, x.rect.minY, x.rect.width, x.rect.height].allSatisfy(\.isFinite))
+            let finite = [x.rect.minX, x.rect.minY, x.rect.width, x.rect.height].allSatisfy(\.isFinite)
+            #expect(finite)
         }
         #expect(b[1].rect.minY == 234 && b[2].rect.minY == 468)
     }

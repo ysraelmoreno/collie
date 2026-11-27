@@ -45,7 +45,7 @@ enum TodosBoards {
     /// `width`: the canvas's; widened to the widest content so no node overflows its board.
     static func projection(contexts: [Context], frames: [UUID: CGRect], width: CGFloat = 1200) -> Projection {
         let content = contexts.map { c in
-            c.nodes.compactMap { frames[$0] }.reduce(nil as CGRect?) { $0.map { u in u.union($1) } ?? $1 }
+            c.nodes.compactMap { frames[$0] }.reduce(nil as CGRect?) { acc, f in acc.map { $0.union(f) } ?? f }
         }
         let w = max(width, (content.compactMap { $0?.width }.max() ?? 0) + 2 * pad)
         let boards = BoardLayout.stack(zip(contexts, content).map { BoardLayout.Context(id: $0.tab, content: $1) },

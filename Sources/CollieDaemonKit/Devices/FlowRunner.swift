@@ -87,8 +87,8 @@ extension FlowPlan.Step {
 /// smallest node's subtree (a leaf: its parent's, the slider of a thumb), a full-screen node excepted. A label is
 /// destructive when, ignoring case and accents, it holds one of `destructiveLabels` as whole words. A target that
 /// resolves to nothing is classified by its own text only. wg3: a swipe brings its end point too; a launch, its activity's
-/// name (`TransferActivity` → "transfer"); an activation key (`activation`) is classified by `keyCheck`. Typing is not.
-/// ponytail: a `text "…\n"` in a payment field submits it unclassified. Upgrade: classify a typed newline as an Enter.
+/// name (`TransferActivity` → "transfer"); an activation key (`activation`) is classified by `keyCheck`. wg5 (m2): a
+/// `text` holding a line break (`submits`) is an Enter, classified the same way; other typing is not.
 enum FlowClassifier {
     /// Verbs and labels (pt and en) that spend money, send, delete, or leave the account. Extend here.
     static let destructiveLabels: [String] = [
@@ -101,14 +101,21 @@ enum FlowClassifier {
     ]
 
     /// wg3: Android keycodes that press the focused node or submit its field: ENTER, DPAD_CENTER, SPACE, NUMPAD_ENTER.
-    static let activationKeycodes: Set<Int32> = [66, 23, 62, 160]
+    /// wg5 (m1): and the gamepad buttons AOSP's `Generic.kcm` falls back to DPAD_CENTER: BUTTON_A 96, BUTTON_C 98,
+    /// BUTTON_X 99, BUTTON_Z 101, BUTTON_THUMBL 106, BUTTON_THUMBR 107, BUTTON_START 108 (BUTTON_B/Y fall back to BACK,
+    /// BUTTON_SELECT/MODE to MENU: not activation). Any other numeric keycode is activation unless `navigationKeycodes`.
+    static let activationKeycodes: Set<Int32> = [66, 23, 62, 160, 96, 98, 99, 101, 106, 107, 108]
+    /// wg5 (m1): the keys `AndroidKeys` names that only navigate or edit (Home, Back, arrows, volume, power, Tab, Del,
+    /// Menu, Escape, Forward Del, App Switch): a numeric keycode outside them is pressed as an activation (fail-closed).
+    static let navigationKeycodes: Set<Int32> = [3, 4, 19, 20, 21, 22, 24, 25, 26, 61, 67, 82, 111, 112, 187]
     /// wg3: the iOS HID usages that do the same: Return, Space, Keypad Enter.
     static let activationUsages: Set<UInt8> = [40, 44, 88]
 
     /// wg3: `key` presses the focus on that platform (`ios` nil: on either, for the runner, which does not know the device).
     /// Navigation keys (Tab, arrows, Back, Home) are not activation keys.
     static func activation(_ key: String, ios: Bool?) -> Bool {
-        let android = AndroidKeys.keycode(named: key).map(activationKeycodes.contains) ?? false
+        let code = AndroidKeys.keycode(named: key)
+        let android = code.map { activationKeycodes.contains($0) || (Int32(key) != nil && !navigationKeycodes.contains($0)) } ?? false
         let apple = IOSKeys.button(named: key) == nil && (IOSKeys.usage(named: key).map(activationUsages.contains) ?? false)
         switch ios {
         case true?: return apple
@@ -116,6 +123,9 @@ enum FlowClassifier {
         case nil: return android || apple
         }
     }
+
+    /// wg5 (m2): a typed text with a line break submits like Enter.
+    static func submits(_ text: String) -> Bool { text.contains { $0 == "\n" || $0 == "\r" || $0 == "\r\n" } }
 
     /// wg3: a text field, where an activation key submits the form (its labels are not the submit button's).
     static func editable(_ n: UINode) -> Bool { n.password || ["EditText", "TextField", "SearchField"].contains { n.cls.contains($0) } }
@@ -355,7 +365,10 @@ struct FlowRunner: Sendable {
             if step.expectSig != nil { args["then"] = .string("screen"); args["settle"] = .string("stable") }
             // wg3: an activation key (Enter, DPAD_CENTER, Space…) too; navigation keys never
             if guarded, !confirmed, command == "device.tap" || command == "device.swipe"
-                || (command == "device.key" && FlowClassifier.activation(step.target, ios: nil)) { args["guard"] = .string("destructive") }
+                || (command == "device.key" && FlowClassifier.activation(step.target, ios: nil))
+                || (command == "device.text" && args["text"].map { if case .string(let t) = $0 { FlowClassifier.submits(t) } else { false } } == true) {
+                args["guard"] = .string("destructive")   // wg5 (m2): a text with a line break is an Enter
+            }
             // wg2: a touch, swipe, text or key with no expectSig settles too (`settle: stable`, the expectSig rule) before
             // the next step reads; the last step has no next read
             if guarded, !confirmed, step.expectSig == nil, i + 1 < plan.steps.count, ["tap", "swipe", "text", "key"].contains(step.action) {

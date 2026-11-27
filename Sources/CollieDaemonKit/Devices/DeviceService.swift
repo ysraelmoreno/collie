@@ -274,7 +274,8 @@ actor DeviceService {
         /// the check, so nothing but the touch follows the read.
         // wf1: `guard: "destructive"` (the FlowRunner's): the target classified in the read this command resolves it in;
         // wg3: an activation key's focus too (a navigation key: nil, unclassified)
-        let step = ["device.tap", "device.swipe", "device.key"].contains(command) ? try Self.guardStep(command, args, ios: ios) : nil
+        // wg5 (m2): a text with a line break as the key Enter
+        let step = ["device.tap", "device.swipe", "device.key", "device.text"].contains(command) ? try Self.guardStep(command, args, ios: ios) : nil
         let online = step != nil
         if online { if ios { try await requireBooted(serial) } else { try await requireOnline(serial) } }
         /// `guarded` (wf1): the node a guarded tap touches, classified in the read it came from; never looked up again.
@@ -428,7 +429,7 @@ actor DeviceService {
             args["ref"] = touched.map { .string($0.ref) }
             if let step { try FlowClassifier.guardCheck(step, nodes: nodes, touching: touched) }
             if step != nil, panel.state["platform"] != .string("ios"), let t = touched { try FlowClassifier.enabledCheck(t, in: nodes) }   // wg1
-        } else if let step, command == "device.key" {   // wg3: what the key presses, in its own read
+        } else if let step, step.action == "key" {   // wg3: what the key presses, in its own read (wg5: a text's line break too)
             tree = try await read()
             try FlowClassifier.keyCheck(step, nodes: tree, ios: ios)
         } else if var step {
@@ -685,6 +686,10 @@ actor DeviceService {
         if command == "device.key" {
             guard let k = s("key"), FlowClassifier.activation(k, ios: ios) else { return nil }
             return FlowPlan.Step(action: "key", target: k)
+        }
+        if command == "device.text" {   // wg5 (m2): its line break presses the focus as Enter does; other text: unguarded
+            guard let t = s("text"), FlowClassifier.submits(t) else { return nil }
+            return FlowPlan.Step(action: "key", target: "Enter")
         }
         let target = if let t = s("text") { t } else if let i = s("id") { "id:" + i } else if let r = s("ref") { "ref:" + r } else { try xy(["x", "y"]) }
         return FlowPlan.Step(action: "tap", target: target)

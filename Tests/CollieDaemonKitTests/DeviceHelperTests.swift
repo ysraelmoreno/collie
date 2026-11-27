@@ -61,6 +61,9 @@ final class FakeHelper: @unchecked Sendable {
 
     func set(clickError: String?) { lock.withLock { self.clickError = clickError } }
     private var clickError: String?
+    /// wg5 (m3): every `click` is read and its connection closed with no answer (it may have acted; the daemon cannot know).
+    func set(dropClicks: Bool) { lock.withLock { self.dropClicks = dropClicks } }
+    private var dropClicks = false
 
     func set(dumps: [String]) { lock.withLock { queue = dumps.map { $0.replacingOccurrences(of: "\n", with: "") } } }
     private var queue: [String] = []
@@ -109,6 +112,7 @@ final class FakeHelper: @unchecked Sendable {
             reply = empty ? #"{"ok":true,"root":true,"nodes":[],"id":1}"#
                 : nodes.map { #"{"ok":true,"root":true,"id":1,"nodes":\#($0)}"# }
                 ?? #"{"ok":true,"root":true,"id":1,"nodes":[{"p":[0],"text":"Combos","desc":"","id":"","cls":"android.widget.TextView","b":[0,0,10,10],"clk":true,"sel":false,"chk":false,"en":true,"foc":false,"scr":false,"pw":false}]}"#
+        case "click" where lock.withLock({ dropClicks }): close(c); return   // wg5: the click taken, never answered
         case "click":
             let stale = lock.withLock { () -> Bool in
                 guard gone > 0 else { return false }

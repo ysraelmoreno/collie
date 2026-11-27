@@ -28,7 +28,8 @@ public enum HarnessEvidence {
         public mutating func drop(_ t: UUID) { byTerminal[t] = nil }
     }
 
-    /// Each path `git status` lists (tracked changes and untracked files, not ignored ones) → its status and content hash.
+    /// Each path `git status` lists (tracked changes and untracked files, not ignored ones) → its status and content hash;
+    /// hc6: plus every `skip-worktree`/`assume-unchanged` file and the untracked ones only `info/exclude` hides.
     public typealias Snapshot = [String: String]
 
     /// The worktree's changes against HEAD now; nil outside a repository.
@@ -43,6 +44,24 @@ public enum HarnessEvidence {
             let xy = String(f.prefix(2)), path = String(f.dropFirst(3))
             if xy.contains("R") || xy.contains("C") { _ = fields.next() }   // the rename's source follows
             out[path] = xy + ":" + contentHash(root.appendingPathComponent(path))
+        }
+        // hc6: `git status` does not see a `skip-worktree`/`assume-unchanged` file (`ls-files -v` tag `S` / lowercase), nor an
+        // untracked one only `.git/info/exclude` (or the global excludes) hides; both enter by content.
+        // ponytail: the clean unflagged tracked files stay out (status already compared them by content); every flagged
+        // file is hashed each call, a cache if a repo ever flags thousands
+        if let v = try? await GitRunner.run(["ls-files", "-v", "-z"], in: root, timeout: .seconds(30), cap: 8 << 20), v.status == 0 {
+            for e in v.stdout.split(separator: "\0", omittingEmptySubsequences: true) where e.count > 2 {
+                guard let tag = e.first, tag == "S" || tag.isLowercase else { continue }
+                let path = String(e.dropFirst(2))
+                if out[path] == nil { out[path] = String(tag) + ":" + contentHash(root.appendingPathComponent(path)) }
+            }
+        }
+        if let o = try? await GitRunner.run(["ls-files", "-o", "-z", "--exclude-per-directory=.gitignore"], in: root,
+                                            timeout: .seconds(30), cap: 8 << 20), o.status == 0 {
+            for f in o.stdout.split(separator: "\0", omittingEmptySubsequences: true) {
+                let path = String(f)
+                if out[path] == nil { out[path] = "??:" + contentHash(root.appendingPathComponent(path)) }
+            }
         }
         return out
     }

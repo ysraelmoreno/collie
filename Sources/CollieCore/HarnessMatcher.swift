@@ -62,6 +62,9 @@ public enum HarnessMatcher {
         case gitEnvironmentCleared
         /// hb2: defining a git alias (`git -c alias.*`, `git config … alias.*`), or a `-c`/`config` value with `--no-verify`.
         case gitAlias
+        /// hc6: `git update-index --skip-worktree`/`--assume-unchanged` (and the `--no-` forms, any unambiguous abbreviation):
+        /// marks that hide a file's edits from `git status`.
+        case hiddenEdits
 
         public var message: String {
             switch self {
@@ -72,6 +75,7 @@ public enum HarnessMatcher {
             case .commitTree: "git commit-tree cria commit sem os hooks; use git commit"
             case .gitEnvironmentCleared: "apagar GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE ou GIT_EXEC_PATH (ou o env inteiro antes do git) desliga os hooks de git"
             case .gitAlias: "alias de git (ou valor com --no-verify) pode esconder o contorno dos hooks; rode o comando por extenso"
+            case .hiddenEdits: "git update-index --skip-worktree/--assume-unchanged esconde edições do git status; não marque arquivos"
             }
         }
     }
@@ -238,6 +242,14 @@ public enum HarnessMatcher {
         return l.hasPrefix("alias.") || l.contains("--no-verify")
     }
 
+    /// hc6: an `update-index` option that sets or clears a hiding mark (`--sk`, `--as`, `--no-sk`, `--no-as` are unambiguous).
+    /// Decision: the flag alone blocks, with or without a path (without one it is a no-op, never needed).
+    static func hidesEdits(_ a: String) -> Bool {
+        let o = String(a.prefix { $0 != "=" })
+        return ["--sk", "--as", "--no-sk", "--no-as"].contains { o.hasPrefix($0) }
+            && ["--skip-worktree", "--assume-unchanged", "--no-skip-worktree", "--no-assume-unchanged"].contains { $0.hasPrefix(o) }
+    }
+
     static func builtIns(_ c: Command) -> [BuiltIn] {
         var out: [BuiltIn] = []
         var names = c.assignments, removed = c.unsets
@@ -268,6 +280,7 @@ public enum HarnessMatcher {
         if g.sub == "config", !g.args.contains(where: { readOnlyConfig.contains($0.text) }),
            g.args.contains(where: { aliasOrNoVerify($0.text) }) { out.append(.gitAlias) }
         if g.sub == "commit-tree" { out.append(.commitTree) }
+        if g.sub == "update-index", g.args.contains(where: { hidesEdits($0.text) }) { out.append(.hiddenEdits) }
         if g.noVerify { out.append(.noVerify) }
         return out
     }

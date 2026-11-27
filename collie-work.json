@@ -1,11 +1,11 @@
 {
   "version": 1,
   "gate": "scripts/ci/lint.sh && scripts/ci/check-architecture.sh",
-  "smoke": "swift test --disable-sandbox --skip MemoryEventEmissionTests --filter WorkLoopTests --filter AttemptMachineTests --filter WorkStoreTests --filter LoopJournalTests --filter CommandsTests",
+  "smoke": "swift test --disable-sandbox --filter WorkLoopTests --filter AttemptMachineTests --filter WorkStoreTests --filter LoopJournalTests --filter CommandsTests",
   "areas": {
-    "work": "swift test --disable-sandbox --skip MemoryEventEmissionTests --filter WorkCommandTests --filter WorkLoopReviewTests --filter LaneHostTests",
-    "factory": "swift test --disable-sandbox --skip MemoryEventEmissionTests --filter FactoryDoctorTests --filter FactoryProfileTests --filter FactoryBaitTests --filter FactoryModelsTests --filter RatchetTests",
-    "ask": "swift test --disable-sandbox --skip MemoryEventEmissionTests --filter AskTests --filter AskClockTests"
+    "work": "swift test --disable-sandbox --filter WorkCommandTests --filter WorkLoopReviewTests --filter LaneHostTests",
+    "factory": "swift test --disable-sandbox --filter FactoryDoctorTests --filter FactoryProfileTests --filter FactoryBaitTests --filter FactoryModelsTests --filter RatchetTests",
+    "ask": "swift test --disable-sandbox --filter AskTests --filter AskClockTests"
   },
   "factory": {
     "version": 1,

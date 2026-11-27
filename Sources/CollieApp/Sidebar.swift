@@ -16,8 +16,6 @@ struct Sidebar: View {
     @State private var folded: Set<UUID> = []
     @State private var showLots = false
     @State private var showFactory = false
-    /// The andar whose header was clicked last (w2-3 turns it into the andar's tab). Local, like `folded`.
-    @State private var selectedAndar: UUID?
     /// Non-nil: the "Novo andar" sheet is open for that paddock.
     @State private var newAndarIn: Paddock?
     /// `admin.andar.list` of the current paddock (which worktrees are missing); reloaded as its andares change.
@@ -169,7 +167,8 @@ struct Sidebar: View {
         let client = ctx.client
         let groups = SidebarModel.andarGroups(andares: client.andares, terminals: client.terminals, connections: client.connections,
                                               badges: client.badges, pending: pending, panels: client.panels, paddock: p,
-                                              collapsed: folded, selected: selectedAndar, infos: andarInfos)
+                                              collapsed: folded, selected: NewAgentTarget.andar(for: ctx.tabs.tab(paddock: p, andares: client.andares)),
+                                              infos: andarInfos)
         return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(tr("Andares", "Andares")).font(.collieUI(11, .medium)).foregroundStyle(Color.collieMuted).accessibilityAddTraits(.isHeader)
@@ -199,7 +198,7 @@ struct Sidebar: View {
         let chipText = g.missing ? tr("sem worktree", "worktree missing") : g.state.label
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 6) {
-                Button { selectedAndar = g.id } label: {
+                Button { ctx.tabs.pick(.andar(g.id), paddock: paddock) } label: {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "square.stack.3d.up").font(.system(size: 10)).foregroundStyle(Color.collieMuted)
                             .padding(.top, 3).accessibilityHidden(true)

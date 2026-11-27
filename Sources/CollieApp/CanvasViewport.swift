@@ -14,6 +14,8 @@ struct CanvasView: NSViewRepresentable {
     let canvas: CanvasState
     let root: URL
     let store: PanelViewStore
+    /// w2-3: the paddock's tab (what the canvas shows) and each tab's view.
+    var tabs = TabViewport()
     var onNewTerminal: (CGPoint) -> Void = { _ in }
     var onOpenPanel: (CGPoint) -> Void = { _ in }
     var onEdit: (UUID) -> Void = { _ in }
@@ -24,7 +26,7 @@ struct CanvasView: NSViewRepresentable {
     /// false while Preferências covers the canvas (Esc is theirs then).
     var active = true
     func makeNSView(context: Context) -> CanvasViewport {
-        let v = CanvasViewport(client: client, canvas: canvas, root: root, store: store)
+        let v = CanvasViewport(client: client, canvas: canvas, root: root, store: store, tabs: tabs)
         updateNSView(v, context: context)
         return v
     }
@@ -44,6 +46,7 @@ struct CanvasView: NSViewRepresentable {
     private let canvas: CanvasState
     private let root: URL
     private let store: PanelViewStore
+    private let tabs: TabViewport
     private var panelViews: [UUID: PanelNodeView] = [:]
     private var nodes: [UUID: NodeController] = [:]
     private var views: [UUID: TerminalNodeView] = [:]
@@ -85,8 +88,8 @@ struct CanvasView: NSViewRepresentable {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    init(client: DaemonClient, canvas: CanvasState, root: URL, store: PanelViewStore) {
-        self.client = client; self.canvas = canvas; self.root = root; self.store = store
+    init(client: DaemonClient, canvas: CanvasState, root: URL, store: PanelViewStore, tabs: TabViewport = TabViewport()) {
+        self.client = client; self.canvas = canvas; self.root = root; self.store = store; self.tabs = tabs
         minimap = Minimap(canvas: canvas)
         leashes = LeashLayer(client: client, canvas: canvas)
         fsBar = NSHostingView(rootView: FullscreenBar(client: client, canvas: canvas, info: fsInfo))
@@ -191,22 +194,26 @@ struct CanvasView: NSViewRepresentable {
         guard !tornDown else { return }
         guard layoutLoaded else { loadLayoutOnce(); return }
         let size = bounds.size
-        let ids = visibleTerminals(client.terminals, paddock: client.currentPaddock).map(\.id)   // this paddock only
-        let panelIds = visiblePanels(client.panels, paddock: client.currentPaddock).filter { $0.placement == .canvas }.map(\.id)
+        // this paddock's tab only (w2-3): the base, one andar, or all of it
+        let current = client.currentPaddock
+        let tab = tabs.tab(paddock: client.paddocks.first { $0.id == current }, andares: client.andares)
+        let shown = CanvasScope.shownIds(tab: tab, paddock: current, terminals: client.terminals, panels: client.panels)
+        let ids = client.terminals.map(\.id).filter(shown.contains)
+        let panelIds = client.panels.map(\.id).filter(shown.contains)
         if client.state == .connected {
             // frames of other paddocks (and of docked panels, kept for when they return to the canvas) stay
             let live = Set(client.terminals.map(\.id)).union(client.panels.map(\.id))
             for id in canvas.frames.keys where !live.contains(id) { canvas.frames[id] = nil }
         }
-        let shown = Set(ids + panelIds)
         if canvas.shown != shown { canvas.shown = shown }
+        if size.width > 0 { tabs.enter(.init(paddock: current, tab: tab), canvas: canvas, viewport: size) }
         for id in ids + panelIds where canvas.frames[id] == nil {
             // beside whoever it is leashed to (summon leashes the new terminal to its creator) that already has a frame
             let creator = client.connections.lazy.compactMap { $0.a == id ? $0.b : $0.b == id ? $0.a : nil }
                 .compactMap { self.canvas.frames[$0] }.first
             canvas.place(id, viewport: size, near: creator)
         }
-        if let f = canvas.fullscreen, !shown.contains(f), client.state == .connected { canvas.fullscreen = nil }   // closed, or another paddock
+        if let f = canvas.fullscreen, !shown.contains(f), client.state == .connected { canvas.fullscreen = nil }   // closed, another paddock or tab
 
         // Tela cheia: only that node, at the viewport's size (so a terminal's PTY follows); the rest is left as it was.
         let fs = canvas.fullscreen, full = Self.fullscreenFrame(viewport: size)
@@ -254,7 +261,7 @@ struct CanvasView: NSViewRepresentable {
             v.frame = id == fs ? full : CGRect(origin: canvas.toScreen(f.origin), size: CGSize(width: f.width * zoom, height: f.height * zoom))
             v.setInteractive(interactive)
         }
-        syncLoopFloats(fs == nil ? LoopFloat.make(work: client.workFeed.work, terminals: visibleTerminals(client.terminals, paddock: client.currentPaddock)) : [])
+        syncLoopFloats(fs == nil ? LoopFloat.make(work: client.workFeed.work, terminals: client.terminals.filter { shown.contains($0.id) }) : [])
         syncFullscreenChrome(fs)
         if (canvas.offset, zoom) != lastGrid { lastGrid = (canvas.offset, zoom); needsDisplay = true }
         minimap.viewport = size

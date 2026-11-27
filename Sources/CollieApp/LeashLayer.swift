@@ -25,7 +25,7 @@ import CollieTheme
 
     /// Reads connections, frames, offset and zoom (call from an observation-tracked `sync`).
     func update() {
-        _ = client.connections; _ = client.terminals; _ = client.panels; _ = client.currentPaddock; _ = canvas.frames; _ = canvas.offset; _ = canvas.zoom
+        _ = client.connections; _ = client.terminals; _ = client.panels; _ = client.currentPaddock; _ = canvas.frames; _ = canvas.offset; _ = canvas.zoom; _ = canvas.shown
         if let s = selected, !client.connections.contains(s) { selected = nil }
         needsDisplay = true
     }
@@ -52,11 +52,9 @@ import CollieTheme
         return (p0, CGPoint(x: p0.x + k.x, y: p0.y + k.y), CGPoint(x: p1.x - k.x, y: p1.y - k.y), p1)
     }
 
-    /// Both ends (terminals or canvas panels) on the current paddock.
+    /// Both ends (terminals or canvas panels) on the canvas: the current paddock's tab (`canvas.shown`, w2-3).
     private func shown(_ c: Connection) -> Bool {
-        let f = client.currentPaddock
-        let ids = Set(visibleTerminals(client.terminals, paddock: f).map(\.id))
-            .union(visiblePanels(client.panels, paddock: f).filter { $0.placement == .canvas }.map(\.id))
+        guard let ids = canvas.shown else { return true }
         return ids.contains(c.a) && ids.contains(c.b)
     }
 

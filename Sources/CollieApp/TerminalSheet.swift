@@ -11,6 +11,8 @@ struct TerminalSheet: View {
     let client: DaemonClient
     let canvas: CanvasState
     let mode: Mode
+    /// w2-3: create inside this andar (the andar tab shown); nil: the base.
+    let andar: Andar?
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var presetRaw: String
@@ -24,8 +26,8 @@ struct TerminalSheet: View {
 
     private static let trustedKey = "new.claudeFolders"   // folders where a claude terminal was already created
 
-    init(client: DaemonClient, canvas: CanvasState, mode: Mode) {
-        self.client = client; self.canvas = canvas; self.mode = mode
+    init(client: DaemonClient, canvas: CanvasState, mode: Mode, andar: Andar? = nil) {
+        self.client = client; self.canvas = canvas; self.mode = mode; self.andar = andar
         let d = UserDefaults.standard
         switch mode {
         case .create:
@@ -181,7 +183,8 @@ struct TerminalSheet: View {
         Task {
             do {
                 let id = try await client.spawn(name: n, preset: preset, command: preset == .custom ? c : nil, cwd: dir,
-                                           shepherd: shepherd, paddock: paddock?.name, sandbox: free ? .free : .sandboxed)
+                                           shepherd: shepherd, paddock: paddock?.name, sandbox: free ? .free : .sandboxed,
+                                           andar: andar?.name)
                 if let l = chosenLot { try await client.setLot(n, l.name) }   // grouping only, never a leash
                 if case .create(let at?) = mode {
                     canvas.setFrame(CGRect(origin: at, size: CanvasState.defaultTerminalSize), for: id)

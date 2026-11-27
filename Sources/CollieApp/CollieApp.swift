@@ -40,6 +40,7 @@ enum Config {
 @main struct CollieApp: App {
     @State private var client = DaemonClient(paths: Paths(root: Config.root))
     @State private var canvas = CanvasState()
+    @State private var tabs = TabViewport()
     @State private var consented: Bool
     @State private var error: String?
     @State private var paletteOpen = false
@@ -357,6 +358,12 @@ struct ContentView: View {
         }
     }
 
+    /// w2-3: a new terminal goes into the andar of the andar tab shown (`NewAgentTarget`); the base otherwise.
+    private var newAgentAndar: Andar? {
+        let p = client.paddocks.first { $0.id == client.currentPaddock }
+        return NewAgentTarget.andar(for: tabs.tab(paddock: p, andares: client.andares)).flatMap { id in client.andares.first { $0.id == id } }
+    }
+
     private var shell: ShellContext {
         ShellContext(client: client, canvas: canvas, paddocks: paddocks, usage: usage,
                      usageOpen: $usageOpen, newTerminal: { sheet = .newTerminal(nil) }, openPanel: { sheet = .openPanel(nil) },
@@ -369,7 +376,8 @@ struct ContentView: View {
                          await historyOpener?.show(id) },
                      historyNotice: { historyOpener?.message }, onOpenLoops: { sheet = .loops($0) },
                      fetchHistory: { [client] in try await HistoryOpener.archive($0, client: client) },
-                     zoom: { [canvas, viewport] in canvas.zoom(by: $0, around: CGPoint(x: viewport.width / 2, y: viewport.height / 2)) })
+                     zoom: { [canvas, viewport] in canvas.zoom(by: $0, around: CGPoint(x: viewport.width / 2, y: viewport.height / 2)) },
+                     tabs: tabs)
     }
 
     /// The tour's button, once the tour sheet has closed: the same entries as the sidebar, the palette and the menus.
@@ -458,7 +466,7 @@ struct ContentView: View {
         // Built once: the shell only adds the sidebar beside it, so collapsing it or opening Preferências keeps the canvas.
         Shell(ctx: shell, collapsed: $sidebarCollapsed) {
             DockShell(client: client, store: store) {
-                CanvasView(client: client, canvas: canvas, root: Config.root, store: store,
+                CanvasView(client: client, canvas: canvas, root: Config.root, store: store, tabs: tabs,
                            onNewTerminal: { sheet = .newTerminal($0) }, onOpenPanel: { sheet = .openPanel($0) },
                            onEdit: { sheet = .edit($0) },
                            onApplyHerd: { sheet = .herds($0, nil) }, onSaveHerd: { sheet = .saveHerd },
@@ -503,7 +511,7 @@ struct ContentView: View {
         }   // stale install error
         .sheet(item: $sheet, onDismiss: runTourAction) { k in
             switch k {
-            case .newTerminal(let p): TerminalSheet(client: client, canvas: canvas, mode: .create(at: p))
+            case .newTerminal(let p): TerminalSheet(client: client, canvas: canvas, mode: .create(at: p), andar: newAgentAndar)
             case .edit(let id):
                 if let t = client.terminals.first(where: { $0.id == id }) { TerminalSheet(client: client, canvas: canvas, mode: .edit(t)) }
                 else { Color.clear.onAppear { sheet = nil } }   // the terminal is gone: nothing to edit

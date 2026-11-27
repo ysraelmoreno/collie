@@ -40,6 +40,8 @@ import CollieTheme
     var fetchHistory: (String) async throws -> WorkArchive = { _ in throw CancellationError() }
     /// Zooms the canvas by a factor around the visible area's center (the floating bar's − and +).
     var zoom: (CGFloat) -> Void = { _ in }
+    /// w2-3: the paddock's canvas tab (the same instance the canvas reads).
+    var tabs = TabViewport()
 }
 
 /// The window: the single sidebar (`Sidebar`, ⌘\\ collapses it) beside `content` (docks + canvas). `content` keeps one
@@ -87,7 +89,7 @@ struct CanvasChrome<Banners: View>: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack { Spacer(minLength: 0); CanvasBar(ctx: ctx) }
+            HStack(alignment: .top) { ContextTabBar(ctx: ctx); Spacer(minLength: 0); CanvasBar(ctx: ctx) }
             banners
             HostNotice(client: ctx.client)
         }
@@ -131,6 +133,63 @@ struct CanvasBar: View {
                 .frame(width: 22, height: 24).contentShape(.rect)
         }
         .buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }
+}
+
+/// w2-3: the floating tabs over the canvas's top left (`Todos`, `Cercado · base`, one per andar, ＋). Nothing while
+/// the paddock has no andar. A tab is view state (`TabViewport.pick`); the canvas follows it in its sync.
+struct ContextTabBar: View {
+    let ctx: ShellContext
+    @State private var newAndarIn: Paddock?
+
+    var body: some View {
+        let client = ctx.client
+        let p = client.paddocks.first { $0.id == client.currentPaddock }
+        let selected = ctx.tabs.tab(paddock: p, andares: client.andares)
+        let pending = AgentTree.pending(accessCards: client.accessCards, leashRequests: client.leashRequests, appCards: client.appCards)
+        let here = client.terminals.filter { $0.paddockId == p?.id }
+        // ponytail: the dot is "an agent there waits" until w2-6 brings AndarNeeds
+        let candidates = [ContextTab.todos, .base] + ContextTabs.andares(client.andares, of: p).map { .andar($0.id) }
+        let waiting = Set(candidates.filter { t in
+            SidebarModel.activity(here.filter { t.holds($0.andarId) }, badges: client.badges, pending: pending) == .waiting
+        })
+        let items = ContextTabs.tabs(paddock: p, andares: client.andares, terminals: client.terminals, selected: selected, waiting: waiting)
+        if let p, !items.isEmpty, ctx.canvas.fullscreen == nil {
+            HStack(spacing: 4) {
+                ForEach(items) { item in
+                    Button { ctx.tabs.pick(item.tab, paddock: p.id) } label: { tab(item) }.buttonStyle(.plain)
+                        .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
+                }
+                Button { newAndarIn = p } label: {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.collieTextSecondary)
+                        .frame(width: 28, height: 28).contentShape(.rect)
+                }
+                .buttonStyle(.plain).help(tr("Novo andar…", "New andar…")).accessibilityLabel(tr("Novo andar…", "New andar…"))
+            }
+            .padding(3).floating()
+            .sheet(item: $newAndarIn) { p in NewAndarSheet(client: client, paddock: p) { newAndarIn = nil } }
+        }
+    }
+
+    private func tab(_ item: ContextTabs.TabItem) -> some View {
+        HStack(spacing: 8) {
+            switch item.tab {
+            case .todos: Image(systemName: "map").font(.system(size: 11)).foregroundStyle(Color.collieMuted)
+            case .andar: Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(Color.collieMuted)
+            case .base: EmptyView()
+            }
+            Text(item.title).font(.collieUI(12, item.isSelected ? .semibold : .regular))
+                .foregroundStyle(item.isSelected ? Color.collieText : .collieTextSecondary).lineLimit(1)
+            if item.waiting {
+                Circle().fill(Color.collieAttention).frame(width: 7, height: 7).help(tr("espera você", "waiting for you"))
+            }
+            Text(item.meta).font(.collieUI(11)).foregroundStyle(Color.collieMuted).lineLimit(1)
+        }
+        .padding(.horizontal, 10).frame(height: 28)
+        .background(item.isSelected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.title), \(item.meta)\(item.waiting ? ", " + tr("espera você", "waiting for you") : "")")
     }
 }
 

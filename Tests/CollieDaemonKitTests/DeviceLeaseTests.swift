@@ -87,6 +87,7 @@ private func withRig(_ body: (Rig, Fx) async throws -> Void) async throws {
     try await withDaemon(configure: {
         $0.adbPath = fixtures.appendingPathComponent("fake-adb.sh")
         $0.emulatorPath = fixtures.appendingPathComponent("fake-emulator.sh")
+        $0.emulatorEnv = ProcessInfo.processInfo.environment   // the fakes read their inputs from it
     }) { d, p in try await body(try await Rig(d, p, root: fx.dir.path), fx) }
 }
 

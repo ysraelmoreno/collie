@@ -63,7 +63,11 @@ enum PaddockManager {
         let ref = try await GitRunner.run(["show-ref", "--verify", "--quiet", "refs/heads/\(branch)"], in: repoRoot)
         if ref.status == 0 { throw fail("branch \(branch) already exists") }
         try GitRunner.exclude("\(dir)/paddocks/", commonDir: try await commonDir(repoRoot))
-        try await git(["worktree", "add", "-b", branch, path.path, base], in: repoRoot)
+        // w3-3: the repository's worktree lock (`LaneWorktree.serialWorktree`), git only: a concurrent lane, field or
+        // andar `add` would meet this one halfway ("failed to read …/commondir")
+        try await LaneWorktree.serialWorktree(repoRoot) { () async throws(ProtocolError) in
+            try await git(["worktree", "add", "-b", branch, path.path, base], in: repoRoot)
+        }
         return Paddock(id: UUID(), name: name, repoRoot: repoRoot.path, path: path.path, branch: branch,
                      baseBranch: base, createdBy: createdBy)
     }
@@ -175,8 +179,11 @@ enum PaddockManager {
             let m = try await GitRunner.run(["merge-base", "--is-ancestor", f.branch, f.baseBranch], in: pasture)
             if m.status != 0 { throw fail("paddock branch \(f.branch) is not merged into \(f.baseBranch)") }
         }
-        if exists { try await git(["worktree", "remove"] + (force ? ["--force"] : []) + [f.path], in: pasture) }
-        else { try await git(["worktree", "prune"], in: pasture) }   // drop stale metadata of a manually removed dir
+        // w3-3: under the repository's worktree lock, git only (no `LaneWorktree` call inside: the lock is not reentrant)
+        try await LaneWorktree.serialWorktree(pasture) { () async throws(ProtocolError) in
+            if exists { try await git(["worktree", "remove"] + (force ? ["--force"] : []) + [f.path], in: pasture) }
+            else { try await git(["worktree", "prune"], in: pasture) }   // drop stale metadata of a manually removed dir
+        }
         if hasBranch { try await git(["branch", force || f.landedAt != nil ? "-D" : "-d", f.branch], in: pasture) }
     }
 }

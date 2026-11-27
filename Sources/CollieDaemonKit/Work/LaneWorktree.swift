@@ -37,7 +37,9 @@ struct Lane: Codable, Sendable, Equatable {
 /// M3c.1: one worktree operation at a time per repository (`create`, `remove` and its `prune`). `git worktree add -b`
 /// reads every other worktree's `commondir`; one written halfway by a concurrent `add` kills it ("failed to read
 /// …/commondir"). The calls are short; a waiter takes the lock straight from the one releasing it (FIFO).
-/// ponytail: lanes only; the paddocks' own `PaddockManager` adds still run beside it (a daemon-wide queue if that bites).
+/// w3-3: every `git worktree add|remove|prune` of the daemon goes through it (`LaneWorktree.serialWorktree`): the
+/// lanes, fields and andares here and the paddocks' own (`PaddockManager.create`/`delete`). The key is the repository
+/// (its real root), never the whole daemon: two repositories never wait on each other.
 actor LaneGitQueue {
     static let shared = LaneGitQueue()
     private var busy: Set<String> = [], waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -52,11 +54,18 @@ actor LaneGitQueue {
         waiting[key] = q.isEmpty ? nil : q
         next.resume()   // `busy` stays: the lock goes to `next`
     }
+    /// The tests' window: how many wait on `key` (to order arrivals without a clock).
+    func waitingCount(_ key: String) -> Int { waiting[key]?.count ?? 0 }
 }
 
 enum LaneWorktree {
-    /// `body` with the repository's worktree lock held.
-    private static func serial<T>(_ repoRoot: URL, _ body: () async throws(ProtocolError) -> T) async throws(ProtocolError) -> T {
+    /// w3-3: `body` with the repository's worktree lock held (key: `realPath(repoRoot)`), the one door for every
+    /// `git worktree add|remove|prune` of the daemon. Released on a throw too. Keep `body` to the short git only (no
+    /// hook, build or long `await`).
+    /// NOT reentrant: calling `serialWorktree` (or anything that does: `LaneWorktree.create`/`createField`/
+    /// `createAndar`/`remove`/`rebased`, `PaddockManager.create`/`delete`) from inside a `body` of the same key waits
+    /// on itself forever. Inside, call only the `…Locked` functions and plain git.
+    static func serialWorktree<T>(_ repoRoot: URL, _ body: () async throws(ProtocolError) -> T) async throws(ProtocolError) -> T {
         let key = SignedAppCheck.realPath(repoRoot)
         await LaneGitQueue.shared.acquire(key)
         do {
@@ -199,7 +208,7 @@ enum LaneWorktree {
     /// A new worktree on the new branch `collie/lane/<work8>-<task>`, cut from the sha `base`. An existing branch or
     /// path is an error: nothing is ever overwritten.
     static func create(repoRoot: URL, base: String, work: UUID, task: String, host: some LoopHost) async throws(ProtocolError) -> Lane {
-        try await serial(repoRoot) { () async throws(ProtocolError) -> Lane in
+        try await serialWorktree(repoRoot) { () async throws(ProtocolError) -> Lane in
             try await createLocked(repoRoot: repoRoot, base: base, work: work, task: task, host: host)
         }
     }
@@ -218,7 +227,7 @@ enum LaneWorktree {
     /// `.build` fails on the PCH's absolute paths), so a field's first build is cold.
     static func createField(repoRoot: URL, base: String, name: String, owner: UUID, host: some LoopHost) async throws(ProtocolError) -> Lane {
         try validate(field: name)
-        return try await serial(repoRoot) { () async throws(ProtocolError) -> Lane in
+        return try await serialWorktree(repoRoot) { () async throws(ProtocolError) -> Lane in
             try await addLocked(repoRoot: repoRoot, base: base, dir: fieldDirPrefix + name, branch: fieldBranchPrefix + name,
                                 mark: "field \(owner.uuidString.lowercased())", host: host)
         }
@@ -228,7 +237,7 @@ enum LaneWorktree {
     /// marked `andar <name>`. The field's birth; no warm copy, so its first build is cold.
     static func createAndar(repoRoot: URL, base: String, name: String, host: some LoopHost) async throws(ProtocolError) -> Lane {
         try validate(andar: name)
-        return try await serial(repoRoot) { () async throws(ProtocolError) -> Lane in
+        return try await serialWorktree(repoRoot) { () async throws(ProtocolError) -> Lane in
             try await addLocked(repoRoot: repoRoot, base: base, dir: andarDirPrefix + name, branch: andarBranchPrefix + name,
                                 mark: "andar \(name)", host: host)
         }
@@ -254,7 +263,7 @@ enum LaneWorktree {
               (try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
         else { return nil }
         let tmp = scratch.appendingPathComponent(".rebase-\(UUID().uuidString.prefix(8).lowercased())")
-        guard (try? await serial(repoRoot, { () async throws(ProtocolError) in try await git(["worktree", "add", "-q", "--detach", tmp.path, tip], in: repoRoot, host) })) != nil else {
+        guard (try? await serialWorktree(repoRoot, { () async throws(ProtocolError) in try await git(["worktree", "add", "-q", "--detach", tmp.path, tip], in: repoRoot, host) })) != nil else {
             try? FileManager.default.removeItem(at: tmp)
             return nil
         }
@@ -262,7 +271,7 @@ enum LaneWorktree {
         if (try? await host.laneGit(["rebase", "-q", "--no-autostash", head], in: tmp))?.status == 0 {
             out = try? await git(["rev-parse", "HEAD"], in: tmp, host)
         } else { _ = try? await host.laneGit(["rebase", "--abort"], in: tmp) }
-        _ = try? await serial(repoRoot) { () async throws(ProtocolError) in
+        _ = try? await serialWorktree(repoRoot) { () async throws(ProtocolError) in
             try await git(["worktree", "remove", "--force", tmp.path], in: repoRoot, host)
             try await git(["worktree", "prune"], in: repoRoot, host)
         }
@@ -339,7 +348,7 @@ enum LaneWorktree {
     /// M3b.5: only for a lane the caller made (the loop's own `dropLane`) or found marked (`sweep`): it checks no mark.
     /// F2: a field's branch stays (no `branch -D`; spec "Dispensa": its work is never lost by removing the worktree).
     static func remove(_ lane: Lane, host: some LoopHost) async throws(ProtocolError) {
-        try await serial(lane.repoRoot) { () async throws(ProtocolError) in try await removeLocked(lane, host: host) }
+        try await serialWorktree(lane.repoRoot) { () async throws(ProtocolError) in try await removeLocked(lane, host: host) }
     }
 
     private static func removeLocked(_ lane: Lane, host: some LoopHost) async throws(ProtocolError) {

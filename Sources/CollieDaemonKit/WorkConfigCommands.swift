@@ -125,7 +125,9 @@ extension CommandRouter {
     }
 
     private func projectRoot(_ t: TerminalRecord) -> URL {
-        ProjectRoot.resolve(cwd: t.cwd, paddock: ws.paddocks.first { $0.id == t.paddockId })
+        // w3-6: an andar's terminal reads its andar's HEAD (and base), never the paddock's worktree
+        if let a = t.andarId.flatMap({ id in ws.andares.first { $0.id == id } }) { return URL(fileURLWithPath: a.path) }
+        return ProjectRoot.resolve(cwd: t.cwd, paddock: ws.paddocks.first { $0.id == t.paddockId })
     }
 
     /// h3, hb1: the harness in force (`harnessLoaded`: the paddock's base or HEAD's committed read), never the tree's: an

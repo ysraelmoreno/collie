@@ -1070,9 +1070,8 @@ actor WorkLoop {
     }
 
     /// Seconds of the budget left for this attempt (at least 1); no budget: a day. In a lane: `laneShare`.
-    /// w3-9: the clock since `started` less what the attempt's checks waited for a slot (`CheckWaitBox.sinceMark`).
-    // ponytail: a lane's share (`laneShare`) still counts the wait; a parallel loop under a full gate spends its budget
-    // waiting. Upgrade: a box per lane, taken out of `unspent`.
+    /// w3-9: the clock since `started` less what the attempt's checks waited for a slot (`CheckWaitBox.sinceMark`); in a
+    /// lane, `laneShare` takes every live lane's wait out (`CheckWaitBox.laneWaits`).
     func left(_ id: UUID, _ loop: WorkLoopState, since started: Date) async -> Int {
         guard let b = loop.budget else { return 86_400 }
         if lane != nil { return await laneShare(id) }
@@ -1083,9 +1082,10 @@ actor WorkLoop {
     /// M3b.4: seconds of `--budget` nobody used yet (zero or less: it is spent; nil: no budget): the budget, less
     /// `spent` (the lanes that ended), less what every lane alive has run so far. A lane is in `lanes` or in `spent`,
     /// never in both: its seconds go to `spent` in the write that takes it out of `lanes`.
-    static func unspent(_ loop: WorkLoopState, now: Date) -> Int? {
+    /// w3-9: `waited`, by lane name: what each live lane's checks waited for a slot, taken out of its time.
+    static func unspent(_ loop: WorkLoopState, now: Date, waited: [String: TimeInterval] = [:]) -> Int? {
         guard let b = loop.budget else { return nil }
-        let live = (loop.lanes ?? []).reduce(0.0) { $0 + Swift.max(0, now.timeIntervalSince($1.started ?? $1.since)) }
+        let live = (loop.lanes ?? []).reduce(0.0) { $0 + Swift.max(0, now.timeIntervalSince($1.started ?? $1.since) - (waited[$1.lane] ?? 0)) }
         return b - (loop.spent ?? 0) - Int(live.rounded(.up))
     }
 
@@ -1098,7 +1098,7 @@ actor WorkLoop {
     // clock of its own, and the loop has none.
     func laneShare(_ id: UUID) async -> Int {
         guard let loop = (try? await store.get(id))?.loop else { return 1 }
-        guard let rest = Self.unspent(loop, now: host.now()) else { return 86_400 }
+        guard let rest = Self.unspent(loop, now: host.now(), waited: CheckWaitBox.current?.laneWaits ?? [:]) else { return 86_400 }
         return Swift.max(1, rest / Swift.max(1, loop.lanes?.count ?? 1))
     }
 

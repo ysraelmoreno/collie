@@ -1103,15 +1103,31 @@ typealias LaneGit = @Sendable (_ args: [String], _ dir: URL, _ profile: URL?, _ 
 
 /// w3-9: what one loop run's checks waited for a slot of the machine's `CheckGate`, in seconds. Made at the start of
 /// each `WorkLoop.run` and bound to its task (`current`); only `RouterLoopHost.check` adds to it, and only `WorkLoop`
-/// reads it (`left`, `spent`). A check with no box bound (outside a loop) waits all the same and keeps nothing.
+/// reads it (`left`, `spent`, `unspent`). A check with no box bound (outside a loop) waits all the same and keeps nothing.
+/// A lane has a box of its own (`init(lane:in:)`), bound around its attempt and integration: what it adds also goes to
+/// its run's box under the lane's name (`laneWaits`), so every live lane's wait is taken out of `unspent`, by anyone
+/// in the run. The lane's entry goes when the lane ends (`laneEnded`): the map holds the lanes alive, no more.
 final class CheckWaitBox: Sendable {
     @TaskLocal static var current: CheckWaitBox?
-    private let state = OSAllocatedUnfairLock(initialState: (sum: TimeInterval(0), base: TimeInterval(0)))
-    func add(_ seconds: TimeInterval) { state.withLock { $0.sum += Swift.max(0, seconds) } }
+    private struct State { var sum: TimeInterval = 0, base: TimeInterval = 0, lanes: [String: TimeInterval] = [:] }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let run: CheckWaitBox?, lane: String?
+    init() { run = nil; lane = nil }
+    /// A lane's box; `run`: the run's box (nil: the lane's waits are its own only).
+    init(lane: String, in run: CheckWaitBox?) { self.run = run; self.lane = lane }
+    func add(_ seconds: TimeInterval) {
+        let s = Swift.max(0, seconds)
+        state.withLock { $0.sum += s }
+        if let run, let lane { run.state.withLock { $0.lanes[lane, default: 0] += s } }
+    }
     var total: TimeInterval { state.withLock { $0.sum } }
     /// An attempt starts: `sinceMark` counts from here.
     func mark() { state.withLock { $0.base = $0.sum } }
     var sinceMark: TimeInterval { state.withLock { $0.sum - $0.base } }
+    /// What each live lane of the run waited, by lane name (from a lane's box: its run's).
+    var laneWaits: [String: TimeInterval] { (run ?? self).state.withLock { $0.lanes } }
+    /// The lane ended: its seconds are in `spent` now, without its wait.
+    func laneEnded() { if let run, let lane { run.state.withLock { $0.lanes[lane] = nil } } }
 }
 
 /// w3-9: what runs a check's process: (command, dir, sandbox profile or nil, env, timeout).

@@ -49,6 +49,33 @@ actor SlotBlocker {
     }
 }
 
+/// A lane loop's host on a logical clock: an agent that commits its task's file, and every check through a real
+/// `RouterLoopHost.check` (`real`), in the paddock's worktree or in a lane.
+private struct LaneWaitHost: LoopHost {
+    let real: RouterLoopHost, clock: Skew, base: Date, dir: URL, before: @Sendable (String) async -> Void
+    func summon(name: String, for work: Work, loop: WorkLoopState) async throws(ProtocolError) -> UUID { UUID() }
+    func ask(_ terminal: UUID, prompt: String, timeout: Duration) async throws(ProtocolError) -> AskResult.Source {
+        if prompt != WorkLoop.nudgePrompt { do { try await commit("a.txt", "a\n", in: dir) } catch { Issue.record("\(error)") } }
+        return .hook
+    }
+    func working(_ terminal: UUID) async -> Bool { false }
+    func dismiss(_ terminal: UUID) async {}
+    func othersWorking() async -> String? { nil }
+    func starterAlive() async -> Bool { true }
+    func git(_ args: [String], in dir: URL) async throws(ProtocolError) -> ProcessResult { try await GitRunner.run(args, in: dir) }
+    func check(_ command: String, in dir: URL, timeout: Duration) async throws(ProtocolError) -> ProcessResult {
+        await before(command)
+        return try await real.check(command, in: dir, timeout: timeout)
+    }
+    func readSpec(_ path: String) async -> String? { nil }
+    func exists(_ path: String, in dir: URL) async -> Bool { false }
+    func patchDir(_ work: UUID) -> URL { URL(fileURLWithPath: "/tmp/collie-lanewait-patches").appendingPathComponent(work.uuidString.lowercased()) }
+    func now() -> Date { base + clock.seconds }
+    func laneHost(_ lane: Lane) async throws(ProtocolError) -> any LoopHost {
+        LaneWaitHost(real: real, clock: clock, base: base, dir: lane.path, before: before)
+    }
+}
+
 /// Andares w3-9: the wait for a slot of the machine's `CheckGate` is counted in `RouterLoopHost.check` alone and
 /// taken out by `WorkLoop` once: at no check point does another loop's queue shrink this loop's `budgeted` (the
 /// timeout its checks get) nor its `--budget` (`spent`). Through the real path: the loop (`LoopRig`), whose checks go
@@ -235,6 +262,52 @@ actor SlotBlocker {
             #expect(res.status == 0 && ran.first("c")?.timeout == .seconds(9))
             #expect(await d.router.checkGate.snapshot().inUse == 0)
         }
+    }
+
+    // MARK: a loop with lanes
+
+    @Test func aWaitInALaneShrinksNeitherItsShareNorTheBudget() async throws {
+        try await withDaemon { d, p in
+            let repo = try await makeRepo(), storeDir = URL(fileURLWithPath: "/tmp/collie-lanewait-\(UUID().uuidString.prefix(8))")
+            defer { for u in [repo, storeDir] { try? FileManager.default.removeItem(at: u) } }
+            let store = WorkStore(dir: storeDir), skew = Skew(), base = Date(timeIntervalSince1970: 1_000_000), ran = CheckRan()
+            let w = try await store.start(title: "W", terminal: UUID(), paddockId: UUID(), branch: "main")
+            let task = WorkTask(id: "a", title: "Task a", check: "check-a", scope: ["a.txt"])
+            try await store.update(w.id) {
+                $0.tasks = [task]
+                $0.loop = WorkLoopState(tries: 1, timeout: 600, budget: Int(Self.wait) + 400, tasks: ["a"], gate: "gate-x", parallel: 2)
+            }
+            let real = checkHost(d, p, dir: repo, ran: ran, clock: { base + skew.seconds }), gate = d.router.checkGate, blocker = SlotBlocker()
+            let host = LaneWaitHost(real: real, clock: skew, base: base, dir: repo) { cmd in
+                if cmd == "check-a" { await blocker.arm(gate, wait: Self.wait) { skew.seconds += $0 } }
+            }
+            let loop = WorkLoop(store: store, host: host, poll: .milliseconds(10), checkTimeout: .seconds(5000), othersWait: .milliseconds(50))
+            let end = await loop.run(work: w.id, dir: repo)
+            #expect(end == .finished)
+            let after = try #require(try await store.get(w.id))
+            #expect(after.tasks.map(\.state) == [.done], "\(after.notes.map(\.text))")
+            #expect(ran.first("check-a")?.at == base + Self.wait, "the lane's check waited its slot")
+            // the integrator's gate, after the lane's 600 s wait: the whole 1000 s, not the 400 s left by the clock
+            let g = try #require(ran.first("gate-x"))
+            #expect(g.timeout >= .seconds(900), "\(g.timeout)")
+            #expect((after.loop?.spent ?? 0) < 300, "spent \(String(describing: after.loop?.spent)) holds the lane's wait")
+            #expect(after.loop?.lanes == nil)
+        }
+    }
+
+    @Test func unspentTakesEachLiveLanesWaitOut() {
+        let now = Date(timeIntervalSince1970: 1000)
+        var l = WorkLoopState(budget: 100, parallel: 2)
+        l.lanes = [.init(lane: "lane-a", task: "a", since: now - 50, started: now - 50),
+                   .init(lane: "lane-b", task: "b", since: now - 30, started: now - 30)]
+        #expect(WorkLoop.unspent(l, now: now) == 20)
+        #expect(WorkLoop.unspent(l, now: now, waited: ["lane-a": 40, "gone": 99]) == 60, "100 − (10 + 30); a lane not alive counts nothing")
+        // a lane's box reports to its run's box by name, until the lane ends
+        let run = CheckWaitBox(), lane = CheckWaitBox(lane: "lane-a", in: run)
+        lane.add(40); lane.add(-5)
+        #expect(lane.total == 40 && run.laneWaits == ["lane-a": 40] && lane.laneWaits == ["lane-a": 40] && run.total == 0)
+        lane.laneEnded()
+        #expect(run.laneWaits.isEmpty)
     }
 
     @Test func theBoxCountsFromTheAttemptsMark() {

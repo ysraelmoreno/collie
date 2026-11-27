@@ -66,7 +66,7 @@ extension WorkLoop {
             if alive.isEmpty, open.isEmpty { end = .finished; break }
             // M3b.4: with what the lanes alive have run: no lane starts on a spent budget, and the ones alive are
             // cancelled below, each adding its own seconds to `spent`, once, as it ends
-            if let b = loop.budget, let rest = Self.unspent(loop, now: host.now()), rest <= 0 {
+            if let b = loop.budget, let rest = Self.unspent(loop, now: host.now(), waited: CheckWaitBox.current?.laneWaits ?? [:]), rest <= 0 {
                 await note(id, tr("[loop] orçamento de tempo usado (\(b - rest) de \(b) s, com as faixas em curso); laço parado", "[loop] time budget used (\(b - rest) of \(b) s, with the lanes in progress); loop stopped"))
                 stop = .init(.budgetSpent); break
             }
@@ -140,7 +140,10 @@ extension WorkLoop {
             x.loop?.mirror()
         }
         var stop: WorkLoopState.Stop?
-        if let w = try? await store.get(id), let loop = w.loop {
+        // w3-9: the lane's own box: its checks' waits (the integrator's gate's too) never count as the lane's time
+        let box = CheckWaitBox(lane: name, in: CheckWaitBox.current)
+        await CheckWaitBox.$current.withValue(box) {
+            guard let w = try? await store.get(id), let loop = w.loop else { return }
             // a lane's commits die with the lane: what the task carried from a fallen attempt is never adopted here
             var fresh = w.tasks.first { $0.id == task.id } ?? task
             fresh.forgetResume()
@@ -153,7 +156,7 @@ extension WorkLoop {
                 else { await engine.release(id, tr("não integrada: o laço parou", "not integrated: the loop stopped")) }
             }
         }
-        let secs = Int(host.now().timeIntervalSince(t0).rounded(.up)), taskId = task.id
+        let secs = Swift.max(0, Int((host.now().timeIntervalSince(t0) - box.total).rounded(.up))), taskId = task.id
         try? await store.update(id) { x in
             let was = x.loop?.spent ?? 0
             x.loop?.spent = was + secs
@@ -162,6 +165,7 @@ extension WorkLoop {
             x.loop?.mirror()
             Self.forget(&x, taskId)
         }
+        box.laneEnded()   // after the write: its seconds are in `spent`, and it is no longer in `lanes`
         await dropLane(lane)
         // a lane cancelled by the loop's stop says nothing new
         if let stop, stop.code != .cancelled, lanes[id]?.stop == nil { lanes[id]?.stop = stop }

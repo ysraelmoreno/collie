@@ -17,7 +17,7 @@ sleep Sources/CollieDaemonKit/Android/AndroidInstaller.swift 1
 sleep Sources/CollieDaemonKit/AppServices.swift 4
 sleep Sources/CollieDaemonKit/ArtifactCommands.swift 1
 sleep Sources/CollieDaemonKit/ArtifactImport.swift 1
-sleep Sources/CollieDaemonKit/AskCoordinator.swift 15
+sleep Sources/CollieDaemonKit/AskCoordinator.swift 14
 sleep Sources/CollieDaemonKit/CommandRouter.swift 3
 sleep Sources/CollieDaemonKit/Curator/Curator.swift 1
 sleep Sources/CollieDaemonKit/Design/DesignService.swift 5

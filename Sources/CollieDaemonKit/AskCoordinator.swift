@@ -363,10 +363,14 @@ public actor AskCoordinator {
         // hb6 m7: a turn the user typed (no ask in flight) ends by idle too, so the router's `cursorStop` hears it
         guard !running, let tg = targets[t], tg.cursorTUI, tg.inflight == nil, !userTurnWatch.contains(t) else { return }
         userTurnWatch.insert(t)
+        poll { await $0.pollUserTurn(t) }
+    }
+    /// Calls `check` every 100 ms until it returns false or the coordinator is gone (the idle pollers share it).
+    private nonisolated func poll(_ check: @escaping @Sendable (AskCoordinator) async -> Bool) {
         Task { [weak self] in
             while true {
                 try? await Task.sleep(for: .milliseconds(100))
-                guard let self, await self.pollUserTurn(t) else { return }
+                guard let self, await check(self) else { return }
             }
         }
     }
@@ -787,12 +791,7 @@ public actor AskCoordinator {
         // hook or a restart realigns them; owing a hook here instead would bring back chained failures.
         guard targets[w.to]?.swallowedFor == id else { return }
         let quiet = idleQuiet * 2
-        Task { [weak self] in
-            while true {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard let self, await self.releaseIfQuiet(id, quiet) else { return }
-            }
-        }
+        poll { await $0.releaseIfQuiet(id, quiet) }
     }
 
     /// Held ambiguous turn: frees the slot once output has been quiet `quiet`; false stops the poller.
@@ -911,12 +910,7 @@ public actor AskCoordinator {
         }
         // claude/codex, and any terminal that ever sent a hook: hook only (cursor has no turn hook: idle, spike REPORT §7)
         guard [.shell, .custom, .cursor].contains(t.preset), !t.hookCapable else { return }
-        Task { [weak self] in
-            while true {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard let self, await self.pollIdle(to, id) else { return }
-            }
-        }
+        poll { await $0.pollIdle(to, id) }
     }
 
     static func awaitingApproval(_ name: String) -> ProtocolError {

@@ -135,10 +135,10 @@ public enum HarnessMatcher {
         firstGlob(config.protect, normalize(path: rel).lowercased())
     }
 
-    /// Lexical only: `path` normalized against `root`, then matched without case. hc4: the built-ins first, so a path
-    /// both cover is theirs (`block`).
+    /// Lexical only: `path` normalized against `root`, then matched without case. hc4: with a `protectMode` below
+    /// `block` the built-ins come first, so a path both cover stays theirs (`block`).
     static func lexicalGuard(_ path: String, _ config: HarnessConfig, root: String?) -> String? {
-        let globs = builtInProtect + config.protect
+        let globs = config.protectMode == .block ? config.protect + builtInProtect : builtInProtect + config.protect
         var p = normalize(path: path, root: root).lowercased()
         if p.hasPrefix("/") {
             guard let root else { return nil }

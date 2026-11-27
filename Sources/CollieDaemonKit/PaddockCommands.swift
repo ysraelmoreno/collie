@@ -93,13 +93,17 @@ extension CommandRouter {
         case "paddock.delete":
             let f = try findPaddock(try need(r, "name"))
             guard isCreator(f) else { throw refuse("only the Shepherd that created paddock '\(f.name)' can delete it") }
-            // x2: its andares would be orphaned (record, worktree, branch): refused, never dropped for the user
+            try claim(f.name); defer { paddockBusy.remove(f.name.lowercased()) }
+            paddockDeleting.insert(f.id); defer { paddockDeleting.remove(f.id) }
+            // x2: its andares would be orphaned (record, worktree, branch): refused, never dropped for the user.
+            // x4: after the claim (no await between), and an `andar new` in flight counts as one
             let andares = ws.andares.filter { $0.paddockId == f.id }.map(\.name)
             if !andares.isEmpty {
                 throw ProtocolError(code: .invalidArgs, message: "paddock '\(f.name)' has andares (\(andares.joined(separator: ", "))): drop them first with `andar drop`")
             }
-            try claim(f.name); defer { paddockBusy.remove(f.name.lowercased()) }
-            paddockDeleting.insert(f.id); defer { paddockDeleting.remove(f.id) }
+            if andarCreating[f.id] != nil {
+                throw ProtocolError(code: .invalidArgs, message: "paddock '\(f.name)' has an `andar new` in flight: try again when it ends")
+            }
             for t in ws.terminals where t.paddockId == f.id {
                 if await registry.process(t.id)?.isRunning == true {
                     throw ProtocolError(code: .invalidArgs, message: "paddock has running terminals")

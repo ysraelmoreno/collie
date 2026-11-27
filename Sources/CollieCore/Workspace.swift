@@ -91,10 +91,12 @@ public struct Andar: Codable, Sendable, Equatable {
         public init(from d: Decoder) throws { self = State(rawValue: try d.singleValueContainer().decode(String.self)) ?? .ativo }
     }
     public var id: UUID, name: String, paddockId: UUID, branch: String, base: String, path: String, createdAt: Date, state: State
+    /// x4: the worktree's own git dir (`<common>/worktrees/andar-<name>`) as git made it; nil on a record older than x4.
+    public var gitDir: String? = nil
     public init(id: UUID = UUID(), name: String, paddockId: UUID, branch: String, base: String, path: String,
-                createdAt: Date, state: State = .ativo) {
+                createdAt: Date, state: State = .ativo, gitDir: String? = nil) {
         self.id = id; self.name = name; self.paddockId = paddockId; self.branch = branch; self.base = base
-        self.path = path; self.createdAt = createdAt; self.state = state
+        self.path = path; self.createdAt = createdAt; self.state = state; self.gitDir = gitDir
     }
 }
 

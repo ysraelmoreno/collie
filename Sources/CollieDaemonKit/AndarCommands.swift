@@ -63,8 +63,10 @@ extension CommandRouter {
         }
         if andarDropping.contains(a.id) { throw andarError("o andar '\(name)' está sendo descartado: a worktree dele vai sumir") }
         guard LaneWorktree.andarIntact(a) else {
-            throw andarError("o andar '\(name)' é inválido: \(a.path) não é mais a worktree dele (um symlink, ou trocada); descarte com `andar drop`")
+            throw andarError("o andar '\(name)' é inválido: \(a.path) não é mais a worktree dele (um symlink, trocada, ou o .git/HEAD dela aponta para outra worktree ou branch); descarte com `andar drop`")
         }
+        // x4: marked before the summon's first await (the caller unmarks it at its end): `andar drop` refused meanwhile
+        andarSummoning[a.id, default: 0] += 1
         return (a, p, a.path)
     }
 
@@ -81,7 +83,12 @@ extension CommandRouter {
         let name = try need(r, "name")
         try LaneWorktree.validate(andar: name)
         switch r.command {
-        case "andar.new": return try await newAndar(name, from: str(r, "from"), paddock: p, git: git)
+        case "andar.new":
+            // x4: marked before the first await: a `paddock.delete` arriving meanwhile refuses (after its claim)
+            if paddockDeleting.contains(p.id) { throw andarError("o cercado '\(p.name)' está sendo apagado: nenhum andar criado") }
+            andarCreating[p.id, default: 0] += 1
+            defer { Self.unmark(&andarCreating, p.id) }
+            return try await newAndar(name, from: str(r, "from"), paddock: p, git: git)
         case "andar.get":
             guard let a = ws.andares.first(where: { $0.paddockId == p.id && $0.name == name }) else {
                 throw ProtocolError(code: .notFound, message: "nenhum andar '\(name)' neste cercado")
@@ -93,6 +100,8 @@ extension CommandRouter {
             }
             // x1: marked before the first await (the actor is reentrant): a second drop and `summon --andar` refused
             guard !andarDropping.contains(a.id) else { throw andarError("o andar '\(name)' já está sendo descartado") }
+            // x4: a summon into it in flight would put its agent in a worktree about to go
+            guard andarSummoning[a.id] == nil else { throw andarError("o andar '\(name)' não foi descartado: há um summon em andamento nele; tente de novo quando terminar") }
             andarDropping.insert(a.id)
             defer { andarDropping.remove(a.id) }
             return try await dropAndar(a, paddock: p, git: git, keepBranch: flag(r, "keep-branch"))
@@ -133,7 +142,15 @@ extension CommandRouter {
             base = h
         }
         let lane = try await LaneWorktree.createAndar(repoRoot: repo, base: base, name: name, host: git)
-        let a = Andar(name: name, paddockId: p.id, branch: lane.branch, base: base, path: SignedAppCheck.realPath(lane.path), createdAt: Date())
+        // x4: the git dir git made for it, kept: `andarIntact` compares the worktree's `.git` with it
+        let a = Andar(name: name, paddockId: p.id, branch: lane.branch, base: base, path: SignedAppCheck.realPath(lane.path), createdAt: Date(),
+                      gitDir: SandboxInput.gitDirs(of: lane.path).worktree?.path)
+        // x4: the paddock gone or going during the git (belt and braces with `andarCreating`): undone, never an orphan
+        if paddockDeleting.contains(p.id) || !ws.paddocks.contains(where: { $0.id == p.id }) {
+            try? await LaneWorktree.remove(lane, host: git)
+            _ = try? await git.laneGit(["branch", "-D", lane.branch], in: repo)
+            throw andarError("o cercado '\(p.name)' foi apagado durante o andar new: andar '\(name)' desfeito")
+        }
         ws.andares.append(a)
         do { try await persist() } catch {
             // not on file: undone, as a failed summon's field (`unfield`)

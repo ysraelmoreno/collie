@@ -242,7 +242,16 @@ extension CommandRouter {
             try await remove(rec)
             await fieldProbe?("drop")
             // x1: its commits saved before the worktree goes (refused, both stay)
-            if !keepBranch { commits = try keptUnlessSaved(await commitsPatch(lane, name: name, git: git, into: fieldPatches), lane) }
+            if !keepBranch {
+                do { commits = try keptUnlessSaved(await commitsPatch(lane, name: name, git: git, into: fieldPatches), lane) } catch {
+                    // x4: the agent already went: its record comes back (stopped, with its field), or the field is lost
+                    // from the workspace while its branch and worktree stay; a later `field drop` finds it again
+                    var back = rec; back.field = f
+                    if !ws.terminals.contains(where: { $0.id == rec.id }) { ws.terminals.append(back) }
+                    try? await persist()
+                    throw error
+                }
+            }
             let out = await retireField(f, paddock: p, landHeld: true)
             if out.kept { throw fieldError(out.line) }
             wip = out.wip

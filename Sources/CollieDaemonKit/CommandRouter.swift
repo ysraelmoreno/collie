@@ -56,6 +56,12 @@ actor CommandRouter {
     var fieldWipCap = 64 << 20
     /// x1: the andares being dropped (marked before the drop's first await): `summon --andar` and a second drop refused.
     var andarDropping: Set<UUID> = []
+    /// x4: andar id → summons into it in flight (`andarWanted` to the end of `summon`): `andar drop` refuses meanwhile.
+    var andarSummoning: [UUID: Int] = [:]
+    /// x4: paddock ids with an `andar new` in flight: `paddock.delete` refuses meanwhile.
+    var andarCreating: [UUID: Int] = [:]
+    /// x4: one in-flight mark (`andarSummoning`, `andarCreating`) off; the key leaves at zero.
+    static func unmark(_ d: inout [UUID: Int], _ k: UUID) { d[k] = d[k].flatMap { $0 > 1 ? $0 - 1 : nil } }
     /// Tests only: called at a field step ("drop", "rebase.reset") with the step's lock held.
     var fieldProbe: (@Sendable (String) async -> Void)?
     var activitySeq = 0, lastToolCall: [UUID: Int] = [:]
@@ -1126,6 +1132,14 @@ actor CommandRouter {
             if let e = error as? ProtocolError { throw e }
             throw ProtocolError(code: .invalidArgs, message: "Failed to spawn '\(rec.name)': \(error)")
         }
+        // x4: an andar's new agent: its andar still on record and not being dropped, checked again after every await of
+        // the launch, right before the record; else the spawn is undone (never an agent in a deleted worktree)
+        if !existed, let aid = rec.andarId, andarDropping.contains(aid) || !ws.andares.contains(where: { $0.id == aid }) {
+            await registry.remove(rec.id)
+            await auth.revoke(rec.id)
+            AgentLaunch.removeHooks(for: rec.id, in: hooksDir)
+            throw ProtocolError(code: .invalidArgs, message: "o andar de '\(rec.name)' foi descartado durante o summon: o terminal não foi criado")
+        }
         if let i = ws.terminals.firstIndex(where: { $0.id == rec.id }) { ws.terminals[i] = rec } else { ws.terminals.append(rec) }
         try await persist()
         if let sb {   // emits .spawned
@@ -1276,8 +1290,10 @@ actor CommandRouter {
     static func vetLane(_ lane: URL, paddock: Paddock) throws(ProtocolError) -> URL {
         let real = URL(fileURLWithPath: SignedAppCheck.realPath(lane))
         let git = SandboxInput.gitDirs(of: real)
+        // x4: and its `.git` points at its own git dir (named as its folder), never another field's or lane's
         guard laneShaped(real.path, paddock: paddock), git.worktree != nil, let common = git.common,
-              common == SandboxInput.gitDirs(of: URL(fileURLWithPath: paddock.path)).common else {
+              common == SandboxInput.gitDirs(of: URL(fileURLWithPath: paddock.path)).common,
+              LaneWorktree.gitIdentity(real, branch: nil, recorded: nil) else {
             throw ProtocolError(code: .unavailable, message: "'\(lane.path)' is not a lane of paddock '\(paddock.name)': nothing of a lane runs outside its own sandbox")
         }
         return real

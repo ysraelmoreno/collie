@@ -33,6 +33,9 @@ struct SandboxInput {
     /// `open`: Collie's internals closed, nothing else (the router passes the workspace's mode; strict here keeps the
     /// curator's and the strict suites' profile).
     var mode: SandboxMode = .strict
+    /// x4: `factory bait run`'s gate: no network at all and no `/private/tmp` (the caller points the temp and cache dirs
+    /// inside the copy): writes only in the copy.
+    var offline = false
     var userTemp = SandboxInput.darwinDir(_CS_DARWIN_USER_TEMP_DIR)
     var userCache = SandboxInput.darwinDir(_CS_DARWIN_USER_CACHE_DIR)
 
@@ -166,7 +169,7 @@ enum SandboxProfile {
 
             out.append(";; writes: temp and devices; the home (and the git dirs) closed again; then the project and caches")
             out.append("(deny file-write*\(asks ? " " + tag : ""))")
-            rule("allow", "file-write*", [sub("/private/tmp"), sub(real(i.userTemp))]
+            rule("allow", "file-write*", (i.offline ? [] : [sub("/private/tmp")]) + [sub(real(i.userTemp))]
                  + EssentialPaths.userCacheWrites.map { entry(real(i.userCache), $0) }
                  + ["/dev/null", "/dev/zero", "/dev/dtracehelper", "/dev/tty", "/dev/ptmx"].map(lit) + [rx("^/dev/ttys[0-9]+$"), rx("^/dev/fd/")])
             rule("deny", "file-write*", tagged: true, [sub(home)] + [common].compactMap { $0.map(sub) })
@@ -284,7 +287,9 @@ enum SandboxProfile {
         // F2 Y1: a loop reviewer's project is its own folder in `<collie>/collie-review` (`WorkLoop.reviewScratch`):
         // that folder alone open again (it is its cwd), its ancestors examined, never listed; the parent stays closed
         let reviewRoot = collie + "/" + AgentNaming.reviewDir
-        let reviewer = URL(fileURLWithPath: project).deletingLastPathComponent().path == reviewRoot
+        // x4: a bait run's copy (`<collie>/factory-bait/<uuid>`, offline profile only) the same way
+        let parent = URL(fileURLWithPath: project).deletingLastPathComponent().path
+        let reviewer = parent == reviewRoot || (i.offline && parent == collie + "/" + FactoryBaitRun.folder)
         if reviewer {
             var u = URL(fileURLWithPath: project).deletingLastPathComponent()
             while u.path.count >= collie.count { vetted.insert(u.path); u = u.deletingLastPathComponent() }
@@ -303,6 +308,7 @@ enum SandboxProfile {
         out.append("(allow process-exec (literal \"/bin/ps\") (with no-sandbox))   ; setuid: a sandboxed exec of it fails otherwise")
         out.append("(deny signal\(asks ? " " + tag : ""))")
         out.append("(allow signal (target same-sandbox))")
+        if i.offline { out.append("(deny network*)") }   // x4: last, so nothing above opens it again
         return out.joined(separator: "\n") + "\n"
     }
 

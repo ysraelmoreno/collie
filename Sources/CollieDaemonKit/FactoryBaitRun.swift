@@ -8,6 +8,7 @@ import CollieProtocol
 /// The bait is planted in a disposable `git clone --local --no-hardlinks` of the project (only what is committed, never the
 /// owner's working tree) under `<collie root>/factory-bait/<uuid>`, which is removed on every way out (success, failure,
 /// timeout, cancellation). Nothing is pushed nor written in the real repository: the CLI writes `newResults` (F6a).
+/// x4: the copy is the adopted base's commit (`baitBase`) and the gate runs offline in the strict sandbox (`sandboxedGate`).
 /// Decision (i3): the gate is read from the copy's `collie-work.json` BEFORE the patch is applied, i.e. HEAD's gate, the one
 /// the loop judges with; a bait that edits `collie-work.json` cannot pick its own judge.
 enum FactoryBaitRun {
@@ -25,11 +26,28 @@ enum FactoryBaitRun {
     typealias Git = ([String], URL) async throws(ProtocolError) -> ProcessResult
     typealias Gate = (String, URL, Int) async throws(ProtocolError) -> ProcessResult
 
-    static func run(id: String, root: URL, collieRoot: URL, timeout: Int, now: () -> Date, git: Git, gate: Gate) async throws(ProtocolError) -> Outcome {
+    /// x4: `base` (the adopted harness base, `baitBase`): the copy is checked out at that commit, never the caller's HEAD;
+    /// the catalog, the gate and the patch are all read from the copy. nil: the clone's HEAD.
+    static func run(id: String, root: URL, collieRoot: URL, timeout: Int, base: String? = nil, now: () -> Date, git: Git, gate: Gate) async throws(ProtocolError) -> Outcome {
         guard timeouts.contains(timeout) else {
             throw ProtocolError(code: .invalidArgs, message: tr("--timeout precisa ser de \(timeouts.lowerBound) a \(timeouts.upperBound) segundos", "--timeout must be \(timeouts.lowerBound) to \(timeouts.upperBound) seconds"))
         }
-        let bait = try find(id, root: root)
+        if let base, base.range(of: "^[0-9a-f]{7,64}$", options: .regularExpression) == nil {
+            throw ProtocolError(code: .invalidArgs, message: tr("a base adotada '\(base)' não é um sha", "the adopted base '\(base)' is not a sha"))
+        }
+        let folderURL = collieRoot.appendingPathComponent(folder)
+        let copy = folderURL.appendingPathComponent(UUID().uuidString)
+        do { try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true) }
+        catch { throw ProtocolError(code: .internal, message: "\(error)") }
+        defer { try? FileManager.default.removeItem(at: copy) }   // always: success, failure, timeout, cancellation
+
+        let c = try await git(["clone", "--local", "--no-hardlinks", "--quiet", root.path, copy.path], folderURL)
+        guard c.status == 0 else { throw ProtocolError(code: .internal, message: tr("git clone da cópia falhou: \(RerailText.clean(String(c.stderr.prefix(300)), max: 300))", "git clone of the copy failed: \(RerailText.clean(String(c.stderr.prefix(300)), max: 300))")) }
+        if let base {
+            let co = try await git(["checkout", "--quiet", "--detach", base], copy)
+            guard co.status == 0 else { throw ProtocolError(code: .invalidArgs, message: tr("a base adotada \(base.prefix(7)) não sai na cópia (\(RerailText.clean(String(co.stderr.prefix(300)), max: 300))); nada rodou", "the adopted base \(base.prefix(7)) does not check out in the copy (\(RerailText.clean(String(co.stderr.prefix(300)), max: 300))); nothing ran")) }
+        }
+        let bait = try find(id, root: copy)
         guard bait.expect == .checkFail else {
             return Outcome(output: tr("isca \(id): pending. expect '\(bait.expect.rawValue)' precisa de um agente (o revisor ou um guarda do laço): rode o roteiro da skill factory-bait. `bait run` prova só o juiz mecânico (o gate); nada registrado\n",
                                       "bait \(id): pending. expect '\(bait.expect.rawValue)' needs an agent (the reviewer or a loop guard): run the factory-bait skill's script. `bait run` proves only the mechanical judge (the gate); nothing recorded\n"))
@@ -43,14 +61,6 @@ enum FactoryBaitRun {
             throw ProtocolError(code: .invalidArgs, message: tr("\(FactoryBait.resultsPath) já tem \(FactoryBait.maxRuns) execuções (o limite); nada rodou", "\(FactoryBait.resultsPath) already has \(FactoryBait.maxRuns) runs (the limit); nothing ran"))
         }
 
-        let base = collieRoot.appendingPathComponent(folder)
-        let copy = base.appendingPathComponent(UUID().uuidString)
-        do { try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true) }
-        catch { throw ProtocolError(code: .internal, message: "\(error)") }
-        defer { try? FileManager.default.removeItem(at: copy) }   // always: success, failure, timeout, cancellation
-
-        let c = try await git(["clone", "--local", "--no-hardlinks", "--quiet", root.path, copy.path], base)
-        guard c.status == 0 else { throw ProtocolError(code: .internal, message: tr("git clone da cópia falhou: \(RerailText.clean(String(c.stderr.prefix(300)), max: 300))", "git clone of the copy failed: \(RerailText.clean(String(c.stderr.prefix(300)), max: 300))")) }
         let gateCommand: String
         switch WorkConfigFile.config(root: copy) {
         case .failure(let e): throw e
@@ -96,6 +106,42 @@ enum FactoryBaitRun {
         return Outcome(output: line + "\n", caught: caught, run: run, newResults: next)
     }
 
+    /// x4: the commit a bait run copies: the repository's adopted harness base (`HarnessPin`, `harness adopt`). With none,
+    /// the HEAD of a main checkout only: a linked worktree (a paddock, field or andar) is where agents commit, so its
+    /// HEAD is never taken. nil: the clone's own HEAD (a main checkout without a base).
+    static func baitBase(root: URL, daemonRoot: URL) async throws(ProtocolError) -> String? {
+        if let f = await HarnessPin.repoFile(root: root, daemonRoot: daemonRoot), let pin = HarnessPin.load(f) { return pin.head }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path, isDirectory: &isDir), isDir.boolValue else {
+            throw ProtocolError(code: .invalidArgs, message: tr("bait run recusado: \(root.path) é uma worktree (cercado, field ou andar) e o repositório não tem base adotada; rode do checkout principal ou adote a base com `collie harness adopt`",
+                                                                "bait run refused: \(root.path) is a worktree (paddock, field or andar) and the repository has no adopted base; run it from the main checkout or adopt the base with `collie harness adopt`"))
+        }
+        return nil
+    }
+
+    /// x4: the gate under the strict sandbox profile with the copy as its project, offline (`SandboxInput.offline`): it
+    /// writes only in the copy (temp and caches under its `.git`), no network, no `~/.ssh` keys nor Collie's data (the
+    /// admin token). The patch may rewrite the script the gate calls; whatever it does, it does in here.
+    static func sandboxedGate(collieRoot: URL, home: URL, socket: URL, collie: URL, shell: String, user: [String: String]) -> Gate {
+        { (command, dir, seconds) async throws(ProtocolError) -> ProcessResult in
+            let id = UUID()
+            defer { SandboxLaunch.remove(id, root: collieRoot) }
+            let tmp = dir.appendingPathComponent(".git/collie-tmp")
+            let git = SandboxInput.gitDirs(of: dir)
+            var input = SandboxInput(terminal: id, project: dir, mainGitDir: git.common, worktreeGitDir: git.worktree, home: home, collieRoot: collieRoot,
+                                     terminalDir: SandboxLaunch.dir(id, root: collieRoot), socket: socket, agent: .shell, mode: .strict)
+            input.offline = true; input.userTemp = tmp; input.userCache = tmp
+            let profile: URL
+            do {
+                try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+                profile = try SandboxLaunch.prepare(input, root: collieRoot, collie: collie)
+            } catch { throw ProtocolError(code: .internal, message: tr("o perfil do sandbox do gate não saiu (\(error)); nada rodou", "the gate's sandbox profile did not come out (\(error)); nothing ran")) }
+            var env = RouterLoopHost.checkEnv(user, sandbox: (id, collieRoot, shell, home))
+            env["TMPDIR"] = tmp.path + "/"
+            return try await RouterLoopHost.runCheck(command, in: dir, profile: profile, env: env, timeout: .seconds(seconds))
+        }
+    }
+
     /// The catalog's bait `id`, read by `FactoryDoctorReader.data` (no link, confined, bounded): absent catalog or id = notFound.
     static func find(_ id: String, root: URL) throws(ProtocolError) -> FactoryBait.Bait {
         let rel = FactoryBait.catalogPath
@@ -133,15 +179,19 @@ enum FactoryBaitRun {
 extension CommandRouter {
     /// `factory.bait.run` (i3), the owner's alone (routed through `adminOnly`): the project of the request's `cwd`.
     func factoryBaitRun(_ r: Request) async throws(ProtocolError) -> JSONValue {
+        // x4: never from a terminal of an agent (the admin token's peer check refuses one; a request naming one too)
+        if r.terminalId != nil {
+            throw ProtocolError(code: .unauthorized, message: tr("factory bait run não roda de dentro de um terminal de agente", "factory bait run does not run from inside an agent's terminal"))
+        }
         guard let cwd = r.cwd else { throw ProtocolError(code: .invalidArgs, message: tr("factory bait run precisa do cwd do pedido", "factory bait run needs the request's cwd")) }
         let root = ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir)
         let timeout = Int(try num(r, "timeout", min: 1, max: Double(FactoryBaitRun.timeouts.upperBound)) ?? Double(FactoryBaitRun.defaultTimeout))
-        let user = await loopUserEnv()
-        let o = try await FactoryBaitRun.run(id: try need(r, "id"), root: root, collieRoot: config.paths.root, timeout: timeout, now: { Date() },
+        let base = try await FactoryBaitRun.baitBase(root: root, daemonRoot: config.paths.root)
+        let gate = FactoryBaitRun.sandboxedGate(collieRoot: config.paths.root, home: config.sandboxHome ?? URL(fileURLWithPath: NSHomeDirectory()),
+                                                socket: config.paths.socket, collie: config.collieExecutable, shell: config.shell, user: await loopUserEnv())
+        let o = try await FactoryBaitRun.run(id: try need(r, "id"), root: root, collieRoot: config.paths.root, timeout: timeout, base: base, now: { Date() },
                                              git: { (a, d) async throws(ProtocolError) in try await GitRunner.run(a, in: d, timeout: .seconds(600)) },
-                                             gate: { (c, d, s) async throws(ProtocolError) in
-                                                 try await RouterLoopHost.runCheck(c, in: d, profile: nil, env: RouterLoopHost.checkEnv(user, sandbox: nil), timeout: .seconds(s))
-                                             })
+                                             gate: gate)
         return Self.baitRunJSON(o, root: root)
     }
 

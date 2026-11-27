@@ -149,6 +149,7 @@ extension CommandRouter {
         // F4: `--field` (or the paddock's `fields.default`): checked before anything is made; never for the loop's own
         // andares a2: `--andar` (an existing andar of the paddock), checked before anything is made; no field with it
         let andarPick = lane == nil && scratch == nil ? try andarWanted(r, by: me, asShepherd: asShepherd) : nil
+        defer { if let a = andarPick?.andar { Self.unmark(&andarSummoning, a.id) } }   // x4: marked by `andarWanted`
         let fieldPick = lane == nil && scratch == nil && andarPick == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil
         let id = UUID()
         var fieldLane: Lane?
@@ -229,6 +230,7 @@ extension CommandRouter {
         if scratch != nil { loopReviewers.insert(rec.id) }
         defer { if scratch != nil, !born { loopReviewers.remove(rec.id) } }
         var result: [String: JSONValue]
+        if andarPick != nil { await fieldProbe?("summon.andar") }   // tests: a drop injected between the summon's awaits
         do {
             result = try await launch(rec)
             try await ensurePaddock(of: rec)

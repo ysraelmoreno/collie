@@ -130,6 +130,19 @@ enum LaneWorktree {
         let u = URL(fileURLWithPath: a.path)
         let type = (try? FileManager.default.attributesOfItem(atPath: a.path))?[.type] as? FileAttributeType
         return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path && u.lastPathComponent == andarDirPrefix + a.name
+            && gitIdentity(u, branch: andarBranchPrefix + a.name, recorded: a.gitDir)
+    }
+
+    /// x4: the git identity of the worktree `path`: its `.git` points at a git dir of the repository's `worktrees` named
+    /// as the folder (`andar-x` → `<common>/worktrees/andar-x`), the one `recorded` at its birth when known, and (with
+    /// `branch`) that git dir's HEAD is `refs/heads/<branch>`. An agent rewrites its own `.git`; one pointing it at
+    /// another field's or lane's git dir would get write access to that git dir through `SandboxInput.gitDirs`.
+    static func gitIdentity(_ path: URL, branch: String?, recorded: String?) -> Bool {
+        guard let wt = SandboxInput.gitDirs(of: path).worktree, wt.lastPathComponent == path.lastPathComponent else { return false }
+        if let recorded, SignedAppCheck.realPath(URL(fileURLWithPath: recorded)) != wt.path { return false }
+        guard let branch else { return true }
+        let head = try? String(contentsOf: wt.appendingPathComponent("HEAD"), encoding: .utf8)
+        return head?.trimmingCharacters(in: .whitespacesAndNewlines) == "ref: refs/heads/\(branch)"
     }
 
     static func paddocksDir(_ repoRoot: URL) -> URL {

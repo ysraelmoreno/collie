@@ -233,9 +233,17 @@ extension CommandRouter {
         let paddock = ws.paddocks.first { $0.id == t.paddockId }
         // C2: a root with no `.git` is no error: the doctor reads its files and says, in one clear line, what that means
         let git = FactoryDoctorReader.hasGit(root) ? [] : [RerailText.clean(FactoryDoctorReader.noGitLine(root, folder: paddock?.isFolder == true), max: 400)]
-        let mark = git + FactoryDoctorReader.factoryPaddockLines(paddock, land: snap.config?.factory?.land)
+        // i3: how many baits ran (an invalid file: the runs that parse alone, as the score already does); no score changes
+        let ran: BaitResults
+        switch FactoryDoctorReader.baitResults(root: root) {
+        case .success(let x): ran = x ?? BaitResults()
+        case .failure: ran = (try? FactoryDoctorReader.data(root, FactoryBait.resultsPath).get()).flatMap { $0 }.map(BaitResults.validRuns) ?? BaitResults()
+        }
+        let baits = FactoryBaitRun.doctorSummary(ran)
+        let mark = git + FactoryDoctorReader.factoryPaddockLines(paddock, land: snap.config?.factory?.land) + [baits.line]
         return .object(["output": .string(FactoryDoctor.text(r, min: min) + "\n" + mark.joined(separator: "\n")), "report": report,
-                        "passed": .bool(r.passes(min: min)), "min": .number(Double(min)), "factoryPaddock": .bool(paddock?.factory == true)])
+                        "passed": .bool(r.passes(min: min)), "min": .number(Double(min)), "factoryPaddock": .bool(paddock?.factory == true),
+                        "baits": baits.json])
     }
 }
 

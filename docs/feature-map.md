@@ -261,6 +261,13 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   Núcleo puro `FactoryBait`/`BaitResults` em `Sources/CollieCore/FactoryBait.swift` (estrito, `version` 1, caminhos
   com a regra da U1). A execução é a skill `docs/fabrica/skill/factory-bait/SKILL.md` (cópia `git clone --local` fora
   do repositório, ciclo normal com `--review`, nunca push).
+  **`collie factory bait run <id> [--timeout <s>]` (i3):** só do dono (token de admin fora de terminal; `adminOnly`,
+  `exposedToMCP: false`). Prova só o juiz mecânico: numa cópia `git clone --local --no-hardlinks` em
+  `<collie root>/factory-bait/<uuid>` (só o commitado, apagada sempre), aplica o `patch` de uma isca `check-fail` e roda o
+  `gate` do `collie-work.json` commitado (lido antes do patch) com `RouterLoopHost.runCheck`; exit != 0 ou timeout = pega.
+  `veto`/`guard` respondem `pending` (exit 2), nada registrado. O CLI grava o `Run` com `FactoryResultsWriter`; sai 0 pega,
+  1 passou. O doctor ganha `baits: {runs, escaped, layersWithoutBait}` e a linha "iscas: N execuções, M passaram" (ou
+  "nenhuma isca executada"), sem mudar nota. `Sources/CollieDaemonKit/FactoryBaitRun.swift`.
 - **Parecer (`collie work run --review`):** parecer por personas, não aprovação: veta com achado blocker ou major;
   não aprova sozinho; sem parecer (revisor mudo ou inválido) equivale a sem `--review`; exige agentes em strict. Limite
   conhecido: `~/.claude.json` compartilhado e órfãos do agente julgado, então o parecer não é prova de independência.

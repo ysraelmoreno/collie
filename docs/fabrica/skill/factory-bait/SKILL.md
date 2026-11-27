@@ -6,7 +6,13 @@ description: Roda uma tarefa-isca do Collie (U4) - planta um defeito conhecido d
 # Tarefa-isca (`collie factory bait`)
 
 Spec: `docs/superpowers/specs/2026-11-23-fabrica-para-usuarios-design.md`, seção U4, e `docs/superpowers/specs/fabrica/u4-isca.md`.
-A execução é este roteiro, não código do daemon. `REAL` abaixo é a raiz do repositório real; `COPIA` a cópia descartável.
+A execução das iscas `veto` e `guard` é este roteiro (precisa de um agente). `REAL` abaixo é a raiz do repositório real; `COPIA` a cópia descartável.
+
+**Atalho para iscas `check-fail` (i3):** o dono roda `collie factory bait run <id> [--timeout <s>]` fora de um terminal do
+Collie. O comando prova só o **juiz mecânico**: clona o commitado numa cópia descartável (apagada sempre), aplica o patch e
+roda o `gate` do `collie-work.json`; o gate reprovar (ou travar além do `--timeout`) é isca pega, sair 0 é isca que passou
+(reforce o gate). O CLI grava a execução em `.collie/factory/bait-results.json`; sai 0 pega, 1 passou, 2 `pending`. Para
+`veto` e `guard` ele responde `pending` e não registra nada: use o roteiro abaixo. Um agente nunca roda `bait run`.
 
 ## Regras que não mudam
 

@@ -60,6 +60,7 @@ enum Client {
         var token = env["COLLIE_TOKEN"], terminalId = env["COLLIE_TERMINAL_ID"]
         // paddock.* / memory.* / work.* / lot.* outside a terminal (no COLLIE_TOKEN) is the user: admin token
         if command.hasPrefix("admin.") || command.hasPrefix("ui.") || command.hasPrefix("android.") || command.hasPrefix("design.engine.")
+            || command == "factory.bait.run"   // i3: runs the repository's gate: the owner's admin token only, never a terminal's
             || ((command.hasPrefix("paddock.") || command.hasPrefix("memory.") || command.hasPrefix("work.") || command.hasPrefix("lot.")
                  || command.hasPrefix("plugin.")) && token == nil) {
             // inside a Collie terminal: never the admin file (the daemon refuses it from there anyway)
@@ -191,6 +192,11 @@ enum CLI {
             }
             if cmd.command == "factory.verify" {   // i2: the daemon only runs the scenarios; the results file is written here
                 let (o, code) = RatchetCLI.handleVerify(result, cwd: FileManager.default.currentDirectoryPath, err: err)
+                if o != .null { print(render(cmd.command, o, json: json), terminator: "") }
+                return code
+            }
+            if cmd.command == "factory.bait.run" {   // i3: the daemon only runs the gate on the copy; the results file is written here
+                let (o, code) = RatchetCLI.handleBaitRun(result, cwd: FileManager.default.currentDirectoryPath, err: err)
                 if o != .null { print(render(cmd.command, o, json: json), terminator: "") }
                 return code
             }

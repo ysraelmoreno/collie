@@ -453,6 +453,10 @@ actor CommandRouter {
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await harnessAdopt(req))
             }
+            if req.command == "factory.bait.run" {   // i3: runs the repository's gate (agent-written text): the owner's alone, never a terminal
+                try await adminOnly(req, peer: peer)
+                return Response(id: req.id, ok: true, result: try await factoryBaitRun(req))
+            }
             if req.command.hasPrefix("paddock.") {   // admin or terminal principal; rules per command
                 return Response(id: req.id, ok: true, result: try await paddockCommand(req, peer: peer))
             }

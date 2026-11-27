@@ -123,6 +123,8 @@ enum NewAgentTarget {
     private var picked: [UUID: ContextTab] = [:]
     @ObservationIgnored private var views: [Scope: View] = [:]
     @ObservationIgnored private(set) var entered: Scope?
+    /// w2-4: told of every pick (a tab change disarms the andar's discard, `AndarActions.armed`).
+    @ObservationIgnored var onPick: (() -> Void)?
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
@@ -133,6 +135,7 @@ enum NewAgentTarget {
 
     func pick(_ tab: ContextTab, paddock: UUID?) {
         guard let p = paddock else { return }
+        onPick?()
         picked[p] = tab
         defaults.set(tab.string, forKey: ContextTabs.key(p))
     }

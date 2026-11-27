@@ -1,6 +1,7 @@
 import SwiftUI
 import CollieClient
 import CollieCore
+import CollieProtocol
 import CollieTheme
 
 /// The tone of a small state chip (the prototype's `.chip.*`): its color only; the chip always says the state in words.
@@ -81,15 +82,15 @@ struct NewAndarForm: Equatable {
 
 /// The "Novo andar" sheet: name, the slug it becomes, the three ways to work side by side, Criar.
 struct NewAndarSheet: View {
-    let client: DaemonClient
+    let actions: AndarActions
     let paddock: Paddock
     let close: () -> Void
     @State private var form: NewAndarForm
-    @State private var failure: String?
     @State private var running = false
 
-    init(client: DaemonClient, paddock: Paddock, close: @escaping () -> Void) {
-        self.client = client; self.paddock = paddock; self.close = close
+    init(actions: AndarActions, paddock: Paddock, close: @escaping () -> Void) {
+        self.actions = actions; self.paddock = paddock; self.close = close
+        let client = actions.client
         let repo = Set(client.paddocks.filter { $0.repoRoot == paddock.repoRoot }.map(\.id))
         _form = State(initialValue: NewAndarForm(taken: Set(client.andares.filter { repo.contains($0.paddockId) }.map(\.name))))
     }
@@ -109,7 +110,7 @@ struct NewAndarSheet: View {
             if !form.slug.isEmpty {
                 Text("collie/andar/\(form.slug)").font(.collieMono(11)).foregroundStyle(Color.collieMuted).lineLimit(1)
             }
-            if let e = failure ?? (form.name.isEmpty ? nil : form.error) {
+            if !form.name.isEmpty, let e = form.error {
                 Text(e).font(.collieUI(12)).foregroundStyle(Color.collieDanger).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -134,47 +135,113 @@ struct NewAndarSheet: View {
 
     private func submit() {
         guard form.canSubmit, !running else { return }
-        running = true; failure = nil
-        let slug = form.slug
+        running = true
+        let task = actions.create(form, paddock: paddock)
         Task {
-            do { _ = try await client.newAndar(paddock: paddock.id, name: slug); close() }
-            catch { failure = error.localizedDescription }
+            await task?.value
             running = false
+            close()   // a refusal is the alert (`actions.message`)
         }
     }
 }
 
-/// The andar's ⋯ until w2-4's `AndarAction`: a new agent in it, and discard it (after a confirmation).
-struct AndarMenu: View {
+/// w2-4: the andar actions (`AndarAction`), shared by the bar, the sidebar's ⋯ and ⌘K; mirrors `PaddockActions`.
+/// The daemon calls are injectable ops (tests swap them). Discard takes two clicks on the same andar, no timer:
+/// the first arms it (`armed`); a tab change, another action, another andar or the andar leaving the mirror disarm it.
+@MainActor @Observable final class AndarActions {
     let client: DaemonClient
-    let paddock: UUID
-    let group: SidebarModel.AndarGroup
-    @State private var confirmDrop = false
-    @State private var failure: String?
+    let tabs: TabViewport
+    /// Alert text (daemon errors, the discard's result).
+    var message: String?
+    /// The andar whose discard waits for its second click.
+    private(set) var armed: UUID?
+    @ObservationIgnored var createOp: @MainActor (_ paddock: UUID, _ name: String) async throws -> Andar
+    /// The patches kept (`wip`, `patch` of `andar.drop`).
+    @ObservationIgnored var dropOp: @MainActor (_ paddock: UUID, _ name: String) async throws -> [String]
+    /// Opens the new-terminal sheet aimed at this andar (w2-3's `NewAgentTarget` reads the tab picked first).
+    @ObservationIgnored var spawnOp: @MainActor (Andar) -> Void = { _ in }
+    /// The last daemon call, so a caller (a test) can await it.
+    @ObservationIgnored private(set) var last: Task<Void, Never>?
+
+    static var armedNotice: String {
+        tr("Clique de novo para descartar. Um patch das mudanças fica guardado.", "Click again to discard. A patch of the changes is kept.")
+    }
+
+    init(client: DaemonClient, tabs: TabViewport) {
+        self.client = client; self.tabs = tabs
+        createOp = { [client] p, n in try await client.newAndar(paddock: p, name: n) }
+        dropOp = { [client] p, n in try await client.dropAndar(paddock: p, name: n) }
+        tabs.onPick = { [weak self] in self?.armed = nil }
+    }
+
+    /// Creates the andar; once the daemon answers, its tab is picked (a first visit fits the canvas to it,
+    /// `TabViewport.enter`). A refusal is `message`: no andar is made up.
+    @discardableResult
+    func create(_ form: NewAndarForm, paddock: Paddock) -> Task<Void, Never>? {
+        guard form.canSubmit else { return nil }
+        armed = nil
+        let name = form.slug
+        let t = Task { [self] in
+            do { let a = try await createOp(paddock.id, name); tabs.pick(.andar(a.id), paddock: paddock.id) }
+            catch { message = Self.text(error) }
+        }
+        last = t
+        return t
+    }
+
+    /// Runs `action` on `andar`; returns the notice to show (the first click of a discard). A disabled action (land,
+    /// PR in this wave) does nothing, even clicked by force.
+    @discardableResult
+    func perform(_ action: AndarAction, on andar: Andar) -> String? {
+        if action != .discard || armed != andar.id { armed = nil }
+        guard action.enabled(state: andar.state) else { return nil }
+        switch action {
+        case .land, .openPR: return nil
+        case .newAgent:
+            tabs.pick(.andar(andar.id), paddock: andar.paddockId)
+            spawnOp(andar)
+            return nil
+        case .discard:
+            guard armed == andar.id else { armed = andar.id; return Self.armedNotice }
+            armed = nil
+            last = Task { [self] in
+                do {
+                    let kept = try await dropOp(andar.paddockId, andar.name)
+                    message = kept.isEmpty
+                        ? tr("Andar \(andar.name) descartado. Nada a guardar.", "Andar \(andar.name) discarded. Nothing to keep.")
+                        : tr("Andar \(andar.name) descartado. Patch guardado em \(kept.joined(separator: ", ")).",
+                             "Andar \(andar.name) discarded. Patch kept at \(kept.joined(separator: ", ")).")
+                    tabs.pick(.todos, paddock: andar.paddockId)
+                } catch { message = Self.text(error) }
+            }
+            return nil
+        }
+    }
+
+    /// The mirror changed: an armed andar that is gone is disarmed.
+    func sync(_ andares: [Andar]) {
+        if let a = armed, !andares.contains(where: { $0.id == a }) { armed = nil }
+    }
+
+    private static func text(_ e: Error) -> String { (e as? ProtocolError)?.message ?? e.localizedDescription }
+}
+
+/// The andar's ⋯ in the sidebar: the same `AndarAction`s as the bar (land and PR shown off, with why).
+struct AndarMenu: View {
+    let andar: Andar
+    let actions: AndarActions
 
     var body: some View {
         Menu {
-            Button(tr("Novo agente neste andar", "New agent in this andar"), action: newAgent)
-            Divider()
-            Button(tr("Descartar andar…", "Discard andar…"), role: .destructive) { confirmDrop = true }
+            ForEach(AndarBar.order) { act in
+                let armed = act == .discard && actions.armed == andar.id
+                Button(armed ? tr("Confirmar descarte", "Confirm discard") : act.title, role: act.destructive ? .destructive : nil) {
+                    if let n = actions.perform(act, on: andar) { actions.message = n }   // the menu closes: the notice goes to the alert
+                }
+                .disabled(!act.enabled(state: andar.state)).help(act.hint(state: andar.state) ?? act.title)
+            }
         } label: { Image(systemName: "ellipsis") }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help(tr("Menu do andar", "Andar menu")).accessibilityLabel(tr("Menu do andar \(group.name)", "\(group.name) andar menu"))
-            .confirmationDialog(tr("Descartar o andar \(group.name)?", "Discard the andar \(group.name)?"), isPresented: $confirmDrop) {
-                Button(tr("Descartar", "Discard"), role: .destructive) { run { try await client.dropAndar(paddock: paddock, name: group.name) } }
-            } message: {
-                Text(tr("Os terminais dele fecham; o trabalho fica guardado como patch.", "Its terminals close; its work is kept as a patch."))
-            }
-            .alert(failure ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {}
-    }
-
-    /// A Claude agent in the andar's worktree (the daemon sets its cwd, paddock and sandbox), named after the andar.
-    private func newAgent() {
-        let name = "\(group.name)-\(group.agents.count { if case .agent = $0.kind { true } else { false } } + 1)"
-        run { _ = try await client.spawn(name: name, preset: .claude, command: nil, cwd: "", shepherd: false, andar: group.name) }
-    }
-
-    private func run(_ op: @escaping () async throws -> Void) {
-        Task { do { try await op() } catch { failure = error.localizedDescription } }
+            .help(tr("Menu do andar", "Andar menu")).accessibilityLabel(tr("Menu do andar \(andar.name)", "\(andar.name) andar menu"))
     }
 }

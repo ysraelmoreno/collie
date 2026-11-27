@@ -190,7 +190,7 @@ struct Sidebar: View {
             ForEach(groups) { g in andarGroup(g, paddock: p.id) }
         }
         .task(id: groups.map(\.id)) { andarInfos = (try? await client.andarInfo(paddock: p.id)) ?? [] }
-        .sheet(item: $newAndarIn) { p in NewAndarSheet(client: client, paddock: p) { newAndarIn = nil } }
+        .sheet(item: $newAndarIn) { p in if let a = ctx.andar { NewAndarSheet(actions: a, paddock: p) { newAndarIn = nil } } }
     }
 
     private func andarGroup(_ g: SidebarModel.AndarGroup, paddock: UUID) -> some View {
@@ -220,7 +220,7 @@ struct Sidebar: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(tr("Andar \(g.name), \(chipText), \(g.activity.text)", "Andar \(g.name), \(chipText), \(g.activity.text)"))
                 .accessibilityAddTraits(g.isSelected ? [.isButton, .isSelected] : .isButton)
-                AndarMenu(client: ctx.client, paddock: paddock, group: g)
+                if let acts = ctx.andar, let a = ctx.client.andares.first(where: { $0.id == g.id }) { AndarMenu(andar: a, actions: acts) }
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(g.isSelected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))

@@ -289,10 +289,13 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         return a
     }
     /// Drops an andar of `paddock` (its terminals dismissed, its work kept as a patch; `keepBranch`: its branch stays).
-    public func dropAndar(paddock: UUID, name: String, keepBranch: Bool = false) async throws {
+    /// Returns the patches kept (`wip`: the uncommitted work, `patch`: the commits), in that order.
+    @discardableResult
+    public func dropAndar(paddock: UUID, name: String, keepBranch: Bool = false) async throws -> [String] {
         var args: [String: JSONValue] = ["paddock": .string(paddock.uuidString), "name": .string(name)]
         if keepBranch { args["keep-branch"] = .bool(true) }
-        _ = try await admin("admin.andar.drop", args, timeout: 120)
+        guard case .object(let o)? = try await admin("admin.andar.drop", args, timeout: 120) else { return [] }
+        return ["wip", "patch"].compactMap { if case .string(let s)? = o[$0] { s } else { nil } }
     }
 
     public func leash(_ a: String, _ b: String) async throws { _ = try await admin("admin.leash", ["a": .string(a), "b": .string(b)]) }

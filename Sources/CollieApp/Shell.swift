@@ -42,6 +42,8 @@ import CollieTheme
     var zoom: (CGFloat) -> Void = { _ in }
     /// w2-3: the paddock's canvas tab (the same instance the canvas reads).
     var tabs = TabViewport()
+    /// w2-4: the andar actions (bar, sidebar ⋯, ⌘K), over `tabs`. nil only in tests that never show an andar.
+    var andar: AndarActions?
 }
 
 /// The window: the single sidebar (`Sidebar`, ⌘\\ collapses it) beside `content` (docks + canvas). `content` keeps one
@@ -90,6 +92,10 @@ struct CanvasChrome<Banners: View>: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(alignment: .top) { ContextTabBar(ctx: ctx); Spacer(minLength: 0); CanvasBar(ctx: ctx) }
+            if let a = ctx.andar {
+                AndarBarView(ctx: ctx, actions: a)
+                    .alert(a.message ?? "", isPresented: Binding(get: { a.message != nil }, set: { if !$0 { a.message = nil } })) {}
+            }
             banners
             HostNotice(client: ctx.client)
         }
@@ -167,7 +173,7 @@ struct ContextTabBar: View {
                 .buttonStyle(.plain).help(tr("Novo andar…", "New andar…")).accessibilityLabel(tr("Novo andar…", "New andar…"))
             }
             .padding(3).floating()
-            .sheet(item: $newAndarIn) { p in NewAndarSheet(client: client, paddock: p) { newAndarIn = nil } }
+            .sheet(item: $newAndarIn) { p in if let a = ctx.andar { NewAndarSheet(actions: a, paddock: p) { newAndarIn = nil } } }
         }
     }
 

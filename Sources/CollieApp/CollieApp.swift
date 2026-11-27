@@ -244,7 +244,9 @@ struct ContentView: View {
     @Binding var error: String?
     @State private var historyOpener: HistoryOpener?
     /// w2-3: the paddock's canvas tab, shared by the canvas, the tab bar, the sidebar and the new-terminal sheet.
-    @State private var tabs = TabViewport()
+    @State private var tabs: TabViewport
+    /// w2-4: the andar actions over `tabs`.
+    @State private var andarActions: AndarActions
     @Binding var paletteOpen: Bool
     @Binding var herdsOpen: Bool
     @AppStorage(CollieApp.sidebarCollapsedKey) private var sidebarCollapsed = false
@@ -305,6 +307,9 @@ struct ContentView: View {
         _herds = StateObject(wrappedValue: HerdsModel(call: { cmd, args throws(ProtocolError) in try await client.adminCall(cmd, args) },
                                                                 nodeName: { client.nodeName($0) }))
         _paddocks = State(initialValue: PaddockActions(client: client))
+        let tabs = TabViewport()
+        _tabs = State(initialValue: tabs)
+        _andarActions = State(initialValue: AndarActions(client: client, tabs: tabs))
         _store = State(initialValue: PanelViewStore(panels: { client.panels }, context: { panel in
             PanelHostContext(panel: panel, root: Config.root, workspaceId: client.workspaceId,
                              call: { cmd, args throws(ProtocolError) in try await client.adminCall(cmd, args) },
@@ -378,7 +383,7 @@ struct ContentView: View {
                      historyNotice: { historyOpener?.message }, onOpenLoops: { sheet = .loops($0) },
                      fetchHistory: { [client] in try await HistoryOpener.archive($0, client: client) },
                      zoom: { [canvas, viewport] in canvas.zoom(by: $0, around: CGPoint(x: viewport.width / 2, y: viewport.height / 2)) },
-                     tabs: tabs)
+                     tabs: tabs, andar: andarActions)
     }
 
     /// The tour's button, once the tour sheet has closed: the same entries as the sidebar, the palette and the menus.
@@ -494,6 +499,7 @@ struct ContentView: View {
         .task(id: client.state == .connected) { if client.state == .connected { _ = await LanguagePreference.sync(client) } }
         .task(id: client.state == .connected) { if client.state == .connected { await usage.poll(client) } }
         .task { bundledBuild = await Task.detached { BuildID.of(URL(fileURLWithPath: Config.collied)) }.value }
+        .task { andarActions.spawnOp = { _ in sheet = .newTerminal(nil) } }   // w2-4: the andar tab is already picked
         .onChange(of: client.badges) { SparkleUpdater.shared.releaseIfIdle() }   // a held relaunch goes once nobody is working
         .task {   // the updater (Sparkle): its relaunch waits for working agents; a local build starts nothing
             SparkleUpdater.shared.busy = { [client] in UpdateModel.activity(terminals: client.terminals, badges: client.badges).busy }

@@ -59,6 +59,8 @@ actor CommandRouter {
     var activitySeq = 0, lastToolCall: [UUID: Int] = [:]
     nonisolated let host = PluginHost()
     nonisolated let memory: MemoryService
+    /// a3: andar worktree → its paddock's, for `memory.andarHome`; refreshed on every `persist()`.
+    nonisolated let andarHomes: AndarHomes
     nonisolated let devices: DeviceService
     /// One per daemon: its init clears an orphan staging dir, and `busy` is its own state.
     let android: AndroidInstaller
@@ -219,7 +221,10 @@ actor CommandRouter {
             .filter { SandboxGrantStore.refusal($0.path, op: $0.access.rawValue, home: home, collie: root,
                                                 app: SandboxInput.appBundle(of: config.collieExecutable)) == nil }
         self.usage = UsageService(dir: config.paths.root.appendingPathComponent("usage/providers"))
-        self.memory = MemoryService(globalDir: config.paths.root.appendingPathComponent("memory"), embedder: config.embedder)
+        let andarHomes = AndarHomes(workspace)
+        self.andarHomes = andarHomes
+        self.memory = MemoryService(globalDir: config.paths.root.appendingPathComponent("memory"), embedder: config.embedder,
+                                    andarHome: { andarHomes.home(of: $0) })
         let events = memory.events
         asks.askEvents.set { events.emit($0) }   // ask delivery/end in the memory event log (memory_task obedience)
         let me = WeakRouter()   // the service's events go through this router, which exists only once init is done
@@ -830,7 +835,7 @@ actor CommandRouter {
         await design.callerGone(id.uuidString)
         await jobsGone(terminal: id)
     }
-    func persist() async throws { try await store.save(ws) }
+    func persist() async throws { andarHomes.set(ws); try await store.save(ws) }
     /// Claims `name` for the duration of a launch; the caller releases it (`launching.remove`) with `defer`.
     /// Terminals and panels share one namespace: a panel's name is refused too.
     func reserve(_ name: String) throws(ProtocolError) {

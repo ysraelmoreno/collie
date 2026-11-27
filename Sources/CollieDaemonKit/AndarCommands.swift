@@ -127,7 +127,7 @@ extension CommandRouter {
         ws.andares.append(a)
         do { try await persist() } catch {
             // not on file: undone, as a failed summon's field (`unfield`)
-            ws.andares.removeAll { $0.id == a.id }
+            ws.andares.removeAll { $0.id == a.id }; andarHomes.set(ws)
             try? await LaneWorktree.remove(lane, host: git)
             _ = try? await git.laneGit(["branch", "-D", lane.branch], in: repo)
             throw error
@@ -166,6 +166,27 @@ extension CommandRouter {
         o["kept"] = .bool(keepBranch)
         ws.andares.removeAll { $0.id == a.id }
         try await persist()
+        await memory.evict(under: a.path)   // a3: its cwds no longer map to the paddock's store
         return .object(o)
+    }
+}
+
+/// a3: each andar's worktree (real path) → its paddock's worktree, read by `MemoryService.andarHome` off the router actor.
+/// Only andares: a field or a lane is never here, so its memory stays its own.
+final class AndarHomes: @unchecked Sendable {   // `map` is touched only under `lock`
+    private let lock = NSLock()
+    private var map: [String: String] = [:]
+    init(_ ws: Workspace) { set(ws) }
+    func set(_ ws: Workspace) {
+        var m: [String: String] = [:]
+        for a in ws.andares {
+            guard let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { continue }
+            m[SignedAppCheck.realPath(URL(fileURLWithPath: a.path))] = SignedAppCheck.realPath(URL(fileURLWithPath: p.path))
+        }
+        lock.withLock { map = m }
+    }
+    func home(of toplevel: String) -> String? {
+        let k = SignedAppCheck.realPath(URL(fileURLWithPath: toplevel))
+        return lock.withLock { map[k] }
     }
 }

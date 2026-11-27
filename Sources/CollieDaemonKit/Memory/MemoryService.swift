@@ -246,8 +246,13 @@ actor MemoryService {
         for id in ids where reinjectable[terminal]?.remove(id) != nil { reinjected[terminal, default: []].insert(id) }
     }
 
-    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil) {
-        self.globalDir = globalDir; self.embedder = embedder
+    /// Andares a3: the toplevel of the worktree of the paddock that owns `toplevel` when `toplevel` is an andar's worktree
+    /// (`Workspace.andares` by `path`), else nil; injected by the `CommandRouter`. A field (and a lane) is never mapped:
+    /// only andares share their paddock's memory (design decision), so a field keeps its own store, as before.
+    nonisolated let andarHome: @Sendable (_ toplevel: String) -> String?
+
+    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil, andarHome: @escaping @Sendable (_ toplevel: String) -> String? = { _ in nil }) {
+        self.globalDir = globalDir; self.embedder = embedder; self.andarHome = andarHome
         scores = ScoreStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/scores.json"))
         lifecycle = LifecycleStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/lifecycle.json"))
         events = MemoryEventLog(dir: globalDir.deletingLastPathComponent().appendingPathComponent("metrics"))
@@ -286,7 +291,8 @@ actor MemoryService {
               g.status == 0 else { return global }
         let lines = g.stdout.split(separator: "\n").map(String.init)
         guard lines.count == 2 else { return global }
-        let top = URL(fileURLWithPath: lines[0])
+        // a3: an andar's worktree keys on its paddock's (store, db, cache); commonDir/dir stay the repository's, the same for both
+        let top = URL(fileURLWithPath: andarHome(lines[0]) ?? lines[0])
         // the folder is the pasture's (a paddock's commonDir is `<pasture>/.git`), so a paddock of an Orq repo keeps `.orq`
         let common = URL(fileURLWithPath: lines[1])
         let dir = LegacyOrq.repoDirName(repoRoot: common.lastPathComponent == ".git" ? common.deletingLastPathComponent() : top)
@@ -316,11 +322,13 @@ actor MemoryService {
         try? await r.run { $0.closeIndex() }
     }
 
-    /// Drops the stores of `path` and below (a deleted paddock), closing their indexes.
+    /// Drops the stores of `path` and below (a deleted paddock), closing their indexes, and every cwd cached under
+    /// `path` (a dropped andar: its cwds mapped to the paddock's store, which stays open).
     func evict(under path: String) async {
-        let gone = byRoot.filter { $0.key == path || $0.key.hasPrefix(path + "/") }
+        func under(_ k: String) -> Bool { k == path || k.hasPrefix(path + "/") }
+        let gone = byRoot.filter { under($0.key) }
         for (k, _) in gone { byRoot[k] = nil }
-        byCwd = byCwd.filter { _, r in !gone.values.contains { $0 === r } }
+        byCwd = byCwd.filter { cwd, r in !under(cwd) && !gone.values.contains { $0 === r } }
         for r in gone.values { try? await r.run { $0.closeIndex() } }
     }
 

@@ -106,7 +106,8 @@ private func protectScripts() -> HarnessConfig {
     }
 
     @Test func theMessageAndDashesExemptionsAreGitsOnly() {
-        for c in ["echo -m GIT_DIR=x", "awk -F GIT_DIR=x 1 f", "echo GIT_DIR=x -- f", "declare -- a[GIT_DIR=1]=x"] {
+        for c in ["echo -m GIT_DIR=x", "awk -F GIT_DIR=x 1 f", "echo GIT_DIR=x -- f", "declare -- a[GIT_DIR=1]=x",
+                  "$x a -- GIT_DIR=1", "$x commit -m GIT_DIR=1"] {
             #expect(blocksOnGitEnv(c), "\(c)")
         }
     }

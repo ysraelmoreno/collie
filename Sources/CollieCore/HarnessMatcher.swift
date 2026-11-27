@@ -715,7 +715,8 @@ public enum HarnessMatcher {
     /// `-mtext`, `-am`) and git's paths after `--` count only by their expansions; everything else whole.
     static func scanText(_ seg: Segment, _ c: Command) -> String {
         var data = Set<Int>()
-        if let g = c.git, seg.words.count >= g.args.count, seg.words.suffix(g.args.count).map(\.text) == g.args.map(\.text) {
+        // only a literal git (a dynamic command word may be `export`, which reads `--` as one more name)
+        if c.name == "git", let g = c.git, seg.words.count >= g.args.count, seg.words.suffix(g.args.count).map(\.text) == g.args.map(\.text) {
             let offset = seg.words.count - g.args.count, message = ["commit", "tag", "notes"].contains(g.sub ?? "")
             var i = 0
             while i < g.args.count {

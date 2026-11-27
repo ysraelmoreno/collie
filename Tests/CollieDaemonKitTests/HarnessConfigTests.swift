@@ -162,7 +162,7 @@ struct HarnessConfigTests {
         #expect(error(#"{"pre": "x"}"#) == .unknownField("harness.pre"))
         #expect(error(#"{"edit": [{"paths": ["a"], "run": "x", "when": "always"}]}"#) == .unknownField("harness.edit[0].when"))
         #expect(error(#"{"turnEnd": {"run": "x", "max": 3}}"#) == .unknownField("harness.turnEnd.max"))
-        #expect(error(#"{"commit": {"run": "gate", "timeout": 5}}"#) == .unknownField("harness.commit.timeout"))
+        #expect(error(#"{"commit": {"run": "gate", "retries": 5}}"#) == .unknownField("harness.commit.retries"))
         #expect(error(#"{"guardrails": {"allow": []}}"#) == .unknownField("harness.guardrails.allow"))
         #expect(error(#"{"guardrails": {"deny": [{"match": "rm", "why": "x"}]}}"#) == .unknownField("harness.guardrails.deny[0].why"))
     }

@@ -63,14 +63,20 @@ private func rig(_ file: String = pushGate, cursor: Bool = false, committed: Boo
         try await git(["init", "-b", "main"], repo)
         try "x\n".write(to: repo.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
     }
-    defer { try? FileManager.default.removeItem(at: repo) }
+    // a stand-in agent: a program named `claude` (the daemon wires Claude's hooks by that name) that prints its token
+    let bin = FileManager.default.temporaryDirectory.appendingPathComponent("hpe-bin-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    let program = bin.appendingPathComponent("claude")
+    try "#!/bin/sh\necho T=$COLLIE_TOKEN\nexec cat\n".write(to: program, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+    defer { try? FileManager.default.removeItem(at: repo); try? FileManager.default.removeItem(at: bin) }
     try await withDaemon { d, p in
         if !committed, let f = await HarnessPin.repoFile(root: repo, daemonRoot: p.root) {
             HarnessPin.save(HarnessPin.Pin(head: String(repeating: "c", count: 40), data: Data(file.utf8)), to: f)
         }
         let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
                                           args: ["name": .string("A"), "preset": .string(cursor ? "cursor" : "claude"), "cwd": .string(repo.path),
-                                                 "command": .string("echo T=$COLLIE_TOKEN; exec cat")]))
+                                                 "command": .string(cursor ? "echo T=$COLLIE_TOKEN; exec cat" : program.path)]))
         guard case .object(let o)? = r.result, case .string(let id)? = o["id"], let tid = UUID(uuidString: id) else { throw ProtocolError(code: .internal, message: "\(r)") }
         try await body(Rig(d: d, p: p, repo: repo, id: id, tid: tid, token: try await tokenOf(d, id, echo: false), cursor: cursor))
     }

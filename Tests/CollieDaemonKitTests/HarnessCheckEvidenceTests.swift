@@ -142,7 +142,8 @@ private func isDeny(_ r: HarnessHook.Reply) -> Bool { if case .deny = r { true }
                                        run: runner(runs, ok: false, output: "1 teste falhou"))
         guard case .block(let m) = r else { Issue.record("\(r)"); return }
         #expect(m.contains("1 teste falhou"))
-        #expect(await runs.commands.first?.contains("swift test --filter Core") == true, "\(await runs.commands)")
+        let ran = await runs.commands
+        #expect(ran.first?.contains("swift test --filter Core") == true, "\(ran)")
     }
 
     @Test func aShellOnlyEditGetsCursorAFollowUpAtMostThreeTimes() async throws {

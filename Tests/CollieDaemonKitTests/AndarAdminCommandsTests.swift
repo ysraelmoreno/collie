@@ -154,8 +154,10 @@ private func rows(_ out: Response) -> [[String: JSONValue]] {
             guard case .object(let o)? = out.result, case .string(let patch)? = o["patch"] else { Issue.record("\(out)"); return }
             #expect(FileManager.default.fileExists(atPath: patch))
             #expect(!FileManager.default.fileExists(atPath: r.andar("x").path))
-            #expect(try await !r.hasBranch("collie/andar/x"))
-            #expect(await r.andares().isEmpty && (try await r.onFile()).isEmpty)
+            let branch = try await r.hasBranch("collie/andar/x")
+            #expect(!branch)
+            let onFile = try await r.onFile()
+            #expect(await r.andares().isEmpty && onFile.isEmpty)
             #expect(try await r.andarEvents(ev) == [.andarRemoved(a.id)])
         }
     }

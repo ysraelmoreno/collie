@@ -145,6 +145,24 @@ enum NewAgentTarget {
         ContextTabs.selection(stored: stored(paddock?.id), andares: ContextTabs.andares(andares, of: paddock))
     }
 
+    /// w2-7: the node `id` (a terminal, or a panel by its opener's andar, `SidebarModel.contextOf`) is focused: its
+    /// tab is picked, shown and entered, so the centering that follows lands on a shown frame. Nothing for a node of a
+    /// paddock without andares (no tabs) or not found.
+    func reveal(_ id: UUID, client: DaemonClient, canvas: CanvasState, viewport: CGSize) {
+        let andarId: UUID?, pid: UUID?
+        if let t = client.terminals.first(where: { $0.id == id }) { andarId = t.andarId; pid = t.paddockId }
+        else if let p = client.panels.first(where: { $0.id == id }) {
+            andarId = SidebarModel.contextOf(panel: p, terminals: client.terminals); pid = p.paddockId
+        } else { return }
+        guard let pid, let p = client.paddocks.first(where: { $0.id == pid }) else { return }
+        let mine = ContextTabs.andares(client.andares, of: p)
+        guard !mine.isEmpty else { return }
+        let tab: ContextTab = andarId.flatMap { a in mine.contains { $0.id == a } ? .andar(a) : nil } ?? .base
+        pick(tab, paddock: pid)
+        canvas.shown = CanvasScope.shownIds(tab: tab, paddock: pid, terminals: client.terminals, panels: client.panels)
+        enter(.init(paddock: pid, tab: tab), canvas: canvas, viewport: viewport)
+    }
+
     /// The canvas now shows `scope` (`canvas.shown` already set to it): the outgoing scope keeps its view; the incoming
     /// one gets its own back, or, on a first visit to an andar tab, the fit of its content. The first scope (launch,
     /// the view read from layout.json) and frames are never touched.
@@ -153,6 +171,8 @@ enum NewAgentTarget {
         defer { entered = scope }
         guard let previous = entered else { return }
         views[previous] = View(offset: canvas.offset, zoom: canvas.zoom)
+        // w2-7: Todos' boards (shift, rects) are gone outside Todos before the fit, not after (`syncBoards` runs later)
+        if scope.tab != .todos { canvas.displayShift = [:]; canvas.boardRects = [] }
         if let v = views[scope] { canvas.offset = v.offset; canvas.zoom = v.zoom }
         else if case .andar = scope.tab { canvas.fitAll(viewport: viewport) }
     }

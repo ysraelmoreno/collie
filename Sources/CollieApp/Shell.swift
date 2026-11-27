@@ -92,13 +92,12 @@ struct CanvasChrome<Banners: View>: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(alignment: .top) { ContextTabBar(ctx: ctx); Spacer(minLength: 0); CanvasBar(ctx: ctx) }
-            if let a = ctx.andar {
-                AndarBarView(ctx: ctx, actions: a)
-                    .alert(a.message ?? "", isPresented: Binding(get: { a.message != nil }, set: { if !$0 { a.message = nil } })) {}
-            }
+            if let a = ctx.andar { AndarBarView(ctx: ctx, actions: a) }
             banners
             HostNotice(client: ctx.client)
         }
+        // w2-7: here, not on the bar (empty without andares or in fullscreen): the andar actions' one alert
+        .alert(ctx.andar?.message ?? "", isPresented: Binding(get: { ctx.andar?.alertShown ?? false }, set: { ctx.andar?.alertShown = $0 })) {}
         .padding(.horizontal, 12).padding(.bottom, 12)
         .padding(.top, Self.lightsInset)
     }

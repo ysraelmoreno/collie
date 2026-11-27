@@ -255,23 +255,33 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 
     // MARK: commands
 
-    /// `andar`: into that andar's worktree (the daemon puts the cwd, the paddock and the strict sandbox; `cwd` and
-    /// `paddock` are not sent with it).
+    /// `andar`: into that andar's worktree (the daemon puts the cwd, the paddock and the strict sandbox; `cwd` and the
+    /// `paddock` given are not sent with it: w2-7, the andar's own paddock is, to tell apart one name in two repositories).
     public func spawn(name: String, preset: Preset, command: String?, cwd: String, shepherd: Bool, paddock: String? = nil,
-                      sandbox: TerminalSandbox = .sandboxed, andar: String? = nil) async throws -> UUID {
-        var args: [String: JSONValue] = ["name": .string(name), "preset": .string(preset.rawValue),
-                                         "shepherd": .bool(shepherd), "sandbox": .string(sandbox.rawValue)]
-        if let command { args["command"] = .string(command) }
-        if let andar { args["andar"] = .string(andar) } else {
-            args["cwd"] = .string(cwd)
-            if let paddock { args["paddock"] = .string(paddock) }
-        }
+                      sandbox: TerminalSandbox = .sandboxed, andar: Andar? = nil) async throws -> UUID {
+        let args = Self.spawnArgs(name: name, preset: preset, command: command, cwd: cwd, shepherd: shepherd, paddock: paddock,
+                                  sandbox: sandbox, andar: andar)
         guard case .object(let o)? = try await admin("admin.spawn", args),
               case .string(let s)? = o["id"], let id = UUID(uuidString: s) else {
             throw ProtocolError(code: .internal, message: "malformed spawn reply")
         }
         return id
     }
+    /// The `admin.spawn` arguments `spawn` sends.
+    static func spawnArgs(name: String, preset: Preset, command: String?, cwd: String, shepherd: Bool, paddock: String?,
+                          sandbox: TerminalSandbox, andar: Andar?) -> [String: JSONValue] {
+        var args: [String: JSONValue] = ["name": .string(name), "preset": .string(preset.rawValue),
+                                         "shepherd": .bool(shepherd), "sandbox": .string(sandbox.rawValue)]
+        if let command { args["command"] = .string(command) }
+        if let andar {
+            args["andar"] = .string(andar.name); args["paddock"] = .string(andar.paddockId.uuidString)
+        } else {
+            args["cwd"] = .string(cwd)
+            if let paddock { args["paddock"] = .string(paddock) }
+        }
+        return args
+    }
+
     // MARK: andares (w2-1: the app's admin.andar.*)
 
     /// The rows of `admin.andar.list` for the paddock `paddock`.

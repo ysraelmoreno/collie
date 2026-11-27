@@ -75,20 +75,28 @@ extension CommandRouter {
         andarSummoning[a.id, default: 0] += 1
     }
 
-    /// w2-1: `admin.spawn --andar <name>`: the andar (by name, any paddock) the owner's new terminal goes into, or nil
-    /// without the flag. As `summon --andar`, but `--shepherd` is allowed (the owner makes the andar's Shepherd).
-    /// Refused with `--paddock`, `--cwd`, `--field`/`--no-field`, a free sandbox or no terminals' sandbox. Marked
-    /// summoning (the caller unmarks it).
+    /// w2-1: `admin.spawn --andar <name>`: the andar the owner's new terminal goes into, or nil without the flag. As
+    /// `summon --andar`, but `--shepherd` is allowed (the owner makes the andar's Shepherd). w2-7: `--paddock <id>` only
+    /// tells apart two andares of one name (one per repository): the andar is then (that paddock, name); without it the
+    /// name alone, any paddock. Refused with `--cwd`, `--field`/`--no-field`, a free sandbox or no terminals' sandbox.
+    /// Marked summoning (the caller unmarks it).
     func adminAndarWanted(_ r: Request) throws(ProtocolError) -> (andar: Andar, paddock: Paddock)? {
         guard let name = str(r, "andar") else { return nil }
         if flag(r, "field") || flag(r, "no-field") { throw andarError("--andar e --field juntos: o andar já é a worktree do terminal") }
-        if str(r, "paddock") != nil || str(r, "cwd") != nil { throw andarError("--andar não aceita --paddock nem --cwd: o terminal nasce na worktree do andar") }
+        if str(r, "cwd") != nil { throw andarError("--andar não aceita --cwd: o terminal nasce na worktree do andar") }
         guard r.args["sandbox"] != .string("free"), config.sandboxHome != nil else {
             throw andarError("--andar só com o sandbox de terminais: o terminal do andar roda no sandbox estrito dele")
         }
         try LaneWorktree.validate(andar: name)
-        let hits = ws.andares.filter { $0.name == name }
-        guard hits.count <= 1 else { throw ProtocolError(code: .ambiguous, message: "há \(hits.count) andares '\(name)' (de repositórios diferentes)") }
+        var hits = ws.andares.filter { $0.name == name }
+        if let key = str(r, "paddock") {
+            let id = UUID(uuidString: key) ?? (try findPaddock(key)).id
+            hits = hits.filter { $0.paddockId == id }
+            guard !hits.isEmpty else { throw ProtocolError(code: .notFound, message: "andar \(name) não existe no cercado \(key)") }
+        }
+        guard hits.count <= 1 else {
+            throw ProtocolError(code: .ambiguous, message: "há \(hits.count) andares '\(name)' (de repositórios diferentes): passe --paddock <id> com o cercado do andar")
+        }
         guard let a = hits.first else { throw ProtocolError(code: .notFound, message: "andar \(name) não existe") }
         guard let p = ws.paddocks.first(where: { $0.id == a.paddockId }), !p.isFolder else {
             throw ProtocolError(code: .notFound, message: "o cercado do andar '\(name)' não existe mais")

@@ -633,15 +633,9 @@ struct ContentView: View {
                 if let t = client.terminals.first(where: { $0.id == id }), t.paddockId != client.currentPaddock {
                     paddocks.select(t.paddockId)
                 }
-                // w2-6: then the tab of its context (an andar's terminal is off the base tab), entered now so the
-                // canvas sync does not restore that tab's old view over the centering below
-                if let t = client.terminals.first(where: { $0.id == id }), let pid = t.paddockId,
-                   let p = client.paddocks.first(where: { $0.id == pid }), !ContextTabs.andares(client.andares, of: p).isEmpty {
-                    let tab = AndarNeeds.context(of: t, andares: client.andares)
-                    tabs.pick(tab, paddock: pid)
-                    canvas.shown = CanvasScope.shownIds(tab: tab, paddock: pid, terminals: client.terminals, panels: client.panels)
-                    tabs.enter(.init(paddock: pid, tab: tab), canvas: canvas, viewport: viewport)
-                }
+                // w2-6: then the tab of its context (an andar's terminal is off the base tab; w2-7: a panel an andar's
+                // agent opened too), entered now so the canvas sync does not restore that tab's old view over the centering below
+                tabs.reveal(id, client: client, canvas: canvas, viewport: viewport)
                 guard let f = canvas.frames[id] else { return }
                 canvas.offset = CGPoint(x: f.midX - viewport.width / canvas.zoom / 2, y: f.midY - viewport.height / canvas.zoom / 2)
                 canvas.selection = [id]

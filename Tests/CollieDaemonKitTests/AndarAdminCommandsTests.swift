@@ -9,6 +9,7 @@ private extension CommandRouter {
     func andarAdmInsert(_ t: TerminalRecord) { ws.terminals.append(t) }
     func andarAdmRecord(_ name: String) -> TerminalRecord? { ws.terminals.first { $0.name == name } }
     func andarAdmAndares() -> [Andar] { ws.andares }
+    func andarAdmInsertAndar(_ a: Andar) { ws.andares.append(a) }
     func andarAdmToken(_ id: UUID) async -> String { await auth.issue(for: id) }
     func andarAdmSentinel(_ id: UUID) async { await hub.emit(.andarRemoved(id)) }
 }
@@ -205,7 +206,7 @@ private func rows(_ out: Response) -> [[String: JSONValue]] {
     @Test func spawnIntoAndarRefusesCwdPaddockFieldAndFree() async throws {
         try await withRig { r in
             #expect(try await r.andarCmd("admin.andar.new", "x").ok)
-            for extra: [String: JSONValue] in [["cwd": .string(r.f.paddock.path)], ["paddock": .string("p")], ["field": .bool(true)], ["sandbox": .string("free")]] {
+            for extra: [String: JSONValue] in [["cwd": .string(r.f.paddock.path)], ["field": .bool(true)], ["sandbox": .string("free")]] {
                 let out = try await r.spawn("w", ["andar": .string("x")].merging(extra) { $1 })
                 #expect(out.error?.code == .invalidArgs, "\(extra): \(out)")
                 #expect(await r.d.router.andarAdmRecord("w") == nil, "\(extra)")
@@ -223,6 +224,72 @@ private func rows(_ out: Response) -> [[String: JSONValue]] {
                                                   "andar": .string("x"), "shepherd": .bool(true)])
             #expect(out.error?.code == .invalidArgs && out.error?.message.contains("--shepherd") == true, "\(out)")
             #expect(await r.d.router.andarAdmRecord("w") == nil)
+        }
+    }
+}
+
+/// w2-7 (daemon side): `admin.spawn --andar <name> --paddock <id>`, the paddock only telling apart one andar name in
+/// two repositories. P1 is the rig's paddock (a real andar `api`); P2 another repository's (a recorded `api`).
+@Suite(.serialized, .timeLimit(.minutes(5))) struct AndarWave2FixTests {
+    private func twoRepos(_ r: Rig) async throws -> (real: Andar, p2: Paddock) {
+        #expect(try await r.andarCmd("admin.andar.new", "api").ok)
+        let real = try #require(await r.andares().first)
+        let p2 = Paddock(id: UUID(), name: "q", repoRoot: "/outro", path: "/outro/.collie/paddocks/q", branch: "collie/q", baseBranch: "main")
+        await r.d.router.andarAdmAdd(p2)
+        await r.d.router.andarAdmInsertAndar(Andar(name: "api", paddockId: p2.id, branch: "collie/andar/api", base: "abc",
+                                                   path: "/outro/.collie/paddocks/andar-api", createdAt: Date()))
+        return (real, p2)
+    }
+
+    @Test func paddockPicksTheAndarOfThatRepository() async throws {
+        try await withRig { r in
+            let (real, _) = try await twoRepos(r)
+            let out = try await r.spawn("w", ["andar": .string("api"), "paddock": .string(r.paddock.id.uuidString)])
+            #expect(out.ok, "\(out)")
+            let t = try #require(await r.d.router.andarAdmRecord("w"))
+            #expect(t.andarId == real.id && t.paddockId == r.paddock.id && t.cwd == real.path)
+        }
+    }
+
+    @Test func noPaddockWithTwoRepositoriesIsAmbiguous() async throws {
+        try await withRig { r in
+            _ = try await twoRepos(r)
+            let out = try await r.spawn("w", ["andar": .string("api")])
+            #expect(out.error?.code == .ambiguous && out.error?.message.contains("--paddock") == true, "\(out)")
+            #expect(await r.d.router.andarAdmRecord("w") == nil)
+        }
+    }
+
+    @Test func paddockWithoutThatAndarIsNotFound() async throws {
+        try await withRig { r in
+            #expect(try await r.andarCmd("admin.andar.new", "api").ok)
+            let p2 = Paddock(id: UUID(), name: "q", repoRoot: "/outro", path: "/outro/.collie/paddocks/q", branch: "collie/q", baseBranch: "main")
+            await r.d.router.andarAdmAdd(p2)
+            let out = try await r.spawn("w", ["andar": .string("api"), "paddock": .string(p2.id.uuidString)])
+            #expect(out.error?.code == .notFound, "\(out)")
+            #expect(await r.d.router.andarAdmRecord("w") == nil)
+        }
+    }
+
+    @Test func cwdStaysRefusedWithOrWithoutPaddock() async throws {
+        try await withRig { r in
+            #expect(try await r.andarCmd("admin.andar.new", "api").ok)
+            for extra: [String: JSONValue] in [["cwd": .string(r.f.paddock.path)],
+                                               ["cwd": .string(r.f.paddock.path), "paddock": .string(r.paddock.id.uuidString)]] {
+                let out = try await r.spawn("w", ["andar": .string("api")].merging(extra) { $1 })
+                #expect(out.error?.code == .invalidArgs && out.error?.message.contains("--cwd") == true, "\(extra): \(out)")
+                #expect(await r.d.router.andarAdmRecord("w") == nil)
+            }
+        }
+    }
+
+    @Test func oneRepositoryTheNameAloneOpens() async throws {
+        try await withRig { r in
+            #expect(try await r.andarCmd("admin.andar.new", "api").ok)
+            let a = try #require(await r.andares().first)
+            let out = try await r.spawn("w", ["andar": .string("api")])
+            #expect(out.ok, "\(out)")
+            #expect(await r.d.router.andarAdmRecord("w")?.andarId == a.id)
         }
     }
 }

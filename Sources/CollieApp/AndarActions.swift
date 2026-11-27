@@ -153,6 +153,12 @@ struct NewAndarSheet: View {
     let tabs: TabViewport
     /// Alert text (daemon errors, the discard's result).
     var message: String?
+    /// w2-7: the alert shows on the message alone (no andar left in the paddock, fullscreen: still shown; it hangs on
+    /// `CanvasChrome`, which always draws); dismissing it clears the message.
+    var alertShown: Bool {
+        get { message != nil }
+        set { if !newValue { message = nil } }
+    }
     /// The andar whose discard waits for its second click.
     private(set) var armed: UUID?
     @ObservationIgnored var createOp: @MainActor (_ paddock: UUID, _ name: String) async throws -> Andar

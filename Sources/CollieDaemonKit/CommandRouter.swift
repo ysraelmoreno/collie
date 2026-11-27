@@ -877,7 +877,7 @@ actor CommandRouter {
             let andarPick = try adminAndarWanted(r)
             defer { if let a = andarPick?.andar { Self.unmark(&andarSummoning, a.id) } }
             var fl: Paddock? = andarPick?.paddock
-            if let f = str(r, "paddock") { fl = try findPaddock(f) }
+            if andarPick == nil, let f = str(r, "paddock") { fl = try findPaddock(f) }   // w2-7: with --andar, only a disambiguator
             let sandbox: TerminalSandbox   // the only path to a free terminal: the user, in the app
             switch r.args["sandbox"] {
             case nil, .string("sandboxed")?: sandbox = .sandboxed

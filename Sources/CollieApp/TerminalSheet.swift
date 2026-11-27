@@ -184,7 +184,7 @@ struct TerminalSheet: View {
             do {
                 let id = try await client.spawn(name: n, preset: preset, command: preset == .custom ? c : nil, cwd: dir,
                                            shepherd: shepherd, paddock: paddock?.name, sandbox: free ? .free : .sandboxed,
-                                           andar: andar?.name)
+                                           andar: andar)
                 if let l = chosenLot { try await client.setLot(n, l.name) }   // grouping only, never a leash
                 if case .create(let at?) = mode {
                     canvas.setFrame(CGRect(origin: at, size: CanvasState.defaultTerminalSize), for: id)

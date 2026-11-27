@@ -140,7 +140,7 @@ public enum HarnessGitHooks {
             guard let command = k.run == HarnessConfig.gateRun ? c.gate : k.run else {
                 return Outcome(exit: 0, message: "aviso: harness.commit pede o gate, mas o collie-work.json não tem gate; nada foi rodado")
             }
-            let r = await run(command, runTimeout)
+            let r = await run(command, k.timeout)   // hc7 m2
             if r.ok { return .pass }
             let m = "harness.commit falhou (\(HarnessHook.clean(command, 300))):\n" + HarnessHook.tail(r.output, maxMessage)
             switch k.mode {

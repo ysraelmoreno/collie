@@ -36,6 +36,8 @@ extension HarnessHook {
         case "Shell", "Bash":
             guard let c = input["command"] as? String else { if cut { out["tool_name"] = "Bash"; out["tool_input"] = [String: Any](); break }; return nil }
             out["tool_name"] = "Bash"; out["tool_input"] = ["command": c]
+            // hc7 m3: the Shell's own directory (a persistent `cd` of Cursor) is where relative paths start
+            if let d = (input["working_directory"] ?? input["cwd"]) as? String, !d.isEmpty { out["cwd"] = d }
         case "Write", "Edit", "StrReplace", "MultiEdit", "Delete", "EditNotebook", "NotebookEdit":
             guard let p = (input["file_path"] ?? input["path"] ?? input["target_file"] ?? input["notebook_path"]) as? String else {
                 if cut { out["tool_name"] = "Write"; out["tool_input"] = [String: Any](); break }; return nil
@@ -53,11 +55,16 @@ extension HarnessHook {
         return await pretool(payload: p, loaded: loaded, loopRunning: loopRunning, root: root, session: &session, checkPassed: checkPassed, ask: ask)
     }
 
-    /// Cursor's `preToolUse` stdout: a refusal only. Anything else prints nothing (an explicit `allow` would skip Cursor's
+    /// Cursor's `preToolUse` stdout: a refusal (or hc7's `ask`) only. Anything else prints nothing (an explicit `allow` would skip Cursor's
     /// own approval; context in `preToolUse` was not measured).
     public static func cursorPretoolJSON(_ r: Reply) -> String? {
-        guard case .deny(let m) = r else { return nil }
-        let o = ["permission": "deny", "user_message": prefix(clean(m, Int.max), bytes: maxOutput - 200)]
+        let permission: String, m: String
+        switch r {
+        case .deny(let t): permission = "deny"; m = t
+        case .ask(let t): permission = "ask"; m = t   // hc7 m1
+        default: return nil
+        }
+        let o = ["permission": permission, "user_message": prefix(clean(m, Int.max), bytes: maxOutput - 200)]
         guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes, .sortedKeys]) else { return nil }
         return String(decoding: d, as: UTF8.self)
     }

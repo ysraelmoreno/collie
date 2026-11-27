@@ -16,6 +16,9 @@ enum HarnessPin {
         var data: Data
     }
 
+    /// hc7 m5: `harness.adopt` of a commit with no harness.
+    static let noHarness = "o commit não tem harness; use `--clear` para apagar o pin"
+
     static let looser = "aviso: a harness do HEAD é mais frouxa que a em vigor; ignorada (só o dono troca a base: harness.adopt)"
 
     /// hc1: the repository's base (`repo-<hash of the canonical git common dir>.json`, same folder, same rules): a new
@@ -107,7 +110,8 @@ extension CommandRouter {
     }
 
     /// hb1 `harness.adopt` (the app alone): the paddock's base becomes HEAD's harness now, looser or not, and so does the
-    /// repository's (hc1). hc1: HEAD without a harness never clears a base (refused); with no base anywhere, nothing to do.
+    /// repository's (hc1). hc1: HEAD without a harness never clears a base (refused, hc7: pointing at `clear`, which deletes
+    /// both); with no base anywhere, nothing to do.
     /// An unreadable one changes nothing.
     func harnessAdopt(_ r: Request) async throws(ProtocolError) -> JSONValue {
         let root: URL, key: String
@@ -117,9 +121,13 @@ extension CommandRouter {
         } else if let id = str(r, "terminal"), let t = ws.terminals.first(where: { $0.id.uuidString == id }) {
             root = (try? await projectRoot(of: t)) ?? ProjectRoot.resolve(cwd: t.cwd, paddock: nil); key = HarnessPin.key(t, root: root)
         } else { throw ProtocolError(code: .invalidArgs, message: "harness.adopt pede paddock ou terminal") }
-        let head = await Self.harnessHead(root: root)
         let f = HarnessPin.file(key, daemonRoot: config.paths.root)
         let repo = await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
+        if flag(r, "clear") {   // hc7 m5: the explicit way to drop a base; the repository's too, or the next read reseeds it
+            for g in [f, repo].compactMap({ $0 }) { try? FileManager.default.removeItem(at: g) }
+            return .object(["output": .string("linha de base da harness apagada; a próxima leitura fixa a do HEAD")])
+        }
+        let head = await Self.harnessHead(root: root)
         let out: String
         switch head.loaded {
         case .unreadable(let why):
@@ -130,7 +138,7 @@ extension CommandRouter {
             out = "linha de base da harness: a de \(sha.prefix(7))"
         default:
             if HarnessPin.load(f) != nil || repo.flatMap(HarnessPin.load) != nil {
-                throw ProtocolError(code: .invalidArgs, message: "harness.adopt: o HEAD não tem harness; um commit sem harness não apaga a linha de base (comite uma harness e rode harness.adopt de novo)")
+                throw ProtocolError(code: .invalidArgs, message: "harness.adopt: \(HarnessPin.noHarness)")
             }
             out = "HEAD sem harness: não há linha de base"
         }

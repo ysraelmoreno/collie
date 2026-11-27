@@ -87,7 +87,8 @@ private actor Runs {
         guard case .deny(let m) = HarnessHookClient.noAnswer(late, failClosed: true, timeout: 63) else { Issue.record("esperava deny"); return }
         #expect(m.contains("63 s") && m.contains("block"))
         #expect(HarnessHookClient.noAnswer(late, failClosed: false, timeout: 3) == .none)
-        #expect(HarnessHookClient.noAnswer(ProtocolError(code: .daemonUnavailable, message: "x"), failClosed: true, timeout: 63) == .none)
+        // hc7 m1: the daemon down is no answer too (was: allow)
+        guard case .deny = HarnessHookClient.noAnswer(ProtocolError(code: .daemonUnavailable, message: "x"), failClosed: true, timeout: 63) else { Issue.record("esperava deny"); return }
     }
 
     // MARK: m2

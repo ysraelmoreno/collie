@@ -26,9 +26,10 @@ public struct HarnessConfig: Sendable, Equatable {
         public init(run: String, mode: Mode = .advisory, timeout: Int = HarnessConfig.defaultTurnEndTimeout) { self.run = run; self.mode = mode; self.timeout = timeout }
     }
     /// `run` is a command or `"gate"` (the file's `gate`); applied by the git hook.
+    /// hc7 m2: `timeout` (seconds) bounds the git hook's run; default the range's top (what pre-commit always waited).
     public struct Commit: Sendable, Equatable {
-        public var run: String, mode: Mode
-        public init(run: String, mode: Mode = .advisory) { self.run = run; self.mode = mode }
+        public var run: String, mode: Mode, timeout: Int
+        public init(run: String, mode: Mode = .advisory, timeout: Int = HarnessConfig.timeoutRange.upperBound) { self.run = run; self.mode = mode; self.timeout = timeout }
     }
     public struct Deny: Sendable, Equatable {
         public var match: String, mode: Mode, message: String?
@@ -113,8 +114,9 @@ public struct HarnessConfig: Sendable, Equatable {
                                 timeout: try timeout(t["timeout"], "harness.turnEnd.timeout", default: defaultTurnEndTimeout))
         }
         if let v = o["commit"] {
-            let c = try object(v, "harness.commit", known: ["run", "mode"])
-            h.commit = Commit(run: try command(try required(c, "run", "harness.commit"), "harness.commit.run"), mode: try mode(c["mode"], "harness.commit.mode"))
+            let c = try object(v, "harness.commit", known: ["run", "mode", "timeout"])
+            h.commit = Commit(run: try command(try required(c, "run", "harness.commit"), "harness.commit.run"), mode: try mode(c["mode"], "harness.commit.mode"),
+                              timeout: try timeout(c["timeout"], "harness.commit.timeout", default: timeoutRange.upperBound))
         }
         if let v = o["guardrails"] {
             let g = try object(v, "harness.guardrails", known: ["deny", "protect", "protectMode", "requireBefore"])
@@ -213,7 +215,7 @@ extension ProjectWorkConfig {
         guard b.precheck == nil || h.precheck == b.precheck,
               b.edit.allSatisfy({ e in h.edit.contains { $0.paths == e.paths && $0.run == e.run && $0.timeout == e.timeout && ge($0.mode, e.mode) } }),
               b.turnEnd.map({ t in h.turnEnd.map { $0.run == t.run && $0.timeout == t.timeout && ge($0.mode, t.mode) } ?? false }) ?? true,
-              b.commit.map({ c in h.commit.map { $0.run == c.run && ge($0.mode, c.mode) } ?? false }) ?? true,
+              b.commit.map({ c in h.commit.map { $0.run == c.run && $0.timeout <= c.timeout && ge($0.mode, c.mode) } ?? false }) ?? true,
               b.deny.allSatisfy({ d in h.deny.contains { $0.match == d.match && ge($0.mode, d.mode) } }),
               Set(b.protect).isSubset(of: h.protect), ge(h.protectMode, b.protectMode),
               b.requireBefore.allSatisfy(h.requireBefore.contains)

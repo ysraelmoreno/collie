@@ -83,6 +83,8 @@ public enum HarnessHook {
             let t = argv.firstIndex(of: "--timeout").flatMap { $0 + 1 < argv.count ? Double(argv[$0 + 1]) : nil }
             return (t ?? Double(PretoolPolicy().clientTimeout), argv.contains("--fail-closed"))
         }
+        /// hc7 m1: the hook's wait says whether a rule can `ask` (only then is it longer than the default's).
+        public static func asks(timeout: Double) -> Bool { timeout > Double(PretoolPolicy().clientTimeout) }
     }
 
     /// hb6 m7: a new Cursor session in the terminal: its `turnEnd` follow-ups count from zero again.
@@ -110,12 +112,14 @@ public enum HarnessHook {
         case block(String)
         /// Shown to the user without stopping anything.
         case notice(String)
+        /// hc7 m1: PreToolUse left to the agent's own prompt (the hook, the daemon gone, cannot open a card).
+        case ask(String)
 
         public var text: String? {
-            switch self { case .none: nil; case .deny(let s), .context(let s), .block(let s), .notice(let s): s }
+            switch self { case .none: nil; case .deny(let s), .context(let s), .block(let s), .notice(let s), .ask(let s): s }
         }
         public var kind: String {
-            switch self { case .none: "none"; case .deny: "deny"; case .context: "context"; case .block: "block"; case .notice: "notice" }
+            switch self { case .none: "none"; case .deny: "deny"; case .context: "context"; case .block: "block"; case .notice: "notice"; case .ask: "ask" }
         }
         public init(kind: String, text: String?) {
             let t = text ?? ""
@@ -124,6 +128,7 @@ public enum HarnessHook {
             case "context": self = .context(t)
             case "block": self = .block(t)
             case "notice": self = .notice(t)
+            case "ask": self = .ask(t)
             default: self = .none
             }
             if t.isEmpty { self = .none }
@@ -141,6 +146,7 @@ public enum HarnessHook {
                 switch (self, event) {
                 case (.none, _): return nil
                 case (.deny, _): o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": s]]
+                case (.ask, _): o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": s]]
                 case (.context, .pretool): o = ["hookSpecificOutput": ["hookEventName": "PreToolUse", "additionalContext": s]]
                 case (.context, _): o = ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": s]]
                 case (.block, _): o = ["decision": "block", "reason": s]

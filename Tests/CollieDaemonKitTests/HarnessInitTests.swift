@@ -172,7 +172,8 @@ private func tempRoot() throws -> URL {
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("collie-work.json"), withDestinationURL: target)
         var errs: [String] = []
         #expect(HarnessInitCLI.run(args: [:], cwd: root.path, env: [:], out: { _ in }, err: { errs.append($0) }) == 1)
-        #expect(errs.count == 1 && (try Data(contentsOf: target)) == Data(base.utf8))
+        let kept = try Data(contentsOf: target)
+        #expect(errs.count == 1 && kept == Data(base.utf8))
         #expect(throws: BaselineWriter.Failure.self) { try HarnessInitCLI.writeFile(Data("{}".utf8), root: root) }
     }
 

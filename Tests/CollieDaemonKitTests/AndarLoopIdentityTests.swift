@@ -263,7 +263,8 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
             #expect(try await x.run(p, ["command": .string(agent), "timeout": .number(60)]).ok)
             let d = x.d
             let ended = await waitFor(90) { (try? await d.router.work.get(id))?.loop?.state == .finished }
-            #expect(ended, "\(String(describing: try await d.router.work.get(id)))")
+            let state = String(describing: try await d.router.work.get(id))
+            #expect(ended, "\(state)")
             #expect(await x.freed(a.id))
             #expect(FileManager.default.fileExists(atPath: a.path + "/done.txt"), "the agent wrote in the andar")
             #expect(!FileManager.default.fileExists(atPath: x.dir.appendingPathComponent("done.txt").path), "never in the paddock")

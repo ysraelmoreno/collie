@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Checks of the andares wave 4 (docs/superpowers/specs/andares-4/l4-*.md): scripts/check-andares-4.sh l4-1|l4-2|l4-3|l4-4|l4-5|l4-6
+# Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ID="${1:?l4-1|l4-2|l4-3|l4-4|l4-5|l4-6}"
+suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
+need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
+swift_min() {
+  local min=$1; shift
+  local out; out=$(swift test --disable-sandbox --skip MemoryEventEmissionTests "$@" 2>&1) || { echo "$out" | tail -40 >&2; exit 1; }
+  local n; n=$(echo "$out" | sed -nE 's/.*Test run with ([0-9]+) tests.*passed.*/\1/p' | tail -1)
+  [ "${n:-0}" -ge "$min" ] || { echo "${n:-0} testes, a spec pede pelo menos $min" >&2; exit 1; }
+}
+OLD="--filter AndarCommandsTests --filter AndarModelTests --filter FieldLandTests --filter LaneWorktreeTests"
+case "$ID" in
+  l4-1) suite AndarStateTests
+        need "blockedReason" Sources/CollieCore/Workspace.swift; need "struct AndarPrecheck" Sources/CollieCore/Workspace.swift
+        swift_min 12 --filter AndarStateTests --filter AndarModelTests --filter WorkspaceTests --filter AndarCommandsTests ;;
+  l4-2) suite AndarLandConfigTests
+        need "landing" Sources/CollieCore/FactoryProfile.swift; need "AndarLandConfig" Sources/CollieDaemonKit/Work/AndarLand.swift
+        swift_min 14 --filter AndarLandConfigTests --filter ProjectWorkConfigTests --filter WorkConfigTamperTests --filter FactoryEnglishTests --filter AndarStateTests ;;
+  l4-3) suite AndarPrecheckTests
+        need "enum AndarMergeSim" Sources/CollieDaemonKit/Work/AndarMergeSim.swift; need "createPrecheck" Sources/CollieDaemonKit/Work/LaneWorktree.swift
+        swift_min 14 --filter AndarPrecheckTests --filter LaneSweepScopeTests --filter AndarLandConfigTests $OLD ;;
+  l4-4) suite AndarLandQueueTests
+        need "beginAndarLanding" Sources/CollieDaemonKit/Work/PaddockIntegrators.swift; need "enum AndarLand" Sources/CollieDaemonKit/Work/AndarLand.swift
+        swift_min 14 --filter AndarLandQueueTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorWaitTests --filter LaneIntegratorRaceTests $OLD ;;
+  l4-5) suite AndarBlockTests
+        need "func gates" Sources/CollieDaemonKit/Work/AndarLand.swift; need "var message" Sources/CollieCore/Workspace.swift
+        swift_min 12 --filter AndarBlockTests --filter AndarLandQueueTests --filter HarnessPinTests --filter HarnessRepoPinTests --filter HarnessCommandTests --filter AndarCommandsTests ;;
+  l4-6) suite AndarLandCommandsTests
+        need '"andar.land"' Sources/CollieProtocol/Commands.swift; need '"admin.andar.land"' Sources/CollieProtocol/Commands.swift
+        swift_min 14 --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarTerminalTests --filter FieldCommandsTests --filter FieldAutoLandTests $OLD ;;
+  *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
+esac

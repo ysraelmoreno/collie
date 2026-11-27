@@ -61,7 +61,7 @@ Hoje o laço assume **uma worktree por cercado**. Lido em 2026-11-26: o `Work` (
 1. **Identidade do laço.** O `Work` e o estado do laço ganham `floorId?`; a worktree do laço, o reset entre tentativas, o `othersWorking` e o `harnessLoopRunning` passam a valer **por andar** (sem `floorId`, o comportamento de hoje). Sem isso, o laço do andar 1 liberaria a harness dos terminais do andar 2 e o reset pegaria a worktree errada.
 2. **Dois integradores, dois papéis.** O integrador das lanes de um laço integra na **branch do andar**; o landing do andar para a base usa o **integrador do cercado** (um só, serializa os landings, espera até 10 min). Não se misturam.
 3. **Criação de worktree concorrente.** `git worktree add` simultâneo no mesmo repositório falha ("failed to read commondir", armadilha já medida). Um **lock do daemon por repositório** serializa criação e remoção de worktrees (andares, lanes, temporárias do pre-check).
-4. **CPU e memória.** Dois laços rodando `swift test` ao mesmo tempo estouram os prazos (medido: paralelo em runner de 3 núcleos deu ~43 s por teste). O daemon ganha um **limite global de checks simultâneos** (padrão 1 por máquina; `floors.maxChecks` no `collie-work.json`); um check na fila espera e o tempo de espera **não conta** no `timeout` do turno.
+4. **CPU e memória.** Dois laços rodando `swift test` ao mesmo tempo estouram os prazos (medido: paralelo em runner de 3 núcleos deu ~43 s por teste). O daemon ganha um **limite global de checks simultâneos** (padrão 1 por máquina; `andares.maxChecks` no `collie-work.json`); um check na fila espera e o tempo de espera **não conta** no `timeout` do turno.
 5. **Dispositivos e portas.** Dois andares não usam o mesmo simulador/emulador ao mesmo tempo: um **lease por dispositivo** (quem pegou primeiro); o outro espera ou recebe erro claro. (O construtor confere como os painéis de device já reservam o aparelho.)
 6. **A memória do projeto.** A regra de hoje "não escrever no worktree nem `memory save` com laço rodando" existe porque o reset apaga arquivos. **Em aberto para o construtor:** onde a memória é gravada (por worktree ou central). Se for por worktree, um `memory save` num andar pode sumir no reset do laço desse andar; o design exige que a memória do projeto **seja única por cercado** (gravada fora das worktrees dos andares) antes da etapa 2.
 
@@ -74,7 +74,7 @@ Hoje o laço assume **uma worktree por cercado**. Lido em 2026-11-26: o `Work` (
 | andar | worktree de um contexto de trabalho | longa | **um por andar** |
 
 - Na primeira entrega da etapa 2 cada andar roda com `--parallel 1`. `--parallel` dentro de um andar (lanes dentro de andar) fica **fora até** o limite global de checks e o lease de dispositivo estarem funcionando; depois é uma entrega à parte.
-- Os itens 1 a 6 acima são o pré-requisito, na ordem: identidade do laço, integradores, lock por repositório, `floors.maxChecks`, lease de dispositivo, memória única por cercado.
+- Os itens 1 a 6 acima são o pré-requisito, na ordem: identidade do laço, integradores, lock por repositório, `andares.maxChecks`, lease de dispositivo, memória única por cercado.
 - Aceite extra: dois andares com laço ao mesmo tempo, cada um com seu `work`; parar ou falhar o laço de um não toca o outro; `collie work status` lista os dois.
 
 ### Fluxo de landing (`factory.land` no `collie-work.json`)
@@ -127,7 +127,7 @@ Respostas às perguntas do construtor; nada disso foi dito pelo dono.
 - **Estados:** `ativo → pronto` é decisão do dono (botão ou `floor ready`), ou implícita quando ele pede `land`. `verificando` é cancelável: o cancelamento remove a worktree temporária e mantém o último pre-check válido. `bloqueado → pronto` por um novo pedido de land; `base-mudou` volta sozinho.
 - **Sandbox e `cwd`:** o andar usa o mesmo caminho e o mesmo perfil estrito do `field` (`.collie/paddocks/andar-<nome>`); o construtor confirma que cabe nas regras do sandbox sem perfil novo.
 - **Nome para o usuário:** `collie andar …` e "andar" nos textos e no app; a chave persistida é `andar`/`andarId`. Sem alias `floor` (colide com o legado).
-- **Limite de checks (`floors.maxChecks`):** por máquina, todos os cercados. Cobre os checks de laço e o `land.tests`; a **fila dá prioridade ao pre-check de landing** sobre os checks de laço, para não ser barrado atrás de um check longo. O curador (chamada de modelo, não roda comando) não ocupa vaga.
+- **Limite de checks (`andares.maxChecks`):** por máquina, todos os cercados. Cobre os checks de laço e o `land.tests`; a **fila dá prioridade ao pre-check de landing** sobre os checks de laço, para não ser barrado atrás de um check longo. O curador (chamada de modelo, não roda comando) não ocupa vaga.
 
 ## Deixado ao construtor
 Nomes dos comandos e do bloco `land`; formato do card; como detectar "base protegida" além do erro do servidor; onde guardar o pre-check; forma do JSON do curador; layout do canvas.

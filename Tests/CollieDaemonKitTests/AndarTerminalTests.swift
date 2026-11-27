@@ -198,8 +198,9 @@ private func withRig(sandbox: Bool = true, _ body: (Rig) async throws -> Void) a
             let out = await r.call("andar.drop", ["name": .string("x")])
             #expect(out.ok, "\(out)")
             guard case .object(let o)? = out.result, case .array(let gone)? = o["dismissed"] else { Issue.record("\(out)"); return }
-            #expect(Set(gone) == [.string("w1"), .string("w2")])
-            #expect(await r.rec("w1") == nil && await r.rec("w2") == nil)
+            #expect(gone.count == 2 && gone.contains(.string("w1")) && gone.contains(.string("w2")))
+            let w1 = await r.rec("w1"), w2 = await r.rec("w2")
+            #expect(w1 == nil && w2 == nil)
             #expect(!exists(URL(fileURLWithPath: a.path)))
         }
     }

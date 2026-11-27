@@ -182,6 +182,9 @@ extension CommandRouter {
                 warning = [warning, w].compactMap { $0 }.joined(separator: "; ")
             }
         }
+        // w3-9: on the card, and applied only when the approved loop starts (`startLoop`): a file not yet approved never
+        // moves the machine's limit
+        loop.maxChecks = fileConfig?.andares?.maxChecks
         // A4: `--auto-land`, refused unless the paddock is a factory's, the committed profile has a gate and the review is on
         if flag(r, "auto-land") {
             loop.autoLand = try Self.loopAutoLand(factory: paddock.factory, config: fileConfig, review: review.on, noReview: noReview, max: landMax)
@@ -446,6 +449,8 @@ extension CommandRouter {
             }
         }
         do { try await work.update(id) { $0.loop = loop } } catch { loopContexts.remove(ctx); return false }
+        // w3-9: the approved file's `andares.maxChecks` (on the card) is the machine's limit from now; none: it stays
+        if let n = loop.maxChecks { await checkGate.setCapacity(n) }
         runEngine(id, paddock: paddock.id, andar: andar, starter: starter, dir: dir)
         return true
     }
@@ -454,8 +459,9 @@ extension CommandRouter {
     /// chained work): the engine runs only once it yields true, after the router made the loop `running`; false: it
     /// never runs (the caller undoes the entry).
     private func runEngine(_ id: UUID, paddock pid: UUID, andar: Andar? = nil, starter: UUID, dir: URL, ready: AsyncStream<Bool>? = nil) {
-        let host = RouterLoopHost(router: self, starter: starter, root: config.paths.root, work: id, paddock: pid, dir: dir,
+        var host = RouterLoopHost(router: self, starter: starter, root: config.paths.root, work: id, paddock: pid, dir: dir,
                                   sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) }, andar: andar)
+        if let loopCheckRunner { host.runCheck = loopCheckRunner }
         let engine = WorkLoop(store: work, host: host)
         let task = Task { [weak self] in
             if let ready {
@@ -557,6 +563,7 @@ extension CommandRouter {
             + (l.gate.map { tr("portão\(fromFile.gate ? file : "") depois de cada check: \(quoted($0)). ", "gate\(fromFile.gate ? file : "") after each check: \(quoted($0)). ") } ?? "")
             + (l.escalate.map { tr("escalada de modelo por tentativa: \(quoted($0.joined(separator: ", "))). ", "model escalation per attempt: \(quoted($0.joined(separator: ", "))). ") } ?? "")
             + (l.precheck.map { tr("pré-check\(fromFile.precheck ? file : "") no fim de cada turno: \(quoted($0)). ", "pre-check\(fromFile.precheck ? file : "") at the end of each turn: \(quoted($0)). ") } ?? "")
+            + (l.maxChecks.map { tr("limite de checks da máquina\(file): \($0) ao mesmo tempo. ", "machine check limit\(file): \($0) at once. ") } ?? "")
             + (l.notify == .end ? tr("avisos: só no fim (--notify end). ", "notices: only at the end (--notify end). ") : "")
             + review
             + (l.autoLand.map { tr("AUTO-LAND no fim: portão \(quoted($0.gate)), CI \(quoted($0.ci)) (até \($0.timeout) s), então paddock land por merge local, sem push. ", "AUTO-LAND at the end: gate \(quoted($0.gate)), CI \(quoted($0.ci)) (up to \($0.timeout) s), then paddock land by local merge, no push. ") } ?? "")
@@ -1094,6 +1101,23 @@ struct LoopRevertGit: RevertGit {
 /// M3b.1: git for the lanes' birth and removal: (args, dir, sandbox profile or nil).
 typealias LaneGit = @Sendable (_ args: [String], _ dir: URL, _ profile: URL?, _ stdin: Data?, _ timeout: Duration, _ cap: Int) async throws(ProtocolError) -> ProcessResult
 
+/// w3-9: what one loop run's checks waited for a slot of the machine's `CheckGate`, in seconds. Made at the start of
+/// each `WorkLoop.run` and bound to its task (`current`); only `RouterLoopHost.check` adds to it, and only `WorkLoop`
+/// reads it (`left`, `spent`). A check with no box bound (outside a loop) waits all the same and keeps nothing.
+final class CheckWaitBox: @unchecked Sendable {
+    @TaskLocal static var current: CheckWaitBox?
+    private let lock = NSLock()
+    private var sum: TimeInterval = 0, base: TimeInterval = 0
+    func add(_ seconds: TimeInterval) { lock.withLock { sum += Swift.max(0, seconds) } }
+    var total: TimeInterval { lock.withLock { sum } }
+    /// An attempt starts: `sinceMark` counts from here.
+    func mark() { lock.withLock { base = sum } }
+    var sinceMark: TimeInterval { lock.withLock { sum - base } }
+}
+
+/// w3-9: what runs a check's process: (command, dir, sandbox profile or nil, env, timeout).
+typealias CheckRunner = @Sendable (_ command: String, _ dir: URL, _ profile: URL?, _ env: [String: String], _ timeout: Duration) async throws(ProtocolError) -> ProcessResult
+
 struct RouterLoopHost: LoopHost {
     let router: CommandRouter, starter: UUID, root: URL, work: UUID, paddock: UUID, dir: URL
     let sandbox: (home: URL, shell: String)?
@@ -1106,12 +1130,17 @@ struct RouterLoopHost: LoopHost {
     var laneRunner: LaneGit = RouterLoopHost.loopGit
     /// w3-1: the andar whose loop this is (`dir` its worktree); nil: the paddock's loop.
     var andar: Andar? = nil
+    /// w3-9: what runs each check's process, inside its slot (a test's fake records when it starts and its timeout).
+    var runCheck: CheckRunner = { c, d, p, e, t async throws(ProtocolError) in try await RouterLoopHost.runCheck(c, in: d, profile: p, env: e, timeout: t) }
+    /// w3-9: the host's clock (`now`); a test's is logical.
+    var clock: @Sendable () -> Date = { Date() }
     /// w3-1: the loop's reservation (`loopContexts`): the andar, else the paddock.
     var context: UUID { andar?.id ?? paddock }
 
     /// This host for one lane of the loop: cheap, one per lane.
     func forLane(_ lane: Lane) -> RouterLoopHost {
-        RouterLoopHost(router: router, starter: starter, root: root, work: work, paddock: paddock, dir: lane.path, sandbox: sandbox, lane: lane, andar: andar)
+        RouterLoopHost(router: router, starter: starter, root: root, work: work, paddock: paddock, dir: lane.path, sandbox: sandbox, lane: lane,
+                       andar: andar, runCheck: runCheck, clock: clock)
     }
 
     /// M3.5: the lane's host, its profile made first. Without a terminal sandbox there is none to make, and `profile`
@@ -1276,10 +1305,20 @@ struct RouterLoopHost: LoopHost {
         } catch { throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)") }
     }
 
+    /// w3-9: every check of every loop takes a slot of the machine's `CheckGate` (`.loop`); the process and its
+    /// `timeout` start only inside it. The wait (the clock before the slot to the first thing inside it) goes into the
+    /// run's `CheckWaitBox`, here and nowhere else, also when the wait ends in an error or a cancel. `timeout` is what
+    /// the caller computed from `left`, which takes the waits out: it is the same before and after the wait.
     func check(_ command: String, in dir: URL, timeout: Duration) async throws(ProtocolError) -> ProcessResult {
         let profile = try profile()
         let env = Self.checkEnv(await router.loopUserEnv(), sandbox: sandbox.map { (sandboxId, root, $0.shell, $0.home) })
-        return try await Self.runCheck(command, in: dir, profile: profile, env: env, timeout: timeout)
+        let box = CheckWaitBox.current, asked = now(), run = runCheck
+        var entered: Date?
+        defer { box?.add((entered ?? now()).timeIntervalSince(asked)) }
+        return try await router.checkGate.withSlot(.loop) { () async throws(ProtocolError) -> ProcessResult in
+            entered = now()
+            return try await run(command, dir, profile, env, timeout)
+        }
     }
 
     /// The allow-listed user env; sandboxed, the loop's shims first on PATH (SwiftPM and xcodebuild can't nest a sandbox)
@@ -1311,5 +1350,5 @@ struct RouterLoopHost: LoopHost {
         let d = root.appendingPathComponent("work-loops").appendingPathComponent(work.uuidString.lowercased())
         return lane.map { d.appendingPathComponent("lanes").appendingPathComponent($0.path.lastPathComponent) } ?? d
     }
-    func now() -> Date { Date() }
+    func now() -> Date { clock() }
 }

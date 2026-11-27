@@ -373,7 +373,7 @@ extension CommandRouter {
             // (MCP/JSON: `events: true` is the bare flag, `events: false` is no journal, as if absent)
             let last: Int? = if case .bool(false)? = r.args["events"] { nil }
                 else { try flag(r, "events") ? Self.loopEventsDefault : num(r, "events", max: Double(WorkLoopState.eventsMax)).map { Int($0) } }
-            return .object(try workStatus(works, events: last, now: now))
+            return .object(try await workStatus(works, events: last, now: now))
 
         case "work.wait":   // the caller's active work (or a leashed terminal's): answers when it changed past --since
             let t = try target(), w = try await active(t)
@@ -395,7 +395,7 @@ extension CommandRouter {
             guard let cur = try await work.get(w.id), visible(cur) else { throw missing("no active work for '\(t.name)'") }
             let version = cur.version ?? 0, ended = cur.loop.map { $0.state != .running } ?? false
             let timedOut = since.map { version <= $0 && !ended } ?? false
-            var o = try workStatus([cur], events: nil, now: Date())
+            var o = try await workStatus([cur], events: nil, now: Date())
             o["version"] = .number(Double(version)); o["ended"] = .bool(ended); o["timedOut"] = .bool(timedOut)
             o["output"] = .string(WorkStatusText.waitLine(cur, version: version, timedOut: timedOut, now: Date()))
             return .object(o)
@@ -584,11 +584,12 @@ extension CommandRouter {
 
     /// What `work.status` answers for `works` (`work.wait` answers the same, plus its own keys): `works`, the text in
     /// `output` and, with `events` (the last N of each loop's journal), `events` by work id.
-    private func workStatus(_ works: [Work], events last: Int?, now: Date) throws -> [String: JSONValue] {
+    private func workStatus(_ works: [Work], events last: Int?, now: Date) async throws -> [String: JSONValue] {
+        let gate = await checkGate.snapshot()
         var o: [String: JSONValue] = ["works": .array(try works.map(isoJSON))]
         o["output"] = .string(works.isEmpty ? "No active work." : works.map { w in
             let journal = last.flatMap { n in w.loop.map { WorkStatusText.events($0, last: n) } } ?? ""
-            return workSummary(w, now: now) + (journal.isEmpty ? "" : tr("\nDiário do laço:\n", "\nLoop journal:\n") + journal)
+            return workSummary(w, now: now, checks: (gate.capacity, gate.waiting.count)) + (journal.isEmpty ? "" : tr("\nDiário do laço:\n", "\nLoop journal:\n") + journal)
         }.joined(separator: "\n\n"))
         if let last {
             o["events"] = .object(Dictionary(uniqueKeysWithValues: try works.filter { $0.loop != nil }.map {
@@ -612,13 +613,14 @@ extension CommandRouter {
     }
 
     /// The `work.status` text: the work, its tasks by state (done ones last, the 5 newest), live jobs, the 5 newest notes and commits.
-    private func workSummary(_ w: Work, now: Date) -> String {
+    private func workSummary(_ w: Work, now: Date, checks: (capacity: Int, waiting: Int)) -> String {
         let who = ws.terminals.first { $0.id == w.terminalId }?.name ?? "?"
         var lines = ["\(w.title) — \(who)" + (w.branch.map { ", branch \($0)" } ?? "") + (w.closedBy.map { ", closed by \($0)" } ?? "")
                      + " [\(w.id.uuidString.lowercased())]"]
         if let l = WorkStatusText.loopLine(w, now: now) { lines.append(l) }
         lines += WorkStatusText.laneLines(w, now: now)   // M3.6: none without lanes
         if let g = WorkStatusText.gateLine(w) { lines.append(g) }
+        lines.append(WorkStatusText.checksQueuedLine(capacity: checks.capacity, waiting: checks.waiting))   // w3-9: always
         if let n = WorkStatusText.notifyLine(w) { lines.append(n) }
         if let n = WorkStatusText.modelLine(w) { lines.append(n) }   // M5.6
         if let n = WorkStatusText.reviewLine(w) { lines.append(n) }   // F2 R1

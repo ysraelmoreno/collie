@@ -234,6 +234,9 @@ public struct WorkLoopState: Codable, Sendable, Equatable {
     /// C5c: set by `work run`: the loop's first phase runs every open task's check once (not `--green-ok`) and stops
     /// with `checkAlreadyGreen` when one already passes. nil: none (a loop from before, or a test's).
     public var greenPreCheck: Bool?
+    /// w3-9: `andares.maxChecks` of the `collie-work.json` the owner approved with this loop (the card): the machine's
+    /// limit of checks at once is set to it when the loop starts. nil: the file had none (the limit does not change).
+    public var maxChecks: Int?
     /// C3, `work run --escalate agent:model,…`: the agent of attempt `n` of a task is entry `min(n, count) - 1`; with it
     /// set, `preset`/`model`/`command` are nil. nil: every attempt runs the same agent, as before.
     public var escalate: [String]?
@@ -496,6 +499,7 @@ public struct WorkLoopState: Codable, Sendable, Equatable {
         notify = (try? c.decodeIfPresent(Notify.self, forKey: .notify)) ?? nil
         precheck = (try? c.decodeIfPresent(String.self, forKey: .precheck)) ?? nil
         greenPreCheck = (try? c.decodeIfPresent(Bool.self, forKey: .greenPreCheck)) ?? nil   // C5c: tolerant too
+        maxChecks = (try? c.decodeIfPresent(Int.self, forKey: .maxChecks)) ?? nil
         escalate = (try? c.decodeIfPresent([String].self, forKey: .escalate)) ?? nil
         review = (try? c.decodeIfPresent(Bool.self, forKey: .review)) ?? nil   // F2 R1: tolerant, like the newer ones
         personas = (try? c.decodeIfPresent([String].self, forKey: .personas)) ?? nil

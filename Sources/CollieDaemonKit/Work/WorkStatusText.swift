@@ -137,6 +137,12 @@ public enum WorkStatusText {
         w.loop?.gate.map { tr("portão: ", "gate: ") + RerailText.clean($0, max: CommandRouter.loopCardMax) }
     }
 
+    /// w3-9: the machine's limit of checks at once (`CheckGate`), shown always; with checks waiting for a slot, how many.
+    static func checksQueuedLine(capacity: Int, waiting: Int) -> String {
+        waiting == 0 ? tr("Limite de checks: \(capacity)", "Check limit: \(capacity)")
+            : tr("Checks na fila: \(waiting) (limite \(capacity))", "Checks queued: \(waiting) (limit \(capacity))")
+    }
+
     /// M3c.4: a loop run with `--notify end`: "avisos: só no fim". nil: no loop, or one that notifies every task.
     /// M5.6: the model the loop's agents run on, when it has one (`--model` or the daemon's `loopModel`).
     public static func modelLine(_ w: Work) -> String? {

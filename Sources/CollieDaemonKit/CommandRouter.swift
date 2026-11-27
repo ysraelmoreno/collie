@@ -44,6 +44,11 @@ actor CommandRouter {
     var loopReviewers: Set<UUID> = []
     /// F3: one integrator per paddock (the loop's lanes and the fields share its FIFO queue), and the fields landing.
     let integrators = PaddockIntegrators()
+    /// w3-9: the machine's limit of checks at once, one for every loop of every paddock and andar (capacity 1 until a
+    /// loop approved with `andares.maxChecks` starts).
+    let checkGate = CheckGate()
+    /// w3-9: the tests' window: what runs the checks of the loops this router starts (nil: `RouterLoopHost.runCheck`).
+    var loopCheckRunner: CheckRunner?
     /// F3: `field land` requests in flight, per Shepherd: a wait like an `ask` (`fieldShepherdOnlyWaits`).
     var fieldLandHolds: [UUID: Int] = [:]
     /// F5: `ask --check`s in flight per field agent (its turn's end makes it `ready` only with none).

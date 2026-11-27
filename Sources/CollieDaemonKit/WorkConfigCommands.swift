@@ -80,12 +80,16 @@ extension CommandRouter {
     func workConfig(_ t: TerminalRecord) async throws(ProtocolError) -> JSONValue {
         let root = projectRoot(t)
         let committed = await harnessView(t, root: root)
+        // w3-9: the machine's limit in force, file or not (1 until a loop approved with `andares.maxChecks` starts)
+        let limit = await checkGate.snapshot().capacity
+        let limitLine = Self.checkLimitLine(limit)
         let data: Data
         switch WorkConfigFile.read(root: root) {
         case .absent:
-            var o: [String: JSONValue] = ["output": .string(Self.noWorkConfig), "exists": .bool(false)]
+            var o: [String: JSONValue] = ["output": .string([Self.noWorkConfig, limitLine].joined(separator: "\n")), "exists": .bool(false),
+                                          "maxChecks": .number(Double(limit))]
             if let hv = Self.harnessView(committed.view, warning: committed.warning) {
-                o["output"] = .string(([Self.noWorkConfig] + hv.lines).joined(separator: "\n"))
+                o["output"] = .string(([Self.noWorkConfig] + hv.lines + [limitLine]).joined(separator: "\n"))
                 if let json = hv.json { o["harness"] = json }
             }
             return .object(o)
@@ -115,13 +119,23 @@ extension CommandRouter {
         }
         let harness = Self.harnessView(committed.view, warning: committed.warning)
         lines += harness?.lines ?? []
+        if let n = c.andares?.maxChecks {
+            lines.append(tr("andares.maxChecks: \(n) (vale quando um laço aprovado com ele começa)", "andares.maxChecks: \(n) (applies when a loop approved with it starts)"))
+        }
+        lines.append(limitLine)
         lines.append(tr("Só leitura: nenhum comando do arquivo foi executado.", "Read only: no command from the file was run."))
         var o: [String: JSONValue] = ["output": .string(lines.joined(separator: "\n")), "exists": .bool(true),
                                       "source": .string("worktree"), "path": .string(v(path)),
                                       "warnings": .array(warnings.map { .string(v($0)) }), "areas": .object(areas)]
         for (k, s) in fields { if let s { o[k] = .string(v(s)) } }
         if let json = harness?.json { o["harness"] = json }
+        o["maxChecks"] = .number(Double(limit))
         return .object(o)
+    }
+
+    /// w3-9: the machine's limit of checks at once, as `work config` prints it.
+    static func checkLimitLine(_ n: Int) -> String {
+        tr("limite de checks da máquina em vigor: \(n) ao mesmo tempo", "machine check limit in force: \(n) at once")
     }
 
     private func projectRoot(_ t: TerminalRecord) -> URL {

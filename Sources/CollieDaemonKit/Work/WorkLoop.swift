@@ -304,7 +304,14 @@ actor WorkLoop {
 
     /// Runs `work`'s open tasks until all are done/deferred, `max` is used or `stop` is asked. `work.loop` must be set
     /// and `.running`. Returns the final state.
+    /// w3-9: each run has its own `CheckWaitBox` (bound for the run's task and the tasks it starts): what its checks
+    /// waited for a slot of the machine's `CheckGate`, summed by `RouterLoopHost.check` alone. `left` and `spent` take it
+    /// out, once each: another loop's queue never shrinks this loop's `budgeted` nor its `--budget`.
     func run(work id: UUID, dir: URL) async -> WorkLoopState.State {
+        await CheckWaitBox.$current.withValue(CheckWaitBox()) { await runBoxed(work: id, dir: dir) }
+    }
+
+    private func runBoxed(work id: UUID, dir: URL) async -> WorkLoopState.State {
         var end = WorkLoopState.State.stopped
         var stop: WorkLoopState.Stop?   // why it stopped; nil only when it finished
         let started = host.now()   // A6: the auto-land summary's start
@@ -348,8 +355,9 @@ actor WorkLoop {
                 stop = .init(.budgetSpent); break
             }
             let t0 = host.now()
+            CheckWaitBox.current?.mark()
             let ended = await attempt(w, loop, task, dir)
-            let secs = Int(host.now().timeIntervalSince(t0).rounded(.up))
+            let secs = Swift.max(0, Int((host.now().timeIntervalSince(t0) - (CheckWaitBox.current?.sinceMark ?? 0)).rounded(.up)))
             try? await store.update(id) { x in let was = x.loop?.spent ?? 0; x.loop?.spent = was + secs }
             if case .stop(let s) = ended { stop = s; break }
         }
@@ -1062,10 +1070,14 @@ actor WorkLoop {
     }
 
     /// Seconds of the budget left for this attempt (at least 1); no budget: a day. In a lane: `laneShare`.
+    /// w3-9: the clock since `started` less what the attempt's checks waited for a slot (`CheckWaitBox.sinceMark`).
+    // ponytail: a lane's share (`laneShare`) still counts the wait; a parallel loop under a full gate spends its budget
+    // waiting. Upgrade: a box per lane, taken out of `unspent`.
     func left(_ id: UUID, _ loop: WorkLoopState, since started: Date) async -> Int {
         guard let b = loop.budget else { return 86_400 }
         if lane != nil { return await laneShare(id) }
-        return Swift.max(1, b - (loop.spent ?? 0) - Int(host.now().timeIntervalSince(started)))
+        let waited = CheckWaitBox.current?.sinceMark ?? 0
+        return Swift.max(1, b - (loop.spent ?? 0) - Int(host.now().timeIntervalSince(started) - waited))
     }
 
     /// M3b.4: seconds of `--budget` nobody used yet (zero or less: it is spent; nil: no budget): the budget, less

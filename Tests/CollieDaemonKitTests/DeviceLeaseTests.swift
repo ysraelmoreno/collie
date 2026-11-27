@@ -7,34 +7,34 @@ import CollieProtocol
 private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent("Fixtures")
 
-/// The fake adb's inputs (as `DeviceCommandTests`), two emulators online; `avd` also lists AVD `Pixel_7` as running
-/// `emulator-5554` through the fake emulator, which logs any launch.
+/// The fake adb's inputs (as `DeviceCommandTests`), two emulators online; AVD `Pixel_7` runs as `emulator-5554` and
+/// the fake emulator logs any launch. The inputs reach the fakes through a wrapper script and `emulatorEnv`, never the
+/// process environment the other device suites set in parallel.
 private struct Fx {
     let dir = URL(fileURLWithPath: "/tmp/collie-lease-\(UUID().uuidString.prefix(8))")
     var launches: URL { dir.appendingPathComponent("emulator.log") }
     var plan: URL { dir.appendingPathComponent("plan.json") }
+    var adb: URL { dir.appendingPathComponent("adb") }
+    var emulatorEnv: [String: String] {
+        ["COLLIE_FAKE_EMULATOR_AVDS": dir.appendingPathComponent("avds").path, "COLLIE_FAKE_EMULATOR_LOG": launches.path]
+    }
     init() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try "List of devices attached\nemulator-5554 device product:sdk model:Pixel_7\nemulator-5556 device product:sdk model:Pixel_8\n"
-            .write(to: dir.appendingPathComponent("devices"), atomically: true, encoding: .utf8)
-        try "".write(to: dir.appendingPathComponent("logcat"), atomically: true, encoding: .utf8)
-        try "Pixel_7\n".write(to: dir.appendingPathComponent("avds"), atomically: true, encoding: .utf8)
-        try "emulator-5554 Pixel_7\n".write(to: dir.appendingPathComponent("avdnames"), atomically: true, encoding: .utf8)
-        try Data().write(to: launches); try Data().write(to: dir.appendingPathComponent("adb.log"))
-        try #"{"steps":[{"action":"key","target":"Tab"}]}"#.write(to: plan, atomically: true, encoding: .utf8)
-        for (k, f) in [("LOG", "adb.log"), ("DEVICES", "devices"), ("LOGCAT", "logcat"), ("AVDNAMES", "avdnames")] {
-            setenv("COLLIE_FAKE_ADB_\(k)", dir.appendingPathComponent(f).path, 1)
-        }
-        setenv("COLLIE_FAKE_ADB_PNG", fixtures.appendingPathComponent("screen.png").path, 1)
-        setenv("COLLIE_FAKE_ADB_UI", fixtures.appendingPathComponent("ui-dump.xml").path, 1)
-        setenv("COLLIE_FAKE_EMULATOR_AVDS", dir.appendingPathComponent("avds").path, 1)
-        setenv("COLLIE_FAKE_EMULATOR_LOG", launches.path, 1)
-        unsetenv("COLLIE_FAKE_ADB_TTY")
+        func put(_ name: String, _ text: String) throws { try text.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        try put("devices", "List of devices attached\nemulator-5554 device product:sdk model:Pixel_7\nemulator-5556 device product:sdk model:Pixel_8\n")
+        try put("logcat", ""); try put("avds", "Pixel_7\n"); try put("avdnames", "emulator-5554 Pixel_7\n")
+        try put("emulator.log", ""); try put("adb.log", "")
+        try put("plan.json", #"{"steps":[{"action":"key","target":"Tab"}]}"#)
+        let env = [("LOG", "adb.log"), ("DEVICES", "devices"), ("LOGCAT", "logcat"), ("AVDNAMES", "avdnames")]
+            .map { "export COLLIE_FAKE_ADB_\($0.0)='\(dir.appendingPathComponent($0.1).path)'" }
+        try put("adb", (["#!/bin/sh"] + env + [
+            "export COLLIE_FAKE_ADB_PNG='\(fixtures.appendingPathComponent("screen.png").path)'",
+            "export COLLIE_FAKE_ADB_UI='\(fixtures.appendingPathComponent("ui-dump.xml").path)'",
+            "unset COLLIE_FAKE_ADB_TTY",
+            "exec '\(fixtures.appendingPathComponent("fake-adb.sh").path)' \"$@\""]).joined(separator: "\n") + "\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: adb.path)
     }
-    func cleanup() {
-        unsetenv("COLLIE_FAKE_EMULATOR_AVDS"); unsetenv("COLLIE_FAKE_EMULATOR_LOG")
-        try? FileManager.default.removeItem(at: dir)
-    }
+    func cleanup() { try? FileManager.default.removeItem(at: dir) }
 }
 
 private extension CommandRouter {
@@ -85,9 +85,9 @@ private final class Rig: @unchecked Sendable {   // its terms are set once, in i
 private func withRig(_ body: (Rig, Fx) async throws -> Void) async throws {
     let fx = try Fx(); defer { fx.cleanup() }
     try await withDaemon(configure: {
-        $0.adbPath = fixtures.appendingPathComponent("fake-adb.sh")
+        $0.adbPath = fx.adb
         $0.emulatorPath = fixtures.appendingPathComponent("fake-emulator.sh")
-        $0.emulatorEnv = ProcessInfo.processInfo.environment   // the fakes read their inputs from it
+        $0.emulatorEnv = fx.emulatorEnv
     }) { d, p in try await body(try await Rig(d, p, root: fx.dir.path), fx) }
 }
 

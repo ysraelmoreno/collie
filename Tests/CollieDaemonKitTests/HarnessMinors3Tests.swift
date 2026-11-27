@@ -81,9 +81,10 @@ private let withHarness = #"{ "version": 1, "smoke": "echo smoke", "harness": { 
     }
 
     @Test func aRequestOverTheFrameGoesCutToItsToolAndPath() async throws {
-        // control characters escape to 6 bytes: 1 MiB of them is well over the 4 MiB frame
-        let content = String(repeating: "\u{01}", count: HarnessHook.maxPayload - 200)
-        let payload = try JSONSerialization.data(withJSONObject: ["tool_name": "Write", "tool_input": ["file_path": "scripts/ci/x.sh", "content": content]])
+        // measured: valid JSON re-escapes at most 2x (`\\`, `"`, `/`), under the 4 MiB frame; raw control bytes (the hook
+        // forwards stdin as is) escape to 6: 1 MiB of them is over it
+        let head = #"{"tool_name":"Write","tool_input":{"file_path":"scripts/ci/x.sh","content":""#
+        let payload = Data(head.utf8) + Data(repeating: 1, count: HarnessHook.maxPayload - 200) + Data(#""}}"#.utf8)
         #expect(payload.count <= HarnessHook.maxPayload)
         let sent = Sent()
         let spy: HarnessHookClient.Sender = { r, _, _ in

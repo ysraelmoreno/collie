@@ -3,6 +3,7 @@ import Testing
 import CollieCanvas
 import CollieClient
 import CollieCore
+import CollieProtocol
 @testable import CollieApp
 
 private func term(_ name: String, paddock: UUID?, andar: UUID? = nil) -> TerminalRecord {

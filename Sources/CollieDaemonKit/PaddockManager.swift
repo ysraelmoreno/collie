@@ -16,6 +16,10 @@ enum PaddockManager {
         guard name.range(of: "^[a-z0-9][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
             throw ProtocolError(code: .invalidArgs, message: "invalid paddock name '\(name)' (use a-z, 0-9, '-', max 40)")
         }
+        // x2: `andar` would block the `collie/andar/<x>` refs, `andar-foo` would look like an andar's worktree (`isLane`)
+        for w in ["andar", "field", "lane"] where name == w || name.hasPrefix(w + "-") {
+            throw ProtocolError(code: .invalidArgs, message: "paddock name '\(name)' is reserved ('\(w)' and '\(w)-*' name the andares, fields and lanes)")
+        }
     }
 
     private static func fail(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }

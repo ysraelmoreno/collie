@@ -122,7 +122,17 @@ enum LaneWorktree {
 
     static func work8(_ work: UUID) -> String { String(work.uuidString.lowercased().prefix(8)) }
 
-    private static func paddocksDir(_ repoRoot: URL) -> URL {
+    /// x2: the andar `a` is still the worktree it was made as: its folder is not a symlink (`lstat`), is its own real
+    /// path, and is named `andar-<name>`. An agent of the paddock writes the paddocks folder's `andar-x` (the profile
+    /// opens `subpath(project)`): one swapped for a link to a field or lane of the repository would pass `vetLane` and
+    /// put the next `summon --andar` (and the andar's memory) in that other worktree.
+    static func andarIntact(_ a: Andar) -> Bool {
+        let u = URL(fileURLWithPath: a.path)
+        let type = (try? FileManager.default.attributesOfItem(atPath: a.path))?[.type] as? FileAttributeType
+        return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path && u.lastPathComponent == andarDirPrefix + a.name
+    }
+
+    static func paddocksDir(_ repoRoot: URL) -> URL {
         repoRoot.appendingPathComponent("\(LegacyOrq.repoDirName(repoRoot: repoRoot))/paddocks")
     }
 

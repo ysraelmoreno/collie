@@ -93,6 +93,11 @@ extension CommandRouter {
         case "paddock.delete":
             let f = try findPaddock(try need(r, "name"))
             guard isCreator(f) else { throw refuse("only the Shepherd that created paddock '\(f.name)' can delete it") }
+            // x2: its andares would be orphaned (record, worktree, branch): refused, never dropped for the user
+            let andares = ws.andares.filter { $0.paddockId == f.id }.map(\.name)
+            if !andares.isEmpty {
+                throw ProtocolError(code: .invalidArgs, message: "paddock '\(f.name)' has andares (\(andares.joined(separator: ", "))): drop them first with `andar drop`")
+            }
             try claim(f.name); defer { paddockBusy.remove(f.name.lowercased()) }
             paddockDeleting.insert(f.id); defer { paddockDeleting.remove(f.id) }
             for t in ws.terminals where t.paddockId == f.id {

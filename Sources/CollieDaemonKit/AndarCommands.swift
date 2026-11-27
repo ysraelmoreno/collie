@@ -37,6 +37,7 @@ extension CommandRouter {
             "terminals": .array(andarTerminals(a).map { .string($0.name) }),
         ]
         if !FileManager.default.fileExists(atPath: a.path) { o["missing"] = .bool(true) }
+        else if !LaneWorktree.andarIntact(a) { o["invalid"] = .bool(true) }   // x2: swapped (a symlink, renamed)
         return .object(o)
     }
 
@@ -61,6 +62,9 @@ extension CommandRouter {
             throw ProtocolError(code: .notFound, message: "andar \(name) não existe; crie com `andar new`")
         }
         if andarDropping.contains(a.id) { throw andarError("o andar '\(name)' está sendo descartado: a worktree dele vai sumir") }
+        guard LaneWorktree.andarIntact(a) else {
+            throw andarError("o andar '\(name)' é inválido: \(a.path) não é mais a worktree dele (um symlink, ou trocada); descarte com `andar drop`")
+        }
         return (a, p, a.path)
     }
 
@@ -107,7 +111,7 @@ extension CommandRouter {
             throw andarError("já existe um andar '\(name)' (cercado '\(where_)'): escolha outro nome")
         }
         func branch(_ b: String) async -> Bool { (try? await git.laneGit(["show-ref", "--verify", "--quiet", "refs/heads/\(b)"], in: repo))?.status == 0 }
-        let paddocks = URL(fileURLWithPath: p.path).deletingLastPathComponent()
+        let paddocks = LaneWorktree.paddocksDir(repo)
         let fieldBranch = await branch(LaneWorktree.fieldBranchPrefix + name), laneBranch = await branch(LaneWorktree.branchPrefix + name)
         if ws.terminals.contains(where: { $0.field?.name == name }) || fieldBranch
             || FileManager.default.fileExists(atPath: paddocks.appendingPathComponent(LaneWorktree.fieldDirPrefix + name).path) {
@@ -190,9 +194,10 @@ final class AndarHomes: Sendable {
     init(_ ws: Workspace) { set(ws) }
     func set(_ ws: Workspace) {
         var m: [String: String] = [:]
-        for a in ws.andares {
+        // x2: an andar whose folder is no longer its own (a symlink to a field) maps nothing: that field's memory stays its own
+        for a in ws.andares where LaneWorktree.andarIntact(a) {
             guard let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { continue }
-            m[SignedAppCheck.realPath(URL(fileURLWithPath: a.path))] = SignedAppCheck.realPath(URL(fileURLWithPath: p.path))
+            m[a.path] = SignedAppCheck.realPath(URL(fileURLWithPath: p.path))
         }
         map.withLock { $0 = m }
     }

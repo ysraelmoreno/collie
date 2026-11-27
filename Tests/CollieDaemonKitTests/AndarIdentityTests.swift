@@ -48,7 +48,8 @@ private final class Rig {
         let field = LaneWorktree.paddocksDir(f.repo).appendingPathComponent(LaneWorktree.fieldDirPrefix + "z")
         try FakeHome.git(["worktree", "add", "-q", "-b", LaneWorktree.fieldBranchPrefix + "z", field.path], in: f.repo)
         try FileManager.default.removeItem(atPath: a.path)
-        try FileManager.default.createSymbolicLink(atPath: a.path, withDestinationPath: "../" + field.lastPathComponent)
+        try FileManager.default.createSymbolicLink(atPath: a.path, withDestinationPath: field.lastPathComponent)
+        #expect(FileManager.default.fileExists(atPath: a.path), "the link resolves to the field")
         return URL(fileURLWithPath: SignedAppCheck.realPath(field))
     }
     func row(_ name: String) async -> [String: JSONValue]? {
@@ -95,7 +96,8 @@ private func admin(_ d: Daemon, _ p: Paths, _ cmd: String, _ args: [String: JSON
             let a = try await r.new("x")
             _ = try await r.new("y")
             _ = try r.swapForField(a)
-            #expect(await r.row("x")?["invalid"] == .bool(true))
+            let x = await r.row("x"), l = await r.call("andar.list")
+            #expect(x?["invalid"] == .bool(true), "\(String(describing: x)) \(l)")
             let y = await r.row("y")
             #expect(y != nil && y?["invalid"] == nil && y?["missing"] == nil, "\(String(describing: y))")
         }

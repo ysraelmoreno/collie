@@ -218,6 +218,11 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   roda o `turnEnd` e, falhando, digita o resultado como follow-up (no máximo 3 por sessão); `block` vale como
   `advisory`, com o aviso em `collie harness explain` (tabela `pode bloquear` por camada, Claude e Cursor) e em
   `collie harness doctor` de um terminal Cursor.
+- **Linha de base da harness (hb1):** por cercado, fora do worktree (`harness-pins/<cercado>.json` na pasta do daemon;
+  `HarnessPin`): a primeira harness legível e o commit dela. Hooks, `harness explain` e `work config` aplicam a base; um
+  HEAD igual ou mais estrito (`isAtLeastAsStrict`) vira a base sozinho, um mais frouxo (regra removida, modo rebaixado,
+  sem harness, ilegível, HEAD sem commit) é ignorado com aviso. Só `harness.adopt` (admin, do app) troca a base.
+  `collie-work.json` e `.collie/**` são protegidos por padrão (`HarnessMatcher.builtInProtect`).
 - **Doutor da fábrica (U3):** `collie factory doctor [--json] [--min 0-3] [--terminal]` (só CLI) dá nota 0 a 3 por
   camada (`static`, `judge`, `verification`, `review`, `prose`, `guardrails`; FRACO 0-1, OK 2, FORTE 3) com evidência
   e próxima ação, lendo `collie-work.json` (com `factory`, U1), os scripts que os comandos citam e os `check-*.sh` (até

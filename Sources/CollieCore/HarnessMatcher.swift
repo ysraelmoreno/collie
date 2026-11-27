@@ -79,13 +79,18 @@ public enum HarnessMatcher {
 
     // MARK: - API
 
-    public static func evaluate(command: String, config: HarnessConfig, checkPassed: (String) -> Bool) -> HarnessVerdict {
+    /// hb3: `root` (the project) and `cwd` (where the command starts) let `protect` see absolute, `~`, `../` and `cd`
+    /// targets, and the real path behind a symlink; without `root` the targets are taken as repository-relative.
+    public static func evaluate(command: String, config: HarnessConfig, root: String? = nil, cwd: String? = nil,
+                                checkPassed: (String) -> Bool) -> HarnessVerdict {
         let commands: [Command]
         do { commands = try analyze(command, depth: 0) } catch { return failClosed((error as? Unparsable)?.reason ?? "erro", config) }
         var best = HarnessVerdict.allow
         func take(_ v: HarnessVerdict) { if v.severity > best.severity { best = v } }
         let firstWords = (config.deny.map(\.match) + config.requireBefore.map(\.match)).map { String($0.prefix { $0 != " " }) }
+        var scope = PathScope(root: root, cwd: cwd)
         for c in commands {
+            defer { scope.follow(c) }
             if let reason = c.opaque { take(failClosed(reason, config)); continue }
             let bs = builtIns(c)
             for b in bs where b != .gitEnvironmentCleared { take(.block(b.message, rule: .builtIn(b))) }
@@ -97,7 +102,9 @@ public enum HarnessMatcher {
             }
             // hb1: `builtInProtect` is always on, so a write target it cannot see is never let through
             if c.dynamicWrite { take(failClosed("alvo de escrita dinâmico", config)) }
-            for t in c.writes { if let g = protects(path: t, config: config) { take(.block("'\(t)' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))) } }
+            let (hits, unknown) = scope.protectedWrites(c, config)
+            if let unknown { take(failClosed(unknown, config)) }
+            for (t, g) in hits { take(.block("'\(t)' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))) }
             if c.openArgs, let name = c.name, name == "git" || firstWords.contains(where: { glob($0, name) }) {
                 take(failClosed("argumentos vindos da entrada (xargs/find -exec)", config))
             }
@@ -108,18 +115,30 @@ public enum HarnessMatcher {
         return best
     }
 
-    /// The `protect` glob that covers `path` (relative to the repository, or absolute under `root`), or nil. The path is
-    /// normalized lexically (`./`, `..`, `//`); symlinks are the caller's: pass the real path. A path above a protected
-    /// one (`rm -rf scripts`) is covered too.
-    public static func protects(path: String, config: HarnessConfig, root: String? = nil) -> String? {
-        var p = normalize(path: path, root: root)
+    /// The `protect` glob that covers `path`, or nil. hb3: a relative path is taken from `cwd` (else `root`), `~` is the
+    /// home, and with `root` the real path (symlinks resolved) is checked too; any case (APFS ignores it). A path above a
+    /// protected one (`rm -rf scripts`, or an ancestor of `root`) is covered; one outside `root` never is.
+    public static func protects(path: String, config: HarnessConfig, root: String? = nil, cwd: String? = nil) -> String? {
+        let scope = PathScope(root: root, cwd: cwd)
+        return scope.guardOf(scope.resolve(path, in: scope.dirs[0]), config)
+    }
+
+    /// Lexical only: `path` normalized against `root`, then matched without case.
+    static func lexicalGuard(_ path: String, _ config: HarnessConfig, root: String?) -> String? {
+        let globs = config.protect + builtInProtect
+        var p = normalize(path: path, root: root).lowercased()
+        if p.hasPrefix("/") {
+            guard let root else { return nil }
+            let r = normalize(path: root).lowercased()
+            return p == "/" || (r + "/").hasPrefix(p + "/") ? globs.first : nil
+        }
         // a shell glob in the target: its fixed directory stands for every file it may hit
         if let cut = p.firstIndex(where: { "*?[".contains($0) }) {
             p = String(p[..<cut]); p = p.contains("/") ? String(p[..<(p.lastIndex(of: "/") ?? p.startIndex)]) : ""
         }
-        for g in config.protect + builtInProtect {
-            let gn = normalize(path: g)
-            if glob(gn, p) || glob(gn.replacingOccurrences(of: "**/", with: ""), p) || p.hasPrefix(gn + "/") { return g }
+        for g in globs {
+            let gn = normalize(path: g).lowercased()
+            if globFold(gn, p) || globFold(gn.replacingOccurrences(of: "**/", with: ""), p) || p.hasPrefix(gn + "/") { return g }
             let literal = String(gn.prefix { !"*?[".contains($0) })
             if p.isEmpty || literal.hasPrefix(p + "/") || literal == p { return g }
         }
@@ -132,13 +151,17 @@ public enum HarnessMatcher {
         return cs.flatMap(\.writes)
     }
 
-    /// Lexical: drops `.` and empty components, resolves `..`; strips `root` from an absolute path under it.
+    /// Lexical: drops `.` and empty components, resolves `..`; strips `root` (any case) from an absolute path under it.
     public static func normalize(path: String, root: String? = nil) -> String {
-        var p = path
-        if let root {
-            let r = normalize(path: root)
-            if p.hasPrefix(r + "/") { p = String(p.dropFirst(r.count + 1)) } else if normalize(path: p) == r { return "" }
-        }
+        let p = lexical(path)
+        guard let root, p.hasPrefix("/") else { return p }
+        let r = lexical(root)
+        if p.compare(r, options: .caseInsensitive) == .orderedSame { return "" }
+        guard let under = p.range(of: r == "/" ? "/" : r + "/", options: [.anchored, .caseInsensitive]) else { return p }
+        return String(p[under.upperBound...])
+    }
+
+    static func lexical(_ p: String) -> String {
         let absolute = p.hasPrefix("/")
         var parts: [Substring] = []
         for c in p.split(separator: "/") {
@@ -160,6 +183,7 @@ public enum HarnessMatcher {
     }
 
     static func glob(_ pattern: String, _ s: String) -> Bool { fnmatch(pattern, s, 0) == 0 }
+    static func globFold(_ pattern: String, _ s: String) -> Bool { fnmatch(pattern, s, FNM_CASEFOLD) == 0 }
 
     static let gitEnv: Set<String> = ["GIT_DIR", "GIT_WORK_TREE", "GIT_EXEC_PATH"]
     static func isGitEnv(_ name: String) -> Bool { name.hasPrefix("GIT_CONFIG") || gitEnv.contains(name) }
@@ -204,7 +228,7 @@ public enum HarnessMatcher {
     struct Unparsable: Error { let reason: String }
 
     struct Word { var text: String, dynamic = false, pattern = false }
-    struct Segment { var words: [Word], writes: [Word] }
+    struct Segment { var words: [Word], writes: [Word], reads: [Word] = [] }
 
     struct GitInfo {
         var sub: String?, args: [Word] = [], configKeys: [String] = [], dirOptions = false, noVerify = false
@@ -219,10 +243,22 @@ public enum HarnessMatcher {
         var unsets: [String] = [], envCleared = false
         var git: GitInfo?
         var writes: [String] = [], dynamicWrite = false
+        /// hb3: directories the command itself moves to first (`git -C`, `env -C`, `patch -d`), and the diff it applies.
+        var chdirs: [Word] = [], diff: Diff?, reads: [Word] = []
         /// Why it cannot be judged (dynamic command word, shell reading stdin…).
         var opaque: String?
         /// Gets more arguments at run time (xargs, find -exec).
         var openArgs = false
+    }
+
+    /// hb3: `git apply`/`patch` without a target file: what to read to know what they write.
+    struct Diff {
+        /// Diff files named on the line; none and `stdin`: the `<` redirect of the segment.
+        var files: [Word] = [], stdin = false
+        /// `git apply --directory`: put before every path of the diff.
+        var prefix = ""
+        /// git apply's paths are from the top of the repository, not the cwd.
+        var fromRoot = false
     }
 
     /// The dynamic part of a word (`$x`, `$(…)`); input with control characters never gets here.
@@ -272,6 +308,7 @@ public enum HarnessMatcher {
         var c = Command(openArgs: openArgs)
         var nested: [Command] = []
         for t in seg.writes { if t.dynamic { c.dynamicWrite = true } else { c.writes.append(t.text) } }
+        c.reads = seg.reads
         var w = seg.words
         resolving: while true {
             while let f = w.first, !f.dynamic, keywords.contains(f.text) { w.removeFirst() }
@@ -344,6 +381,9 @@ public enum HarnessMatcher {
             case "u":
                 guard let v, !v.dynamic else { return "env -u dinâmico" }
                 c.unsets.append(v.text)
+            case "C":
+                guard let v else { return "env -C sem diretório" }
+                c.chdirs.append(v)
             case "S":
                 guard let v, !v.dynamic else { return "env -S dinâmico" }
                 w = (try lex(v.text, depth: depth + 1).first?.words ?? []) + w
@@ -365,7 +405,7 @@ public enum HarnessMatcher {
                 case "--ignore-environment": c.envCleared = true
                 case "--unset": if let r = try apply("u", value(attached)) { return r }
                 case "--split-string": if let r = try apply("S", value(attached)) { return r }
-                case "--chdir": _ = value(attached)
+                case "--chdir": if let r = try apply("C", value(attached)) { return r }
                 default: break
                 }
                 continue
@@ -393,7 +433,7 @@ public enum HarnessMatcher {
         while i < args.count {
             let a = args[i], t = a.text
             if a.dynamic || a.pattern { c.opaque = "opção de git dinâmica"; return g }
-            if t == "-C" { i += 2; continue }
+            if t == "-C" { if i + 1 < args.count { c.chdirs.append(args[i + 1]) }; i += 2; continue }
             if t == "-c" || t == "--config-env" {
                 if i + 1 < args.count { if args[i + 1].dynamic { c.opaque = "git -c dinâmico"; return g }; g.configKeys.append(args[i + 1].text) }
                 i += 2; continue
@@ -440,18 +480,135 @@ public enum HarnessMatcher {
         return g
     }
 
+    /// The words after options, with `--` ending them; `valued` options (separate or attached to a short cluster's end)
+    /// take the next word. hb3: `take` sees every option with its value, for the writers that name a target in one.
+    static func operands(_ args: [Word], valued: Set<Character> = [], long: Set<String> = [],
+                         take: (String, Word?) -> Void = { _, _ in }) -> [Word] {
+        var out: [Word] = [], i = 0, endOpts = false
+        while i < args.count {
+            let w = args[i], t = w.text
+            i += 1
+            if endOpts || !t.hasPrefix("-") || t == "-" { out.append(w); continue }
+            if t == "--" { endOpts = true; continue }
+            if t.hasPrefix("--") {
+                if let eq = t.firstIndex(of: "=") { take(String(t[..<eq]), Word(text: String(t[t.index(after: eq)...]), dynamic: w.dynamic, pattern: w.pattern)) }
+                else if long.contains(t) { take(t, i < args.count ? args[i] : nil); i += 1 }
+                else { take(t, nil) }
+                continue
+            }
+            var rest = Substring(t.dropFirst())
+            while let ch = rest.popFirst() {
+                guard valued.contains(ch) else { take("-\(ch)", nil); continue }
+                if rest.isEmpty { take("-\(ch)", i < args.count ? args[i] : nil); i += 1 }
+                else { take("-\(ch)", Word(text: String(rest), dynamic: w.dynamic, pattern: w.pattern)) }
+                break
+            }
+        }
+        return out
+    }
+
+    /// `host:path` is another machine's (scp/rsync); a local path with `:` has a `/` before it.
+    static func remote(_ w: Word) -> Bool {
+        guard let colon = w.text.firstIndex(of: ":") else { return false }
+        return !w.text[..<colon].contains("/")
+    }
+
+    /// The file a download without a name lands in: the URL's last path component (wget's `index.html` for none).
+    static func urlName(_ w: Word) -> Word {
+        var t = w.text
+        if let q = t.firstIndex(where: { $0 == "?" || $0 == "#" }) { t = String(t[..<q]) }
+        if let scheme = t.range(of: "://") { t = String(t[scheme.upperBound...]); t = t.contains("/") ? String(t.drop { $0 != "/" }) : "" }
+        let name = t.split(separator: "/").last.map(String.init) ?? ""
+        return Word(text: name.isEmpty || t.hasSuffix("/") ? "index.html" : name, dynamic: w.dynamic, pattern: w.pattern)
+    }
+
+    static func prefixed(_ dir: Word?, _ w: Word) -> Word {
+        guard let dir, !w.text.hasPrefix("/") else { return w }
+        return Word(text: dir.text + "/" + w.text, dynamic: dir.dynamic || w.dynamic, pattern: dir.pattern || w.pattern)
+    }
+
     static func addWrites(_ name: String, _ args: [Word], _ c: inout Command) throws {
         var targets: [Word] = []
-        var positional: [Word] = []
-        var endOpts = false
-        for w in args {
-            if !endOpts, w.text == "--" { endOpts = true; continue }
-            if endOpts || !w.text.hasPrefix("-") || w.text == "-" { positional.append(w) }
-        }
+        let positional = operands(args)
         switch name {
-        case "tee", "rm", "mv", "touch", "truncate", "rmdir", "unlink", "shred", "chmod": targets = positional
-        case "cp", "ln", "install": targets = positional.suffix(1)
+        case "tee", "rm", "touch", "truncate", "rmdir", "unlink", "shred", "chmod": targets = positional
+        case "mv", "cp", "ln", "install":
+            // hb3: `-t dir` (only these four: rsync's `-t` keeps times) is where everything lands
+            var into: [Word] = [], dirs = false
+            let ops = operands(args, valued: ["t", "S", "m", "o", "g"], long: ["--target-directory", "--suffix", "--mode", "--owner", "--group"]) { o, v in
+                if o == "-t" || o == "--target-directory", let v { into.append(v) }
+                if o == "-d" || o == "--directory" { dirs = true }
+            }
+            targets = into + (name == "mv" || (name == "install" && dirs) ? ops : into.isEmpty ? ops.suffix(1) : [])
+        case "rsync", "ditto", "scp": targets = positional.suffix(1).filter { !remote($0) }
         case "dd": targets = args.filter { $0.text.hasPrefix("of=") }.map { Word(text: String($0.text.dropFirst(3)), dynamic: $0.dynamic, pattern: $0.pattern) }
+        case "curl":
+            var out: [Word] = [], dir: Word?, remoteName = false
+            let urls = operands(args, valued: Set("AbcCdDeEFHKmoPQrTuUwxXYyzt"),
+                                long: ["--output", "--output-dir", "--cookie-jar", "--dump-header", "--trace", "--trace-ascii", "--stderr",
+                                       "--data", "--header", "--request", "--user", "--user-agent", "--referer", "--cookie", "--form",
+                                       "--upload-file", "--proxy", "--write-out", "--max-time", "--config", "--url"]) { o, v in
+                switch o {
+                case "-o", "--output", "-c", "--cookie-jar", "-D", "--dump-header", "--trace", "--trace-ascii", "--stderr":
+                    if let v, v.text != "-" { out.append(v) }
+                case "--output-dir": dir = v
+                case "-O", "--remote-name", "--remote-name-all": remoteName = true
+                case "-J", "--remote-header-name", "-K", "--config": c.dynamicWrite = true   // the name comes from the server/file
+                default: break
+                }
+            }
+            targets = (out + (remoteName ? urls.map(urlName) : [])).map { prefixed(dir, $0) }
+        case "wget":
+            var out: [Word] = [], dir: Word?, named = false
+            let urls = operands(args, valued: Set("OoaPeiUtTwQ"),
+                                long: ["--output-document", "--output-file", "--append-output", "--directory-prefix", "--input-file"]) { o, v in
+                switch o {
+                case "-O", "--output-document": named = true; if let v, v.text != "-" { out.append(v) }
+                case "-o", "--output-file", "-a", "--append-output": if let v { out.append(v) }
+                case "-P", "--directory-prefix": dir = v
+                case "-i", "--input-file": c.dynamicWrite = true
+                default: break
+                }
+            }
+            targets = out + (named ? [] : urls.map { prefixed(dir, urlName($0)) })
+        case "perl":
+            var inPlace = false
+            let ops = operands(args, valued: ["e", "E", "I", "M", "m"]) { o, _ in if o == "-i" { inPlace = true } }
+            if inPlace { targets = ops }   // ponytail: without -e the first is the script; taking it too only over-protects
+        case "patch":
+            var input: Word?
+            let ops = operands(args, valued: Set("iodpDFrBVYzg"),
+                               long: ["--input", "--output", "--directory", "--strip", "--ifdef", "--fuzz", "--reject-file", "--prefix",
+                                      "--version-control", "--basename-prefix", "--suffix", "--get"]) { o, v in
+                guard let v else { return }
+                switch o {
+                case "-i", "--input": input = v
+                case "-o", "--output", "-r", "--reject-file": if v.text != "-" { targets.append(v) }
+                case "-d", "--directory": c.chdirs.append(v)
+                default: break
+                }
+            }
+            // `patch file [diff]` changes that file only; else the files the diff names
+            if let file = ops.first { targets.append(file) }
+            else { c.diff = Diff(files: input.map { [$0] } ?? [], stdin: input == nil) }
+        case "git":
+            guard let g = c.git, let sub = g.sub else { return }
+            switch sub {
+            case "checkout", "restore":
+                let ops = operands(g.args, valued: ["b", "B", "s"], long: ["--orphan", "--source", "--conflict"]) { o, _ in
+                    if o == "--pathspec-from-file" { c.dynamicWrite = true }
+                }
+                if let dd = g.args.firstIndex(where: { $0.text == "--" }) { targets = Array(g.args[(dd + 1)...]) }
+                else { targets = ops }   // ponytail: `git checkout <rev>` takes the rev too; only a rev named like a protected path asks
+            case "apply":
+                var prefix: Word?
+                let files = operands(g.args, long: ["--directory", "--include", "--exclude", "--whitespace"]) { o, v in
+                    if o == "--directory" { prefix = v }
+                }
+                if prefix?.dynamic == true || prefix?.pattern == true { c.dynamicWrite = true }
+                c.diff = Diff(files: files, stdin: files.isEmpty, prefix: prefix.map { $0.text + "/" } ?? "", fromRoot: true)
+            default: return
+            }
         case "sed", "gsed":
             var inPlace = false, hasScript = false, files: [Word] = []
             var i = 0

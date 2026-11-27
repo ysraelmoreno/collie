@@ -41,7 +41,7 @@ extension HarnessMatcher {
         private enum Redirect { case write, read, heredoc(strip: Bool) }
 
         private struct State {
-            var words: [Word] = [], writes: [Word] = [], cur = Builder(), redirect: Redirect?
+            var words: [Word] = [], writes: [Word] = [], reads: [Word] = [], cur = Builder(), redirect: Redirect?
         }
 
         private func endWord(_ st: inout State) {
@@ -51,7 +51,7 @@ extension HarnessMatcher {
             switch st.redirect {
             case .none: st.words.append(w)
             case .write: st.writes.append(w)
-            case .read: break
+            case .read: st.reads.append(w)   // hb3: `patch < fix.diff` reads its diff here
             case .heredoc(let strip): pending.append((w.text, strip, !quoted))
             }
             st.redirect = nil
@@ -60,7 +60,7 @@ extension HarnessMatcher {
         private func endSegment(_ st: inout State) throws {
             endWord(&st)
             if st.redirect != nil { throw Unparsable(reason: "redirecionamento sem alvo") }
-            if !st.words.isEmpty || !st.writes.isEmpty { out.append(Segment(words: st.words, writes: st.writes)) }
+            if !st.words.isEmpty || !st.writes.isEmpty { out.append(Segment(words: st.words, writes: st.writes, reads: st.reads)) }
             st = State()
         }
 

@@ -115,7 +115,7 @@ public enum HarnessHook {
     // MARK: - PreToolUse
 
     /// `Bash`: the command through `HarnessMatcher` (deny, requireBefore, built-ins, and `protect` on its write targets).
-    /// `Edit`/`Write`/`MultiEdit`: `protects(file_path)`, then the `edit` rules that cover the file as context (their `run`
+    /// `Edit`/`Write`/`MultiEdit`: `protects(file_path)` (hb3: from the payload's `cwd`, symlinks resolved), then the `edit` rules that cover the file as context (their `run`
     /// is a check after the edit, never run before it). `ask` opens a card; no answer is a refusal.
     public static func pretool(payload: Data, loaded: Loaded, loopRunning: Bool, root: String, session: inout Session,
                                checkPassed: (String) -> Bool = { _ in false }, ask: Asker) async -> Reply {
@@ -127,13 +127,15 @@ public enum HarnessHook {
               let input = o["tool_input"] as? [String: Any] else { return .none }
         var verdict = HarnessVerdict.allow
         var context: [String] = []
+        // hb3: relative targets and `cd` start where the agent is (Claude's payload carries it), else at the root
+        let cwd = o["cwd"] as? String
         switch tool {
         case "Bash":
             guard let command = input["command"] as? String else { return .none }
-            verdict = HarnessMatcher.evaluate(command: command, config: h, checkPassed: checkPassed)
+            verdict = HarnessMatcher.evaluate(command: command, config: h, root: root, cwd: cwd, checkPassed: checkPassed)
         case "Edit", "Write", "MultiEdit", "NotebookEdit":
             guard let path = (input["file_path"] ?? input["notebook_path"]) as? String else { return .none }
-            if let g = HarnessMatcher.protects(path: path, config: h, root: root) {
+            if let g = HarnessMatcher.protects(path: path, config: h, root: root, cwd: cwd) {
                 verdict = .block("'\(clean(path, 300))' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))
             }
             let rel = HarnessMatcher.normalize(path: path, root: root)

@@ -115,7 +115,8 @@ private func row(_ out: Response, _ key: String = "andar") -> [String: JSONValue
             let field = await r.new("bob")
             #expect(field.error?.message.contains("field") == true, "\(field)")
             #expect(!exists(r.andar("bob")))
-            #expect(!(try await r.hasBranch("collie/andar/bob")))
+            let branch = try await r.hasBranch("collie/andar/bob")
+            #expect(!branch)
             #expect(await r.andares().map(\.name) == ["x"])
         }
     }
@@ -161,7 +162,8 @@ private func row(_ out: Response, _ key: String = "andar") -> [String: JSONValue
             let out = await r.call("andar.drop", ["name": .string("x")])
             #expect(out.ok, "\(out)")
             #expect(await r.d.router.andarTestsRecord(t.id) == nil)
-            #expect(!exists(dir) && !(try await r.hasBranch("collie/andar/x")))
+            let branch = try await r.hasBranch("collie/andar/x")
+            #expect(!exists(dir) && !branch)
             #expect(await r.andares().isEmpty)
             let patches = r.f.collie.appendingPathComponent("andares")
             #expect(try String(contentsOf: patches.appendingPathComponent("x-1.patch"), encoding: .utf8).contains("+from x"))
@@ -176,7 +178,8 @@ private func row(_ out: Response, _ key: String = "andar") -> [String: JSONValue
             try r.commit("a.txt", "from x\n", in: r.andar("x"))
             let out = await r.call("andar.drop", ["name": .string("x"), "keep-branch": .bool(true)])
             #expect(out.ok, "\(out)")
-            #expect(!exists(r.andar("x")) && (try await r.hasBranch("collie/andar/x")))
+            let branch = try await r.hasBranch("collie/andar/x")
+            #expect(!exists(r.andar("x")) && branch)
             #expect(await r.andares().isEmpty)
         }
     }
@@ -201,7 +204,8 @@ private func row(_ out: Response, _ key: String = "andar") -> [String: JSONValue
             // and it still drops: the branch goes, the record too
             let out = await r.call("andar.drop", ["name": .string("x")])
             #expect(out.ok, "\(out)")
-            #expect(await r.andares().isEmpty && !(try await r.hasBranch("collie/andar/x")))
+            let branch = try await r.hasBranch("collie/andar/x")
+            #expect(await r.andares().isEmpty && !branch)
         }
     }
 }

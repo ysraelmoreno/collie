@@ -78,11 +78,12 @@ extension CommandRouter {
         }
         func branch(_ b: String) async -> Bool { (try? await git.laneGit(["show-ref", "--verify", "--quiet", "refs/heads/\(b)"], in: repo))?.status == 0 }
         let paddocks = URL(fileURLWithPath: p.path).deletingLastPathComponent()
-        if ws.terminals.contains(where: { $0.field?.name == name }) || (await branch(LaneWorktree.fieldBranchPrefix + name))
+        let fieldBranch = await branch(LaneWorktree.fieldBranchPrefix + name), laneBranch = await branch(LaneWorktree.branchPrefix + name)
+        if ws.terminals.contains(where: { $0.field?.name == name }) || fieldBranch
             || FileManager.default.fileExists(atPath: paddocks.appendingPathComponent(LaneWorktree.fieldDirPrefix + name).path) {
             throw andarError("'\(name)' já é o nome de um field deste repositório: escolha outro nome")
         }
-        if (await branch(LaneWorktree.branchPrefix + name))
+        if laneBranch
             || FileManager.default.fileExists(atPath: paddocks.appendingPathComponent(LaneWorktree.dirPrefix + name).path) {
             throw andarError("'\(name)' já é o nome de uma faixa (lane) deste repositório: escolha outro nome")
         }

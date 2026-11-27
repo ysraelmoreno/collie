@@ -17,7 +17,7 @@ extension CommandRouter {
         guard let me = ws.terminals.first(where: { $0.id == tid }), !reviewerHooksBare(me),
               let event = HarnessHook.Event(rawValue: str(r, "event") ?? ""),
               event.isCursor ? CommandRouter.agentName(me) == "cursor" : AgentLaunch.isClaude(me),
-              let payload = str(r, "payload").map({ Data($0.utf8) }), payload.count <= PluginHooks.maxInput,
+              let payload = str(r, "payload").map({ Data($0.utf8) }), payload.count <= HarnessHook.maxPayload,
               let root = try? await projectRoot(of: me) else { return .none }
         let loopRunning = await harnessLoopRunning(me)
         let loaded = await harnessLoaded(me, root: root).loaded

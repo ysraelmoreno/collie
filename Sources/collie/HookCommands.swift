@@ -40,12 +40,7 @@ enum HookCommands {
             return
         case "cursor-pretool":
             // h6: preToolUse against the committed harness; prints `{"permission":"deny","user_message":…}` only (exit 0)
-            let stdin = FileHandle.standardInput
-            let data = try stdin.read(upToCount: WorkHookParser.maxBytes + 1) ?? Data()
-            guard data.count <= WorkHookParser.maxBytes else {
-                while let more = try stdin.read(upToCount: 1 << 16), !more.isEmpty {}
-                log("cursor-pretool: payload over 64 KiB, dropped"); return
-            }
+            let data = try pretoolPayload("cursor-pretool")
             if let out = HarnessHook.cursorPretoolJSON(await HarnessHookClient.reply(event: .cursorPretool, payload: data, env: ProcessInfo.processInfo.environment,
                                                                                      onError: { log("cursor-pretool: \($0)") })) { print(out) }
             return
@@ -87,12 +82,7 @@ enum HookCommands {
             return
         case "claude-pretool":
             // h4: PreToolUse (Bash|Edit|Write|MultiEdit): the daemon decides with the committed harness; prints deny/context only
-            let stdin = FileHandle.standardInput
-            let data = try stdin.read(upToCount: WorkHookParser.maxBytes + 1) ?? Data()
-            guard data.count <= WorkHookParser.maxBytes else {
-                while let more = try stdin.read(upToCount: 1 << 16), !more.isEmpty {}
-                log("claude-pretool: payload over 64 KiB, dropped"); return
-            }
+            let data = try pretoolPayload("claude-pretool")
             if let out = await HarnessHookClient.reply(event: .pretool, payload: data, env: ProcessInfo.processInfo.environment,
                                                        onError: { log("claude-pretool: \($0)") }).json(.pretool) { print(out) }
             return
@@ -125,6 +115,16 @@ enum HookCommands {
         if let out = ClaudeRateLimits.runUserCommand(cmd, stdin: data, env: env.merging(["COLLIE_STATUSLINE_CHILD": "1"]) { $1 }) {
             FileHandle.standardOutput.write(out)
         }
+    }
+
+    /// hb4: a pretool payload up to `HarnessHook.maxPayload`; above it, drained and cut to what decides it (`HarnessHook.oversized`).
+    private static func pretoolPayload(_ hook: String) throws -> Data {
+        let stdin = FileHandle.standardInput
+        let data = try stdin.read(upToCount: HarnessHook.maxPayload + 1) ?? Data()
+        guard data.count > HarnessHook.maxPayload else { return data }
+        while let more = try stdin.read(upToCount: 1 << 16), !more.isEmpty {}   // drained: the agent's write never breaks
+        log("\(hook): payload over 1 MiB, cut to its tool and path")
+        return HarnessHook.oversized(head: data.prefix(HarnessHook.maxPayload))
     }
 
     /// `command` with the terminal's credentials (COLLIE_SOCKET/COLLIE_TERMINAL_ID/COLLIE_TOKEN).

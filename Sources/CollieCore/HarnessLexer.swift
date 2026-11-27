@@ -8,7 +8,8 @@ extension HarnessMatcher {
         private let s: [Unicode.Scalar]
         private var i = 0, nest = 0
         private let depth: Int
-        private var pending: [(delim: String, strip: Bool, expand: Bool)] = []
+        /// hb4: `seg` is the index in `out` of the segment the heredoc feeds (-1: none), set when that segment ends.
+        private var pending: [(delim: String, strip: Bool, expand: Bool, seg: Int)] = []
         var out: [Segment] = []
 
         init(_ text: String, depth: Int) { s = Array(text.unicodeScalars); self.depth = depth }
@@ -24,7 +25,7 @@ extension HarnessMatcher {
         }
 
         struct Builder {
-            var text = String.UnicodeScalarView(), started = false, quoted = false, dynamic = false, pattern = false, brace = false
+            var text = String.UnicodeScalarView(), started = false, quoted = false, dynamic = false, pattern = false, brace = false, procSub = false
             mutating func add(_ c: Unicode.Scalar) { text.append(c); started = true }
             /// An unquoted character: glob and brace expansion make the word unknowable as a command.
             mutating func addBare(_ c: Unicode.Scalar) {
@@ -34,14 +35,16 @@ extension HarnessMatcher {
                 if brace, c == "," || c == "." { dynamic = true }
             }
             mutating func dynamicPart() { text.append(HarnessMatcher.marker); started = true; dynamic = true }
-            var word: Word { Word(text: String(text), dynamic: dynamic, pattern: pattern) }
+            var word: Word { Word(text: String(text), dynamic: dynamic, pattern: pattern, procSub: procSub) }
             var isFD: Bool { started && !quoted && !dynamic && !text.isEmpty && text.allSatisfy { ("0"..."9").contains($0) } }
         }
 
-        private enum Redirect { case write, read, heredoc(strip: Bool) }
+        private enum Redirect { case write, read, herestring, heredoc(strip: Bool) }
 
         private struct State {
             var words: [Word] = [], writes: [Word] = [], reads: [Word] = [], cur = Builder(), redirect: Redirect?
+            /// hb4: the here-string word, and the `pending` heredocs of this segment.
+            var stdin: Word?, heredocs: [Int] = []
         }
 
         private func endWord(_ st: inout State) {
@@ -52,7 +55,8 @@ extension HarnessMatcher {
             case .none: st.words.append(w)
             case .write: st.writes.append(w)
             case .read: st.reads.append(w)   // hb3: `patch < fix.diff` reads its diff here
-            case .heredoc(let strip): pending.append((w.text, strip, !quoted))
+            case .herestring: st.reads.append(w); st.stdin = w
+            case .heredoc(let strip): st.heredocs.append(pending.count); pending.append((w.text, strip, !quoted, -1))
             }
             st.redirect = nil
         }
@@ -60,7 +64,10 @@ extension HarnessMatcher {
         private func endSegment(_ st: inout State) throws {
             endWord(&st)
             if st.redirect != nil { throw Unparsable(reason: "redirecionamento sem alvo") }
-            if !st.words.isEmpty || !st.writes.isEmpty { out.append(Segment(words: st.words, writes: st.writes, reads: st.reads)) }
+            if !st.words.isEmpty || !st.writes.isEmpty {
+                for k in st.heredocs where k < pending.count { pending[k].seg = out.count }
+                out.append(Segment(words: st.words, writes: st.writes, reads: st.reads, stdin: st.stdin))
+            }
             st = State()
         }
 
@@ -109,7 +116,7 @@ extension HarnessMatcher {
             if st.cur.isFD { st.cur = Builder() } else { endWord(&st) }
             i += 1
             if peek() == "(" { // process substitution: a word
-                i += 1; try deeper { try list(until: ")") }; st.cur.dynamicPart(); return
+                i += 1; try deeper { try list(until: ")") }; st.cur.dynamicPart(); st.cur.procSub = true; return
             }
             if peek() == "&" { // fd duplication (>&2, <&-) or, for >&, a file
                 i += 1
@@ -121,7 +128,7 @@ extension HarnessMatcher {
                 st.redirect = .write
             } else if peek() == "<" {
                 i += 1
-                if peek() == "<" { i += 1; st.redirect = .read } // here-string: its word is still lexed
+                if peek() == "<" { i += 1; st.redirect = .herestring } // here-string: its word is still lexed
                 else { let strip = peek() == "-"; if strip { i += 1 }; st.redirect = .heredoc(strip: strip) }
             } else if peek() == ">" { i += 1; st.redirect = .write }
             else { st.redirect = .read }
@@ -140,6 +147,8 @@ extension HarnessMatcher {
                     if String(String.UnicodeScalarView(line)) == d.delim { break }
                     body.append(contentsOf: line); body.append("\n")
                 }
+                // hb4: what a shell or `source` reading stdin runs (raw: the inner analysis sees its `$…` as dynamic)
+                if d.seg >= 0, d.seg < out.count { out[d.seg].stdin = Word(text: String(body)) }
                 guard d.expand else { continue }
                 let sub = Lexer(String(body), depth: depth + nest + 1)
                 guard sub.depth <= maxDepth else { throw Unparsable(reason: "expansão profunda demais") }

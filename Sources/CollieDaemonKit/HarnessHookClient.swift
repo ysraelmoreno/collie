@@ -11,7 +11,7 @@ public enum HarnessHookClient {
         guard let sock = env["COLLIE_SOCKET"], let tid = env["COLLIE_TERMINAL_ID"], let tok = env["COLLIE_TOKEN"] else {
             onError("COLLIE_SOCKET/COLLIE_TERMINAL_ID/COLLIE_TOKEN missing"); return .none
         }
-        guard payload.count <= PluginHooks.maxInput else { onError("guard.hook: payload over 64 KiB"); return .none }
+        guard payload.count <= HarnessHook.maxPayload else { onError("guard.hook: payload over 1 MiB"); return .none }
         do {
             let r = try await UnixSocketClient.send(
                 Request(id: UUID().uuidString, terminalId: tid, token: tok, command: "guard.hook",

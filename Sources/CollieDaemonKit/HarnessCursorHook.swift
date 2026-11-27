@@ -29,12 +29,17 @@ extension HarnessHook {
         guard let o = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let tool = o["tool_name"] as? String,
               let input = o["tool_input"] as? [String: Any] else { return nil }
         var out = o
+        // hb4: a payload cut by `oversized` goes on without its command or path: `pretool` refuses it
+        let cut = o[oversizeKey] as? Bool == true
+        if cut, tool.isEmpty { return payload }   // `pretool` refuses it
         switch tool {
         case "Shell", "Bash":
-            guard let c = input["command"] as? String else { return nil }
+            guard let c = input["command"] as? String else { if cut { out["tool_name"] = "Bash"; out["tool_input"] = [String: Any](); break }; return nil }
             out["tool_name"] = "Bash"; out["tool_input"] = ["command": c]
         case "Write", "Edit", "StrReplace", "MultiEdit", "Delete", "EditNotebook", "NotebookEdit":
-            guard let p = (input["file_path"] ?? input["path"] ?? input["target_file"] ?? input["notebook_path"]) as? String else { return nil }
+            guard let p = (input["file_path"] ?? input["path"] ?? input["target_file"] ?? input["notebook_path"]) as? String else {
+                if cut { out["tool_name"] = "Write"; out["tool_input"] = [String: Any](); break }; return nil
+            }
             out["tool_name"] = "Write"; out["tool_input"] = ["file_path": p]
         default: return nil
         }

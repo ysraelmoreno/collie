@@ -14,6 +14,10 @@ public enum HarnessHook {
     public static let askSeconds = 60
     /// The pre-check runs inside the UserPromptSubmit call: it has to be short.
     public static let precheckTimeout = HarnessConfig.defaultEditTimeout
+    /// hb4: what `claude-pretool`/`cursor-pretool` read and `guard.hook` takes; above it the payload is cut (`oversized`).
+    public static let maxPayload = 1 << 20
+    public static let tooLarge = "payload grande demais para a harness"
+    static let oversizeKey = "collie_oversize"
 
     public enum Event: String, Sendable {
         case pretool, stop, prompt
@@ -129,12 +133,14 @@ public enum HarnessHook {
         var context: [String] = []
         // hb3: relative targets and `cd` start where the agent is (Claude's payload carries it), else at the root
         let cwd = o["cwd"] as? String
+        // hb4: a payload cut above `maxPayload` is refused unless its path alone decides it
+        let oversize = o[oversizeKey] as? Bool == true
         switch tool {
         case "Bash":
-            guard let command = input["command"] as? String else { return .none }
+            guard let command = input["command"] as? String else { return oversize ? .deny(withWarning(tooLarge)) : .none }
             verdict = HarnessMatcher.evaluate(command: command, config: h, root: root, cwd: cwd, checkPassed: checkPassed)
         case "Edit", "Write", "MultiEdit", "NotebookEdit":
-            guard let path = (input["file_path"] ?? input["notebook_path"]) as? String else { return .none }
+            guard let path = (input["file_path"] ?? input["notebook_path"]) as? String else { return oversize ? .deny(withWarning(tooLarge)) : .none }
             if let g = HarnessMatcher.protects(path: path, config: h, root: root, cwd: cwd) {
                 verdict = .block("'\(clean(path, 300))' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))
             }
@@ -142,7 +148,7 @@ public enum HarnessHook {
             for e in h.edit where e.paths.contains(where: { fnmatch($0, rel, 0) == 0 }) {
                 context.append("harness.edit: depois desta edição rode `\(e.run)` (\(e.mode.rawValue))")
             }
-        default: return .none
+        default: return oversize && tool.isEmpty ? .deny(withWarning(tooLarge)) : .none   // hb4: the cut hid the tool
         }
         switch verdict {
         case .allow: break
@@ -153,6 +159,24 @@ public enum HarnessHook {
         }
         if let warning { context.insert(warning, at: 0) }
         return context.isEmpty ? .none : .context(context.joined(separator: "\n"))
+    }
+
+    /// hb4: a tool call above `maxPayload` from its first bytes: the tool, its path (`file_path` and kin, read from the head of
+    /// the JSON; the `content` is never parsed), `cwd` and `session_id`, marked so `pretool` refuses what the path cannot decide.
+    public static func oversized(head: Data) -> Data {
+        let text = String(decoding: head, as: UTF8.self)
+        func string(_ keys: String) -> (String, String)? {
+            guard let re = try? NSRegularExpression(pattern: "\"(\(keys))\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")"),
+                  let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let k = Range(m.range(at: 1), in: text), let v = Range(m.range(at: 2), in: text),
+                  let s = try? JSONSerialization.jsonObject(with: Data(text[v].utf8), options: .fragmentsAllowed) as? String else { return nil }
+            return (String(text[k]), s)
+        }
+        var o: [String: Any] = [oversizeKey: true, "tool_name": string("tool_name")?.1 ?? ""]
+        if let (k, p) = string("file_path|notebook_path|target_file|path") { o["tool_input"] = [k: p] } else { o["tool_input"] = [String: Any]() }
+        if let cwd = string("cwd")?.1 { o["cwd"] = cwd }
+        if let sid = string("session_id")?.1 { o["session_id"] = sid }
+        return (try? JSONSerialization.data(withJSONObject: o)) ?? Data()
     }
 
     // MARK: - Stop

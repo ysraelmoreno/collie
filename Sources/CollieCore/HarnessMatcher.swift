@@ -94,7 +94,7 @@ public enum HarnessMatcher {
             if let reason = c.opaque { take(failClosed(reason, config)); continue }
             let bs = builtIns(c)
             for b in bs where b != .gitEnvironmentCleared { take(.block(b.message, rule: .builtIn(b))) }
-            for d in config.deny where c.forms.contains(where: { glob(d.match, $0) }) {
+            for d in config.deny where c.forms.contains(where: { d.mode == .block ? blockGlob(d.match, $0) : glob(d.match, $0) }) {
                 take(.of(d.mode, d.message ?? "o comando bate com harness.guardrails.deny '\(d.match)'", .deny(d)))
             }
             for r in config.requireBefore where c.forms.contains(where: { glob(r.match, $0) }) && !checkPassed(r.check) {
@@ -183,6 +183,18 @@ public enum HarnessMatcher {
     }
 
     static func glob(_ pattern: String, _ s: String) -> Bool { fnmatch(pattern, s, 0) == 0 }
+
+    /// hb4: a `block` rule against a form with dynamic words (`npm $x`, `git $sub`): each dynamic word stands for the
+    /// rule's word in its place, so a rule whose literal words match the others hits.
+    static func blockGlob(_ pattern: String, _ form: String) -> Bool {
+        if glob(pattern, form) { return true }
+        guard form.unicodeScalars.contains(marker) else { return false }
+        let pw = pattern.split(separator: " ")
+        let fw = form.split(separator: " ", omittingEmptySubsequences: false).enumerated().map { i, w in
+            w.unicodeScalars.contains(marker) ? (i < pw.count ? String(pw[i]) : "x") : String(w)
+        }
+        return glob(pattern, fw.joined(separator: " "))
+    }
     static func globFold(_ pattern: String, _ s: String) -> Bool { fnmatch(pattern, s, FNM_CASEFOLD) == 0 }
 
     static let gitEnv: Set<String> = ["GIT_DIR", "GIT_WORK_TREE", "GIT_EXEC_PATH"]
@@ -227,8 +239,10 @@ public enum HarnessMatcher {
 
     struct Unparsable: Error { let reason: String }
 
-    struct Word { var text: String, dynamic = false, pattern = false }
-    struct Segment { var words: [Word], writes: [Word], reads: [Word] = [] }
+    /// hb4: `procSub` is a `<(…)`/`>(…)` word (a path to what another command prints).
+    struct Word { var text: String, dynamic = false, pattern = false, procSub = false }
+    /// hb4: `stdin` is the here-string or heredoc text the command reads.
+    struct Segment { var words: [Word], writes: [Word], reads: [Word] = [], stdin: Word? = nil }
 
     struct GitInfo {
         var sub: String?, args: [Word] = [], configKeys: [String] = [], dirOptions = false, noVerify = false
@@ -281,10 +295,64 @@ public enum HarnessMatcher {
     static let wrappers: [String: Set<String>] = [
         "sudo": ["-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-D", "-R", "-T", "--user", "--group", "--host", "--prompt", "--chdir", "--other-user", "--role", "--type", "--close-from", "--chroot", "--command-timeout"],
         "doas": ["-u", "-C"], "command": [], "builtin": [], "exec": ["-a"], "nohup": [], "time": ["-f", "-o", "--format", "--output"],
-        "nice": ["-n", "--adjustment"], "stdbuf": ["-i", "-o", "-e"], "timeout": ["-s", "-k", "--signal", "--kill-after"],
+        "nice": ["-n", "--adjustment"], "stdbuf": ["-i", "-o", "-e", "--input", "--output", "--error"],
+        "timeout": ["-s", "-k", "--signal", "--kill-after"],
+        // hb4
+        "arch": ["-arch", "-e", "-d"], "xcrun": ["--sdk", "-sdk", "--toolchain", "-toolchain"], "caffeinate": ["-w", "-t"],
+        "script": ["-c", "--command", "-t", "-T", "-I", "-O", "-B", "-E", "-m", "--timing", "--log-in", "--log-out", "--log-io",
+                   "--log-timing", "--echo", "--logging-format"],
+        "setsid": [], "ionice": ["-c", "-n", "-p", "-P", "-u", "--class", "--classdata", "--pid", "--pgid", "--uid"],
+        "chroot": ["--userspec", "--groups"], "sandbox-exec": ["-f", "-n", "-p", "-D"],
         "xargs": ["-I", "-n", "-L", "-l", "-P", "-d", "-E", "-e", "-s", "-a", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--replace", "--max-lines", "--eof"],
     ]
+    /// hb4: operands a wrapper takes before the command (`timeout 5`, `chroot /new`, `script /dev/null`).
+    static let wrapperOperands: [String: Int] = ["timeout": 1, "chroot": 1, "script": 1]
     static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"]
+    /// hb4: a script path that is the shell's own stdin.
+    static let stdinPaths: Set<String> = ["/dev/stdin", "/dev/fd/0", "-"]
+
+    /// hb4: options with a value a tool takes before its subcommand (`npm --loglevel warn publish`).
+    static let toolOptions: [String: Set<String>] = {
+        let gradle: Set<String> = ["-p", "--project-dir", "-b", "--build-file", "-c", "--settings-file", "-g", "--gradle-user-home",
+                                   "-x", "--exclude-task", "-I", "--init-script", "--console", "--warning-mode", "--priority"]
+        return [
+            "npm": ["--loglevel", "--prefix", "-C", "--registry", "--userconfig", "--globalconfig", "--cache", "-w", "--workspace", "--tag", "--otp", "--access"],
+            "yarn": ["--cwd", "--registry", "--cache-folder", "--modules-folder", "--mutex", "--network-timeout", "--use-yarnrc", "--global-folder"],
+            "pnpm": ["-C", "--dir", "--filter", "-F", "--workspace-dir", "--reporter", "--loglevel", "--registry"],
+            "pip": ["--log", "--proxy", "--retries", "--timeout", "--exists-action", "--trusted-host", "--cert", "--client-cert", "--cache-dir",
+                    "--python", "--use-feature", "--use-deprecated", "--progress-bar"],
+            "docker": ["-H", "--host", "--config", "--context", "-c", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey"],
+            "gh": ["-R", "--repo", "--hostname"],
+            "kubectl": ["-n", "--namespace", "--context", "--cluster", "--kubeconfig", "-s", "--server", "--user", "--token", "--as", "--as-group",
+                        "--request-timeout", "--cache-dir", "--certificate-authority", "--client-certificate", "--client-key", "-v"],
+            "swift": ["--package-path", "--scratch-path", "-C", "--configuration", "-c", "--build-path", "-Xswiftc", "-Xcc", "-Xlinker",
+                      "-Xcxx", "--sdk", "--triple", "--jobs", "-j", "--cache-path", "--config-path", "--security-path"],
+            "xcodebuild": ["-project", "-workspace", "-scheme", "-configuration", "-sdk", "-destination", "-target", "-derivedDataPath", "-arch",
+                           "-resultBundlePath", "-xcconfig", "-toolchain", "-archivePath", "-exportPath", "-exportOptionsPlist", "-testPlan",
+                           "-only-testing", "-skip-testing", "-jobs", "-clonedSourcePackagesDirPath"],
+            "cargo": ["--manifest-path", "-Z", "--config", "--color", "-C", "--target-dir", "-p", "--package", "-j", "--jobs"],
+            "gradle": gradle, "gradlew": gradle,
+        ]
+    }()
+
+    /// hb4: the line with the tool's leading options skipped: known valued ones with their value; an unknown one once as a
+    /// flag and once with a value (it does not reorder: both forms are tried, beside the line as written).
+    static func skippedForms(_ name: String, _ args: [Word]) -> [String] {
+        guard let valued = toolOptions[name] else { return [] }
+        var out: [String] = []
+        for unknownTakesValue in [false, true] {
+            var i = 0
+            while i < args.count, !args[i].dynamic, args[i].text.hasPrefix("-"), args[i].text.count > 1 {
+                let t = args[i].text
+                i += 1
+                if t == "--" { break }
+                if t.contains("=") { continue }
+                if valued.contains(t) || (unknownTakesValue && !t.hasPrefix("--no-")) { i += 1 }
+            }
+            if i > 0, i <= args.count { out.append(([name] + args[i...].map(\.text)).joined(separator: " ")) }
+        }
+        return out
+    }
 
     static func assignmentName(_ w: Word) -> String? {
         guard let eq = w.text.firstIndex(of: "=") else { return nil }
@@ -296,12 +364,18 @@ public enum HarnessMatcher {
 
     static func join(_ ws: [Word]) -> String { ws.map(\.text).joined(separator: " ") }
 
-    static func skipOptions(_ w: inout [Word], valued: Set<String>) {
+    /// Drops the leading options; returns the valued ones with their value (`--opt=v` too).
+    @discardableResult
+    static func skipOptions(_ w: inout [Word], valued: Set<String>) -> [(String, Word)] {
+        var taken: [(String, Word)] = []
         while let f = w.first, f.text.hasPrefix("-"), f.text.count > 1, !f.dynamic {
             w.removeFirst()
             if f.text == "--" { break }
-            if valued.contains(f.text), !w.isEmpty { w.removeFirst() }
+            if f.text.hasPrefix("--"), let eq = f.text.firstIndex(of: "=") {
+                taken.append((String(f.text[..<eq]), Word(text: String(f.text[f.text.index(after: eq)...]), dynamic: f.dynamic, pattern: f.pattern)))
+            } else if valued.contains(f.text), !w.isEmpty { taken.append((f.text, w.removeFirst())) }
         }
+        return taken
     }
 
     static func resolve(_ seg: Segment, depth: Int, openArgs: Bool = false) throws -> [Command] {
@@ -310,6 +384,14 @@ public enum HarnessMatcher {
         for t in seg.writes { if t.dynamic { c.dynamicWrite = true } else { c.writes.append(t.text) } }
         c.reads = seg.reads
         var w = seg.words
+        /// hb4: a shell or `source` reading its script from stdin runs the here-string/heredoc text; from `<(…)` it is unknowable.
+        func script(_ name: String, from first: Word?) throws {
+            if first?.procSub == true { c.opaque = "script de \(name) vindo de <(…)"; return }
+            guard first == nil || stdinPaths.contains(first!.text) else { return }
+            guard let t = seg.stdin else { c.opaque = "\(name) lendo comandos da entrada"; return }
+            if t.dynamic { c.opaque = "entrada de \(name) dinâmica"; return }
+            nested += try analyze(t.text, depth: depth + 1)
+        }
         resolving: while true {
             while let f = w.first, !f.dynamic, keywords.contains(f.text) { w.removeFirst() }
             while let f = w.first, let n = assignmentName(f) { c.assignments.append(n); w.removeFirst() }
@@ -323,9 +405,17 @@ public enum HarnessMatcher {
                 continue
             }
             if let valued = wrappers[name] {
-                skipOptions(&w, valued: valued)
-                if name == "timeout", !w.isEmpty { w.removeFirst() }
+                for (o, v) in skipOptions(&w, valued: valued) where name == "script" && (o == "-c" || o == "--command") {
+                    guard !v.dynamic else { c.opaque = "script -c dinâmico"; break resolving }
+                    nested += try analyze(v.text, depth: depth + 1)
+                }
+                for _ in 0..<(wrapperOperands[name] ?? 0) where !w.isEmpty { w.removeFirst() }
                 if name == "xargs" { c.openArgs = true }
+                continue
+            }
+            // hb4: `coproc NAME { …; }` names the coprocess; `coproc cmd` runs cmd
+            if name == "coproc" {
+                if w.count >= 2, w[1].text == "{" { w.removeFirst() }
                 continue
             }
             c.name = name
@@ -341,7 +431,7 @@ public enum HarnessMatcher {
                 if dashC {
                     guard let s = w.first, !s.dynamic else { c.opaque = "script de \(name) -c dinâmico"; break }
                     nested += try analyze(s.text, depth: depth + 1)
-                } else if w.isEmpty { c.opaque = "\(name) lendo comandos da entrada" }
+                } else { try script(name, from: w.first) }
                 c.args = w
                 break
             }
@@ -349,6 +439,15 @@ public enum HarnessMatcher {
                 guard !w.contains(where: { $0.dynamic }) else { c.opaque = "eval dinâmico"; break }
                 nested += try analyze(join(w), depth: depth + 1)
                 break
+            }
+            if name == "source" || name == ".", let f = w.first { try script(name, from: f) }
+            // hb4: `trap 'cmd' SIG…` runs cmd later (`trap - SIG` and a lone sigspec reset)
+            if name == "trap" {
+                let ops = operands(w)
+                if ops.count >= 2, ops[0].text != "-" {
+                    guard !ops[0].dynamic else { c.opaque = "trap dinâmico"; break }
+                    nested += try analyze(ops[0].text, depth: depth + 1)
+                }
             }
             if name == "find" {
                 var rest = w[...]
@@ -359,6 +458,7 @@ public enum HarnessMatcher {
                 }
             }
             c.args = w
+            c.forms += skippedForms(name, w)
             if name == "git" { c.git = try gitInfo(w, &c) }
             break
         }

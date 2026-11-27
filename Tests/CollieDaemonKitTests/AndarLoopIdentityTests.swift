@@ -262,7 +262,8 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
             let agent = "bash -c 'read l; echo ok > done.txt; git add done.txt; git commit -qm done; cat'"
             #expect(try await x.run(p, ["command": .string(agent), "timeout": .number(60)]).ok)
             let d = x.d
-            #expect(await waitFor(90) { (try? await d.router.work.get(id))?.loop?.state == .finished })
+            let ended = await waitFor(90) { (try? await d.router.work.get(id))?.loop?.state == .finished }
+            #expect(ended, "\(String(describing: try await d.router.work.get(id)))")
             #expect(await x.freed(a.id))
             #expect(FileManager.default.fileExists(atPath: a.path + "/done.txt"), "the agent wrote in the andar")
             #expect(!FileManager.default.fileExists(atPath: x.dir.appendingPathComponent("done.txt").path), "never in the paddock")

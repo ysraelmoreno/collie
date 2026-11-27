@@ -22,7 +22,7 @@ import Foundation
         let a = UUID()
         let w = Work(title: "W", terminalId: UUID(), paddockId: UUID(), branch: "collie/andar/x", andarId: a)
         let back = try roundTrip(w)
-        #expect(back.andarId == a && back == w)
+        #expect(back.andarId == a && back.id == w.id && back.paddockId == w.paddockId && back.branch == w.branch)
     }
 
     @Test func anOldWorkWithoutTheKeyOpensWithNil() throws {

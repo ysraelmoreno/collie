@@ -16,6 +16,12 @@ struct Sidebar: View {
     @State private var folded: Set<UUID> = []
     @State private var showLots = false
     @State private var showFactory = false
+    /// The andar whose header was clicked last (w2-3 turns it into the andar's tab). Local, like `folded`.
+    @State private var selectedAndar: UUID?
+    /// Non-nil: the "Novo andar" sheet is open for that paddock.
+    @State private var newAndarIn: Paddock?
+    /// `admin.andar.list` of the current paddock (which worktrees are missing); reloaded as its andares change.
+    @State private var andarInfos: [AndarInfo] = []
 
     static var width: CGFloat { 240 }
     static var collapsedWidth: CGFloat { 56 }
@@ -142,15 +148,85 @@ struct Sidebar: View {
                 if let p = paddock(r.id) { paddockMenu(p) }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
-            ForEach(tree) { row in
-                switch row.kind {
-                case .agent(let a): agentRow(a, role: row.role, order: order)
-                case .panel(let p): panelRow(p, depth: row.depth, order: order)
-                }
-            }
+            ForEach(tree) { row in treeRow(row, order: order) }
+            if let p = paddock(r.id), !p.isFolder { andares(p, pending: pending) }
         }
         .padding(.bottom, 4)
         .background(Color.collieRaised.opacity(0.5), in: .rect(cornerRadius: 9))
+    }
+
+    /// `indent`: extra levels (an andar's tree sits one deeper than its header).
+    @ViewBuilder private func treeRow(_ row: SidebarModel.TreeRow, order: [UUID], indent: Int = 0) -> some View {
+        switch row.kind {
+        case .agent(let a): agentRow(a, role: row.role, order: order, indent: indent)
+        case .panel(let p): panelRow(p, depth: row.depth + indent, order: order)
+        }
+    }
+
+    /// The "Andares" section under the paddock's tree: the label with its ＋, then one group per andar (icon, name, ⋯,
+    /// branch in mono with the state chip, its tree indented), or a line on what an andar is for.
+    private func andares(_ p: Paddock, pending: [UUID: Int]) -> some View {
+        let client = ctx.client
+        let groups = SidebarModel.andarGroups(andares: client.andares, terminals: client.terminals, connections: client.connections,
+                                              badges: client.badges, pending: pending, panels: client.panels, paddock: p,
+                                              collapsed: folded, selected: selectedAndar, infos: andarInfos)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(tr("Andares", "Andares")).font(.collieUI(11, .medium)).foregroundStyle(Color.collieMuted).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button { newAndarIn = p } label: {
+                    Image(systemName: "plus").font(.system(size: 10, weight: .medium)).foregroundStyle(Color.collieMuted)
+                        .frame(width: 18, height: 18).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(tr("Novo andar…", "New andar…")).accessibilityLabel(tr("Novo andar…", "New andar…"))
+            }
+            .padding(.horizontal, 8).padding(.top, 6)
+            if groups.isEmpty {
+                Text(tr("Nenhum andar. Um andar é para outro contexto de trabalho (uma feature, um bug).",
+                        "No andar. An andar is for another work context (a feature, a bug)."))
+                    .font(.collieUI(11)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+            }
+            ForEach(groups) { g in andarGroup(g, paddock: p.id) }
+        }
+        .task(id: groups.map(\.id)) { andarInfos = (try? await client.andarInfo(paddock: p.id)) ?? [] }
+        .sheet(item: $newAndarIn) { p in NewAndarSheet(client: client, paddock: p) { newAndarIn = nil } }
+    }
+
+    private func andarGroup(_ g: SidebarModel.AndarGroup, paddock: UUID) -> some View {
+        let order = g.agents.map(\.id)
+        let chipText = g.missing ? tr("sem worktree", "worktree missing") : g.state.label
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 6) {
+                Button { selectedAndar = g.id } label: {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "square.stack.3d.up").font(.system(size: 10)).foregroundStyle(Color.collieMuted)
+                            .padding(.top, 3).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(g.name).font(.collieUI(12, .semibold)).foregroundStyle(Color.collieText).lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text(g.branch).font(.collieMono(10)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.middle)
+                                Text(chipText).font(.collieUI(10, .medium)).foregroundStyle(g.chip.color).lineLimit(1)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .overlay(Capsule().strokeBorder(g.chip.color.opacity(0.5)))
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("\(g.name) · \(g.branch) · \(chipText) · \(g.activity.text)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(tr("Andar \(g.name), \(chipText), \(g.activity.text)", "Andar \(g.name), \(chipText), \(g.activity.text)"))
+                .accessibilityAddTraits(g.isSelected ? [.isButton, .isSelected] : .isButton)
+                AndarMenu(client: ctx.client, paddock: paddock, group: g)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(g.isSelected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))
+            ForEach(g.agents) { row in treeRow(row, order: order, indent: 1) }
+        }
     }
 
     /// Today's paddock menu plus Lotes… and Fábrica… (both moved out of the always-open sections).
@@ -169,7 +245,7 @@ struct Sidebar: View {
 
     /// An agent: caret (a Shepherd with workers), dot, name, state in words, pending count, "Pastor" tag.
     /// A click focuses it on the canvas, a double click opens its edit sheet.
-    private func agentRow(_ r: AgentTree.Row, role: String?, order: [UUID]) -> some View {
+    private func agentRow(_ r: AgentTree.Row, role: String?, order: [UUID], indent: Int = 0) -> some View {
         let status = NodeStatus(badge: r.status, exitCode: nil)
         let state = status.text ?? tr("parado", "idle")
         let selected = ctx.canvas.selection.contains(r.id)
@@ -207,7 +283,7 @@ struct Sidebar: View {
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         }
         .padding(.vertical, 1).padding(.trailing, 8)
-        .padding(.leading, 4 + CGFloat(r.depth) * 12)
+        .padding(.leading, 4 + CGFloat(r.depth + indent) * 12)
         .background(selected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))
         .overlay { RightClickCatcher { e, v in rightClick(r.id, e, v) } }
     }

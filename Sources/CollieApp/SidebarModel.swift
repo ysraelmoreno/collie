@@ -55,27 +55,32 @@ enum SidebarModel {
         func row(_ p: Paddock?) -> PaddockRow {
             let here = terminals.filter { $0.paddockId == p?.id }
             let needs = here.reduce(0) { $0 + (pending[$1.id] ?? 0) }
-            let working = here.count { badges[$0.id] == .working }
-            let activity: Activity = needs > 0 || here.contains { badges[$0.id] == .attention } ? .waiting
-                : working > 0 ? .working(working) : .idle
             return PaddockRow(id: p?.id, name: p?.name ?? tr("Pasto", "Pasture"),
                               branch: p.map { $0.isFolder ? $0.path : "\($0.branch) ← \($0.baseBranch)" },
-                              activity: activity, needs: needs, isCurrent: p?.id == current)
+                              activity: activity(here, badges: badges, pending: pending), needs: needs, isCurrent: p?.id == current)
         }
         let pasto = showsPasto(hasContent: pastoHasContent(terminals: terminals, panels: panels), hasPaddocks: !paddocks.isEmpty, current: current)
         return (pasto ? [row(nil)] : []) + paddocks.map { row($0) }
     }
 
+    /// What `terminals` add up to: a request or an attention badge is waiting, else the working count, else idle.
+    static func activity(_ terminals: [TerminalRecord], badges: [UUID: StatusBadge], pending: [UUID: Int]) -> Activity {
+        let needs = terminals.reduce(0) { $0 + (pending[$1.id] ?? 0) }
+        let working = terminals.count { badges[$0.id] == .working }
+        return needs > 0 || terminals.contains { badges[$0.id] == .attention } ? .waiting : working > 0 ? .working(working) : .idle
+    }
+
     /// The current paddock's tree: `AgentTree.rows` (Shepherds with their workers nested), each agent followed by the
     /// panels it opened (`createdBy`), then the panels without a visible owner. A panel whose owner is hidden under a
-    /// collapsed Shepherd hides with it.
+    /// collapsed Shepherd hides with it. `andar`: that andar's tree; nil: the base, which never shows an andar's
+    /// terminal nor a panel one of them opened (`contextOf`).
     static func tree(terminals: [TerminalRecord], connections: [Connection], badges: [UUID: StatusBadge], pending: [UUID: Int],
-                     panels: [Panel], paddock: UUID?, collapsed: Set<UUID>) -> [TreeRow] {
+                     panels: [Panel], paddock: UUID?, collapsed: Set<UUID>, andar: UUID? = nil) -> [TreeRow] {
         let agents = AgentTree.rows(terminals: terminals, connections: connections, badges: badges, pending: pending,
-                                    paddock: paddock, collapsed: collapsed)
-        let here = visiblePanels(panels, paddock: paddock)
+                                    paddock: paddock, collapsed: collapsed, andar: andar)
+        let here = visiblePanels(panels, paddock: paddock).filter { contextOf(panel: $0, terminals: terminals) == andar }
         let shepherds = Set(terminals.filter(\.isShepherd).map(\.id))
-        let inPaddock = Set(terminals.filter { $0.paddockId == paddock }.map(\.id))
+        let inPaddock = Set(terminals.filter { $0.paddockId == paddock && $0.andarId == andar }.map(\.id))
         var out: [TreeRow] = []
         for a in agents {
             out.append(TreeRow(kind: .agent(a), depth: a.depth, role: shepherds.contains(a.id) ? tr("Pastor", "Shepherd") : nil))
@@ -84,6 +89,44 @@ enum SidebarModel {
         // ownerless: opened by the app, or by an agent that is not in this paddock (gone, elsewhere)
         out += here.filter { $0.createdBy.map { !inPaddock.contains($0) } ?? true }.map { TreeRow(kind: .panel($0), depth: 0) }
         return out
+    }
+
+    /// The andar a panel belongs to: its opener's (`createdBy`); nil (the base) when the app opened it, or its opener
+    /// is gone or works in no andar.
+    static func contextOf(panel: Panel, terminals: [TerminalRecord]) -> UUID? {
+        panel.createdBy.flatMap { id in terminals.first { $0.id == id } }?.andarId
+    }
+
+    /// One andar of the current paddock, as the sidebar's "Andares" section draws it.
+    struct AndarGroup: Equatable, Identifiable {
+        var id: UUID
+        var name: String
+        var branch: String
+        var state: Andar.State
+        /// The state's chip; a warning while its worktree is gone from disk (`missing`).
+        var chip: ChipKind
+        var missing: Bool
+        /// The andar's own tree (`tree(…, andar:)`).
+        var agents: [TreeRow]
+        var activity: Activity
+        var isSelected: Bool
+    }
+
+    /// The andares of `paddock`, by creation. None for the Pasto nor a folder paddock (no worktree to cut one from).
+    /// `infos` (`admin.andar.list`, when loaded) tells which worktrees are missing, by name.
+    static func andarGroups(andares: [Andar], terminals: [TerminalRecord], connections: [Connection], badges: [UUID: StatusBadge],
+                            pending: [UUID: Int], panels: [Panel], paddock: Paddock?, collapsed: Set<UUID>, selected: UUID?,
+                            infos: [AndarInfo] = []) -> [AndarGroup] {
+        guard let p = paddock, !p.isFolder else { return [] }
+        return andares.filter { $0.paddockId == p.id }.sorted { $0.createdAt < $1.createdAt }.map { a in
+            let missing = infos.first { $0.name == a.name }?.missing ?? false
+            let mine = terminals.filter { $0.paddockId == p.id && $0.andarId == a.id }
+            return AndarGroup(id: a.id, name: a.name, branch: a.branch, state: a.state, chip: missing ? .warn : a.state.chip,
+                              missing: missing,
+                              agents: tree(terminals: terminals, connections: connections, badges: badges, pending: pending,
+                                           panels: panels, paddock: p.id, collapsed: collapsed, andar: a.id),
+                              activity: activity(mine, badges: badges, pending: pending), isSelected: a.id == selected)
+        }
     }
 
     /// Two letters for the collapsed sidebar: the first letters of the first two words (split on spaces, hyphens,

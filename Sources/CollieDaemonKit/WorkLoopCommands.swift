@@ -1211,7 +1211,7 @@ struct RouterLoopHost: LoopHost {
     func factoryPaddock() async -> Bool { andar == nil ? await router.loopFactory(paddock) : false }
     func land(mode: LandMode, message: String, base: String?) async throws(ProtocolError) -> (before: String, after: String, late: String?, unrecorded: String?) {
         if andar != nil { throw ProtocolError(code: .unavailable, message: tr("o landing do andar chega na onda 4", "an andar's landing comes in wave 4")) }
-        try await router.loopLand(paddock, mode: mode, message: message, base: base)
+        return try await router.loopLand(paddock, mode: mode, message: message, base: base)
     }
     func notifyOwner(_ line: String) async { await router.hub.emit(.notify(starter, message: String(line.prefix(2000)))) }
     /// C3a: read at the paddock's HEAD, never from the tree the agent edits.

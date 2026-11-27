@@ -20,7 +20,7 @@ extension CommandRouter {
               let payload = str(r, "payload").map({ Data($0.utf8) }), payload.count <= PluginHooks.maxInput,
               let root = try? await projectRoot(of: me) else { return .none }
         let loopRunning = await harnessLoopRunning(me)
-        let loaded = await Self.harnessLoaded(root: root)
+        let loaded = await harnessLoaded(me, root: root).loaded
         let key = "\(tid.uuidString)/\(HookPayload.sessionId(stdinJSON: payload) ?? "-")"
         if harnessSessions.count > 500 { harnessSessions.removeAll() }
         var session = harnessSessions[key] ?? HarnessHook.Session()
@@ -53,7 +53,7 @@ extension CommandRouter {
         guard !files.isEmpty, !reviewerHooksBare(me), let root = try? await projectRoot(of: me) else { return nil }
         let key = "\(me.id.uuidString)/cursor-turnEnd"
         var session = harnessSessions[key] ?? HarnessHook.Session()
-        let text = await HarnessHook.cursorTurnEnd(loaded: await Self.harnessLoaded(root: root), loopRunning: await harnessLoopRunning(me),
+        let text = await HarnessHook.cursorTurnEnd(loaded: await harnessLoaded(me, root: root).loaded, loopRunning: await harnessLoopRunning(me),
                                                    files: files, session: &session, run: harnessRun ?? harnessRunner(for: me, in: root))
         harnessSessions[key] = session
         return text
@@ -73,7 +73,7 @@ extension CommandRouter {
             guard let top, !top.isEmpty, SignedAppCheck.realPath(URL(fileURLWithPath: top)) == SignedAppCheck.realPath(URL(fileURLWithPath: cwd))
             else { return HarnessGitHooks.Outcome.pass.json }
         }
-        let o = await HarnessGitHooks.decide(hook, loaded: await Self.harnessLoaded(root: root), loopRunning: await harnessLoopRunning(me),
+        let o = await HarnessGitHooks.decide(hook, loaded: await harnessLoaded(me, root: root).loaded, loopRunning: await harnessLoopRunning(me),
                                              remote: str(r, "remote"), run: harnessRun ?? harnessRunner(for: me, in: root),
                                              ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet (as h4), an `ask` is refused
         return o.json
@@ -85,8 +85,7 @@ extension CommandRouter {
         let d = HarnessGitHooks.dir(tid, root: config.paths.root), problems = HarnessGitHooks.doctor(d)
         var lines = problems.isEmpty ? ["hooks de git: ok (\(d.path), 0555, pre-commit e pre-push)"] : problems.map { "problema: \($0)" }
         if let me = ws.terminals.first(where: { $0.id == tid }), CommandRouter.agentName(me) == "cursor",
-           let root = try? await projectRoot(of: me), case .file(let c?) = await Self.harnessLoaded(root: root),
-           c.harness?.turnEnd?.mode == .block { lines.append("aviso: " + HarnessHook.cursorNoTurnEndHook) }
+           let root = try? await projectRoot(of: me), await harnessLoaded(me, root: root).loaded.config?.harness?.turnEnd?.mode == .block { lines.append("aviso: " + HarnessHook.cursorNoTurnEndHook) }
         let note = "O hook de git segura o agente cooperativo; --no-verify e afins só são recusados no PreToolUse do Claude, e o push de verdade só pela proteção de branch no remoto."
         return .object(["output": .string((lines + [note]).joined(separator: "\n")), "passed": .bool(problems.isEmpty),
                         "path": .string(d.path), "problems": .array(problems.map { .string($0) })])
@@ -96,16 +95,6 @@ extension CommandRouter {
     private func harnessLoopRunning(_ me: TerminalRecord) async -> Bool {
         guard let pid = me.paddockId, let all = try? await work.list(includeClosed: false) else { return false }
         return all.contains { $0.paddockId == pid && $0.loop?.state == .running }
-    }
-
-    /// The file committed at HEAD (`committedHarness`'s read): no repository or no HEAD is no file.
-    static func harnessLoaded(root: URL) async -> HarnessHook.Loaded {
-        guard let h = try? await GitRunner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: root, timeout: .seconds(10)),
-              h.status == 0 else { return .file(nil) }
-        switch await WorkConfigFile.config(base: h.stdout.trimmingCharacters(in: .whitespacesAndNewlines), dir: root) {
-        case .success(let c): return .file(c)
-        case .failure(let e): return .unreadable(e.message)
-        }
     }
 
     /// The terminal's check runner (its sandbox profile and env, like an ask's check) in the project root.

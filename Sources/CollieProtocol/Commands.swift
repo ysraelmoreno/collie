@@ -106,6 +106,10 @@ public enum Commands {
                              ParamSpec("remote", .string, help: "pre-push: the remote's name"),
                              ParamSpec("url", .string, help: "pre-push: the remote's URL (for the repository's own hook)")],
                     timeoutSeconds: 1260, exposedToMCP: false),
+        CommandSpec(name: "harness.adopt", summary: "The app only: the paddock's harness base becomes the one committed at HEAD now, even if looser (hb1; a looser HEAD is ignored until then)",
+                    params: [ParamSpec("paddock", .string, help: "The paddock's id"),
+                             ParamSpec("terminal", .string, help: "Or a terminal's id: its paddock (or its project, outside any paddock)")],
+                    timeoutSeconds: 30, exposedToMCP: false),
         CommandSpec(name: "harness.doctor", summary: "Your terminal's git hooks dir (harness h5): present, readable, not writable, both scripts executable. Missing or unreadable, git fails open. Exits 1 on a problem (terminal only)",
                     params: [], timeoutSeconds: 10, exposedToMCP: false),
         // Shepherd-only: the daemon checks isShepherd; every target must be within the Shepherd's leashes

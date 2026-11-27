@@ -26,6 +26,12 @@ public enum HarnessHook {
     public enum Loaded: Sendable, Equatable {
         case file(ProjectWorkConfig?)
         case unreadable(String)
+        /// hb1: HEAD's read was looser than the paddock's base (`HarnessPin`): the base applies, with the warning.
+        case pinned(ProjectWorkConfig, warning: String)
+
+        public var config: ProjectWorkConfig? {
+            switch self { case .file(let c): c; case .pinned(let c, _): c; case .unreadable: nil }
+        }
     }
 
     /// One Claude session's state (per terminal and `session_id`), in the daemon's memory.
@@ -116,6 +122,7 @@ public enum HarnessHook {
         if loopRunning { return .none }   // the loop has its own gate
         let (config, warning) = resolve(loaded, &session)
         guard let h = config?.harness else { return warning.map { .context($0) } ?? .none }
+        func withWarning(_ m: String) -> String { warning.map { m + "\n" + $0 } ?? m }
         guard let o = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let tool = o["tool_name"] as? String,
               let input = o["tool_input"] as? [String: Any] else { return .none }
         var verdict = HarnessVerdict.allow
@@ -139,8 +146,8 @@ public enum HarnessHook {
         case .allow: break
         case .advisory(let m, _): context.insert("harness: \(m)", at: 0)
         case .ask(let m, _):
-            guard await ask(m) == true else { return .deny("\(m) (a harness pediu confirmação ao usuário e ela não veio em \(askSeconds) s: recusado)") }
-        case .block(let m, _): return .deny(m)
+            guard await ask(m) == true else { return .deny(withWarning("\(m) (a harness pediu confirmação ao usuário e ela não veio em \(askSeconds) s: recusado)")) }
+        case .block(let m, _): return .deny(withWarning(m))
         }
         if let warning { context.insert(warning, at: 0) }
         return context.isEmpty ? .none : .context(context.joined(separator: "\n"))
@@ -207,6 +214,7 @@ public enum HarnessHook {
     static func resolve(_ loaded: Loaded, _ session: inout Session) -> (ProjectWorkConfig?, String?) {
         switch loaded {
         case .file(let c): session.config = c; return (c, nil)
+        case .pinned(let c, let w): session.config = c; return (c, w)
         case .unreadable(let why):
             let w = "aviso: a harness do collie-work.json commitado não pôde ser lida (\(clean(why, 300)))"
             if let kept = session.config { return (kept, w + "; vale a lida antes nesta sessão") }

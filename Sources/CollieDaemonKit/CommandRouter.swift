@@ -434,6 +434,10 @@ actor CommandRouter {
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await admin(req))
             }
+            if req.command == "harness.adopt" {   // hb1: only the owner loosens a paddock's harness; a terminal's token never
+                try await adminOnly(req, peer: peer)
+                return Response(id: req.id, ok: true, result: try await harnessAdopt(req))
+            }
             if req.command.hasPrefix("paddock.") {   // admin or terminal principal; rules per command
                 return Response(id: req.id, ok: true, result: try await paddockCommand(req, peer: peer))
             }

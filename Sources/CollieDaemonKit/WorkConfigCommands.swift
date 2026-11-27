@@ -58,7 +58,7 @@ enum WorkConfigFile: Equatable {
     /// M13.2: the file read and parsed. `.success(nil)`: no file; `.failure`: one line, cleaned, saying why it is not used.
     static func config(root: URL) -> Result<ProjectWorkConfig?, ProtocolError> { parsed(read(root: root)) }
 
-    private static func parsed(_ file: WorkConfigFile) -> Result<ProjectWorkConfig?, ProtocolError> {
+    static func parsed(_ file: WorkConfigFile) -> Result<ProjectWorkConfig?, ProtocolError> {
         func bad(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: RerailText.clean(m, max: 300)) }
         switch file {
         case .absent: return .success(nil)
@@ -79,12 +79,12 @@ extension CommandRouter {
     /// check each area becomes. Read only: none of its commands is run. Values are the repository's data, cleaned.
     func workConfig(_ t: TerminalRecord) async throws(ProtocolError) -> JSONValue {
         let root = projectRoot(t)
-        let committed = await Self.committedHarness(root: root)
+        let committed = await harnessView(t, root: root)
         let data: Data
         switch WorkConfigFile.read(root: root) {
         case .absent:
             var o: [String: JSONValue] = ["output": .string(Self.noWorkConfig), "exists": .bool(false)]
-            if let hv = Self.harnessView(committed) {
+            if let hv = Self.harnessView(committed.view, warning: committed.warning) {
                 o["output"] = .string(([Self.noWorkConfig] + hv.lines).joined(separator: "\n"))
                 if let json = hv.json { o["harness"] = json }
             }
@@ -113,7 +113,7 @@ extension CommandRouter {
                 lines.append("  \(name): \(v(check))")
             }
         }
-        let harness = Self.harnessView(committed)
+        let harness = Self.harnessView(committed.view, warning: committed.warning)
         lines += harness?.lines ?? []
         lines.append("Só leitura: nenhum comando do arquivo foi executado.")
         var o: [String: JSONValue] = ["output": .string(lines.joined(separator: "\n")), "exists": .bool(true),
@@ -128,17 +128,20 @@ extension CommandRouter {
         ProjectRoot.resolve(cwd: t.cwd, paddock: ws.paddocks.first { $0.id == t.paddockId })
     }
 
-    /// h3: the `harness` of the file committed at HEAD (what the loop and the hooks read), never the tree's: an agent
-    /// does not loosen a rule by editing the file. No repository, no HEAD or no file there: `.success(nil)`.
-    static func committedHarness(root: URL) async -> (head: String, harness: Result<HarnessConfig?, ProtocolError>)? {
-        guard let h = try? await GitRunner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: root, timeout: .seconds(30)),
-              h.status == 0 else { return nil }
-        let head = h.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (head, await WorkConfigFile.config(base: head, dir: root).map { $0?.harness })
+    /// h3, hb1: the harness in force (`harnessLoaded`: the paddock's base or HEAD's committed read), never the tree's: an
+    /// agent does not loosen a rule by editing the file nor by moving HEAD. No commit or no harness anywhere: nil view.
+    func harnessView(_ t: TerminalRecord, root: URL) async -> (view: (head: String, harness: Result<HarnessConfig?, ProtocolError>)?, warning: String?) {
+        let (loaded, sha) = await harnessLoaded(t, root: root)
+        guard let sha else { return (nil, nil) }
+        switch loaded {
+        case .file(let c): return ((sha, .success(c?.harness)), nil)
+        case .pinned(let c, let w): return ((sha, .success(c.harness)), w)
+        case .unreadable(let m): return ((sha, .failure(ProtocolError(code: .invalidArgs, message: RerailText.clean(m, max: 300)))), nil)
+        }
     }
 
-    /// The lines `work.config` prints for the committed harness and its JSON; nil when there is none (omitted).
-    static func harnessView(_ c: (head: String, harness: Result<HarnessConfig?, ProtocolError>)?) -> (lines: [String], json: JSONValue?)? {
+    /// The lines `work.config` prints for the harness in force and its JSON; nil when there is none (omitted).
+    static func harnessView(_ c: (head: String, harness: Result<HarnessConfig?, ProtocolError>)?, warning: String? = nil) -> (lines: [String], json: JSONValue?)? {
         guard let c else { return nil }
         let sha = String(c.head.prefix(7))
         let h: HarnessConfig
@@ -148,8 +151,9 @@ extension CommandRouter {
         case .success(let ok?): h = ok
         }
         func v(_ s: String) -> String { RerailText.clean(s, max: ProjectWorkConfig.maxCommand + 10) }
-        var lines = ["harness (versão commitada em \(sha); só config nesta versão, os hooks que a aplicam vêm depois):"]
+        var lines = (warning.map { [$0] } ?? []) + ["harness (versão commitada em \(sha); só config nesta versão, os hooks que a aplicam vêm depois):"]
         var o: [String: JSONValue] = ["head": .string(c.head)]
+        if let warning { o["warning"] = .string(warning) }
         if let p = h.precheck { lines.append("  precheck: \(v(p))"); o["precheck"] = .string(v(p)) }
         for e in h.edit { lines.append("  edit \(e.paths.map(v).joined(separator: ", ")): \(v(e.run)) (\(e.mode.rawValue), \(e.timeout) s)") }
         o["edit"] = .array(h.edit.map { .object(["paths": .array($0.paths.map { .string(v($0)) }), "run": .string(v($0.run)),
@@ -178,13 +182,15 @@ extension CommandRouter {
     func harnessExplain(_ t: TerminalRecord, command: String) async throws(ProtocolError) -> JSONValue {
         let root = projectRoot(t)
         var config = HarnessConfig(), note = "nenhuma harness no collie-work.json commitado; só as regras embutidas valem"
-        if let c = await Self.committedHarness(root: root) {
+        let committed = await harnessView(t, root: root)
+        if let c = committed.view {
             switch c.harness {
             case .failure(let e): throw ProtocolError(code: .invalidArgs, message: "collie-work.json do HEAD: \(e.message)")
             case .success(let h?): config = h; note = "harness commitada em \(c.head.prefix(7))"
             case .success(nil): break
             }
         }
+        if let w = committed.warning { note = w + "\n" + note }
         var requires: [String] = []
         // a check is never known as passed here: the verdict is the one before running it, `requires` says which
         let verdict = HarnessMatcher.evaluate(command: command, config: config) { if !requires.contains($0) { requires.append($0) }; return false }

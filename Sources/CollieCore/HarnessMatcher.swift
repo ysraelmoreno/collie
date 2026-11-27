@@ -66,6 +66,9 @@ public enum HarnessMatcher {
         }
     }
 
+    /// hb1: protected in Edit/Write/Bash whatever the file says (outside it): the agent does not rewrite its own rule.
+    public static let builtInProtect = [ProjectWorkConfig.fileName, ".collie/**"]
+
     // MARK: - API
 
     public static func evaluate(command: String, config: HarnessConfig, checkPassed: (String) -> Bool) -> HarnessVerdict {
@@ -83,10 +86,9 @@ public enum HarnessMatcher {
             for r in config.requireBefore where c.forms.contains(where: { glob(r.match, $0) }) && !checkPassed(r.check) {
                 take(.block("rode \(r.check) antes", rule: .requireBefore(r)))
             }
-            if !config.protect.isEmpty {
-                if c.dynamicWrite { take(failClosed("alvo de escrita dinâmico", config)) }
-                for t in c.writes { if let g = protects(path: t, config: config) { take(.block("'\(t)' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))) } }
-            }
+            // hb1: `builtInProtect` is always on, so a write target it cannot see is never let through
+            if c.dynamicWrite { take(failClosed("alvo de escrita dinâmico", config)) }
+            for t in c.writes { if let g = protects(path: t, config: config) { take(.block("'\(t)' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))) } }
             if c.openArgs, let name = c.name, name == "git" || firstWords.contains(where: { glob($0, name) }) {
                 take(failClosed("argumentos vindos da entrada (xargs/find -exec)", config))
             }
@@ -103,7 +105,7 @@ public enum HarnessMatcher {
         if let cut = p.firstIndex(where: { "*?[".contains($0) }) {
             p = String(p[..<cut]); p = p.contains("/") ? String(p[..<(p.lastIndex(of: "/") ?? p.startIndex)]) : ""
         }
-        for g in config.protect {
+        for g in config.protect + builtInProtect {
             let gn = normalize(path: g)
             if glob(gn, p) || glob(gn.replacingOccurrences(of: "**/", with: ""), p) || p.hasPrefix(gn + "/") { return g }
             let literal = String(gn.prefix { !"*?[".contains($0) })

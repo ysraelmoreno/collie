@@ -119,7 +119,7 @@ public enum HarnessGitHooks {
         case .unreadable(let why):
             return Outcome(exit: 0, message: "aviso: a harness do collie-work.json commitado não pôde ser lida (\(HarnessHook.clean(why, 300))); nada foi bloqueado")
         case .file(nil): return .pass
-        case .file(let x?): c = x
+        case .file(let x?), .pinned(let x, _): c = x
         }
         guard let h = c.harness else { return .pass }
         switch hook {

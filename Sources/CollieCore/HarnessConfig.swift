@@ -189,3 +189,34 @@ public struct HarnessConfig: Sendable, Equatable {
         return n.intValue
     }
 }
+
+extension HarnessConfig.Mode {
+    /// `advisory` < `ask` < `block`.
+    public var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+extension ProjectWorkConfig {
+    /// hb1: `self` (read at HEAD) keeps every rule of `base`'s harness at the same or a stricter mode, the `protect`,
+    /// `deny` and `requireBefore` of the base among its own, and unchanged the commands those rules name (`gate`, `smoke`,
+    /// the areas). Only such a read replaces the paddock's base without the owner; anything else is looser.
+    /// ponytail: a changed `run`, `timeout` or `precheck` counts as looser (no "stricter command" ordering exists)
+    public func isAtLeastAsStrict(as base: ProjectWorkConfig) -> Bool {
+        guard let b = base.harness else { return true }
+        guard let h = harness else { return false }
+        typealias M = HarnessConfig.Mode
+        func ge(_ a: M, _ b: M) -> Bool { a.rank >= b.rank }
+        guard b.precheck == nil || h.precheck == b.precheck,
+              b.edit.allSatisfy({ e in h.edit.contains { $0.paths == e.paths && $0.run == e.run && $0.timeout == e.timeout && ge($0.mode, e.mode) } }),
+              b.turnEnd.map({ t in h.turnEnd.map { $0.run == t.run && $0.timeout == t.timeout && ge($0.mode, t.mode) } ?? false }) ?? true,
+              b.commit.map({ c in h.commit.map { $0.run == c.run && ge($0.mode, c.mode) } ?? false }) ?? true,
+              b.deny.allSatisfy({ d in h.deny.contains { $0.match == d.match && ge($0.mode, d.mode) } }),
+              Set(b.protect).isSubset(of: h.protect),
+              b.requireBefore.allSatisfy(h.requireBefore.contains)
+        else { return false }
+        // the rules that name a check of the file: those commands are part of the rule
+        let named = b.requireBefore.map(\.check) + [b.commit?.run, b.turnEnd?.run].compactMap { $0 }
+        let special: Set<String> = Set([HarnessConfig.gateRun, HarnessConfig.smokeCheck, HarnessConfig.areasRun]).union(base.areas.keys)
+        if named.contains(where: special.contains), gate != base.gate || smoke != base.smoke || areas != base.areas { return false }
+        return true
+    }
+}

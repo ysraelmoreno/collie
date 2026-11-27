@@ -59,8 +59,8 @@ actor WorkStore {
     func list(includeClosed: Bool) async throws -> [Work] { try await load().filter { includeClosed || $0.closedAt == nil } }
     func get(_ id: UUID) async throws -> Work? { try await load().first { $0.id == id } }
 
-    func start(title: String, terminal: UUID, paddockId: UUID?, branch: String?) async throws -> Work {
-        let w = Work(title: title, terminalId: terminal, paddockId: paddockId, branch: branch)
+    func start(title: String, terminal: UUID, paddockId: UUID?, branch: String?, andarId: UUID? = nil) async throws -> Work {
+        let w = Work(title: title, terminalId: terminal, paddockId: paddockId, branch: branch, andarId: andarId)
         try await mutate { list in
             if let a = list.first(where: { $0.terminalId == terminal && $0.closedAt == nil }) {
                 throw ProtocolError(code: .invalidArgs, message: "work already open: \(a.title)")

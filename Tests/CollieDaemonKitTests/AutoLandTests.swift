@@ -705,7 +705,7 @@ private extension CommandRouter {
     func addChainPaddock(_ repo: URL, factory: Bool = true) -> UUID {
         var p = Paddock(id: UUID(), name: "fab", repoRoot: repo.path, path: repo.path, branch: "main", baseBranch: "main")
         p.factory = factory
-        ws.paddocks.append(p); loopPaddocks.insert(p.id)
+        ws.paddocks.append(p); loopContexts.insert(p.id)
         return p.id
     }
     func addPaddock(_ p: Paddock) { ws.paddocks.append(p) }
@@ -715,12 +715,12 @@ private extension CommandRouter {
     func setLandFailsAfterMerge(_ on: Bool) { landFailsAfterMerge = on }
     /// The first work's engine as it is once `engine.run` returned, before `loopEnded` (`stopping`: a `work stop` came then).
     func plantEnded(_ id: UUID, _ engine: WorkLoop, stopping: Bool) { workLoops[id] = (engine, Task {}, stopping) }
-    func reserved(_ p: UUID) -> Bool { loopPaddocks.contains(p) }
+    func reserved(_ p: UUID) -> Bool { loopContexts.contains(p) }
     func loopTask(_ id: UUID) -> Task<Void, Never>? { workLoops[id]?.task }
     /// `chainLoop`, and what holds the instant it returns (no await in between: the chained engine cannot end yet).
     func chainProbe(_ c: WorkLoop.Chain, paddock: UUID, starter: UUID) async -> (ok: Bool, reserved: Bool, engine: Bool) {
         let ok = await chainLoop(c, paddock: paddock, starter: starter) == nil
-        return (ok, loopPaddocks.contains(paddock), workLoops[c.next] != nil)
+        return (ok, loopContexts.contains(paddock), workLoops[c.next] != nil)
     }
 }
 
@@ -1184,7 +1184,7 @@ private extension CommandRouter {
                 #expect(try await send(p, Request(id: "a", token: d.adminToken, command: "admin.app.answer",
                                                   args: ["id": .string(card.id.uuidString), "allow": .bool(true), "always": .bool(false)])).ok)
                 _ = await waitFor(30) { let l = (try? await d.router.work.get(w.id))?.loop; return l?.endedAt != nil && l?.state != .running }
-                _ = await waitFor(10) { await d.router.loopPaddocks.isEmpty }
+                _ = await waitFor(10) { await d.router.loopContexts.isEmpty }
                 let l = try await d.router.work.get(w.id)?.loop
                 #expect(l?.autoLand?.baseHead == base, "a run with no attempt keeps the base the last one began on")
                 stops.append(l?.stopReason?.code)
@@ -1223,7 +1223,7 @@ private extension CommandRouter {
             let noReview = try await run(["review": .bool(false), "no-review": .bool(true)])
             #expect(!noReview.ok && noReview.error?.message.contains("exige revisão") == true, "\(noReview)")
             #expect(await d.router.appCards.isEmpty, "no approval card for a refused run")
-            #expect(await d.router.loopPaddocks.isEmpty, "the paddock is not left reserved")
+            #expect(await d.router.loopContexts.isEmpty, "the paddock is not left reserved")
         }
     }
 }

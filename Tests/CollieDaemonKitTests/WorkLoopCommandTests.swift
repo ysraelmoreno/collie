@@ -233,7 +233,7 @@ private extension CommandRouter {
             #expect(w.loop?.stopReason?.code == .checkAlreadyGreen && w.loop?.used == 0, "\(String(describing: w.loop))")
             let note = try #require(w.notes.first { $0.text.contains("o check já passa antes da tarefa: não mede o que ela muda") })
             #expect(note.text.contains("Trivial") && !note.text.contains("Real") && note.text.contains("--green-ok"), "\(note.text)")
-            #expect(await waitFor(20) { await d.router.loopPaddocks.isEmpty })
+            #expect(await waitFor(20) { await d.router.loopContexts.isEmpty })
             // and a corrected run starts
             let fixed = try await work(d, p, x.s, "work.task.drop", ["task": .string("Trivial"), "reason": .string("trivial")])
             #expect(fixed.ok, "\(fixed)")
@@ -265,13 +265,13 @@ private extension CommandRouter {
             #expect(stop.ok, "\(stop)")
             #expect(await loopEnded(d, x.work))
             #expect(try await d.router.work.get(x.work)?.loop?.stopReason?.code == .requested)
-            #expect(await waitFor(20) { await d.router.loopPaddocks.isEmpty })
+            #expect(await waitFor(20) { await d.router.loopContexts.isEmpty })
         }
     }
 
     /// C5c, vetoes of attempt 1: the client gives up while `work run` still holds the paddock's reservation (the
     /// command's `Task` cancelled at a point the test controls): `work run` fails, starts no loop, and the paddock is
-    /// free again with no `work stop`. Without the `defer` that frees the reservation, `loopPaddocks` keeps it.
+    /// free again with no `work stop`. Without the `defer` that frees the reservation, `loopContexts` keeps it.
     @Test func aCancelledWorkRunNeverLeavesThePaddockReserved() async throws {
         try await withDaemon { d, p in
             let x = try await pad(d, p)
@@ -284,18 +284,18 @@ private extension CommandRouter {
                               args: ["max": .number(3), "command": .string("cat")])
             let cmd = Task { try await d.router.workRun(req, caller: me, starter: me) }
             for await _ in entered { break }
-            #expect(await !d.router.loopPaddocks.isEmpty, "work run holds the reservation while it is held")
+            #expect(await !d.router.loopContexts.isEmpty, "work run holds the reservation while it is held")
             cmd.cancel()
             let r = await cmd.result
             if case .success(let v) = r { Issue.record("a cancelled work run went on: \(v)") }
-            #expect(await d.router.loopPaddocks.isEmpty, "a cancelled work run left the paddock reserved")
+            #expect(await d.router.loopContexts.isEmpty, "a cancelled work run left the paddock reserved")
             #expect(await d.router.workLoops.isEmpty)
             #expect(try await d.router.work.get(x.work)?.loop == nil)
             // and the paddock takes a new run at once
             await d.router.c5cHold(nil)
             #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(3), "tries": .number(1)], approve: false).ok)
             #expect(await loopEnded(d, x.work))
-            #expect(await waitFor(20) { await d.router.loopPaddocks.isEmpty })
+            #expect(await waitFor(20) { await d.router.loopContexts.isEmpty })
         }
     }
 
@@ -308,7 +308,7 @@ private extension CommandRouter {
             let r = try await work(d, p, x.s, "work.stop")
             guard case .object(let o)? = r.result else { Issue.record("\(r)"); return }
             #expect(o["state"] == .string("released"), "\(r)")
-            #expect(await d.router.loopPaddocks.isEmpty)
+            #expect(await d.router.loopContexts.isEmpty)
             #expect(try await work(d, p, x.s, "work.stop").error?.message.contains("no loop is running") == true)
         }
     }
@@ -885,6 +885,6 @@ private extension CommandRouter {
 }
 
 private extension CommandRouter {
-    func c5cReserve(_ p: UUID) { loopPaddocks.insert(p) }
+    func c5cReserve(_ p: UUID) { loopContexts.insert(p) }
     func c5cHold(_ h: (@Sendable () async -> Void)?) { workRunHeld = h }
 }

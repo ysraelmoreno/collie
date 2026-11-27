@@ -65,6 +65,15 @@ extension CommandRouter {
         return (a, p, a.path)
     }
 
+    /// w3-1: the andar of a loop's agent: the starter's paddock's, claimed as `andarWanted` claims (the caller unmarks).
+    func loopAndarPick(_ a: Andar, by me: TerminalRecord) throws(ProtocolError) -> (andar: Andar, paddock: Paddock, path: String) {
+        guard let p = ws.paddocks.first(where: { $0.id == me.paddockId }), !p.isFolder, a.paddockId == p.id else {
+            throw andarError("o andar '\(a.name)' não é do cercado do laço")
+        }
+        try claimForSummon(a)
+        return (a, p, a.path)
+    }
+
     /// An andar a new terminal goes into: not being dropped, still its own worktree, then marked as summoning
     /// (x4: before the caller's first await; the caller unmarks it at its end): `andar drop` refused meanwhile.
     private func claimForSummon(_ a: Andar) throws(ProtocolError) {

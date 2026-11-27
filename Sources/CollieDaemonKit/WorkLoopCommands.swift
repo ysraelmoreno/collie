@@ -25,18 +25,39 @@ extension CommandRouter {
         guard let pid = t.paddockId, let paddock = ws.paddocks.first(where: { $0.id == pid }), !paddock.isFolder else {
             throw invalid("'\(t.name)' is not in a paddock: a loop resets its worktree between attempts; ask the owner for a paddock")
         }
+        // w3-1: a Shepherd of an andar runs the andar's loop, in the andar's worktree, one per andar (`--parallel 1`, no
+        // auto-land nor queue: the owner's decision); one of the plain paddock keeps the paddock's loop, as before
+        var andar: Andar?
+        if let aid = t.andarId {
+            guard let a = andarOf(t)?.andar, a.paddockId == pid else {
+                throw invalid(tr("o andar de '\(t.name)' não existe mais neste cercado: o laço do andar roda na worktree dele", "the andar of '\(t.name)' is gone from this paddock: an andar's loop runs in its worktree") + " [\(aid.uuidString.prefix(8))]")
+            }
+            guard a.state != .descartado else { throw invalid(tr("o andar '\(a.name)' foi descartado: nenhum laço roda nele", "andar '\(a.name)' was dropped: no loop runs in it")) }
+            guard FileManager.default.fileExists(atPath: a.path), (try? Self.vetLane(URL(fileURLWithPath: a.path), paddock: paddock)) != nil else {
+                throw invalid(tr("o andar '\(a.name)' está sem worktree (\(a.path)): o laço do andar precisa dela", "andar '\(a.name)' has no worktree (\(a.path)): the andar's loop needs it"))
+            }
+            if let n = try num(r, "parallel", max: Double(TaskScheduler.maxParallel)), n > 1 {
+                throw invalid(tr("--parallel > 1 num andar: um laço por andar, com uma tarefa por vez; abra outro andar para outra feature", "--parallel > 1 in an andar: one loop per andar, one task at a time; open another andar for another feature"))
+            }
+            if flag(r, "auto-land") || flag(r, "queue") {
+                throw invalid(tr("--auto-land e --queue não rodam num andar: o andar aterrissa pelo andar land", "--auto-land and --queue do not run in an andar: an andar lands by andar land"))
+            }
+            andar = a
+        }
+        let ctx = andar?.id ?? pid
+        let place = andar.map { "andar '\($0.name)'" } ?? "paddock '\(paddock.name)'"
         // A5: `--queue` runs nothing now: it only waits, approved, for a chain (no reservation, no idle paddock needed)
         let queue = flag(r, "queue")
         if queue, !flag(r, "auto-land") { throw invalid("--queue needs --auto-land: only an auto-land chain runs a queued work") }
         if r.args["auto-land-max"] != nil, !flag(r, "auto-land") { throw invalid("--auto-land-max needs --auto-land") }
         let landMax = try num(r, "auto-land-max", max: Double(WorkLoopState.AutoLand.maxMax)).map(Int.init)
         // reserved before the first await: a concurrent work.run (actor reentrancy) finds it taken
-        guard queue || !loopPaddocks.contains(pid) else {
-            throw invalid("a loop is already running in paddock '\(paddock.name)'; collie work status shows it; collie work stop, from the terminal that started it, ends it")
+        guard queue || !loopContexts.contains(ctx) else {
+            throw invalid("a loop is already running in \(place); collie work status shows it; collie work stop, from the terminal that started it, ends it")
         }
-        if !queue { loopPaddocks.insert(pid) }
+        if !queue { loopContexts.insert(ctx) }
         var started = false
-        defer { if !started && !queue { loopPaddocks.remove(pid) } }
+        defer { if !started && !queue { loopContexts.remove(ctx) } }
         guard let max = try num(r, "max", max: Self.loopMaxMax).map(Int.init) else {
             throw invalid("--max is required: the attempts the loop may use in all (1-\(Int(Self.loopMaxMax)))")
         }
@@ -45,6 +66,10 @@ extension CommandRouter {
         }
         guard w.paddockId == pid else {
             throw invalid("work '\(w.title)' is not in a paddock: a loop resets its worktree between attempts; ask the owner for a paddock")
+        }
+        // w3-1: the work's context is the terminal's (a work started before the andar, or outside it, never runs there)
+        guard w.andarId == andar?.id else {
+            throw invalid(tr("o trabalho '\(w.title)' não é do \(place): feche-o e comece outro (collie work start) de onde o laço vai rodar", "work '\(w.title)' is not of \(place): close it and start another (collie work start) where the loop will run"))
         }
         let open = w.tasks.filter { $0.state == .open }
         guard !open.isEmpty else { throw invalid("no open task in '\(w.title)'; add some: collie work task add <title> --spec <file> --check <command>") }
@@ -55,20 +80,21 @@ extension CommandRouter {
         // F5: a work with a PRD runs the plan the owner approved, still passing the linter
         if let why = Self.prdPlanRefusal(w) { throw invalid(why) }
         // M7.2 (A2): a closed work's loop may still run (M6.4: it ends at its next wake, after its lanes): it holds the paddock too
-        let others = try await work.list(includeClosed: true).filter { $0.paddockId == paddock.id }
+        // w3-1: by context: a loop of the paddock and one of each andar run side by side
+        let others = try await work.list(includeClosed: true).filter { $0.paddockId == paddock.id && $0.andarId == andar?.id }
         if workLoops[w.id] != nil || (!queue && others.contains(where: { $0.loop?.state == .running })) {
-            throw invalid("a loop is already running in paddock '\(paddock.name)'; collie work status shows it; collie work stop, from the terminal that started it, ends it")
+            throw invalid("a loop is already running in \(place); collie work status shows it; collie work stop, from the terminal that started it, ends it")
         }
-        for o in ws.terminals where !queue && o.paddockId == paddock.id && o.id != t.id && !o.isShepherd && Self.loopSharesWorktree(o, URL(fileURLWithPath: paddock.path)) {
+        let dir = URL(fileURLWithPath: andar?.path ?? paddock.path)
+        for o in ws.terminals where !queue && o.paddockId == paddock.id && o.andarId == andar?.id && o.id != t.id && !o.isShepherd && Self.loopSharesWorktree(o, dir) {
             if await targetBusy(o.id) {
-                throw invalid("'\(o.name)' is working in paddock '\(paddock.name)': the loop needs the worktree to itself; wait for it, or run the loop in its own paddock")
+                throw invalid("'\(o.name)' is working in \(place): the loop needs the worktree to itself; wait for it, or run the loop in its own paddock")
             }
         }
-        let dir = URL(fileURLWithPath: paddock.path)
         let st = try await GitRunner.run(["status", "--porcelain", "--untracked-files=no"], in: dir, timeout: .seconds(30))
-        guard st.status == 0 else { throw invalid("'\(paddock.path)' is not a git worktree") }
+        guard st.status == 0 else { throw invalid("'\(dir.path)' is not a git worktree") }
         let dirty = st.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard queue || dirty.isEmpty else { throw invalid("tracked files are dirty in paddock '\(paddock.name)'; commit or discard them first:\n\(dirty.prefix(500))") }
+        guard queue || dirty.isEmpty else { throw invalid("tracked files are dirty in \(place); commit or discard them first:\n\(dirty.prefix(500))") }
 
         // the summon's own checks run again per attempt; these only save three failed attempts
         if let p = str(r, "preset") { _ = try Preset.parse(p) }
@@ -167,7 +193,8 @@ extension CommandRouter {
         }
         if queue { loop.state = .queued }
         // the owner approves the tasks, their checks, the gate and the limits on a card; until then nothing runs
-        guard let text = Self.loopCardText(w, open, loop, paddock: paddock.name, fromFile: from, profileReviewOff: profileReviewOff) else {
+        let placeName = andar.map { "\(paddock.name) · andar \($0.name)" } ?? paddock.name
+        guard let text = Self.loopCardText(w, open, loop, paddock: placeName, fromFile: from, profileReviewOff: profileReviewOff) else {
             throw invalid("the owner's approval card would not fit (\(Self.loopCardMax) characters) all \(open.count) tasks, their checks and the gate; "
                           + "shorten the checks (a script in the repo: --check 'scripts/check-x.sh') or split the work into smaller loops")
         }
@@ -186,11 +213,11 @@ extension CommandRouter {
                 try await work.update(id) { $0.loop = l }
                 return Self.runReply(["id": .string(w.id.uuidString.lowercased()), "tasks": .number(Double(open.count)), "state": .string("queued")], warning)
             }
-            guard await startLoop(id, loop, paddock: paddock, starter: starter, dir: dir) else {
+            guard await startLoop(id, loop, paddock: paddock, andar: andar, starter: starter, dir: dir) else {
                 throw ProtocolError(code: .unavailable, message: "the loop did not start")
             }
             started = true   // the reservation now belongs to the loop
-            let notice = WorkStatusText.loopTrusted(paddock: paddock.name, open, loop, gateFromFile: from.gate, profileReviewOff: profileReviewOff)
+            let notice = WorkStatusText.loopTrusted(paddock: placeName, open, loop, gateFromFile: from.gate, profileReviewOff: profileReviewOff)
             Task { [weak self] in try? await self?.asks.inject(to: starter, prompt: notice, afterQuiet: true) }
             return Self.runReply(["id": .string(w.id.uuidString.lowercased()), "tasks": .number(Double(open.count)), "state": .string("starting")], warning)
         }
@@ -203,12 +230,12 @@ extension CommandRouter {
             let allowed = await self.confirmCard(card, wait: self.config.loopCardWait)
             let withdrawn = await self.takeLoopCard(id)
             guard allowed, !withdrawn else {
-                await self.loopDenied(paddock: queue ? nil : pid, starter: starter, title: title, withdrawn: withdrawn)
+                await self.loopDenied(context: queue ? nil : ctx, starter: starter, title: title, withdrawn: withdrawn)
                 return
             }
             // C3b: the queue's order is the card's answer (`approvedAt`), not the run's `startedAt`
             if queue { var l = loop; l.autoLand?.approvedAt = Date(); try? await self.work.update(id) { $0.loop = l }; return }
-            await self.startLoop(id, loop, paddock: paddock, starter: starter, dir: dir)
+            await self.startLoop(id, loop, paddock: paddock, andar: andar, starter: starter, dir: dir)
         }
         return Self.runReply(["id": .string(w.id.uuidString.lowercased()), "tasks": .number(Double(open.count)), "state": .string("awaiting approval")], warning)
     }
@@ -390,8 +417,8 @@ extension CommandRouter {
     /// The card was answered or expired: forget it. True when `work.stop` had withdrawn it first.
     private func takeLoopCard(_ work: UUID) -> Bool { loopCards.removeValue(forKey: work) == nil }
 
-    private func loopDenied(paddock: UUID?, starter: UUID, title: String, withdrawn: Bool) async {
-        if let paddock { loopPaddocks.remove(paddock) }
+    private func loopDenied(context: UUID?, starter: UUID, title: String, withdrawn: Bool) async {
+        if let context { loopContexts.remove(context) }
         let t = RerailText.clean(title)
         let line = withdrawn ? tr("[collie] O laço de \"\(t)\" foi cancelado antes da aprovação; nada rodou.", "[collie] The loop of \"\(t)\" was cancelled before approval; nothing ran.")
             : tr("[collie] O dono não aprovou o laço de \"\(t)\"; nada rodou.", "[collie] The owner did not approve the loop of \"\(t)\"; nothing ran.")
@@ -401,26 +428,34 @@ extension CommandRouter {
     /// After the owner's Permitir (or at once, in a paddock trusted for loops): the loop's sandbox, its state, the engine.
     /// False: it did not start, and the paddock is free again.
     @discardableResult
-    private func startLoop(_ id: UUID, _ loop: WorkLoopState, paddock: Paddock, starter: UUID, dir: URL) async -> Bool {
-        // the loop's own profile (the paddock's, strict), made now: it outlives every terminal of the loop
+    private func startLoop(_ id: UUID, _ loop: WorkLoopState, paddock: Paddock, andar: Andar? = nil, starter: UUID, dir: URL) async -> Bool {
+        let ctx = andar?.id ?? paddock.id
+        // w3-1: the andar's worktree is checked again (the card may have waited): gone or swapped, nothing starts
+        if let andar, (try? Self.vetLane(URL(fileURLWithPath: andar.path), paddock: paddock)) == nil {
+            loopContexts.remove(ctx)
+            try? await asks.inject(to: starter, prompt: tr("[collie] O laço não começou: a worktree do andar '\(RerailText.clean(andar.name))' sumiu.", "[collie] The loop did not start: andar '\(RerailText.clean(andar.name))''s worktree is gone."), afterQuiet: true)
+            return false
+        }
+        // the loop's own profile (the paddock's, strict; w3-1: an andar's, closed to the paddock and the other andares),
+        // made now: it outlives every terminal of the loop
         if config.sandboxHome != nil {
-            do { _ = try prepareLoopSandbox(id, paddock: paddock) } catch {
-                loopPaddocks.remove(paddock.id)
+            do { _ = try prepareLoopSandbox(id, paddock: paddock, andar: andar) } catch {
+                loopContexts.remove(ctx)
                 try? await asks.inject(to: starter, prompt: tr("[collie] O laço não começou: o sandbox dele não pôde ser preparado.", "[collie] The loop did not start: its sandbox could not be prepared."), afterQuiet: true)
                 return false
             }
         }
-        do { try await work.update(id) { $0.loop = loop } } catch { loopPaddocks.remove(paddock.id); return false }
-        runEngine(id, paddock: paddock.id, starter: starter, dir: dir)
+        do { try await work.update(id) { $0.loop = loop } } catch { loopContexts.remove(ctx); return false }
+        runEngine(id, paddock: paddock.id, andar: andar, starter: starter, dir: dir)
         return true
     }
 
     /// The engine of `id`'s loop, registered in `workLoops` before this returns (no await in between). `ready` (A5, a
     /// chained work): the engine runs only once it yields true, after the router made the loop `running`; false: it
     /// never runs (the caller undoes the entry).
-    private func runEngine(_ id: UUID, paddock pid: UUID, starter: UUID, dir: URL, ready: AsyncStream<Bool>? = nil) {
+    private func runEngine(_ id: UUID, paddock pid: UUID, andar: Andar? = nil, starter: UUID, dir: URL, ready: AsyncStream<Bool>? = nil) {
         let host = RouterLoopHost(router: self, starter: starter, root: config.paths.root, work: id, paddock: pid, dir: dir,
-                                  sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
+                                  sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) }, andar: andar)
         let engine = WorkLoop(store: work, host: host)
         let task = Task { [weak self] in
             if let ready {
@@ -430,7 +465,7 @@ extension CommandRouter {
             }
             _ = await engine.run(work: id, dir: dir)
             let next = await engine.takeNext(after: id)
-            await self?.loopEnded(id, starter: starter, paddock: pid, next: next)
+            await self?.loopEnded(id, starter: starter, paddock: pid, andar: andar?.id, next: next)
         }
         workLoops[id] = (engine, task, false)
     }
@@ -588,23 +623,35 @@ extension CommandRouter {
     /// ponytail: a `work run` still between its reservation and its card counts too; a second run then is refused by
     /// the work's own checks (its loop running) or simply waits its turn
     private func releaseOrphanReservation(of t: TerminalRecord) async -> Bool {
-        guard let pid = t.paddockId, loopPaddocks.contains(pid) else { return false }
-        for k in Array(workLoops.keys) + Array(loopCards.keys) where (try? await work.get(k))?.paddockId == pid { return false }
-        guard loopPaddocks.contains(pid), !workLoops.values.contains(where: { ($0.engine.host as? RouterLoopHost)?.paddock == pid }) else { return false }
-        loopPaddocks.remove(pid)
+        guard let ctx = contextId(of: t), loopContexts.contains(ctx) else { return false }
+        for k in Array(workLoops.keys) + Array(loopCards.keys) where (try? await work.get(k))?.contextId == ctx { return false }
+        guard loopContexts.contains(ctx), !workLoops.values.contains(where: { ($0.engine.host as? RouterLoopHost)?.context == ctx }) else { return false }
+        loopContexts.remove(ctx)
         return true
+    }
+
+    /// w3-1: the loop context of a terminal: its andar, else its paddock (one loop per context).
+    func contextId(of t: TerminalRecord) -> UUID? { t.andarId ?? t.paddockId }
+
+    /// w3-1: the andar `t` stands in (`andarId`) with its paddock; nil without one, or when the andar or its paddock is
+    /// gone from the workspace.
+    func andarOf(_ t: TerminalRecord) -> (andar: Andar, paddock: Paddock)? {
+        guard let aid = t.andarId, let a = ws.andares.first(where: { $0.id == aid }),
+              let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { return nil }
+        return (a, p)
     }
 
     /// M3.6: the lanes the engine left (it removes its own: none, but for a fall in between) go before the loop's profile does.
     /// A5: `next`, the work the auto-land chain picked: it starts first, on this loop's reservation of the paddock (never
     /// freed and taken again), before this loop's notice (whose quiet wait can hold for 30 min). A `work stop` that
     /// came after the engine's end, or the daemon's cancel, ends the chain here: the work stays `queued`.
-    func loopEnded(_ id: UUID, starter: UUID, paddock: UUID, next: WorkLoop.Chain? = nil) async {
+    /// w3-1: `andar`, the loop's andar: its reservation is the andar's, never the paddock's.
+    func loopEnded(_ id: UUID, starter: UUID, paddock: UUID, andar: UUID? = nil, next: WorkLoop.Chain? = nil) async {
         let halted = workLoops[id]?.stopping == true || Task.isCancelled
         workLoops[id] = nil
         var chained = false, refused: String?
         if let next, !halted { refused = await chainLoop(next, paddock: paddock, starter: starter); chained = refused == nil }
-        if !chained { loopPaddocks.remove(paddock) }
+        if !chained { loopContexts.remove(andar ?? paddock) }
         // the engine left the owner's line to the chain's next work: it did not start, so this loop tells, counting its lands
         if let next, !chained, let w = try? await work.get(id) {
             let title = RerailText.clean((try? await work.get(next.next))?.title ?? "?", max: 80)
@@ -636,7 +683,8 @@ extension CommandRouter {
     func removeLanes(of w: Work) async {
         guard (w.loop?.parallel ?? 1) > 1 || w.loop?.lanes?.isEmpty == false,
               let p = ws.paddocks.first(where: { $0.id == w.paddockId }), !p.isFolder else { return }
-        let host = laneSweepHost(p, work: w.id, starter: w.terminalId)
+        // w3-1: a work of an andar sweeps in the andar's tree, never the paddock's
+        let host = laneSweepHost(p, work: w.id, starter: w.terminalId, andar: w.andarId.flatMap { id in ws.andares.first { $0.id == id } })
         let id = w.id
         let s = await LaneWorktree.sweep(await LaneWorktree.lanes(of: id, repoRoot: URL(fileURLWithPath: p.repoRoot), host: host), host: host) { $0 == id }
         for lane in s.removed { await host.laneGone(lane) }
@@ -658,9 +706,9 @@ extension CommandRouter {
         }
     }
 
-    private func laneSweepHost(_ p: Paddock, work: UUID, starter: UUID) -> RouterLoopHost {
+    private func laneSweepHost(_ p: Paddock, work: UUID, starter: UUID, andar: Andar? = nil) -> RouterLoopHost {
         RouterLoopHost(router: self, starter: starter, root: config.paths.root, work: work, paddock: p.id,
-                       dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
+                       dir: URL(fileURLWithPath: andar?.path ?? p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) }, andar: andar)
     }
 
     /// M3c.3: the lanes already noted by this daemon (repository and branch). A spared lane stays until someone removes
@@ -694,7 +742,12 @@ extension CommandRouter {
             SandboxLaunch.remove(w.id, root: config.paths.root)
             // its agents' records (the processes died with the daemon)
             for t in Self.loopAgents(of: w, in: ws.terminals, reviewRoot: reviewRoot) { try? await remove(t) }
-            try? await work.update(w.id) { Self.sweepLeftRunning(&$0, now: now) }
+            // w3-1: an andar's loop the same; its andar or worktree gone, the note says so
+            let gone = w.andarId.map { id in !ws.andares.contains { $0.id == id && FileManager.default.fileExists(atPath: $0.path) } } ?? false
+            try? await work.update(w.id) {
+                Self.sweepLeftRunning(&$0, now: now)
+                if gone { $0.notes.append(WorkNote(at: now, text: tr("[loop] o andar deste trabalho (ou a worktree dele) sumiu", "[loop] this work's andar (or its worktree) is gone"))) }
+            }
         }
         await sweepOrphanLanes()
     }
@@ -747,7 +800,7 @@ extension CommandRouter {
     /// lanes stay for the next start's sweep (`daemonRestart`), never removed under a merge.
     func cancelLoops(wait: Duration = CommandRouter.loopCancelWait) async {
         let loops = workLoops.map { (id: $0.key, task: $0.value.task) }
-        workLoops = [:]; loopPaddocks = []
+        workLoops = [:]; loopContexts = []
         guard !loops.isEmpty else { return }
         for l in loops { l.task.cancel() }
         // the event is the tasks' own end; the clock only bounds it (a daemon's stop never hangs on a loop)
@@ -767,14 +820,15 @@ extension CommandRouter {
 
     /// `lane` (M3.3): the agent is born in the work's paddock (no `--paddock`) with the lane as its folder and project.
     /// `scratch` (F2 X1): a reviewer, born in that empty folder the loop made, as its folder and project.
-    func loopSummon(_ r: Request, as starter: UUID, lane: URL? = nil, scratch: URL? = nil) async throws(ProtocolError) -> UUID {
+    /// `andar` (w3-1): an andar loop's agent, born in that andar's worktree with its `andarId`.
+    func loopSummon(_ r: Request, as starter: UUID, lane: URL? = nil, scratch: URL? = nil, andar: Andar? = nil) async throws(ProtocolError) -> UUID {
         let v: JSONValue
         do {
-            if lane != nil || scratch != nil {
+            if lane != nil || scratch != nil || andar != nil {
                 guard let me = ws.terminals.first(where: { $0.id == starter }), me.isShepherd else {
                     throw ProtocolError(code: .notShepherd, message: "a loop's agent is summoned as the loop's Shepherd")
                 }
-                v = try await summon(r, by: me, lane: lane, scratch: scratch)
+                v = try await summon(r, by: me, lane: lane, scratch: scratch, loopAndar: andar)
             } else { v = try await shepherd(r, from: starter) }
         } catch {
             throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)")
@@ -788,8 +842,9 @@ extension CommandRouter {
     /// Any terminal of the paddock in a turn but the starter (Shepherds too: the loop's reset would take their edits).
     /// M3.3: `dir` is the host's own tree: a lane's host counts only what reaches its lane.
     /// M3b.2: `starter` nil counts the starter too (`anyoneWorking`).
-    func loopOthersWorking(paddock: UUID, starter: UUID?, dir: URL) async -> String? {
-        for t in Self.loopReaching(ws.terminals, paddock: paddock, starter: starter, dir: dir, reviewers: loopReviewers) {
+    /// w3-1: `andar`, the loop's andar: only its terminals count (nil: the paddock's loop, which no andar's terminal pauses).
+    func loopOthersWorking(paddock: UUID, starter: UUID?, dir: URL, andar: UUID? = nil) async -> String? {
+        for t in Self.loopReaching(ws.terminals, paddock: paddock, starter: starter, dir: dir, andar: andar, reviewers: loopReviewers) {
             if await targetBusy(t.id) { return t.name }
         }
         return nil
@@ -802,8 +857,8 @@ extension CommandRouter {
     /// pid gone is not a wait) and no tool call of the terminal came after it began (a wait in the background).
     /// ponytail: an edit beside a background wait is seen through Claude's PostToolUse only (no hook, no stamp); the
     /// integrator's diff of the tracked files still keeps such an edit.
-    func loopAnyoneWorking(paddock: UUID, starter: UUID, work: UUID, dir: URL) async -> String? {
-        await loopOthersWorking(paddock: paddock, starter: loopStarterOnlyWaits(starter, work: work) ? starter : nil, dir: dir)
+    func loopAnyoneWorking(paddock: UUID, starter: UUID, work: UUID, dir: URL, andar: UUID? = nil) async -> String? {
+        await loopOthersWorking(paddock: paddock, starter: loopStarterOnlyWaits(starter, work: work) ? starter : nil, dir: dir, andar: andar)
     }
 
     /// M3d.1: the starter's open requests are all live waits on `work` (and there is one).
@@ -855,8 +910,9 @@ extension CommandRouter {
     /// The paddock's terminals, but the starter, that can edit the tree `dir` (the paddock's worktree, or one lane).
     /// For a lane: not the other lanes' agents, nor a terminal in the paddock's worktree (that tree is the integrator's, M3.4).
     /// F2 R4: a loop's reviewer (`reviewers`) only reads the text it was given: it never reaches the tree.
-    static func loopReaching(_ terminals: [TerminalRecord], paddock: UUID, starter: UUID?, dir: URL, reviewers: Set<UUID> = []) -> [TerminalRecord] {
-        terminals.filter { $0.paddockId == paddock && $0.id != starter && !reviewers.contains($0.id) && loopSharesWorktree($0, dir) }
+    /// w3-1: and only the terminals of the loop's andar `andar` (nil: the paddock's own, never an andar's: `fieldPaddockBusy`).
+    static func loopReaching(_ terminals: [TerminalRecord], paddock: UUID, starter: UUID?, dir: URL, andar: UUID? = nil, reviewers: Set<UUID> = []) -> [TerminalRecord] {
+        terminals.filter { $0.paddockId == paddock && $0.andarId == andar && $0.id != starter && !reviewers.contains($0.id) && loopSharesWorktree($0, dir) }
     }
 
     /// A terminal can edit the loop's worktree only when its folder is inside it (or cannot be told): one working
@@ -964,8 +1020,13 @@ extension CommandRouter {
     /// `lane` (M3.3): that lane's own profile, under `laneSandboxId`: the same strict profile with the lane as the
     /// project, closed (read and write) to the paddock's worktree and to every other lane. A lane that is not a
     /// worktree of the paddock's repository throws: no profile is guessed.
-    func prepareLoopSandbox(_ work: UUID, paddock: Paddock, lane: Lane? = nil) throws -> URL {
-        let project = try lane.map { try Self.vetLane($0.path, paddock: paddock) } ?? URL(fileURLWithPath: paddock.path)
+    /// `andar` (w3-1): the profile of an andar's loop, under the work's id: the andar vetted as a lane, so it writes only
+    /// the andar's worktree, its branch's ref and the objects, never the paddock's worktree nor another andar.
+    func prepareLoopSandbox(_ work: UUID, paddock: Paddock, lane: Lane? = nil, andar: Andar? = nil) throws -> URL {
+        let project: URL
+        if let lane { project = try Self.vetLane(lane.path, paddock: paddock) }
+        else if let andar { project = try Self.vetLane(URL(fileURLWithPath: andar.path), paddock: paddock) }
+        else { project = URL(fileURLWithPath: paddock.path) }
         let git = SandboxInput.gitDirs(of: project)
         var input = SandboxInput(terminal: lane.map { Self.laneSandboxId(work, $0) } ?? work, project: project, mainGitDir: git.common, worktreeGitDir: git.worktree,
                                  paddockWorktrees: closedPaddocks(project), home: config.sandboxHome ?? URL(fileURLWithPath: NSHomeDirectory()),
@@ -973,10 +1034,8 @@ extension CommandRouter {
                                  terminalDir: SandboxLaunch.dir(work, root: config.paths.root), socket: config.paths.socket,
                                  agent: .shell, command: nil, grants: [],
                                  appBundle: SandboxInput.appBundle(of: config.collieExecutable), mode: .strict)
-        if lane != nil {
-            input.terminalDir = SandboxLaunch.dir(input.terminal, root: config.paths.root)
-            input.lanePaddock = URL(fileURLWithPath: paddock.path)
-        }
+        if lane != nil { input.terminalDir = SandboxLaunch.dir(input.terminal, root: config.paths.root) }
+        if lane != nil || andar != nil { input.lanePaddock = URL(fileURLWithPath: paddock.path) }
         return try SandboxLaunch.prepare(input, root: config.paths.root, collie: config.collieExecutable)
     }
 
@@ -1045,10 +1104,14 @@ struct RouterLoopHost: LoopHost {
     /// M3b.1: what runs the lanes' own git (`laneGit`), with the profile it is given: always none. A test's fake
     /// records that profile.
     var laneRunner: LaneGit = RouterLoopHost.loopGit
+    /// w3-1: the andar whose loop this is (`dir` its worktree); nil: the paddock's loop.
+    var andar: Andar? = nil
+    /// w3-1: the loop's reservation (`loopContexts`): the andar, else the paddock.
+    var context: UUID { andar?.id ?? paddock }
 
     /// This host for one lane of the loop: cheap, one per lane.
     func forLane(_ lane: Lane) -> RouterLoopHost {
-        RouterLoopHost(router: router, starter: starter, root: root, work: work, paddock: paddock, dir: lane.path, sandbox: sandbox, lane: lane)
+        RouterLoopHost(router: router, starter: starter, root: root, work: work, paddock: paddock, dir: lane.path, sandbox: sandbox, lane: lane, andar: andar)
     }
 
     /// M3.5: the lane's host, its profile made first. Without a terminal sandbox there is none to make, and `profile`
@@ -1086,8 +1149,10 @@ struct RouterLoopHost: LoopHost {
     func summon(name: String, for work: Work, loop: WorkLoopState) async throws(ProtocolError) -> UUID {
         let request = summonRequest(name, loop)
         if await router.loopAgentRefused(request, as: starter) { throw ProtocolError(code: .invalidArgs, message: CommandRouter.loopAgentRefusal) }
-        let id = try await router.loopSummon(request, as: starter, lane: lane?.path)
-        guard await router.loopAgentSandboxed(id, lane: lane?.path) else {
+        // w3-1: an andar's agent is born in the andar (with its `andarId`), sandboxed as a lane of it when the daemon sandboxes
+        let id = try await router.loopSummon(request, as: starter, lane: lane?.path, andar: lane == nil ? andar : nil)
+        let vetted = lane?.path ?? (sandbox == nil ? nil : andar.map { URL(fileURLWithPath: $0.path) })
+        guard await router.loopAgentSandboxed(id, lane: vetted) else {
             await router.loopDismiss(id)
             throw ProtocolError(code: .unauthorized, message: "'\(name)' started without a sandbox")
         }
@@ -1132,8 +1197,8 @@ struct RouterLoopHost: LoopHost {
     func screen(_ terminal: UUID) async -> [String]? { await router.asks.screen(terminal, quiet: .seconds(10))?.lines }
     func secrets() async -> Set<String> { await router.auth.secrets() }
     func tokens(_ terminal: UUID) async -> TokenCount? { await router.attemptTokens(terminal) }
-    func othersWorking() async -> String? { await router.loopOthersWorking(paddock: paddock, starter: starter, dir: dir) }
-    func anyoneWorking() async -> String? { await router.loopAnyoneWorking(paddock: paddock, starter: starter, work: work, dir: dir) }
+    func othersWorking() async -> String? { await router.loopOthersWorking(paddock: paddock, starter: starter, dir: dir, andar: andar?.id) }
+    func anyoneWorking() async -> String? { await router.loopAnyoneWorking(paddock: paddock, starter: starter, work: work, dir: dir, andar: andar?.id) }
     func starterAlive() async -> Bool { await router.loopTerminalExists(starter) }
     func namesTaken() async -> Set<String> { await router.loopNamesTaken() }
     func dismiss(_ terminal: UUID) async { await router.loopDismiss(terminal) }

@@ -193,7 +193,8 @@ extension CommandRouter {
     static func harnessLoopRuns(_ me: TerminalRecord, in works: [Work]) -> Bool {
         guard let pid = me.paddockId else { return false }
         return works.contains { w in
-            w.paddockId == pid && w.loop?.state == .running && w.jobs.contains {
+            // w3-1: and of the terminal's andar (nil: the paddock's): an andar's loop runs only its own agents
+            w.paddockId == pid && w.andarId == me.andarId && w.loop?.state == .running && w.jobs.contains {
                 $0.kind == .loop && $0.state == .running && ($0.terminal == me.id || ($0.terminal == nil && $0.id == me.name))
             }
         }

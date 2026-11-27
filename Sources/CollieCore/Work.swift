@@ -573,14 +573,20 @@ public struct Work: Codable, Sendable, Equatable {
     public var prd: [WorkPrd]?
     /// F5: the plan package applied to it (`collie work plan apply`). nil: none.
     public var plan: WorkPlan?
+    /// Andares w3-1: the andar its terminal stood in at `work start` (nil: the paddock's own, or none). The loop of a
+    /// work with one runs in that andar's worktree; the paddock stays `paddockId`.
+    public var andarId: UUID?
+    /// The loop's context: the andar, else the paddock, else nil.
+    public var contextId: UUID? { andarId ?? paddockId }
     public init(id: UUID = UUID(), title: String, terminalId: UUID, paddockId: UUID? = nil, branch: String? = nil, openedAt: Date = Date(),
                 closedAt: Date? = nil, closedBy: String? = nil, tasks: [WorkTask] = [], jobs: [WorkJob] = [], notes: [WorkNote] = [],
-                commits: [String] = []) {
+                commits: [String] = [], andarId: UUID? = nil) {
         self.id = id; self.title = title; self.terminalId = terminalId; self.paddockId = paddockId; self.branch = branch
+        self.andarId = andarId
         self.openedAt = openedAt; self.closedAt = closedAt; self.closedBy = closedBy
         self.tasks = tasks; self.jobs = jobs; self.notes = notes; self.commits = commits
     }
-    private enum CodingKeys: String, CodingKey { case id, title, terminalId, paddockId, branch, openedAt, closedAt, closedBy, tasks, jobs, notes, commits, capturedAt, capturedCommit, askedAt, proposedAt, proposedCommit, lotId, loop, version, prd, plan }
+    private enum CodingKeys: String, CodingKey { case id, title, terminalId, paddockId, branch, openedAt, closedAt, closedBy, tasks, jobs, notes, commits, capturedAt, capturedCommit, askedAt, proposedAt, proposedCommit, lotId, loop, version, prd, plan, andarId }
     private enum Legacy: String, CodingKey { case floorId }   // before the herding vocabulary
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -602,6 +608,7 @@ public struct Work: Codable, Sendable, Equatable {
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? nil
         prd = (try? c.decodeIfPresent([WorkPrd].self, forKey: .prd)) ?? nil   // F5: tolerant, like the newer ones
         plan = (try? c.decodeIfPresent(WorkPlan.self, forKey: .plan)) ?? nil
+        andarId = (try? c.decodeIfPresent(UUID.self, forKey: .andarId)) ?? nil   // w3-1: unreadable = the paddock's
     }
 }
 

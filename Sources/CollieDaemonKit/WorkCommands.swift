@@ -236,7 +236,10 @@ extension CommandRouter {
             let branch = str(r, "branch").flatMap { $0.isEmpty ? nil : $0 }
             if let b = branch, !(await Self.validBranch(b, in: URL(fileURLWithPath: t.cwd))) { throw invalid("invalid branch '\(b)'") }   // git arg
             let paddock = ws.paddocks.first { $0.id == t.paddockId }
-            let w = try await work.start(title: try text("title"), terminal: t.id, paddockId: paddock?.id, branch: branch ?? paddock?.gitBranch)
+            // w3-1: a terminal of an andar starts a work of that andar, on the andar's branch
+            let andar = andarOf(t)?.andar
+            let w = try await work.start(title: try text("title"), terminal: t.id, paddockId: paddock?.id,
+                                         branch: branch ?? andar?.branch ?? paddock?.gitBranch, andarId: andar?.id)
             return .object(["id": .string(w.id.uuidString.lowercased())])
 
         case "work.done":   // --id: any work the caller sees, also one whose terminal was removed

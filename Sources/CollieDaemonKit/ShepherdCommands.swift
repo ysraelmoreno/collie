@@ -110,7 +110,9 @@ extension CommandRouter {
     /// its folder and its project, so its sandbox is the lane's (strict, closed to the paddock's worktree and the other lanes).
     /// `scratch` (F2 X1, the loop's own; no request carries it): a reviewer, born in that empty folder the daemon made,
     /// as its folder and its project: never the worktree, so nothing the judged agent committed loads there.
-    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil) async throws -> JSONValue {
+    /// `loopAndar` (w3-1, the loop's own; no request carries it): an andar loop's agent, born in that andar's worktree
+    /// with its `andarId`, as `summon --andar` puts one (claimed the same: never into an andar being dropped).
+    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil, loopAndar: Andar? = nil) async throws -> JSONValue {
         let name = try need(r, "name")
         try refuseFree(r)
         try refuseFreeSummoner(me)
@@ -148,7 +150,8 @@ extension CommandRouter {
         _ = try connectTargets(r, by: me)   // before the launch: a refused target creates nothing
         // F4: `--field` (or the paddock's `fields.default`): checked before anything is made; never for the loop's own
         // andares a2: `--andar` (an existing andar of the paddock), checked before anything is made; no field with it
-        let andarPick = lane == nil && scratch == nil ? try andarWanted(r, by: me, asShepherd: asShepherd) : nil
+        let andarPick = try loopAndar.map { a throws(ProtocolError) in try loopAndarPick(a, by: me) }
+            ?? (lane == nil && scratch == nil ? try andarWanted(r, by: me, asShepherd: asShepherd) : nil)
         defer { if let a = andarPick?.andar { Self.unmark(&andarSummoning, a.id) } }   // x4: marked by `andarWanted`
         let fieldPick = lane == nil && scratch == nil && andarPick == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil
         let id = UUID()

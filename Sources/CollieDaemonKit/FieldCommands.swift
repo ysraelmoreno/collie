@@ -106,7 +106,35 @@ extension CommandRouter {
         return (line, wip, false)
     }
 
-    /// `<into>/<name>-wip.patch` (0600, replaced): `git diff HEAD` and every untracked file not ignored, as new files.
+    /// x1: the patch of `lane`'s commits, before its branch goes. `.none`: no branch, or no commit past the base.
+    /// `.failed`: commits git cannot count, or a patch that does not come out (its diff over `fieldWipCap`, git, the
+    /// write): the caller keeps the branch and the worktree, never `branch -D` over commits left unsaved.
+    func commitsPatch(_ lane: Lane, name: String, git: FieldLandHost, into dir: URL) async -> FieldWip {
+        let ref = try? await git.laneGit(["show-ref", "--verify", "--quiet", "refs/heads/\(lane.branch)"], in: lane.repoRoot)
+        if ref?.status == 1 { return .none }   // the branch already gone (deleted by hand): nothing to lose
+        let range = lane.base.isEmpty ? "HEAD..\(lane.branch)" : "\(lane.base)..\(lane.branch)"
+        guard ref?.status == 0, let c = try? await git.laneGit(["rev-list", "--count", range], in: git.dir), c.status == 0,
+              let n = Int(c.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return .failed(tr("git não conta os commits de \(lane.branch)", "git cannot count the commits of \(lane.branch)"))
+        }
+        if n == 0 { return .none }
+        guard let f = await FieldLand.patch(lane, name: name, dir: git.dir, host: git, into: dir, cap: fieldWipCap) else {
+            return .failed(tr("o patch dos \(n) commits de \(lane.branch) não saiu (diff acima de \(fieldWipCap) bytes, git ou a gravação falhou)",
+                              "the patch of the \(n) commits of \(lane.branch) did not come out (diff over \(fieldWipCap) bytes, git or the write failed)"))
+        }
+        return .saved(f)
+    }
+
+    /// x1: the url of `commits`, or the refusal that keeps `lane`'s branch and worktree.
+    func keptUnlessSaved(_ commits: FieldWip, _ lane: Lane) throws(ProtocolError) -> URL? {
+        if case .failed(let why) = commits {
+            throw fieldError(tr("drop recusado: branch \(lane.branch) e worktree mantidas em \(lane.path.path), \(why); integre, salve à mão ou use --keep-branch",
+                                "drop refused: branch \(lane.branch) and worktree kept at \(lane.path.path), \(why); land, save by hand or use --keep-branch"))
+        }
+        return commits.url
+    }
+
+    /// `<into>/<name>-wip.patch` (0600, the lowest free `-wip-<n>`): `git diff HEAD` and every untracked file not ignored, as new files.
     /// `.none`: no worktree, or nothing uncommitted. `.failed`: git could not say, an output passed `cap` (a big
     /// untracked file is named), or the file could not be written; the caller keeps the worktree.
     static func wipPatch(_ lane: Lane, name: String, host: some LoopHost, into dir: URL, cap: Int = 64 << 20) async -> FieldWip {
@@ -130,12 +158,14 @@ extension CommandRouter {
         if !big.isEmpty { return .failed(tr("não rastreados grandes demais para o patch: \(big.prefix(5).joined(separator: ", "))",
         "untracked files too big for the patch: \(big.prefix(5).joined(separator: ", "))")) }
         guard !out.isEmpty else { return .none }
-        let fm = FileManager.default, file = dir.appendingPathComponent("\(name)-wip.patch")
+        let fm = FileManager.default
         guard (try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else {
             return .failed(tr("a pasta \(dir.path) não se cria",
         "the folder \(dir.path) cannot be created"))
         }
-        try? fm.removeItem(at: file)
+        // x1: a free name (`<name>-wip.patch`, `<name>-wip-2.patch`…), never over an earlier drop's
+        var file = dir.appendingPathComponent("\(name)-wip.patch"), n = 1
+        while fm.fileExists(atPath: file.path) { n += 1; file = dir.appendingPathComponent("\(name)-wip-\(n).patch") }
         return fm.createFile(atPath: file.path, contents: Data(out.utf8), attributes: [.posixPermissions: 0o600]) ? .saved(file) : .failed(tr("\(file.path) não se grava",
         "\(file.path) cannot be written"))
     }
@@ -203,6 +233,7 @@ extension CommandRouter {
     /// that worked, then (unless `keepBranch`) its branch after a patch of its commits.
     private func dropField(_ name: String, rec: TerminalRecord?, paddock p: Paddock, keepBranch: Bool) async throws -> JSONValue {
         let git = fieldGit(p), lane: Lane, wip: FieldWip
+        var commits: URL?
         if let rec, let f = rec.field {
             lane = Self.fieldLane(f, paddock: p)
             // the agent goes, then its field (wip patch, worktree); off the record first: no dismissal notice, this
@@ -210,6 +241,8 @@ extension CommandRouter {
             if let i = ws.terminals.firstIndex(where: { $0.id == rec.id }) { ws.terminals[i].field = nil }
             try await remove(rec)
             await fieldProbe?("drop")
+            // x1: its commits saved before the worktree goes (refused, both stay)
+            if !keepBranch { commits = try keptUnlessSaved(await commitsPatch(lane, name: name, git: git, into: fieldPatches), lane) }
             let out = await retireField(f, paddock: p, landHeld: true)
             if out.kept { throw fieldError(out.line) }
             wip = out.wip
@@ -232,12 +265,13 @@ extension CommandRouter {
                 throw fieldError(tr("field '\(name)': worktree mantida em \(lane.path.path), o patch do não commitado falhou (\(why)); commite ou salve à mão e tente de novo",
         "field '\(name)': worktree kept at \(lane.path.path), the patch of the uncommitted work failed (\(why)); commit or save by hand and try again"))
             }
+            if !keepBranch { commits = try keptUnlessSaved(await commitsPatch(lane, name: name, git: git, into: fieldPatches), lane) }
             try await LaneWorktree.remove(lane, host: git)
         }
         var o: [String: JSONValue] = ["branch": .string(lane.branch)]
         if let u = wip.url { o["wip"] = .string(u.path) }
         if keepBranch { o["kept"] = .bool(true); return .object(o) }
-        if let patch = await FieldLand.patch(lane, name: name, dir: git.dir, host: git, into: fieldPatches) { o["patch"] = .string(patch.path) }
+        if let commits { o["patch"] = .string(commits.path) }
         let d = try await git.laneGit(["branch", "-D", lane.branch], in: lane.repoRoot)
         guard d.status == 0 else { throw fieldError("git branch -D \(lane.branch): \(d.stderr.trimmingCharacters(in: .whitespacesAndNewlines))") }
         o["kept"] = .bool(false)

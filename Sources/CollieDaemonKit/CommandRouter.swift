@@ -54,6 +54,8 @@ actor CommandRouter {
     var fieldJudged: [UUID: String] = [:]
     /// The most a field's wip patch holds (`git diff` output); past it the worktree stays.
     var fieldWipCap = 64 << 20
+    /// x1: the andares being dropped (marked before the drop's first await): `summon --andar` and a second drop refused.
+    var andarDropping: Set<UUID> = []
     /// Tests only: called at a field step ("drop", "rebase.reset") with the step's lock held.
     var fieldProbe: (@Sendable (String) async -> Void)?
     var activitySeq = 0, lastToolCall: [UUID: Int] = [:]

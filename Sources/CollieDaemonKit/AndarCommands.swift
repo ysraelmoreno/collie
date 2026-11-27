@@ -60,6 +60,7 @@ extension CommandRouter {
             }
             throw ProtocolError(code: .notFound, message: "andar \(name) não existe; crie com `andar new`")
         }
+        if andarDropping.contains(a.id) { throw andarError("o andar '\(name)' está sendo descartado: a worktree dele vai sumir") }
         return (a, p, a.path)
     }
 
@@ -86,6 +87,10 @@ extension CommandRouter {
             guard let a = ws.andares.first(where: { $0.paddockId == p.id && $0.name == name }) else {
                 throw ProtocolError(code: .notFound, message: "nenhum andar '\(name)' neste cercado")
             }
+            // x1: marked before the first await (the actor is reentrant): a second drop and `summon --andar` refused
+            guard !andarDropping.contains(a.id) else { throw andarError("o andar '\(name)' já está sendo descartado") }
+            andarDropping.insert(a.id)
+            defer { andarDropping.remove(a.id) }
             return try await dropAndar(a, paddock: p, git: git, keepBranch: flag(r, "keep-branch"))
         default: throw ProtocolError(code: .internal, message: "'\(r.command)' not implemented yet")
         }
@@ -138,9 +143,10 @@ extension CommandRouter {
 
     /// `andar drop`: its terminals go, the uncommitted as `<root>/andares/<name>-wip.patch` (a failed one keeps the
     /// worktree and the andar), then (unless `keepBranch`) its commits as `<name>-<n>.patch`, the worktree, the branch,
-    /// and the record. ponytail: no lock against two drops of one andar at once; the second finds nothing to remove.
+    /// and the record. Two drops of one andar at once: the second refused (`andarDropping`).
     private func dropAndar(_ a: Andar, paddock p: Paddock, git: FieldLandHost, keepBranch: Bool) async throws -> JSONValue {
         let lane = Self.andarLane(a, paddock: p)
+        await fieldProbe?("andar.drop")
         var dismissed: [JSONValue] = []
         for t in andarTerminals(a) {
             for d in summonedTree(of: t.id) { try await remove(d) }
@@ -153,8 +159,13 @@ extension CommandRouter {
         }
         var o: [String: JSONValue] = ["branch": .string(a.branch), "dismissed": .array(dismissed)]
         if let u = wip.url { o["wip"] = .string(u.path) }
-        if !keepBranch, let patch = await FieldLand.patch(lane, name: a.name, dir: git.dir, host: git, into: andarPatches) {
-            o["patch"] = .string(patch.path)
+        if !keepBranch {
+            // x1: commits never left unsaved: a patch that does not come out keeps the branch, the worktree and the andar
+            let commits = await commitsPatch(lane, name: a.name, git: git, into: andarPatches)
+            if case .failed(let why) = commits {
+                throw andarError("andar '\(a.name)': drop recusado, branch \(a.branch) e worktree mantidas em \(a.path): \(why); integre, salve à mão ou use --keep-branch")
+            }
+            if let u = commits.url { o["patch"] = .string(u.path) }
         }
         try await LaneWorktree.remove(lane, host: git)
         if !keepBranch {

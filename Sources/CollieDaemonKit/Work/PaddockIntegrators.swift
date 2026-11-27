@@ -79,13 +79,18 @@ enum FieldLand {
 
     /// Spec, answer 7: `<patches>/<name>-<n>.patch` (the lowest free n), `git diff <base>..<branch>`, 0600. `base` ""
     /// (a field found again by name): the merge base with the paddock's HEAD. Nil when git cannot say, there is no diff,
-    /// or it cannot be written.
-    static func patch(_ lane: Lane, name: String, dir: URL, host: any LoopHost, into patches: URL) async -> URL? {
+    /// or it cannot be written. `cap` (x1, a drop's): the diff by `laneGit` bounded there, not `git`'s 1 MiB.
+    static func patch(_ lane: Lane, name: String, dir: URL, host: any LoopHost, into patches: URL, cap: Int? = nil) async -> URL? {
         var base = lane.base
         if base.isEmpty, let mb = try? await host.git(["merge-base", "HEAD", lane.branch], in: dir), mb.status == 0 {
             base = mb.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard !base.isEmpty, let d = try? await host.git(["diff", "--binary", "\(base)..\(lane.branch)"], in: dir), d.status == 0, !d.truncated,
+        let args = ["diff", "--binary", "\(base)..\(lane.branch)"]
+        let d: ProcessResult?
+        if base.isEmpty { d = nil }
+        else if let cap { d = try? await host.laneGit(args, stdin: nil, timeout: .seconds(120), cap: cap, in: dir) }
+        else { d = try? await host.git(args, in: dir) }
+        guard let d, d.status == 0, !d.truncated,
               !d.stdout.isEmpty else { return nil }   // F5: no diff, no file
         let fm = FileManager.default
         guard (try? fm.createDirectory(at: patches, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return nil }

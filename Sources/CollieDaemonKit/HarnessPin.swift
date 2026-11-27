@@ -45,9 +45,10 @@ enum HarnessPin {
         return p
     }
 
-    /// The paddock's id; a terminal outside any paddock: its project root (hashed, a file name).
+    /// w3-6: the andar's id (its own base, copied from the paddock's at `andar new`); else the paddock's id; a terminal
+    /// outside any paddock: its project root (hashed, a file name).
     static func key(_ t: TerminalRecord, root: URL) -> String {
-        t.paddockId?.uuidString ?? SHA256.hash(data: Data(SignedAppCheck.realPath(root).utf8)).map { String(format: "%02x", $0) }.joined()
+        t.andarId?.uuidString ?? t.paddockId?.uuidString ?? SHA256.hash(data: Data(SignedAppCheck.realPath(root).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     static func file(_ key: String, daemonRoot: URL) -> URL {
@@ -101,12 +102,36 @@ extension CommandRouter {
     func harnessLoaded(_ t: TerminalRecord, root: URL) async -> (loaded: HarnessHook.Loaded, sha: String?) {
         let head = await Self.harnessHead(root: root)
         let f = HarnessPin.file(HarnessPin.key(t, root: root), daemonRoot: config.paths.root)
-        let repo = await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
-        let pin = HarnessPin.seeded(f, repo: repo)
+        // w3-6: an andar's terminal reads and raises the andar's base alone, never the paddock's or the repository's; an
+        // andar with none of its own (wave 1) is seeded from its paddock's (else the repository's) at its first read
+        let andar = t.andarId.flatMap { id in ws.andares.first { $0.id == id } }
+        let repo = t.andarId != nil ? nil : await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
+        let src: URL? = if let andar { await andarPinSource(andar) } else { repo }
+        let pin = HarnessPin.seeded(f, repo: src)
         let e = HarnessPin.effective(head.loaded, sha: head.sha, data: head.data, pin: pin)
         if let p = e.save { HarnessPin.save(p, to: f) }
         if let repo, HarnessPin.load(repo) == nil, let p = e.save ?? pin { HarnessPin.save(p, to: repo) }   // the repository's first base
         return (e.loaded, e.sha)
+    }
+
+    /// w3-6: where an andar's first base comes from: its paddock's pin, else the repository's (hc1); nil: neither.
+    private func andarPinSource(_ a: Andar) async -> URL? {
+        let own = HarnessPin.file(a.paddockId.uuidString, daemonRoot: config.paths.root)
+        if HarnessPin.load(own) != nil { return own }
+        guard let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { return nil }
+        return await HarnessPin.repoFile(root: ProjectRoot.resolve(cwd: p.path, paddock: p), daemonRoot: config.paths.root)
+    }
+
+    /// w3-6: `andar new` (before its first terminal and its event): the andar's base is a copy of its paddock's file
+    /// (else the repository's), frozen: a later adopt of the paddock does not move it. Neither: no file (its first
+    /// readable read becomes its base).
+    func seedAndarPin(_ a: Andar) async {
+        _ = HarnessPin.seeded(HarnessPin.file(a.id.uuidString, daemonRoot: config.paths.root), repo: await andarPinSource(a))
+    }
+
+    /// w3-6: `andar drop` (and an `andar new` undone): the andar's base goes with it.
+    func dropAndarPin(_ a: Andar) {
+        try? FileManager.default.removeItem(at: HarnessPin.file(a.id.uuidString, daemonRoot: config.paths.root))
     }
 
     /// hc1: `paddock.create` (worktree or `--folder`) gives the new paddock the repository's base before any terminal
@@ -131,15 +156,20 @@ extension CommandRouter {
     /// both); with no base anywhere, nothing to do.
     /// An unreadable one changes nothing.
     func harnessAdopt(_ r: Request) async throws(ProtocolError) -> JSONValue {
-        let root: URL, key: String
-        if let id = str(r, "paddock") {
+        let root: URL, key: String, andar: Bool
+        if let id = str(r, "andar") {   // w3-6: the andar's base alone
+            guard let a = ws.andares.first(where: { $0.id.uuidString == id }) else { throw ProtocolError(code: .notFound, message: "andar \(id) não existe") }
+            root = URL(fileURLWithPath: a.path); key = a.id.uuidString; andar = true
+        } else if let id = str(r, "paddock") {
             guard let p = ws.paddocks.first(where: { $0.id.uuidString == id }) else { throw ProtocolError(code: .notFound, message: "cercado \(id) não existe") }
-            root = ProjectRoot.resolve(cwd: p.path, paddock: p); key = p.id.uuidString
+            root = ProjectRoot.resolve(cwd: p.path, paddock: p); key = p.id.uuidString; andar = false
         } else if let id = str(r, "terminal"), let t = ws.terminals.first(where: { $0.id.uuidString == id }) {
             root = (try? await projectRoot(of: t)) ?? ProjectRoot.resolve(cwd: t.cwd, paddock: nil); key = HarnessPin.key(t, root: root)
+            andar = t.andarId != nil
         } else { throw ProtocolError(code: .invalidArgs, message: "harness.adopt pede paddock ou terminal") }
         let f = HarnessPin.file(key, daemonRoot: config.paths.root)
-        let repo = await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
+        // w3-6: an andar's adopt (or clear) never touches the repository's base; a cleared andar reseeds from its paddock
+        let repo = andar ? nil : await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
         if flag(r, "clear") {   // hc7 m5: the explicit way to drop a base; the repository's too, or the next read reseeds it
             for g in [f, repo].compactMap({ $0 }) { try? FileManager.default.removeItem(at: g) }
             return .object(["output": .string("linha de base da harness apagada; a próxima leitura fixa a do HEAD")])

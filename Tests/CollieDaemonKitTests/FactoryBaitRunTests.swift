@@ -238,4 +238,50 @@ private struct Rig {
             #expect(s.line.contains("2 execuções, 1 passou") && s.line.contains("sem isca: judge"), "\(s.line)")
         }
     }
+
+    /// The `factory.doctor` handler itself (through the socket, from a terminal in the project): the bait line in the text
+    /// and `baits` in the JSON, for no runs, one caught and one escaped, and an invalid results file (only its valid runs).
+    @Test func doctorHandlerShowsTheBaitLineAndJSON() async throws {
+        let dir = URL(fileURLWithPath: SignedAppCheck.realPath(FileManager.default.temporaryDirectory)).appendingPathComponent("fbrd-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data(#"{"gate": "swift test"}"#.utf8).write(to: dir.appendingPathComponent("collie-work.json"))
+        let results = dir.appendingPathComponent(FactoryBait.resultsPath)
+        try FileManager.default.createDirectory(at: results.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await withDaemon { d, p in
+            let s = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
+                                              args: ["name": .string("T"), "preset": .string("shell"), "cwd": .string(dir.path)]))
+            guard case .object(let so)? = s.result, case .string(let id)? = so["id"] else { Issue.record("\(s)"); return }
+            let token = try await tokenOf(d, id)
+            func doctor() async throws -> (String, JSONValue?) {
+                let r = try await send(p, Request(id: "c", terminalId: id, token: token, command: "factory.doctor", args: ["min": .number(0)]))
+                guard r.ok, case .object(let o)? = r.result, case .string(let out)? = o["output"] else { Issue.record("\(r)"); return ("", nil) }
+                return (out, o["baits"])
+            }
+            func baits(_ runs: Int, _ escaped: Int, _ without: [String]) -> JSONValue {
+                .object(["runs": .number(Double(runs)), "escaped": .number(Double(escaped)), "layersWithoutBait": .array(without.map(JSONValue.string))])
+            }
+            // no results file: the judge was never proven
+            var (out, j) = try await doctor()
+            #expect(out.contains("nenhuma isca executada") && out.contains("collie factory bait run"), "\(out)")
+            #expect(j == baits(0, 0, ["static", "judge"]))
+            // one caught, one escaped
+            let two = BaitResults(runs: [.init(bait: "a", date: "2026-11-27", caught: true, layer: .static, costSeconds: 1),
+                                         .init(bait: "b", date: "2026-11-27", caught: false, layer: .static, costSeconds: 1)])
+            try Data(two.render().utf8).write(to: results)
+            (out, j) = try await doctor()
+            #expect(out.contains("2 execuções, 1 passou") && out.contains("sem isca: judge") && !out.contains("nenhuma isca"), "\(out)")
+            #expect(j == baits(2, 1, ["judge"]))
+            // an invalid file: the doctor still answers, counting only the runs that parse alone
+            try Data(#"{"version": 1, "runs": [{"bait": "a", "date": "2026-11-27", "caught": false, "layer": "judge", "costSeconds": 1}, {"bait": "x"}]}"#.utf8).write(to: results)
+            (out, j) = try await doctor()
+            #expect(out.contains("1 execução, 1 passou") && out.contains("sem isca: static"), "\(out)")
+            #expect(j == baits(1, 1, ["static"]))
+            // not even JSON: no runs
+            try Data("lixo".utf8).write(to: results)
+            (out, j) = try await doctor()
+            #expect(out.contains("nenhuma isca executada"), "\(out)")
+            #expect(j == baits(0, 0, ["static", "judge"]))
+        }
+    }
 }

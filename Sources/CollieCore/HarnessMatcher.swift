@@ -329,6 +329,14 @@ public enum HarnessMatcher {
     ]
     /// hb4: operands a wrapper takes before the command (`timeout 5`, `chroot /new`, `script /dev/null`).
     static let wrapperOperands: [String: Int] = ["timeout": 1, "chroot": 1, "script": 1]
+    /// hc3: git's own subcommands, whose `git-<sub>` binary in `libexec/git-core` runs as `git <sub>`
+    /// (`git-lfs`, `git-crypt` are separate tools and stay out).
+    static let gitSubcommands: Set<String> = [
+        "push", "commit", "config", "checkout", "switch", "reset", "merge", "rebase", "cherry-pick", "revert", "am", "apply",
+        "restore", "stash", "update-index", "update-ref", "checkout-index", "read-tree", "write-tree", "commit-tree", "hash-object",
+        "branch", "tag", "fetch", "pull", "clean", "rm", "mv", "add", "notes", "replace", "worktree", "submodule", "symbolic-ref",
+        "filter-branch", "gc", "prune", "reflog", "send-pack", "receive-pack", "init", "clone", "remote", "var", "bisect", "format-patch",
+    ]
     static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"]
     /// hb4: a script path that is the shell's own stdin.
     static let stdinPaths: Set<String> = ["/dev/stdin", "/dev/fd/0", "-"]
@@ -438,7 +446,12 @@ public enum HarnessMatcher {
                 break
             }
             c.forms.append(join(w))
-            let name = first.text.split(separator: "/").last.map(String.init) ?? first.text
+            // hc3: `…/git-core/git-push` is `git push`; only the matcher sees the dashed form as git (the command is not rewritten)
+            if let base = first.text.split(separator: "/").last, base.hasPrefix("git-"), gitSubcommands.contains(String(base.dropFirst(4))) {
+                w = [Word(text: "git"), Word(text: String(base.dropFirst(4)))] + w.dropFirst()
+                c.forms.append(join(w))
+            }
+            let name = w[0].text.split(separator: "/").last.map(String.init) ?? w[0].text
             w.removeFirst()
             if name == "env" {
                 if let reason = try envOptions(&w, &c, depth: depth) { c.opaque = reason; break resolving }

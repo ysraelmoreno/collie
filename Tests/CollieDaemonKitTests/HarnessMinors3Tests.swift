@@ -163,7 +163,8 @@ private let withHarness = #"{ "version": 1, "smoke": "echo smoke", "harness": { 
             try await commit("collie-work.json", #"{ "version": 1, "smoke": "echo smoke" }"#, in: repo)
             let a = try await admin("harness.adopt", ["terminal": .string(tid)])
             #expect(!a.ok && (a.error?.message ?? "").contains(HarnessPin.noHarness), "\(a)")
-            #expect(HarnessPin.load(f) != nil && (try await mode()) == "block")
+            #expect(HarnessPin.load(f) != nil)
+            #expect(try await mode() == "block")
 
             // `clear` by a terminal: the admin's alone
             let byTerminal = try await send(p, Request(id: "a", terminalId: tid, token: tok, command: "harness.adopt", args: ["terminal": .string(tid), "clear": .bool(true)]))

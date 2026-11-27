@@ -167,12 +167,12 @@ extension CommandRouter {
             o["commit"] = .object(["run": .string(v(m.run)), "mode": .string(m.mode.rawValue)])
         }
         for d in h.deny { lines.append("  deny '\(v(d.match))': \(d.mode.rawValue)" + (d.message.map { " (\(v($0)))" } ?? "")) }
-        if !h.protect.isEmpty { lines.append("  protect: \(h.protect.map(v).joined(separator: ", "))") }
+        if !h.protect.isEmpty { lines.append("  protect: \(h.protect.map(v).joined(separator: ", ")) (\(h.protectMode.rawValue))") }
         for r in h.requireBefore { lines.append("  requireBefore '\(v(r.match))': rode \(v(r.check)) antes") }
         o["guardrails"] = .object([
             "deny": .array(h.deny.map { d in .object(["match": .string(v(d.match)), "mode": .string(d.mode.rawValue)]
                 .merging(d.message.map { ["message": .string(v($0))] } ?? [:]) { a, _ in a }) }),
-            "protect": .array(h.protect.map { .string(v($0)) }),
+            "protect": .array(h.protect.map { .string(v($0)) }), "protectMode": .string(h.protectMode.rawValue),
             "requireBefore": .array(h.requireBefore.map { .object(["match": .string(v($0.match)), "check": .string(v($0.check))]) })])
         return (lines, .object(o))
     }

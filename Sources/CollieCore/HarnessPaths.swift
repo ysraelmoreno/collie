@@ -14,6 +14,9 @@ extension HarnessMatcher {
         /// Absolute, or "" (no root: targets stay repository-relative).
         private(set) var dirs: [String]
         private(set) var lost: String?
+        /// hc4: the symbolic links an earlier command of the line created (absolute link, absolute source): a write
+        /// through one is a write to its source.
+        private(set) var aliases: [(link: String, to: String)] = []
 
         init(root: String?, cwd: String?) {
             self.root = root.map(HarnessMatcher.lexical)
@@ -39,6 +42,23 @@ extension HarnessMatcher {
             return HarnessMatcher.lexicalGuard(PathScope.realPath(path), config, root: realRoot)
         }
 
+        /// hc4: `path` as written and, through the aliases, the source it lands in.
+        func aliased(_ path: String) -> [String] {
+            [path] + aliases.compactMap { a in
+                path == a.link ? a.to : path.hasPrefix(a.link + "/") ? a.to + path.dropFirst(a.link.count) : nil
+            }
+        }
+
+        /// hc4: `c`'s `ln -s` links from each directory: (absolute link, absolute source; a relative source from the link's directory).
+        func links(_ c: Command, in here: [String]) -> [(link: String, to: String)] {
+            c.links.filter { !$0.from.dynamic && !$0.at.dynamic }.flatMap { l in
+                here.map { d in
+                    let at = resolve(l.at.text, in: d)
+                    return (at, resolve(l.from.text, in: String(at[..<(at.lastIndex(of: "/") ?? at.startIndex)])))
+                }
+            }
+        }
+
         /// The protected targets of `c` (as written, with their glob), and why it cannot tell when it cannot.
         func protectedWrites(_ c: Command, _ config: HarnessConfig) -> ([(String, String)], String?) {
             let writes = !c.writes.isEmpty || c.diff != nil
@@ -51,7 +71,10 @@ extension HarnessMatcher {
             }
             var hits: [(String, String)] = []
             for t in c.writes {
-                if let g = here.lazy.compactMap({ guardOf(resolve(t, in: $0), config) }).first { hits.append((t, g)) }
+                if let g = here.lazy.flatMap({ aliased(resolve(t, in: $0)) }).compactMap({ guardOf($0, config) }).first { hits.append((t, g)) }
+            }
+            for l in links(c, in: here) where !hits.contains(where: { $0.0 == l.to }) {
+                if let g = guardOf(l.to, config) { hits.append((l.to, g)) }
             }
             guard let diff = c.diff else { return (hits, nil) }
             // the diff file is opened from the command's directory; a `<` redirect, from the shell's
@@ -79,6 +102,11 @@ extension HarnessMatcher {
 
         /// After `c` ran: `cd`/`pushd` add their directory. `popd`, `cd -` and `pushd` alone go back to one already in the set.
         mutating func follow(_ c: Command) {
+            if lost == nil, !c.links.isEmpty {
+                var here = dirs
+                for d in c.chdirs where !d.dynamic && !d.pattern { here = here.map { resolve(d.text, in: $0) } }
+                aliases += links(c, in: here)
+            }
             guard lost == nil, let name = c.name, name == "cd" || name == "pushd", c.chdirs.isEmpty else { return }
             let ops = HarnessMatcher.operands(c.args)
             if let t = ops.first, t.dynamic || t.pattern { lost = "cd dinâmico"; return }

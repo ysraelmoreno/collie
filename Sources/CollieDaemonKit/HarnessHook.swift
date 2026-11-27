@@ -180,7 +180,7 @@ public enum HarnessHook {
         case "Edit", "Write", "MultiEdit", "NotebookEdit":
             guard let path = (input["file_path"] ?? input["notebook_path"]) as? String else { return oversize ? .deny(withWarning(tooLarge)) : .none }
             if let g = HarnessMatcher.protects(path: path, config: h, root: root, cwd: cwd) {
-                verdict = .block("'\(clean(path, 300))' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))
+                verdict = .of(HarnessMatcher.protectMode(g, h), "'\(clean(path, 300))' é protegido por harness.guardrails.protect '\(g)'", .protect(g))
             }
             let rel = HarnessMatcher.normalize(path: path, root: root)
             for e in h.edit where e.paths.contains(where: { fnmatch($0, rel, 0) == 0 }) {
@@ -222,14 +222,36 @@ public enum HarnessHook {
     /// With `turnEnd` and files changed in the turn: runs its `run` (or the areas of the files) and, failing in `ask`/`block`,
     /// blocks with the summarized output. At most `maxBlocks` in a row: the next Stop (`stop_hook_active`) is let through.
     /// A Stop that is not a continuation is a new turn: the count starts over. `ask` blocks too: a card cannot wait inside Stop.
+    /// hc4: `protectChanged` (the protected files that differ from the harness base, any writer) is `protectMode`'s
+    /// decision: `block` blocks the Stop (within the same `maxBlocks`), `ask`/`advisory` warn with the names.
     public static func stop(payload: Data, loaded: Loaded, loopRunning: Bool, files: [String], session: inout Session,
-                            run: Runner) async -> Reply {
+                            protectChanged: [String] = [], run: Runner) async -> Reply {
         let active = HookPayload.claudeStopHookActive(stdinJSON: payload) ?? false
         if !active { session.blocks = 0; session.files = [] }
         let all = session.files + files.filter { !session.files.contains($0) }
         func release() -> Reply { session.blocks = 0; session.files = []; return .none }
         if loopRunning { return release() }
         let (config, warning) = resolve(loaded, &session)
+        if let m = HarnessProtect.message(protectChanged), let h = config?.harness {
+            if h.protectMode == .block {
+                if session.blocks >= maxBlocks && active {
+                    _ = release(); return .notice("harness: arquivo protegido alterado bloqueou \(maxBlocks) vezes seguidas; o turno foi liberado\n" + m)
+                }
+                session.blocks += 1; session.files = all
+                return .block(m + "\nRestaure e termine o turno de novo (bloqueio \(session.blocks) de \(maxBlocks)).")
+            }
+            switch await turnEnd(config, warning, all: all, active: active, session: &session, run: run) {
+            case .block(let s): return .block(m + "\n" + s)
+            case .notice(let s): return .notice(m + "\n" + s)
+            default: return .notice(m)
+            }
+        }
+        return await turnEnd(config, warning, all: all, active: active, session: &session, run: run)
+    }
+
+    private static func turnEnd(_ config: ProjectWorkConfig?, _ warning: String?, all: [String], active: Bool,
+                                session: inout Session, run: Runner) async -> Reply {
+        func release() -> Reply { session.blocks = 0; session.files = []; return .none }
         guard let c = config, let t = c.harness?.turnEnd, !all.isEmpty else {
             _ = release(); return warning.map { .notice($0) } ?? .none
         }

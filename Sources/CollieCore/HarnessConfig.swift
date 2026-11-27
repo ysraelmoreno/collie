@@ -45,6 +45,10 @@ public struct HarnessConfig: Sendable, Equatable {
     public var turnEnd: TurnEnd?
     public var commit: Commit?
     public var deny: [Deny] = [], protect: [String] = [], requireBefore: [RequireBefore] = []
+    /// hc4: what a hit of `protect` is (`guardrails.protectMode`, default `block`): the write refused before it runs, and a
+    /// protected file changed against the harness base at the end of the turn and in `harness.check`.
+    /// The built-in protect (`collie-work.json`, `.collie/**`) is always `block`.
+    public var protectMode: Mode = .block
 
     public init() {}
 
@@ -113,7 +117,7 @@ public struct HarnessConfig: Sendable, Equatable {
             h.commit = Commit(run: try command(try required(c, "run", "harness.commit"), "harness.commit.run"), mode: try mode(c["mode"], "harness.commit.mode"))
         }
         if let v = o["guardrails"] {
-            let g = try object(v, "harness.guardrails", known: ["deny", "protect", "requireBefore"])
+            let g = try object(v, "harness.guardrails", known: ["deny", "protect", "protectMode", "requireBefore"])
             if let d = g["deny"] {
                 for (i, item) in try list(d, "harness.guardrails.deny", limit: maxDeny).enumerated() {
                     let ip = "harness.guardrails.deny[\(i)]"
@@ -125,6 +129,7 @@ public struct HarnessConfig: Sendable, Equatable {
             if let p = g["protect"] {
                 h.protect = try list(p, "harness.guardrails.protect", limit: maxProtect).enumerated().map { i, x in try pattern(x, "harness.guardrails.protect[\(i)]") }
             }
+            if g["protectMode"] != nil { h.protectMode = try mode(g["protectMode"], "harness.guardrails.protectMode") }
             if let r = g["requireBefore"] {
                 for (i, item) in try list(r, "harness.guardrails.requireBefore", limit: maxRequireBefore).enumerated() {
                     let ip = "harness.guardrails.requireBefore[\(i)]"
@@ -210,7 +215,7 @@ extension ProjectWorkConfig {
               b.turnEnd.map({ t in h.turnEnd.map { $0.run == t.run && $0.timeout == t.timeout && ge($0.mode, t.mode) } ?? false }) ?? true,
               b.commit.map({ c in h.commit.map { $0.run == c.run && ge($0.mode, c.mode) } ?? false }) ?? true,
               b.deny.allSatisfy({ d in h.deny.contains { $0.match == d.match && ge($0.mode, d.mode) } }),
-              Set(b.protect).isSubset(of: h.protect),
+              Set(b.protect).isSubset(of: h.protect), ge(h.protectMode, b.protectMode),
               b.requireBefore.allSatisfy(h.requireBefore.contains)
         else { return false }
         // the rules that name a check of the file: those commands are part of the rule

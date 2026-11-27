@@ -36,8 +36,10 @@ extension CommandRouter {
         case .stop:
             // hb5: the turn's files by state diff; the write tools' list (read before `plugin.hook` `stop` takes it) only orders them
             let files = loopRunning || loaded.config?.harness?.turnEnd == nil ? [] : await harnessTurnFiles(tid, root: root, hint: pluginTurn.peek(tid))
+            // hc4: protected files against the harness base, whoever wrote them
+            let changed = await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: loopRunning)
             reply = await HarnessHook.stop(payload: payload, loaded: loaded, loopRunning: loopRunning, files: files,
-                                           session: &session, run: run)
+                                           session: &session, protectChanged: changed, run: run)
         case .cursorPretool:
             let passed = await harnessCheckPassed(tid, root: root, loaded: loaded)
             reply = await HarnessHook.cursorPretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
@@ -63,14 +65,16 @@ extension CommandRouter {
     func harnessCursorTurnEnd(_ me: TerminalRecord, files hint: [String]) async -> String? {
         guard !reviewerHooksBare(me), let root = try? await projectRoot(of: me) else { return nil }
         let loaded = await harnessLoaded(me, root: root).loaded, loopRunning = await harnessLoopRunning(me)
-        guard !loopRunning, loaded.config?.harness?.turnEnd != nil else { return nil }
-        let files = await harnessTurnFiles(me.id, root: root, hint: hint)
-        guard !files.isEmpty else { return nil }
+        guard !loopRunning, let h = loaded.config?.harness, h.turnEnd != nil || !h.protect.isEmpty else { return nil }
+        let files = h.turnEnd == nil ? [] : await harnessTurnFiles(me.id, root: root, hint: hint)
+        let changed = await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: loopRunning)   // hc4
+        guard !files.isEmpty || !changed.isEmpty else { return nil }
         let key = HarnessHook.cursorTurnEndKey(me.id)
         let before = harnessSessions[key] ?? HarnessHook.Session()
         var session = before
         let text = await HarnessHook.cursorTurnEnd(loaded: loaded, loopRunning: loopRunning,
-                                                   files: files, session: &session, run: harnessRun ?? harnessRunner(for: me, in: root))
+                                                   files: files, session: &session, protectChanged: changed,
+                                                   run: harnessRun ?? harnessRunner(for: me, in: root))
         harnessSessions[key] = HarnessHook.Session.merge(harnessSessions[key], before: before, after: session)   // hb6 m6
         return text
     }
@@ -133,7 +137,8 @@ extension CommandRouter {
         guard let me = ws.terminals.first(where: { $0.id == tid }) else { throw ProtocolError(code: .notFound, message: "terminal desconhecido") }
         let root: URL
         do { root = try await projectRoot(of: me) } catch { throw ProtocolError(code: .unavailable, message: "sem projeto: \(error)") }
-        guard let c = await harnessLoaded(me, root: root).loaded.config else {
+        let loaded = await harnessLoaded(me, root: root).loaded
+        guard let c = loaded.config else {
             throw ProtocolError(code: .invalidArgs, message: "o collie-work.json commitado não existe ou não pôde ser lido")
         }
         guard let command = HarnessGitHooks.checkCommand(name, c) else {
@@ -141,7 +146,11 @@ extension CommandRouter {
         }
         // the tree the check ran on: hashed before it runs (an edit while it runs is a new tree)
         let tree = await HarnessEvidence.treeHash(root) ?? ""
-        let ran = await (harnessRun ?? harnessRunner(for: me, in: root))(command, HarnessGitHooks.runTimeout)
+        var ran = await (harnessRun ?? harnessRunner(for: me, in: root))(command, HarnessGitHooks.runTimeout)
+        // hc4: a protected file that differs from the harness base: `block` fails the check, `ask`/`advisory` warn
+        if let m = HarnessProtect.message(await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: false)) {
+            ran = HarnessHook.Ran(ok: ran.ok && c.harness?.protectMode != .block, output: ran.output + "\n" + m)   // at the end: the output is tailed
+        }
         harnessEvidence.record(HarnessEvidence.Record(name: name, passed: ran.ok && !tree.isEmpty, treeHash: tree), for: tid)
         return .object(["name": .string(name), "passed": .bool(ran.ok), "treeHash": .string(tree), "command": .string(command),
                         "output": .string(HarnessHook.tail(ran.output, HarnessGitHooks.maxMessage))])

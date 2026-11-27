@@ -106,7 +106,7 @@ public enum HarnessMatcher {
             if c.dynamicWrite { take(failClosed("alvo de escrita dinâmico", config)) }
             let (hits, unknown) = scope.protectedWrites(c, config)
             if let unknown { take(failClosed(unknown, config)) }
-            for (t, g) in hits { take(.block("'\(t)' é protegido por harness.guardrails.protect '\(g)'", rule: .protect(g))) }
+            for (t, g) in hits { take(.of(protectMode(g, config), "'\(t)' é protegido por harness.guardrails.protect '\(g)'", .protect(g))) }
             if c.openArgs, let name = c.name, name == "git" || firstWords.contains(where: { glob($0, name) }) {
                 take(failClosed("argumentos vindos da entrada (xargs/find -exec)", config))
             }
@@ -125,9 +125,20 @@ public enum HarnessMatcher {
         return scope.guardOf(scope.resolve(path, in: scope.dirs[0]), config)
     }
 
-    /// Lexical only: `path` normalized against `root`, then matched without case.
+    /// hc4: what a hit of glob `g` is: the built-ins always `block`, the file's globs `protectMode`.
+    public static func protectMode(_ g: String, _ config: HarnessConfig) -> HarnessConfig.Mode {
+        builtInProtect.contains(g) ? .block : config.protectMode
+    }
+
+    /// hc4: the file's own `protect` glob (never a built-in) that covers the repository-relative file `rel`, or nil.
+    public static func userProtect(_ rel: String, _ config: HarnessConfig) -> String? {
+        firstGlob(config.protect, normalize(path: rel).lowercased())
+    }
+
+    /// Lexical only: `path` normalized against `root`, then matched without case. hc4: the built-ins first, so a path
+    /// both cover is theirs (`block`).
     static func lexicalGuard(_ path: String, _ config: HarnessConfig, root: String?) -> String? {
-        let globs = config.protect + builtInProtect
+        let globs = builtInProtect + config.protect
         var p = normalize(path: path, root: root).lowercased()
         if p.hasPrefix("/") {
             guard let root else { return nil }
@@ -138,6 +149,11 @@ public enum HarnessMatcher {
         if let cut = p.firstIndex(where: { "*?[".contains($0) }) {
             p = String(p[..<cut]); p = p.contains("/") ? String(p[..<(p.lastIndex(of: "/") ?? p.startIndex)]) : ""
         }
+        return firstGlob(globs, p)
+    }
+
+    /// The first of `globs` that covers the lowercased relative path `p` (or a directory above what they protect).
+    static func firstGlob(_ globs: [String], _ p: String) -> String? {
         for g in globs {
             let gn = normalize(path: g).lowercased()
             if globFold(gn, p) || globFold(gn.replacingOccurrences(of: "**/", with: ""), p) || p.hasPrefix(gn + "/") { return g }
@@ -279,6 +295,8 @@ public enum HarnessMatcher {
         var unsets: [String] = [], envCleared = false
         var git: GitInfo?
         var writes: [String] = [], dynamicWrite = false
+        /// hc4: the symbolic links `ln -s` creates: (source as written, the link).
+        var links: [(from: Word, at: Word)] = []
         /// hb3: directories the command itself moves to first (`git -C`, `env -C`, `patch -d`), and the diff it applies.
         var chdirs: [Word] = [], diff: Diff?, reads: [Word] = []
         /// Why it cannot be judged (dynamic command word, shell reading stdin…).
@@ -703,7 +721,15 @@ public enum HarnessMatcher {
                 if o == "-t" || o == "--target-directory", let v { into.append(v) }
                 if o == "-d" || o == "--directory" { dirs = true }
             }
-            targets = into + (name == "mv" || (name == "install" && dirs) ? ops : into.isEmpty ? ops.suffix(1) : [])
+            // hc4: `ln`'s sources count too: a hard or symbolic link to a protected file is a way to write it
+            targets = into + (name == "mv" || name == "ln" || (name == "install" && dirs) ? ops : into.isEmpty ? ops.suffix(1) : [])
+            if name == "ln", args.contains(where: { $0.text == "--symbolic" || ($0.text.hasPrefix("-") && !$0.text.hasPrefix("--") && $0.text.contains("s")) }) {
+                // hc4: a relative source is read from the link's directory; the link is an alias for the writes after it
+                func base(_ w: Word) -> Word { Word(text: String(w.text.split(separator: "/").last ?? ""), dynamic: w.dynamic, pattern: w.pattern) }
+                if let dir = into.first { c.links = ops.map { ($0, prefixed(dir, base($0))) } }
+                else if ops.count == 1 { c.links = [(ops[0], base(ops[0]))] }
+                else if let at = ops.last { c.links = ops.dropLast().map { ops.count == 2 ? ($0, at) : ($0, prefixed(at, base($0))) } }
+            }
         case "rsync", "ditto", "scp": targets = positional.suffix(1).filter { !remote($0) }
         case "dd": targets = args.filter { $0.text.hasPrefix("of=") }.map { Word(text: String($0.text.dropFirst(3)), dynamic: $0.dynamic, pattern: $0.pattern) }
         case "curl":
@@ -764,6 +790,26 @@ public enum HarnessMatcher {
                 }
                 if let dd = g.args.firstIndex(where: { $0.text == "--" }) { targets = Array(g.args[(dd + 1)...]) }
                 else { targets = ops }   // ponytail: `git checkout <rev>` takes the rev too; only a rev named like a protected path asks
+            // hc4: the plumbing that writes the index or the tree (or an object from a file) names its paths
+            case "update-index", "checkout-index", "read-tree", "hash-object":
+                var extra: [Word] = [], write = sub != "hash-object"
+                let ops = operands(g.args, long: ["--prefix"]) { o, v in
+                    switch o {
+                    case "--stdin" where sub != "hash-object", "--index-info", "--stdin-paths": c.dynamicWrite = true   // paths from the input
+                    case "-a", "--all": extra.append(Word(text: "."))
+                    case "-w": write = true
+                    case "--prefix": if let v { extra.append(v) }
+                    default: break
+                    }
+                }
+                guard write else { return }
+                // `--cacheinfo mode,sha,path` and `tree:path`: the path is after the last `,` / the first `:`
+                targets = extra + ops.map { w in
+                    var t = Substring(w.text)
+                    if let comma = t.lastIndex(of: ",") { t = t[t.index(after: comma)...] }
+                    if let colon = t.firstIndex(of: ":") { t = t[t.index(after: colon)...] }
+                    return Word(text: String(t), dynamic: w.dynamic, pattern: w.pattern)
+                }.filter { !$0.text.isEmpty }
             case "apply":
                 var prefix: Word?
                 let files = operands(g.args, long: ["--directory", "--include", "--exclude", "--whitespace"]) { o, v in

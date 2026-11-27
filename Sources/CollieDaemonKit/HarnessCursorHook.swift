@@ -76,17 +76,27 @@ extension HarnessHook {
     /// The end of a Cursor turn (the daemon saw it idle) with files changed: runs `turnEnd` and, failing, returns the follow-up
     /// to type as the next message. Never blocks (there is no hook to block in): `block` counts as `advisory`, with the warning.
     /// At most `maxCursorFollowUps` per session; a loop in the paddock or no `turnEnd`: nil.
-    public static func cursorTurnEnd(loaded: Loaded, loopRunning: Bool, files: [String], session: inout Session, run: Runner) async -> String? {
-        guard !loopRunning, !files.isEmpty, session.followUps < maxCursorFollowUps else { return nil }
+    /// hc4: `protectChanged` (protected files that differ from the harness base) is always in the follow-up: Cursor has
+    /// no hook to block in, so every `protectMode` warns there.
+    public static func cursorTurnEnd(loaded: Loaded, loopRunning: Bool, files: [String], session: inout Session,
+                                     protectChanged: [String] = [], run: Runner) async -> String? {
+        let protect = HarnessProtect.message(protectChanged)
+        guard !loopRunning, !files.isEmpty || protect != nil, session.followUps < maxCursorFollowUps else { return nil }
         let (config, warning) = resolve(loaded, &session)
-        guard let c = config, let t = c.harness?.turnEnd, let command = turnEndCommand(t, config: c, files: files) else { return nil }
-        let r = await run(command, t.timeout)
-        guard !r.ok else { return nil }
-        session.followUps += 1
+        var failed: String?
         var lines = [String]()
         if let warning { lines.append(warning) }
-        if t.mode == .block { lines.append("aviso: " + cursorNoTurnEndHook) }
-        lines.append("harness.turnEnd falhou (\(clean(command, 300))):\n" + tail(r.output, maxStopSummary))
+        if let protect { lines.append(protect) }
+        if !files.isEmpty, let c = config, let t = c.harness?.turnEnd, let command = turnEndCommand(t, config: c, files: files) {
+            let r = await run(command, t.timeout)
+            if !r.ok {
+                if t.mode == .block { lines.append("aviso: " + cursorNoTurnEndHook) }
+                failed = "harness.turnEnd falhou (\(clean(command, 300))):\n" + tail(r.output, maxStopSummary)
+            }
+        }
+        guard protect != nil || failed != nil else { return nil }
+        session.followUps += 1
+        if let failed { lines.append(failed) }
         lines.append("Corrija o que falhou (aviso \(session.followUps) de \(maxCursorFollowUps) nesta sessão).")
         return lines.joined(separator: "\n")
     }

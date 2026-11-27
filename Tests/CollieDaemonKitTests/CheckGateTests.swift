@@ -132,6 +132,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
         await g.setCapacity(2)
         let ts = ["a", "b"].map { hold(g, .loop, $0, log, h) }
         #expect(await gateUntil(g) { $0.inUse == 2 })
+        #expect(await log.until { $0 == 2 })
         let c = hold(g, .loop, "c", log, h)
         #expect(await gateUntil(g) { $0.waiting.count == 1 && $0.inUse == 2 })
         await h.open()
@@ -244,6 +245,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
         await g.setCapacity(3)
         let ts = ["a", "b", "c"].map { hold(g, .loop, $0, log, h) }
         #expect(await gateUntil(g) { $0.inUse == 3 })
+        #expect(await log.until { $0 == 3 })
         await g.setCapacity(1)
         #expect(await g.snapshot().inUse == 3, "nothing running is stopped")
         let d = hold(g, .loop, "d", log, h4)

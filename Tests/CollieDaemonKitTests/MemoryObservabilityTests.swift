@@ -267,8 +267,11 @@ private func withEnv(_ body: (Env) async throws -> Void) async throws {
     let fake = FakeCurator()
     let repo = try await makeRepo()
     try await withDaemon(configure: { $0.curatorRunner = fake; $0.sandboxHome = home; $0.conversationIdle = .seconds(600) }) { d, p in
-        let r = try await send(p, Request(id: "x", token: d.adminToken, command: "admin.spawn", args: [
-            "name": .string("dev"), "preset": .string("shell"), "cwd": .string(repo.path)]), timeoutSeconds: 60)
+        var args: [String: JSONValue] = ["name": .string("dev"), "preset": .string("shell"), "cwd": .string(repo.path)]
+        // sandbox-exec can't nest: run from inside a sandboxed Collie terminal (a loop's check), the terminal is a free one
+        // (nothing here is about its sandbox; outside one it stays sandboxed, as before)
+        if !canSandbox { args["sandbox"] = .string("free") }
+        let r = try await send(p, Request(id: "x", token: d.adminToken, command: "admin.spawn", args: args), timeoutSeconds: 60)
         guard case .object(let o)? = r.result, case .string(let id)? = o["id"], let tid = UUID(uuidString: id) else {
             throw ProtocolError(code: .internal, message: "\(r)")
         }

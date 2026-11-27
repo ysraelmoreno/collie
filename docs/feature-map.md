@@ -227,6 +227,13 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   `export -n`, `declare`/`typeset +x` de `GIT_CONFIG*`/`GIT_DIR`/`GIT_WORK_TREE`/`GIT_EXEC_PATH`; `env -i`/`-`/
   `--ignore-environment` antes do git) e `gitAlias` (`git -c alias.*`, `git config … alias.*`, valor com `--no-verify`).
   `env` é lido com todas as opções. Num empate, a regra `deny` do dev dá o nome ao bloqueio.
+- **Evidência de check e arquivos do turno (hb5):** `collie harness check <gate|smoke|área>` (MCP `harness_check`, só
+  terminal) roda o check commitado no runner do terminal e grava `{nome, passou, treeHash}` por terminal
+  (`HarnessEvidence`; `treeHash` = HEAD mais status e hash de cada arquivo sujo ou não rastreado). `requireBefore` (no
+  `PreToolUse` e no `pre-push`) só passa com registro aprovado no mesmo `treeHash`; editar depois pede de novo. A recusa
+  diz "rode `collie harness check <nome>`". O `turnEnd` (Stop do Claude, Cursor ocioso) pega os arquivos por diff de
+  estado (`git status` + hash) entre o início do turno (`UserPromptSubmit`/`sessionStart`, ou o fim do anterior) e o
+  fim, então edição só pelo shell conta; a lista das ferramentas de escrita só ordena. Mais de 500 arquivos: `smoke`.
 - **Doutor da fábrica (U3):** `collie factory doctor [--json] [--min 0-3] [--terminal]` (só CLI) dá nota 0 a 3 por
   camada (`static`, `judge`, `verification`, `review`, `prose`, `guardrails`; FRACO 0-1, OK 2, FORTE 3) com evidência
   e próxima ação, lendo `collie-work.json` (com `factory`, U1), os scripts que os comandos citam e os `check-*.sh` (até

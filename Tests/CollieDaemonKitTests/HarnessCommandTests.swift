@@ -116,7 +116,7 @@ private func explain(_ call: (String, [String: JSONValue]) async throws -> Respo
             #expect(r.ok, "\(r)")
             #expect(field(r, "requires") == .array([.string("smoke")]))
             #expect(string(r, "mode") == "block")
-            #expect(string(r, "message") == "rode smoke antes")
+            #expect(string(r, "message") == "rode `collie harness check smoke` antes")
             #expect((string(r, "output") ?? "").contains("requireBefore exige: smoke"))
         }
     }

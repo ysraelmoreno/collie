@@ -110,6 +110,9 @@ public enum Commands {
                     params: [ParamSpec("paddock", .string, help: "The paddock's id"),
                              ParamSpec("terminal", .string, help: "Or a terminal's id: its paddock (or its project, outside any paddock)")],
                     timeoutSeconds: 30, exposedToMCP: false),
+        CommandSpec(name: "harness.check", summary: "Runs a check of the committed collie-work.json (gate, smoke or an area) in your terminal's sandbox and records it for this terminal and this tree state: harness requireBefore lets the command through only after a passing check on the same tree (any edit after it asks again). {name, passed, treeHash, output}; exits 1 when it fails (terminal only)",
+                    params: [ParamSpec("name", .string, positional: true, required: true, help: "gate|smoke|<area>")],
+                    timeoutSeconds: 630),
         CommandSpec(name: "harness.doctor", summary: "Your terminal's git hooks dir (harness h5): present, readable, not writable, both scripts executable. Missing or unreadable, git fails open. Exits 1 on a problem (terminal only)",
                     params: [], timeoutSeconds: 10, exposedToMCP: false),
         // Shepherd-only: the daemon checks isShepherd; every target must be within the Shepherd's leashes

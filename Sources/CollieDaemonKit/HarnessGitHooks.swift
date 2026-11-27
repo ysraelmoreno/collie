@@ -110,8 +110,10 @@ public enum HarnessGitHooks {
 
     /// `pre-commit`: `commit.run` (`"gate"`: the file's gate) failing is a refusal in `block`, a message in `advisory`,
     /// a card in `ask` (no answer: refused). `pre-push`: every `requireBefore` matching `git push` runs its check; one
-    /// failing refuses the push. A loop running, no harness or an unreadable one: exit 0.
+    /// failing refuses the push. A loop running, no harness or an unreadable one: exit 0. hb5: a check `checkPassed` says
+    /// passed on this tree (`harness.check`'s record) is not run again.
     public static func decide(_ hook: Hook, loaded: HarnessHook.Loaded, loopRunning: Bool, remote: String? = nil,
+                              checkPassed: (String) -> Bool = { _ in false },
                               run: HarnessHook.Runner, ask: HarnessHook.Asker) async -> Outcome {
         if loopRunning { return .pass }   // the loop has its own gate
         let c: ProjectWorkConfig
@@ -148,7 +150,7 @@ public enum HarnessGitHooks {
             for command in ["git push"] + (remote.map { ["git push " + AgentLaunch.quote($0)] } ?? []) {
                 _ = HarnessMatcher.evaluate(command: command, config: only) { if !requires.contains($0) { requires.append($0) }; return false }
             }
-            for name in requires {
+            for name in requires where !checkPassed(name) {
                 guard let command = checkCommand(name, c) else {
                     return Outcome(exit: 1, message: "harness.guardrails.requireBefore: o git push pede \(HarnessHook.clean(name, 100)) antes, e o collie-work.json não o define. " + honesty)
                 }

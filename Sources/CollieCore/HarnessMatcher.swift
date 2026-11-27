@@ -98,7 +98,7 @@ public enum HarnessMatcher {
                 take(.of(d.mode, d.message ?? "o comando bate com harness.guardrails.deny '\(d.match)'", .deny(d)))
             }
             for r in config.requireBefore where c.forms.contains(where: { glob(r.match, $0) }) && !checkPassed(r.check) {
-                take(.block("rode \(r.check) antes", rule: .requireBefore(r)))
+                take(.block("rode `collie harness check \(r.check)` antes", rule: .requireBefore(r)))   // hb5: the exact command
             }
             // hb1: `builtInProtect` is always on, so a write target it cannot see is never let through
             if c.dynamicWrite { take(failClosed("alvo de escrita dinâmico", config)) }

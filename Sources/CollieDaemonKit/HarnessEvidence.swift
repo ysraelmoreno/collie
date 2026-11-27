@@ -1,0 +1,80 @@
+import Foundation
+import CryptoKit
+import CollieCore
+
+/// hb5 (docs/superpowers/specs/harness2/hb5.md). M8: `requireBefore` passes only on a `harness.check` that passed in this
+/// terminal on the tree as it is now (`treeHash`); any edit after it is a new tree, so the check is owed again. M9: the
+/// files of a turn come from the tree's state (`git status` plus a hash per file) at its start and end, not from the write
+/// tools' list, so a turn that edits only through the shell (`sed -i`, codegen, `mv`) still runs `turnEnd`.
+public enum HarnessEvidence {
+    /// Above this many files a turn is "many": `turnEnd` `"areas"` runs `smoke` instead of picking areas.
+    public static let maxTurnFiles = 500
+
+    public struct Record: Sendable, Equatable {
+        public var name: String, passed: Bool, treeHash: String
+        public init(name: String, passed: Bool, treeHash: String) { self.name = name; self.passed = passed; self.treeHash = treeHash }
+    }
+
+    /// The last result of each check, per terminal: another terminal never inherits one. In the daemon's memory.
+    public struct Store: Sendable {
+        private var byTerminal: [UUID: [String: Record]] = [:]
+        public init() {}
+        public mutating func record(_ r: Record, for t: UUID) { byTerminal[t, default: [:]][r.name] = r }
+        /// A record of `name` that passed on `tree` (nil: no tree to compare, nothing passes).
+        public func passed(_ name: String, for t: UUID, tree: String?) -> Bool {
+            guard let tree, let r = byTerminal[t]?[name] else { return false }
+            return r.passed && r.treeHash == tree
+        }
+        public mutating func drop(_ t: UUID) { byTerminal[t] = nil }
+    }
+
+    /// Each path `git status` lists (tracked changes and untracked files, not ignored ones) → its status and content hash.
+    public typealias Snapshot = [String: String]
+
+    /// The worktree's changes against HEAD now; nil outside a repository.
+    /// ponytail: hashes every dirty file each call (O(dirty bytes)); a size+mtime cache if a huge dirty tree ever shows up
+    public static func snapshot(_ root: URL) async -> Snapshot? {
+        guard let r = try? await GitRunner.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: root, timeout: .seconds(30), cap: 8 << 20),
+              r.status == 0 else { return nil }
+        var out = Snapshot()
+        var fields = r.stdout.split(separator: "\0", omittingEmptySubsequences: true).makeIterator()
+        while let f = fields.next() {
+            guard f.count > 3 else { continue }
+            let xy = String(f.prefix(2)), path = String(f.dropFirst(3))
+            if xy.contains("R") || xy.contains("C") { _ = fields.next() }   // the rename's source follows
+            out[path] = xy + ":" + contentHash(root.appendingPathComponent(path))
+        }
+        return out
+    }
+
+    /// The paths whose status or content differ between two snapshots, sorted.
+    public static func changed(_ before: Snapshot, _ after: Snapshot) -> [String] {
+        Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }.sorted()
+    }
+
+    /// The turn's files: the state diff, with the write tools' files (`hint`) first (only an order hint: a hinted file the
+    /// diff does not show is left out).
+    public static func turnFiles(_ before: Snapshot, _ after: Snapshot, hint: [String]) -> [String] {
+        let all = changed(before, after), set = Set(all)
+        let first = hint.filter { set.contains($0) }
+        return first + all.filter { !first.contains($0) }
+    }
+
+    /// HEAD plus the worktree's changes (every dirty and untracked file's status and content): the same tree, the same hash.
+    /// nil outside a repository. Equivalent to hashing `git diff HEAD` and the untracked files, without a diff to cap.
+    public static func treeHash(_ root: URL) async -> String? {
+        guard let s = await snapshot(root) else { return nil }
+        let head = (try? await GitRunner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: root, timeout: .seconds(10)))?.stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = ([head] + s.sorted { $0.key < $1.key }.map { $0.key + "\0" + $0.value }).joined(separator: "\n")
+        return hex(SHA256.hash(data: Data(text.utf8)))
+    }
+
+    /// A file's SHA-256 ("-" when it cannot be read: gone, or a folder).
+    static func contentHash(_ f: URL) -> String {
+        guard let d = try? Data(contentsOf: f, options: .mappedIfSafe) else { return "-" }
+        return hex(SHA256.hash(data: d))
+    }
+
+    private static func hex(_ d: SHA256.Digest) -> String { d.map { String(format: "%02x", $0) }.joined() }
+}

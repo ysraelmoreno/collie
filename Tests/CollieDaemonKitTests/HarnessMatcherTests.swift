@@ -143,7 +143,7 @@ struct HarnessMatcherTests {
     @Test func requireBeforeBlocksUntilTheCheckPassed() {
         let r = HarnessConfig.RequireBefore(match: "git commit*", check: "gate")
         let h = config(deny: [], requireBefore: [r])
-        #expect(verdict("git commit -m x", h) == .block("rode gate antes", rule: .requireBefore(r)))
+        #expect(verdict("git commit -m x", h) == .block("rode `collie harness check gate` antes", rule: .requireBefore(r)))
         #expect(verdict("git -C . commit -m x", h).rule == .requireBefore(r))
         #expect(verdict("git commit -m x", h, passed: ["gate"]) == .allow)
         #expect(verdict("git status", h) == .allow)

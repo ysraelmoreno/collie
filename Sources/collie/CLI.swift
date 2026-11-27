@@ -181,7 +181,7 @@ enum CLI {
                 print(json ? jsonString(o["report"] ?? .null) + "\n" : render(cmd.command, result, json: false), terminator: "")
                 return o["passed"] == .bool(false) ? 1 : 0
             }
-            if cmd.command == "work.plan.lint" || cmd.command == "harness.doctor", case .object(let o) = result {   // F5, h5: refused exits 1
+            if cmd.command == "work.plan.lint" || cmd.command == "harness.doctor" || cmd.command == "harness.check", case .object(let o) = result {   // F5, h5: refused exits 1
                 print(render(cmd.command, result, json: json), terminator: "")
                 return o["passed"] == .bool(false) ? 1 : 0
             }

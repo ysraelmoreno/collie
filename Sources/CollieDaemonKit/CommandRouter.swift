@@ -142,6 +142,9 @@ actor CommandRouter {
     var harnessSessions: [String: HarnessHook.Session] = [:]
     /// h4: the harness's check runner and card (tests pass fakes); nil: the terminal's sandboxed check runner, and no card yet.
     var harnessRun: HarnessHook.Runner?
+    /// hb5: each terminal's `harness.check` results (by tree), and its tree's state at the start of the current turn.
+    var harnessEvidence = HarnessEvidence.Store()
+    var harnessTurnStart: [UUID: HarnessEvidence.Snapshot] = [:]
     var harnessAsk: HarnessHook.Asker?
     /// Turn notices waiting for each Shepherd to be idle, typed as one block (`noticeTurnEnded`).
     var turnNotices: [UUID: [String]] = [:]
@@ -608,6 +611,8 @@ actor CommandRouter {
                 return Response(id: req.id, ok: true, result: try await harnessGit(req, from: tid))
             case "harness.doctor":
                 return Response(id: req.id, ok: true, result: await harnessDoctor(from: tid))
+            case "harness.check":
+                return Response(id: req.id, ok: true, result: try await harnessCheck(req, from: tid))
             default:
                 guard Commands.spec(req.command)?.shepherdOnly == true else {
                     throw ProtocolError(code: .internal, message: "'\(req.command)' not implemented yet")
@@ -819,7 +824,7 @@ actor CommandRouter {
         await registry.remove(id)
         await auth.revoke(id)
         AgentLaunch.removeHooks(for: id, in: hooksDir)
-        pluginTurn.drop(id)
+        pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
         await memory.endSession(id)
         await design.callerGone(id.uuidString)
         await jobsGone(terminal: id)
@@ -1112,7 +1117,7 @@ actor CommandRouter {
 
     private func processExited(_ id: UUID, _ process: ObjectIdentifier) async {
         if await registry.process(id).map(ObjectIdentifier.init) == process {
-            pluginTurn.drop(id)
+            pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
             await memory.endSession(id); await jobsGone(terminal: id); await closeHeadless(of: id)
             await cursorTerminalEnded(id)   // Cursor has no session-end hook: the rest of its conversation now
             // the session's end for agents without a SessionEnd hook (Codex): its learnings become proposals

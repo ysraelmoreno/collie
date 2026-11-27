@@ -212,6 +212,7 @@ public enum HarnessHook {
     /// ponytail: area by path component, a `paths` per area in collie-work.json if names ever stop matching folders
     static func turnEndCommand(_ t: HarnessConfig.TurnEnd, config c: ProjectWorkConfig, files: [String]) -> String? {
         guard t.run == HarnessConfig.areasRun else { return t.run }
+        if files.count > HarnessEvidence.maxTurnFiles { return c.smoke }   // hb5: "many" files, no area picking
         let names = c.areas.keys.sorted().filter { a in files.contains { $0.lowercased().split(separator: "/").contains(Substring(a)) } }
         guard !names.isEmpty else { return c.smoke }
         guard case .success(let cmd) = c.composeCheck(areas: names) else { return nil }

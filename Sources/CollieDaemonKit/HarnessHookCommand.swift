@@ -28,16 +28,23 @@ extension CommandRouter {
         let reply: HarnessHook.Reply
         switch event {
         case .pretool:
+            let passed = await harnessCheckPassed(tid, root: root, loaded: loaded)
             reply = await HarnessHook.pretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
-                                              session: &session, ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet, an `ask` is refused
+                                              session: &session, checkPassed: passed,
+                                              ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet, an `ask` is refused
         case .stop:
-            // read before `plugin.hook` (`stop`) takes them: the claude-stop hook asks this first
-            reply = await HarnessHook.stop(payload: payload, loaded: loaded, loopRunning: loopRunning, files: pluginTurn.peek(tid),
+            // hb5: the turn's files by state diff; the write tools' list (read before `plugin.hook` `stop` takes it) only orders them
+            let files = loopRunning || loaded.config?.harness?.turnEnd == nil ? [] : await harnessTurnFiles(tid, root: root, hint: pluginTurn.peek(tid))
+            reply = await HarnessHook.stop(payload: payload, loaded: loaded, loopRunning: loopRunning, files: files,
                                            session: &session, run: run)
         case .cursorPretool:
+            let passed = await harnessCheckPassed(tid, root: root, loaded: loaded)
             reply = await HarnessHook.cursorPretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
-                                                    session: &session, ask: harnessAsk ?? { _ in nil })   // as Claude's: no card yet, refused
+                                                    session: &session, checkPassed: passed,
+                                                    ask: harnessAsk ?? { _ in nil })   // as Claude's: no card yet, refused
         case .prompt, .cursorStart:
+            // hb5: the turn starts here: its tree's state, for `turnEnd`'s diff
+            if !loopRunning, loaded.config?.harness?.turnEnd != nil, let s = await HarnessEvidence.snapshot(root) { harnessTurnStart[tid] = s }
             let head = (try? await GitRunner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: root, timeout: .seconds(10)))?.stdout ?? ""
             reply = await HarnessHook.prompt(loaded: loaded, loopRunning: loopRunning,
                                              state: head.trimmingCharacters(in: .whitespacesAndNewlines) + (loopRunning ? "+loop" : ""),
@@ -49,11 +56,16 @@ extension CommandRouter {
 
     /// h6: a Cursor turn ended (idle) with `files` changed: the `turnEnd` follow-up to type, or nil. Per terminal (one
     /// cursor-agent session per terminal).
-    func harnessCursorTurnEnd(_ me: TerminalRecord, files: [String]) async -> String? {
-        guard !files.isEmpty, !reviewerHooksBare(me), let root = try? await projectRoot(of: me) else { return nil }
+    /// hb5: `files` (the write tools') only orders the turn's files; the state diff decides them.
+    func harnessCursorTurnEnd(_ me: TerminalRecord, files hint: [String]) async -> String? {
+        guard !reviewerHooksBare(me), let root = try? await projectRoot(of: me) else { return nil }
+        let loaded = await harnessLoaded(me, root: root).loaded, loopRunning = await harnessLoopRunning(me)
+        guard !loopRunning, loaded.config?.harness?.turnEnd != nil else { return nil }
+        let files = await harnessTurnFiles(me.id, root: root, hint: hint)
+        guard !files.isEmpty else { return nil }
         let key = "\(me.id.uuidString)/cursor-turnEnd"
         var session = harnessSessions[key] ?? HarnessHook.Session()
-        let text = await HarnessHook.cursorTurnEnd(loaded: await harnessLoaded(me, root: root).loaded, loopRunning: await harnessLoopRunning(me),
+        let text = await HarnessHook.cursorTurnEnd(loaded: loaded, loopRunning: loopRunning,
                                                    files: files, session: &session, run: harnessRun ?? harnessRunner(for: me, in: root))
         harnessSessions[key] = session
         return text
@@ -73,8 +85,9 @@ extension CommandRouter {
             guard let top, !top.isEmpty, SignedAppCheck.realPath(URL(fileURLWithPath: top)) == SignedAppCheck.realPath(URL(fileURLWithPath: cwd))
             else { return HarnessGitHooks.Outcome.pass.json }
         }
-        let o = await HarnessGitHooks.decide(hook, loaded: await harnessLoaded(me, root: root).loaded, loopRunning: await harnessLoopRunning(me),
-                                             remote: str(r, "remote"), run: harnessRun ?? harnessRunner(for: me, in: root),
+        let loaded = await harnessLoaded(me, root: root).loaded
+        let o = await HarnessGitHooks.decide(hook, loaded: loaded, loopRunning: await harnessLoopRunning(me),
+                                             remote: str(r, "remote"), checkPassed: await harnessCheckPassed(tid, root: root, loaded: loaded), run: harnessRun ?? harnessRunner(for: me, in: root),
                                              ask: harnessAsk ?? { _ in nil })   // ponytail: no app card yet (as h4), an `ask` is refused
         return o.json
     }
@@ -89,6 +102,46 @@ extension CommandRouter {
         let note = "O hook de git segura o agente cooperativo; --no-verify e afins só são recusados no PreToolUse do Claude, e o push de verdade só pela proteção de branch no remoto."
         return .object(["output": .string((lines + [note]).joined(separator: "\n")), "passed": .bool(problems.isEmpty),
                         "path": .string(d.path), "problems": .array(problems.map { .string($0) })])
+    }
+
+    /// hb5: the files the turn changed: its tree's state now against the one at its start (the next turn starts from now).
+    /// No start seen (a daemon restart mid-turn): the write tools' `hint`. Outside a repository: the hint.
+    func harnessTurnFiles(_ tid: UUID, root: URL, hint: [String]) async -> [String] {
+        guard let now = await HarnessEvidence.snapshot(root) else { return hint }
+        defer { harnessTurnStart[tid] = now }
+        guard let start = harnessTurnStart[tid] else { return hint }
+        return HarnessEvidence.turnFiles(start, now, hint: hint)
+    }
+
+    /// hb5: `requireBefore`'s check: a `harness.check` of this terminal that passed on the tree as it is now. The tree is
+    /// hashed only when the harness has a `requireBefore`.
+    func harnessCheckPassed(_ tid: UUID, root: URL, loaded: HarnessHook.Loaded) async -> @Sendable (String) -> Bool {
+        guard loaded.config?.harness?.requireBefore.isEmpty == false else { return { _ in false } }
+        let tree = await HarnessEvidence.treeHash(root), store = harnessEvidence
+        return { store.passed($0, for: tid, tree: tree) }
+    }
+
+    /// hb5 `harness.check <gate|smoke|area>` (terminal only): runs the committed check with the terminal's runner (its
+    /// sandbox, as an ask's check) and records `{name, passed, treeHash}` for this terminal; `requireBefore` reads it.
+    func harnessCheck(_ r: Request, from tid: UUID) async throws(ProtocolError) -> JSONValue {
+        guard let name = str(r, "name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
+            throw ProtocolError(code: .invalidArgs, message: "name: gate, smoke ou o nome de uma área")
+        }
+        guard let me = ws.terminals.first(where: { $0.id == tid }) else { throw ProtocolError(code: .notFound, message: "terminal desconhecido") }
+        let root: URL
+        do { root = try await projectRoot(of: me) } catch { throw ProtocolError(code: .unavailable, message: "sem projeto: \(error)") }
+        guard let c = await harnessLoaded(me, root: root).loaded.config else {
+            throw ProtocolError(code: .invalidArgs, message: "o collie-work.json commitado não existe ou não pôde ser lido")
+        }
+        guard let command = HarnessGitHooks.checkCommand(name, c) else {
+            throw ProtocolError(code: .invalidArgs, message: "o collie-work.json commitado não define '\(HarnessHook.clean(name, 100))' (gate, smoke ou uma área)")
+        }
+        // the tree the check ran on: hashed before it runs (an edit while it runs is a new tree)
+        let tree = await HarnessEvidence.treeHash(root) ?? ""
+        let ran = await (harnessRun ?? harnessRunner(for: me, in: root))(command, HarnessGitHooks.runTimeout)
+        harnessEvidence.record(HarnessEvidence.Record(name: name, passed: ran.ok && !tree.isEmpty, treeHash: tree), for: tid)
+        return .object(["name": .string(name), "passed": .bool(ran.ok), "treeHash": .string(tree), "command": .string(command),
+                        "output": .string(HarnessHook.tail(ran.output, HarnessGitHooks.maxMessage))])
     }
 
     /// A loop runs in the terminal's paddock: the hooks allow everything (the loop has its own gate).

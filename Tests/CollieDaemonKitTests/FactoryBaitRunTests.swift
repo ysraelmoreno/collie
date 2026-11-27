@@ -104,7 +104,7 @@ private struct Rig {
     @Test func patchThatDoesNotApplyIsAnErrorAndRecordsNothing() async throws {
         try await Rig.with { rig in
             for id in ["torto", "sumido"] {
-                do { _ = try await rig.run(id); Issue.record("\(id) ran") } catch { #expect(error.code == .invalidArgs && error.message.contains("nada registrado"), "\(error.message)") }
+                do { _ = try await rig.run(id); Issue.record("\(id) ran") } catch let error as ProtocolError { #expect(error.code == .invalidArgs && error.message.contains("nada registrado"), "\(error.message)") }
             }
             #expect(rig.copies.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: rig.root.appendingPathComponent(FactoryBait.resultsPath).path))
@@ -113,10 +113,10 @@ private struct Rig {
 
     @Test func unknownIdAndMissingCatalogAreNotFound() async throws {
         try await Rig.with { rig in
-            do { _ = try await rig.run("nenhuma"); Issue.record("ran") } catch { #expect(error.code == .notFound) }
+            do { _ = try await rig.run("nenhuma"); Issue.record("ran") } catch let error as ProtocolError { #expect(error.code == .notFound) }
         }
         try await Rig.with(catalog: nil) { rig in
-            do { _ = try await rig.run("quebra"); Issue.record("ran") } catch { #expect(error.code == .notFound) }
+            do { _ = try await rig.run("quebra"); Issue.record("ran") } catch let error as ProtocolError { #expect(error.code == .notFound) }
             #expect(rig.copies.isEmpty)
         }
     }
@@ -124,7 +124,7 @@ private struct Rig {
     @Test func noGateIsAnErrorWithTheNextAction() async throws {
         try await Rig.with(work: #"{"areas": {"api": "swift test"}}"#) { rig in
             let seen = Seen()
-            do { _ = try await rig.run("quebra", seen: seen); Issue.record("ran") } catch { #expect(error.code == .invalidArgs && error.message.contains("gate")) }
+            do { _ = try await rig.run("quebra", seen: seen); Issue.record("ran") } catch let error as ProtocolError { #expect(error.code == .invalidArgs && error.message.contains("gate")) }
             #expect(seen.commands.isEmpty && rig.copies.isEmpty)
         }
     }
@@ -146,7 +146,7 @@ private struct Rig {
     @Test func timeoutOutOfRangeRefused() async throws {
         try await Rig.with { rig in
             for t in [0, 1801] {
-                do { _ = try await rig.run("quebra", timeout: t); Issue.record("\(t) ran") } catch { #expect(error.code == .invalidArgs) }
+                do { _ = try await rig.run("quebra", timeout: t); Issue.record("\(t) ran") } catch let error as ProtocolError { #expect(error.code == .invalidArgs) }
             }
             #expect(rig.copies.isEmpty)
         }
@@ -168,7 +168,7 @@ private struct Rig {
                     throw ProtocolError(code: .internal, message: "boom")
                 })
                 Issue.record("ran")
-            } catch { #expect(error.code == .internal) }
+            } catch let error as ProtocolError { #expect(error.code == .internal) }
             #expect(rig.copies.isEmpty)
         }
     }
@@ -183,7 +183,7 @@ private struct Rig {
             #expect(RatchetCLI.handleBaitRun(CommandRouter.baitRunJSON(second, root: rig.root), cwd: rig.root.path, err: { Issue.record("\($0)") }).1 == 1)
             let full = BaitResults(runs: Array(repeating: try #require(first.run), count: FactoryBait.maxRuns))
             try FactoryResultsWriter.write(full.render(), root: rig.root.path, rel: FactoryBait.resultsPath)
-            do { _ = try await rig.run("quebra"); Issue.record("ran past maxRuns") } catch { #expect(error.code == .invalidArgs && error.message.contains("\(FactoryBait.maxRuns)")) }
+            do { _ = try await rig.run("quebra"); Issue.record("ran past maxRuns") } catch let error as ProtocolError { #expect(error.code == .invalidArgs && error.message.contains("\(FactoryBait.maxRuns)")) }
         }
     }
 

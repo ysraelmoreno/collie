@@ -173,6 +173,10 @@ enum CLI {
         do { cmd = try await parse(argv) } catch { err(error.message); return 2 }
         if let e = RatchetCLI.refusal(cmd.command, cmd.args) { err(e); return 1 }   // F7a: before the measure runs
         if cmd.command == "harness.git" { return await harnessGit(cmd.args) }
+        if cmd.command == "harness.init" {   // i1: local to the owner's CLI, the daemon never sees it
+            return HarnessInitCLI.run(args: cmd.args, cwd: FileManager.default.currentDirectoryPath, env: ProcessInfo.processInfo.environment,
+                                      out: { print($0) }, err: err)
+        }
         do {
             let result = try await Client.call(cmd.command, cmd.args)
             if cmd.command == "android.install" && !json { return await followInstall(result) }   // prints the job lines itself

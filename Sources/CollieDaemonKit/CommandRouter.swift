@@ -441,6 +441,9 @@ actor CommandRouter {
 
     private func route(_ req: Request, peer: pid_t) async -> Response {
         do {
+            if req.command == "harness.init" {   // i1: the owner's CLI writes the file itself; the daemon never does
+                throw ProtocolError(code: .unauthorized, message: tr("harness init só no CLI do dono", "harness init only in the owner's CLI"))
+            }
             try preflight(req)
             if req.command.hasPrefix("admin.") {
                 try await adminOnly(req, peer: peer)

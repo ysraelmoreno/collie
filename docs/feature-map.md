@@ -218,6 +218,11 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   roda o `turnEnd` e, falhando, digita o resultado como follow-up (no máximo 3 por sessão); `block` vale como
   `advisory`, com o aviso em `collie harness explain` (tabela `pode bloquear` por camada, Claude e Cursor) e em
   `collie harness doctor` de um terminal Cursor.
+- **Presets de harness (i1):** `collie harness init [--preset minimo|estrito|semgrep] [--print]` (`HarnessPreset`,
+  `HarnessInitCLI`) escreve a seção `harness` no `collie-work.json` por inserção de texto (o resto do arquivo intacto),
+  relida com `ProjectWorkConfig.parse`. Só no CLI do dono: recusa dentro de um terminal do Collie, o roteador recusa
+  `harness.init` e o MCP não o expõe. Já tem `harness`: recusa. `estrito` exige `gate`. Vale depois do commit e do
+  `harness adopt` no app.
 - **Linha de base da harness (hb1):** por cercado, fora do worktree (`harness-pins/<cercado>.json` na pasta do daemon;
   `HarnessPin`): a primeira harness legível e o commit dela. Hooks, `harness explain` e `work config` aplicam a base; um
   HEAD igual ou mais estrito (`isAtLeastAsStrict`) vira a base sozinho, um mais frouxo (regra removida, modo rebaixado,

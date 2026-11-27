@@ -130,9 +130,11 @@ enum LaneWorktree {
         let u = URL(fileURLWithPath: a.path)
         let type = (try? FileManager.default.attributesOfItem(atPath: a.path))?[.type] as? FileAttributeType
         return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path && u.lastPathComponent == andarDirPrefix + a.name
-            && gitIdentity(u, branch: andarBranchPrefix + a.name, recorded: a.gitDir)
+            && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: andarBranchPrefix + a.name, recorded: a.gitDir))
     }
 
+    /// (`andarIntact` checks it only when a `.git` is there: without one no git dir is granted, and `vetLane` refuses
+    /// the summon.)
     /// x4: the git identity of the worktree `path`: its `.git` points at a git dir of the repository's `worktrees` named
     /// as the folder (`andar-x` → `<common>/worktrees/andar-x`), the one `recorded` at its birth when known, and (with
     /// `branch`) that git dir's HEAD is `refs/heads/<branch>`. An agent rewrites its own `.git`; one pointing it at

@@ -29,6 +29,11 @@ private func publish(_ store: HarnessEvidence.Store, _ t: UUID, _ repo: URL) asy
     return await HarnessHook.pretool(payload: try bash("npm publish"), loaded: try loaded(), loopRunning: false, root: repo.path,
                                      session: &s, checkPassed: { store.passed($0, for: t, tree: tree) }, ask: { _ in nil })
 }
+@discardableResult private func sh(_ args: [String], _ dir: URL) async throws -> String {
+    let r = try await GitRunner.run(args, in: dir)
+    #expect(r.status == 0, "git \(args) failed: \(r.stderr)")
+    return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+}
 private func edit(_ repo: URL, _ text: String = "edited\n") throws {
     try text.write(to: repo.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
 }

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the andares wave 2 (docs/superpowers/specs/andares-2/w2-*.md): scripts/check-andares-2.sh w2-1|w2-2|w2-3|w2-4|w2-5|w2-6
+# Checks of the andares wave 2 (docs/superpowers/specs/andares-2/w2-*.md): scripts/check-andares-2.sh w2-1|w2-2|w2-3|w2-4|w2-5|w2-6|w2-7
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?w2-1|w2-2|w2-3|w2-4|w2-5|w2-6}"
+ID="${1:?w2-1|w2-2|w2-3|w2-4|w2-5|w2-6|w2-7}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -33,5 +33,7 @@ case "$ID" in
   w2-6) suite AndarPaletteTests; suite AndarNeedsTests
         need "enum AndarPalette" Sources/CollieApp/AndarPalette.swift; need "enum AndarNeeds" Sources/CollieApp/AndarPalette.swift
         swift_min 12 --filter AndarPaletteTests --filter AndarNeedsTests --filter CommandPaletteEntriesTests --filter ContextTabsTests --filter SidebarAndaresTests --filter FeatureTourTests --filter AccessStripTests ;;
+  w2-7) suite AndarWave2FixTests
+        swift_min 10 --filter AndarWave2FixTests --filter AndarBarTests --filter ContextTabsTests --filter AndarCommandsTests --filter AndarTerminalTests --filter TodosBoardsTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

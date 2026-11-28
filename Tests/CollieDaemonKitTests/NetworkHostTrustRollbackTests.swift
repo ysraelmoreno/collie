@@ -8,13 +8,23 @@ import CollieNetwork
 
 /// n16: the host CA is not left trusted after a `detach-host` during the trust prompt, nor after a failed attach. A fake
 /// Mac answers `networksetup` and `security` from its state, logs every call (and the end of each `security` one), can
-/// fail a call once and park one (a pause point the test opens). Nothing touches this Mac.
+/// fail a call once and park one (a pause point the test opens; like the macOS prompt of a launched `security`, it ignores
+/// cancellation). Nothing touches this Mac.
 private final class Gate: @unchecked Sendable {
-    let stream: AsyncStream<Void>
-    private let cont: AsyncStream<Void>.Continuation
-    init() { (stream, cont) = AsyncStream.makeStream(of: Void.self) }
-    func wait() async { for await _ in stream {} }
-    func open() { cont.finish() }
+    private let s = OSAllocatedUnfairLock(initialState: (open: false, waiters: [CheckedContinuation<Void, Never>]()))
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let now = s.withLock { st -> Bool in
+                if st.open { return true }
+                st.waiters.append(c); return false
+            }
+            if now { c.resume() }
+        }
+    }
+    func open() {
+        let w = s.withLock { st -> [CheckedContinuation<Void, Never>] in st.open = true; defer { st.waiters = [] }; return st.waiters }
+        w.forEach { $0.resume() }
+    }
 }
 
 private final class FakeMac: @unchecked Sendable {
@@ -286,7 +296,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         await mac.keychainReached.wait()
         _ = try await s.detachHost(removeCA: true)
         for _ in 0..<20 { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(!mac.log.contains { $0.hasPrefix("security remove-trusted-cert") })   // waits for the open prompt
+        #expect(!mac.log.contains { $0.hasPrefix("security remove-trusted-cert") }, "\(mac.log)")   // waits for the open prompt
         mac.keychainGate.open()
         _ = await failed(attach)
         await s.keychainSettled()

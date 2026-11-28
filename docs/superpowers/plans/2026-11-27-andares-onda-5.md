@@ -4,7 +4,7 @@
 
 **Goal:** Depois do verde do pre-check, o landing decide por risco: sem `factory.land.auto` **sempre pergunta** (card no app, o dono aprova); com `auto`, aterrissa sozinho só se o diff cabe em `maxFiles/maxLines` e não toca `denyPaths`; um curador (agente que só julga) pode **subir** o risco para `ask`, nunca baixar; qualquer falha do curador é `ask`.
 
-**Architecture:** Três peças separadas, para o "só sobe" ser verificável: (1) a **regra determinística** `AndarRisk.decide` (pura, sobre as estatísticas do diff **que entra**: `base^{tree}..treeHash` do pre-check, não o diff da branch), (2) o **curador** `AndarCurator.judge`, que devolve só `ok` ou `ask` (o tipo não tem como produzir "auto") e roda pelo **mesmo mecanismo das personas de revisão** (cópia do commit em pasta própria, terminal revisor sem tarefa, nonce, JSON de veredito lido por `ReviewVerdict.parse`), sem ocupar vaga do `floors.maxChecks`, e (3) a **composição** `AndarRisk.combine`, onde `ask` é absorvente. O resultado `ask` vira um **card** persistido no andar (`Andar.decision`), respondido por comando admin do app.
+**Architecture:** Três peças separadas, para o "só sobe" ser verificável: (1) a **regra determinística** `AndarRisk.decide` (pura, sobre as estatísticas do diff **que entra**: `base^{tree}..treeHash` do pre-check, não o diff da branch), (2) o **curador** `AndarCurator.judge`, que devolve só `ok` ou `ask` (o tipo não tem como produzir "auto") e roda pelo **mesmo mecanismo das personas de revisão** (cópia do commit em pasta própria, terminal revisor sem tarefa, nonce, JSON de veredito lido por `ReviewVerdict.parse`), sem ocupar vaga do `andares.maxChecks`, e (3) a **composição** `AndarRisk.combine`, onde `ask` é absorvente. O resultado `ask` vira um **card** persistido no andar (`Andar.decision`), respondido por comando admin do app.
 
 **Tech Stack:** Swift 6 (SwiftPM), Swift Testing (`@Suite`, `@Test`), módulos CollieCore, CollieProtocol, CollieDaemonKit; git real em repositórios temporários e `LoopHost` falso (sem modelo, sem rede) nos testes.
 
@@ -26,7 +26,7 @@
 - O card respondido com "permitir" aterrissa **o que foi mostrado**: se o andar ganhou commit depois do card, o card morre e o dono é avisado; se só a base andou, o fluxo refaz o pre-check (onda 4) e aterrissa se verde.
 - Um terminal de agente não responde card nem lê o token admin.
 - O curador roda numa cópia só leitura do commit, fora da worktree do andar e do cercado; nada que ele escreva chega ao repositório; o terminal dele é dispensado e a pasta apagada em qualquer desfecho.
-- O curador não ocupa vaga de `floors.maxChecks` (contagem no teste) e não segura o lock por repositório.
+- O curador não ocupa vaga de `andares.maxChecks` (contagem no teste) e não segura o lock por repositório.
 
 ## File Structure
 - `Sources/CollieCore/FactoryProfile.swift` (modify): `LandRules.auto: LandAuto?`, `LandRules.curator: Bool`.

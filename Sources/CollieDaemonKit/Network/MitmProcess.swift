@@ -46,11 +46,12 @@ final class MitmProcess: Sendable {
     /// other connection is a TCP tunnel, never decrypted.
     static func args(port: Int, confdir: URL, addon: URL, rules: URL? = nil, target: String? = nil, upstreamCA: URL? = nil,
                      allowHosts: String? = nil) -> [String] {
-        ["--listen-host", "127.0.0.1", "-p", "\(port)", "--set", "confdir=\(confdir.path)", "--set", "http2=false", "-q", "-s", addon.path]
-            + (rules.map { ["--set", "collie_rules=\($0.path)"] } ?? [])
-            + (target.map { ["--set", "collie_target=\($0)"] } ?? [])
-            + (upstreamCA.map { ["--set", "ssl_verify_upstream_trusted_ca=\($0.path)"] } ?? [])
-            + (allowHosts.map { ["--set", "allow_hosts=\($0)"] } ?? [])
+        var a: [String] = ["--listen-host", "127.0.0.1", "-p", "\(port)", "--set", "confdir=\(confdir.path)", "--set", "http2=false", "-q", "-s", addon.path]
+        if let rules { a += ["--set", "collie_rules=\(rules.path)"] }
+        if let target { a += ["--set", "collie_target=\(target)"] }
+        if let upstreamCA { a += ["--set", "ssl_verify_upstream_trusted_ca=\(upstreamCA.path)"] }
+        if let allowHosts { a += ["--set", "allow_hosts=\(allowHosts)"] }
+        return a
     }
 
     private init(tool: MitmTool, port: Int, confdir: URL, addon: URL, runDir: URL, rules: URL?, target: String?, allowHosts: String?,

@@ -272,7 +272,8 @@ private extension CommandRouter {
         #expect(!mac.log.contains { $0.hasPrefix("ns -set") })
         #expect(mac.log.filter { $0.hasPrefix("security add-trusted-cert") }.count == 1)   // asked once, no loop
         #expect(mac.proxy(false) == charles && mac.proxy(true) == nil)
-        #expect(await s.isAttached("host") == false && !FileManager.default.fileExists(atPath: mac.stage.path))
+        let live = await s.isAttached("host")
+        #expect(!live && !FileManager.default.fileExists(atPath: mac.stage.path))
         await s.reconcileSessions()
         #expect(mac.log.filter { $0.hasPrefix("security add-trusted-cert") }.count == 1)
     }
@@ -318,7 +319,8 @@ private extension CommandRouter {
         let restore = after.firstIndex { $0 == "ns -setwebproxy Wi-Fi 10.0.0.2 8888" }, restart = after.firstIndex(of: "restart")
         let back = after.lastIndex { $0 == "ns -setwebproxy Wi-Fi 127.0.0.1 40500" }
         #expect(restore != nil && restart != nil && back != nil && restore! < restart! && restart! < back!, "\(after)")
-        #expect(mac.proxy(false) == SimulatorNetworkSetup.ours(40500) && await s.isAttached("host"))
+        let live = await s.isAttached("host")
+        #expect(mac.proxy(false) == SimulatorNetworkSetup.ours(40500) && live)
     }
 
     @Test func watchdogWithAFailedRestartLeavesTheMacOffOurProxy() async throws {
@@ -341,7 +343,8 @@ private extension CommandRouter {
         _ = try await s.detachHost(removeCA: false)
         #expect(mac.proxy(false) == charles && mac.proxy(true) == secureBefore)
         #expect(!FileManager.default.fileExists(atPath: mac.stage.path) && !mac.log.contains { $0.hasPrefix("security remove-trusted-cert") })
-        #expect(mac.state.withLock { $0.trusted } && obj(await s.hostStatus())["caTrusted"] == .bool(true))
+        let st = obj(await s.hostStatus())
+        #expect(mac.state.withLock { $0.trusted } && st["caTrusted"] == .bool(true))
     }
 
     @Test func removeCARemovesTheTrustEvenWithNoSession() async throws {
@@ -361,7 +364,8 @@ private extension CommandRouter {
         _ = try await s.attachHost(only: ["api.x.com"])
         await s.stop()
         #expect(mac.proxy(true) == charles && mac.proxy(false)?.enabled == false)
-        #expect(!FileManager.default.fileExists(atPath: mac.stage.path) && await s.isAttached("host") == false)
+        let live = await s.isAttached("host")
+        #expect(!FileManager.default.fileExists(atPath: mac.stage.path) && !live)
     }
 
     @Test func reconcileAtStartRestoresWhatACrashedDaemonLeft() async throws {

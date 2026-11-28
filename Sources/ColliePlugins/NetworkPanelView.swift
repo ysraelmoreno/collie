@@ -34,15 +34,21 @@ struct NetworkView: View {
         .task { await model.hostLoop() }
     }
 
+    static func hostLine(_ h: NetworkPanelModel.HostBanner) -> String {
+        let hosts: String = (h.hosts ?? []).joined(separator: ", ")
+        let flows: String = tr("\(h.flows ?? 0) fluxos", "\(h.flows ?? 0) flows")
+        let yes: String = (h.caTrusted ?? false) ? tr("sim", "yes") : tr("não", "no")
+        let ca: String = tr("CA do Collie confiada: ", "Collie's CA trusted: ") + yes
+        return tr("Hosts permitidos: ", "Allowed hosts: ") + hosts + " · " + flows + " · " + ca
+    }
+
     /// n5: while the whole Mac goes through Collie's proxy: what is opened, how much was kept, and the way out.
     private func hostBanner(_ h: NetworkPanelModel.HostBanner) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.shield").foregroundStyle(Color.collieAttention)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Interceptando o Mac inteiro", "Intercepting the whole Mac")).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText)
-                Text(tr("Hosts permitidos: ", "Allowed hosts: ") + (h.hosts ?? []).joined(separator: ", ")
-                     + " · " + tr("\(h.flows ?? 0) fluxos", "\(h.flows ?? 0) flows")
-                     + " · " + tr("CA do Collie confiada: ", "Collie's CA trusted: ") + ((h.caTrusted ?? false) ? tr("sim", "yes") : tr("não", "no")))
+                Text(Self.hostLine(h))
                     .font(.collieUI(12)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()

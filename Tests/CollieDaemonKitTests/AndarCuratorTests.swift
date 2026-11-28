@@ -32,7 +32,9 @@ private struct Fixture {
         try await commit(andarFile, andarText, in: andarDir, message: "feat: add \(andarFile)")
         if baseMoves { try await commit("base-only.txt", "BASE-ONLY-LINE\n", in: paddockDir, message: "base moved") }
         let andar = Andar(name: "a", paddockId: UUID(), branch: "collie/andar/a", base: base0, path: andarDir.path, createdAt: Date())
-        return Fixture(root: root, paddockDir: paddockDir, andarDir: andarDir, host: LoopFakeHost(dir: root), andar: andar)
+        let host = LoopFakeHost(dir: root)
+        try FileManager.default.createDirectory(at: host.root, withIntermediateDirectories: true)
+        return Fixture(root: root, paddockDir: paddockDir, andarDir: andarDir, host: host, andar: andar)
     }
 
     static func commit(_ file: String, _ text: String, in dir: URL, message: String) async throws {

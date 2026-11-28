@@ -139,7 +139,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             #expect(try r.tip() == owner, "a base built on `made` is never touched")
             #expect(!r.hasMarker, "the block the andar cannot take goes as an orphan")
             let a = await r.state()
-            #expect(a?.state == .descartado && a?.blockedReason == nil, "\(String(describing: a))")
+            // l4-15: the warning stays on the andar (its state kept), no longer only a stderr line
+            #expect(a?.state == .descartado && a?.blockedReason?.kind == .landInterrompido, "\(String(describing: a))")
         }
     }
 

@@ -115,6 +115,16 @@ actor NetworkService {
     private var hostTrustAddedBy: UUID?
     /// n16: a removal of the host CA failed with the CA still trusted: `hostStatus` warns, the poller retries it.
     private var pendingForget = false
+    /// n18: the pending removal's tries so far (at most `forgetMaxAttempts`, then only the warning) and when the next may
+    /// run (the poller's next pass after the first failure, `forgetBackoff` after the second). A refusal by the user
+    /// (`HostNetworkSetup.refused`) stops the retries at once: a macOS prompt is never reopened by itself. A new
+    /// `detach-host` starts over.
+    private var forgetAttempts = 0
+    private var forgetRetryAt: ContinuousClock.Instant?
+    private var forgetStalled = false
+    static let forgetMaxAttempts = 3
+    private let forgetBackoff: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
     /// n12: whether the host CA is trusted, as last seen (the trust of an attach, a removal, `hostStatus`'s check).
     private var hostCATrusted = false
     /// n12: the system proxy's one queue (FIFO), for the one stage simulators and `host` share: every attach, detach,
@@ -143,7 +153,9 @@ actor NetworkService {
          simulatorDevice: (any NetworkDevice)? = nil,
          hostDevice: HostNetworkSetup? = nil,
          startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)? = nil,
+         forgetBackoff: Duration = .seconds(60), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          emit: @escaping @Sendable (String, String, JSONValue) async -> Void) {
+        self.forgetBackoff = forgetBackoff; self.now = now
         self.capacity = capacity; self.pollInterval = pollInterval; self.stopBudget = stopBudget; self.rules = rules
         self.startProxy = startProxy; self.device = device; self.onlineEmulators = onlineEmulators; self.simulators = simulators
         self.simulatorDevice = simulatorDevice; self.hostDevice = hostDevice; self.startHostProxy = startHostProxy; self.emit = emit
@@ -242,11 +254,12 @@ actor NetworkService {
     /// queued after (`keychain`) and never awaited here: a macOS prompt must not keep the Mac on a dead proxy.
     func detachHost(removeCA: Bool) async throws(ProtocolError) -> JSONValue {
         guard hostDevice != nil else { throw ProtocolError(code: .unavailable, message: tr("modo host indisponível neste daemon", "host mode is not available in this daemon")) }
-        if !removeCA { pendingForget = false }   // n16: --keep-ca: the owner keeps it, a pending removal too goes
+        // n16: --keep-ca: the owner keeps it, a pending removal too goes; n18: and no attach takes it away later
+        if !removeCA { pendingForget = false; hostTrustAddedBy = nil }
         defer { if sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil { hostAllow = nil } }
         defer {
             if removeCA, sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil {
-                onKeychain { s, h in await s.forgetUnlessAttached(h) }
+                onKeychain { s, h in await s.forgetUnlessAttached(h, retry: false) }   // n18: asked again: tries start over
                 migrateLegacyCA()
             }
         }
@@ -267,7 +280,7 @@ actor NetworkService {
             o["caTrusted"] = .bool(hostCATrusted)
             return .object(o)
         }
-        let pending: [JSONValue] = pendingForget ? [.string(Self.caRemovalPending)] : []   // n16
+        let pending: [JSONValue] = pendingForget ? [.string(forgetStalled ? Self.caRemovalStalled : Self.caRemovalPending)] : []   // n16, n18
         if keychain != nil {
             o["keychain"] = .string("pending")
             if !pending.isEmpty { o["caWarnings"] = .array(pending) }
@@ -281,6 +294,10 @@ actor NetworkService {
 
     static var caStillTrusted: String { tr("CA do Collie ainda confiada", "Collie's CA still trusted") }
     static var caRemovalPending: String { tr("remoção da CA do Collie pendente (tentando de novo)", "removal of Collie's CA pending (retrying)") }
+    static var caRemovalStalled: String {
+        tr("remoção da CA do Collie pendente (recusada ou falhou \(forgetMaxAttempts) vezes; desligue o host de novo para tentar: admin.network.detach-host)",
+           "removal of Collie's CA pending (refused or failed \(forgetMaxAttempts) times; turn host off again to retry: admin.network.detach-host)")
+    }
     static var legacyStillTrusted: String { tr("CA do Collie ainda confiada (antiga)", "Collie's CA still trusted (old one)") }
     static func warnings(legacy: Bool) -> [JSONValue] { legacy ? [.string(legacyStillTrusted)] : [] }
 
@@ -316,22 +333,32 @@ actor NetworkService {
     /// again. An attach that starts while it runs waits for it (`forgetting`).
     /// n16: in the host CA's turn (after an attach's prompt under way); a removal that fails with the CA still trusted
     /// stays pending (`hostStatus` warns, the poller queues it again). Never on a restore path.
-    private func forgetUnlessAttached(_ h: HostNetworkSetup) async {
+    /// n18: `retry` (the poller's): one more try of the same removal; otherwise a new one (the tries start over). A skip
+    /// for an attach under way hands it the trust (`hostTrustAddedBy`): its rollback removes the CA if it fails.
+    private func forgetUnlessAttached(_ h: HostNetworkSetup, retry: Bool) async {
         let host = NetTarget.host.id
+        if !retry { forgetAttempts = 0; forgetStalled = false; forgetRetryAt = nil }
         _ = try? await onHostCA { () throws(ProtocolError) in
             guard sessions[host] == nil, attaching[host] == nil else {
                 FileHandle.standardError.write(Data("collied: host CA removal skipped: host is on again\n".utf8))
+                if let a = attaching[host] { hostTrustAddedBy = a.id }   // n18: the attach under way owns the trust now
                 pendingForget = false
                 return
             }
             forgetting = true
-            let removed = (try? await h.forget()) != nil
+            var failure: ProtocolError?
+            do { _ = try await h.forget() } catch { failure = error }
             forgetting = false
             forgetWaiters.forEach { $0.resume() }; forgetWaiters = []
-            if removed { hostCATrusted = false; pendingForget = false; return }
+            guard let failure else { hostCATrusted = false; pendingForget = false; forgetAttempts = 0; return }
             // not trusted at all (never was): nothing to retry
             pendingForget = await h.caTrusted(h.ca)
-            if pendingForget { startPolling() }
+            guard pendingForget else { return }
+            forgetAttempts += 1
+            // n18: a refusal is never asked again by itself; a failure, at most forgetMaxAttempts tries in all
+            forgetStalled = HostNetworkSetup.refused(failure) || forgetAttempts >= Self.forgetMaxAttempts
+            forgetRetryAt = forgetStalled ? nil : now() + (forgetAttempts == 1 ? .zero : forgetBackoff)
+            if !forgetStalled { startPolling() }
         }
     }
 
@@ -347,8 +374,12 @@ actor NetworkService {
     private func trustRolledBack(_ id: UUID, _ error: ProtocolError?) {
         guard hostTrustAddedBy == id else { return }
         hostTrustAddedBy = nil
-        guard error != Self.cancelled, !stopped else { return }
-        onKeychain { s, h in await s.forgetUnlessAttached(h) }
+        guard !stopped else { return }
+        if error == Self.cancelled {   // n18: re-attached meanwhile: the attach under way owns the trust now
+            if let a = attaching[NetTarget.host.id], a.id != id { hostTrustAddedBy = a.id }
+            return
+        }
+        onKeychain { s, h in await s.forgetUnlessAttached(h, retry: false) }
     }
 
     private func attachAny(_ serial: String) async throws(ProtocolError) -> JSONValue {
@@ -419,7 +450,8 @@ actor NetworkService {
             if host, let h = hostDevice {
                 try await onHostCA { () throws(ProtocolError) in   // n16: never alongside a removal of this CA
                     try stillAttaching(serial, id)   // detached while waiting: no prompt
-                    if try await h.trust(proxy.caCert) { hostTrustAddedBy = id }
+                    // n18: a trust that lands after a detach is the detach's to remove (or keep, --keep-ca), not this attach's
+                    if try await h.trust(proxy.caCert), attaching[serial]?.id == id { hostTrustAddedBy = id }
                     hostCATrusted = true
                 }
             }
@@ -855,8 +887,9 @@ actor NetworkService {
             }
         }
         await reconcileOrphanSystemProxy()
-        let host = NetTarget.host.id   // n16: a failed CA removal, queued again (one at a time)
-        if pendingForget, keychain == nil, sessions[host] == nil, attaching[host] == nil { onKeychain { s, h in await s.forgetUnlessAttached(h) } }
+        let host = NetTarget.host.id   // n16: a failed CA removal, queued again (one at a time); n18: bounded, with backoff
+        if forgetRetryable, keychain == nil, !hostCABusy, forgetRetryAt.map({ now() >= $0 }) ?? true,
+           sessions[host] == nil, attaching[host] == nil { onKeychain { s, h in await s.forgetUnlessAttached(h, retry: true) } }
         stopPollingIfIdle()
     }
 
@@ -988,6 +1021,8 @@ actor NetworkService {
     var systemProxyQueued: Int { systemProxyWaiters.count }
     /// The poller is running (tests).
     var polling: Bool { poller != nil }
+    /// n18: the attach under way owns the host CA's trust (its rollback removes it) (tests).
+    var hostTrustOwnedByAttach: Bool { hostTrustAddedBy != nil && hostTrustAddedBy == attaching[NetTarget.host.id]?.id }
 
     /// A detach's device side. n12: the system proxy's in its queue, and only while nothing re-attached the target (a
     /// session or an attach under way owns the stage then: undoing it would leave a live session with no stage).
@@ -1017,8 +1052,11 @@ actor NetworkService {
     }
 
     private func stopPollingIfIdle() {
-        if sessions.isEmpty && pendingDetach.isEmpty && !pendingForget { poller?.cancel(); poller = nil }
+        if sessions.isEmpty && pendingDetach.isEmpty && !forgetRetryable { poller?.cancel(); poller = nil }
     }
+
+    /// n18: a pending CA removal the poller still tries (not refused, tries left).
+    private var forgetRetryable: Bool { pendingForget && !forgetStalled }
 
     /// The addon's lines → flows → `network.flow`. Ends with the proxy's stdout (a restart starts a new reader).
     private func read(_ serial: String, _ proxy: any NetworkProxy) -> Task<Void, Never> {

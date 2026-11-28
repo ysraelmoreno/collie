@@ -77,7 +77,13 @@ struct HostNetworkSetup: Sendable {
         return true
     }
 
-    /// `detach-host --remove-ca`: the trust setting goes (`security remove-trusted-cert`).
+    /// n18: the user said no to the macOS prompt (`errAuthorizationCanceled`, -128): never asked again by itself.
+    static func refused(_ e: ProtocolError) -> Bool {
+        let m = e.message.lowercased()
+        return m.contains("canceled by the user") || m.contains("cancelled by the user") || m.contains("-128")
+    }
+
+        /// `detach-host --remove-ca`: the trust setting goes (`security remove-trusted-cert`).
     func removeCA(_ ca: URL) async throws(ProtocolError) -> String {
         _ = try await security(["remove-trusted-cert", ca.path])
         return "ca: removed"

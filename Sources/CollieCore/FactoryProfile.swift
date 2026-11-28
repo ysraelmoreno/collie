@@ -39,6 +39,9 @@ public struct FactoryProfile: Sendable, Equatable {
     public var autolandCI: String?, autolandTimeout: Int?
     // prose
     public var traps: [String] = []
+    /// l4-2: `factory.land`, the validated landing of an andar into its paddock's base (distinct from `land`, the
+    /// paddock's auto-land of `guardrails.land`). nil: the key is absent, validated landing is off (opt-in).
+    public var landing: LandRules?
 
     public init() {}
 
@@ -70,7 +73,9 @@ public struct FactoryProfile: Sendable, Equatable {
             case .duplicate(let p, let v): tr("'\(v)' aparece repetido em '\(p)'", "'\(v)' appears twice in '\(p)'")
             case .tooMany(let p, let n, let l): tr("'\(p)' tem \(n) itens; o limite é \(l)", "'\(p)' has \(n) items; the limit is \(l)")
             case .badBaseline(let p): tr("'\(p)' precisa ser caminho relativo ao repositório (sem '..', '.', parte vazia, '.git', '.collie' ou 'collie-work.json', sem '/' inicial, sem controle, até \(maxBaseline) caracteres)", "'\(p)' must be a path relative to the repository (no '..', '.', empty part, '.git', '.collie' or 'collie-work.json', no leading '/', no control characters, up to \(maxBaseline) characters)")
-            case .badChoice(let p, let v, let a): tr("'\(p)' é '\(v)'; use \(a.map { "'\($0)'" }.joined(separator: " ou "))", "'\(p)' is '\(v)'; use \(a.map { "'\($0)'" }.joined(separator: " or "))")
+            case .badChoice(let p, let v, let a):
+                tr("'\(p)' é '\(v)'; use \(a.map { "'\($0)'" }.joined(separator: " ou "))", "'\(p)' is '\(v)'; use \(a.map { "'\($0)'" }.joined(separator: " or "))")
+                    + (p == "factory.land.mode" && v == "pr" ? tr(" ('pr' é o botão \"Abrir PR\", não um modo de landing)", " ('pr' is the \"Open PR\" button, not a landing mode)") : "")
             case .outOfRange(let p, let v, let r): tr("'\(p)' é \(v); precisa ser inteiro de \(r.lowerBound) a \(r.upperBound)", "'\(p)' is \(v); must be an integer from \(r.lowerBound) to \(r.upperBound)")
             case .badText(let p): tr("'\(p)' precisa ser texto não vazio de até \(maxDestructiveText) caracteres, sem controle", "'\(p)' must be non-empty text of up to \(maxDestructiveText) characters, no control characters")
             case .badTrap(let p, let v): tr("id de armadilha inválido '\(v)' em '\(p)': use 8 caracteres hexadecimais minúsculos", "invalid pitfall id '\(v)' in '\(p)': use 8 lowercase hexadecimal characters")
@@ -85,7 +90,7 @@ public struct FactoryProfile: Sendable, Equatable {
 
     private static func read(_ factory: Any) throws -> FactoryProfile {
         var p = FactoryProfile()
-        let f = try object(factory, "factory", known: ["version", "static", "verification", "review", "guardrails", "prose", "autoland"])
+        let f = try object(factory, "factory", known: ["version", "static", "verification", "review", "guardrails", "prose", "autoland", "land"])
         guard let v = f["version"] else { throw ProfileError.missingField("factory.version") }
         guard let n = v as? NSNumber, !isBool(n) else { throw ProfileError.wrongType(path: "factory.version", expected: tr("número", "a number")) }
         guard n.doubleValue == 1 else { throw ProfileError.unsupportedVersion(n.stringValue) }
@@ -159,6 +164,7 @@ public struct FactoryProfile: Sendable, Equatable {
             if let c = a["ci"] { p.autolandCI = try command(c, "factory.autoland.ci") }
             if let t = a["timeoutSeconds"] { p.autolandTimeout = try integer(t, "factory.autoland.timeoutSeconds", budgetRange) }
         }
+        if let l = f["land"] { p.landing = try landRules(l) }
         if let pr = f["prose"] {
             let pr = try object(pr, "factory.prose", known: ["traps"])
             if let t = pr["traps"] {
@@ -173,6 +179,44 @@ public struct FactoryProfile: Sendable, Equatable {
             }
         }
         return p
+    }
+
+    /// `factory.land`: `tests`, `mode`, `base` and, only when `tests` is `"areas"`, `areas`. Whether `smoke` and the named
+    /// areas exist is `ProjectWorkConfig.parse`'s check: this parser sees only `factory`.
+    private static func landRules(_ v: Any) throws -> LandRules {
+        let path = "factory.land"
+        let o = try object(v, path, known: ["tests", "mode", "base", "areas"])
+        var r = LandRules()
+        if let t = o["tests"] {
+            let tp = "\(path).tests"
+            if let s = t as? String {
+                switch s {
+                case "smoke": r.tests = .smoke
+                case "areas": r.tests = .areas
+                default: throw ProfileError.badChoice(path: tp, value: s, allowed: ["smoke", "areas"])
+                }
+            } else if t is [String: Any] {
+                let c = try object(t, tp, known: ["command"])
+                r.tests = .command(try command(try required(c, "command", tp), "\(tp).command"))
+            } else { throw ProfileError.wrongType(path: tp, expected: tr("'smoke', 'areas' ou {\"command\": \"...\"}", "'smoke', 'areas' or {\"command\": \"...\"}")) }
+        }
+        if let m = o["mode"] {
+            guard let s = m as? String else { throw ProfileError.wrongType(path: "\(path).mode", expected: tr("texto", "text")) }
+            guard let mode = LandMode(rawValue: s), mode != .pr else { throw ProfileError.badChoice(path: "\(path).mode", value: s, allowed: ["merge", "squash", "rebase"]) }
+            r.mode = mode
+        }
+        if let b = o["base"] { r.base = try choice(b, "\(path).base") }
+        if r.tests == .areas, let a = o["areas"] {
+            let ap = "\(path).areas"
+            var names: [String] = []
+            for (i, x) in try list(a, ap, limit: maxPersonas).enumerated() {
+                let n = try areaName(x, "\(ap)[\(i)]")
+                guard !names.contains(n) else { throw ProfileError.duplicate(path: ap, value: n) }
+                names.append(n)
+            }
+            r.areas = names
+        }
+        return r
     }
 
     private static func object(_ v: Any, _ path: String, known: Set<String>) throws -> [String: Any] {
@@ -236,4 +280,23 @@ public struct FactoryProfile: Sendable, Equatable {
 
     private static func hasControl(_ s: String) -> Bool { s.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
     private static func isBool(_ n: NSNumber) -> Bool { CFGetTypeID(n) == CFBooleanGetTypeID() }
+}
+
+/// l4-2: what `factory.land.tests` runs in the landing pre-check: `smoke`, the changed files' areas plus `smoke`
+/// (`HarnessHook.turnEndCommand`'s rule, or `LandRules.areas` when listed), or one command run on its own (not chained).
+public enum LandTests: Sendable, Equatable {
+    case smoke, areas, command(String)
+}
+
+/// l4-2: `factory.land.base`. `protected`: the base takes no direct landing (the block is l4-5's).
+public enum LandBase: String, Sendable, Equatable, CaseIterable { case open, protected }
+
+/// l4-2: `factory.land`, always read from the commit at the paddock's HEAD (`AndarLandConfig`), never from the andar.
+public struct LandRules: Sendable, Equatable {
+    public var tests: LandTests, mode: LandMode, base: LandBase
+    /// Only read when `tests` is `.areas`; nil there: the areas come from the changed files.
+    public var areas: [String]?
+    public init(tests: LandTests = .smoke, mode: LandMode = .merge, base: LandBase = .open, areas: [String]? = nil) {
+        self.tests = tests; self.mode = mode; self.base = base; self.areas = areas
+    }
 }

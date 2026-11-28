@@ -64,6 +64,8 @@ public struct ProjectWorkConfig: Sendable, Equatable {
         case andaresMaxChecks(Int)
         /// w3-9: a key inside `andares` other than `maxChecks`.
         case unknownAndaresKey(String)
+        /// l4-2: `factory.land.tests` is `smoke` or `areas` and the file has no top-level `smoke`.
+        case landNeedsSmoke(tests: String)
 
         /// One line, in words. Names and keys come from the file: the renderer cleans them.
         public var message: String {
@@ -86,6 +88,7 @@ public struct ProjectWorkConfig: Sendable, Equatable {
             case .fieldsMax(let n): tr("'fields.max' em collie-work.json é \(n); use de \(FieldsConfig.maxRange.lowerBound) a \(FieldsConfig.maxRange.upperBound)", "'fields.max' in collie-work.json is \(n); use \(FieldsConfig.maxRange.lowerBound) to \(FieldsConfig.maxRange.upperBound)")
             case .invalidHarness(let e): e.message
             case .andaresMaxChecks(let n): tr("'andares.maxChecks' em collie-work.json é \(n); use de \(AndaresConfig.maxRange.lowerBound) a \(AndaresConfig.maxRange.upperBound)", "'andares.maxChecks' in collie-work.json is \(n); use \(AndaresConfig.maxRange.lowerBound) to \(AndaresConfig.maxRange.upperBound)")
+            case .landNeedsSmoke(let t): tr("factory.land.tests é '\(t)' mas o arquivo não define smoke", "factory.land.tests is '\(t)' but the file defines no smoke")
             case .unknownAndaresKey(let k): tr("chave desconhecida em 'andares' de collie-work.json: \(k) (só maxChecks)", "unknown key in collie-work.json's 'andares': \(k) (only maxChecks)")
             }
         }
@@ -128,6 +131,15 @@ public struct ProjectWorkConfig: Sendable, Equatable {
                 switch FactoryProfile.parse(f) {
                 case .success(let p): c.factory = p
                 case .failure(let e): throw ConfigError.invalidFactory(e)
+                }
+                // l4-2: after `smoke` and `areas`, which `factory.land` needs
+                if let l = c.factory?.landing {
+                    switch l.tests {
+                    case .smoke where c.smoke == nil: throw ConfigError.landNeedsSmoke(tests: "smoke")
+                    case .areas where c.smoke == nil: throw ConfigError.landNeedsSmoke(tests: "areas")
+                    default: break
+                    }
+                    if let n = l.areas?.first(where: { c.areas[$0] == nil }) { throw ConfigError.unknownArea(n, available: c.areas.keys.sorted()) }
                 }
             }
             if let v = o["fields"] {

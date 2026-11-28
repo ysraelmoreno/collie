@@ -200,9 +200,12 @@ private func settle(_ what: String, within: Duration = .seconds(10), _ cond: () 
 
     @Test func theAdminEnablesDisablesAndRemovesTheHostRule() async throws {
         try await withAgent { d, p, _ in
-            #expect(obj(try await admin(d, p, "network.rule-enable", ["id": "h1"]).result)["enabled"] == .bool(true))
-            #expect(obj(try await admin(d, p, "network.rule-disable", ["id": "h1"]).result)["enabled"] == .bool(false))
-            #expect(try await admin(d, p, "network.rule-remove", ["id": "h1"]).error == nil)
+            let on = try await admin(d, p, "network.rule-enable", ["id": "h1"])
+            #expect(obj(on.result)["enabled"] == .bool(true), "\(on)")
+            let off = try await admin(d, p, "network.rule-disable", ["id": "h1"])
+            #expect(obj(off.result)["enabled"] == .bool(false), "\(off)")
+            let rm = try await admin(d, p, "network.rule-remove", ["id": "h1"])
+            #expect(rm.error == nil, "\(rm)")
             #expect(await d.router.network.rules.all().map(\.id) == ["a1"])
         }
     }
@@ -243,7 +246,8 @@ private func settle(_ what: String, within: Duration = .seconds(10), _ cond: () 
             let panel = await d.router.n11Panel(leashedTo: nil)
             let attach = Task { try await admin(d, p, "network.attach", ["target": .string(sim)]) }
             #expect(await settle("the attach is under way") { rig.starts == 1 })
-            #expect(await net.attachedOrAttaching == [sim] && await net.attached.isEmpty)
+            #expect(await net.attachedOrAttaching == [sim])
+            #expect(await net.attached.isEmpty)
             try await d.router.remove(panel)
             #expect(await settle("the attach under way was cancelled") { await net.attachedOrAttaching.isEmpty })
             rig.gate.open()   // the attach ends now: it must undo what it did

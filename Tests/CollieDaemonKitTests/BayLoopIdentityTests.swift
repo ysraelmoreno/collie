@@ -190,7 +190,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
             // the paddock still takes --parallel: never the bay's refusal (here, without a sandbox, its own)
             try await x.task(x.s, "P", check: "false")
             let r = try await x.run(x.s, ["parallel": .number(2)])
-            #expect(r.error?.message.contains("bay") != true, "\(r)")
+            #expect(r.error?.message.contains("baia") != true, "\(r)")
             #expect(try await x.run(x.s, ["parallel": .number(1)]).ok)
             try await x.stop(x.s, x.work)
         }

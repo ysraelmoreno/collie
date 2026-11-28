@@ -43,10 +43,10 @@ extension CommandRouter {
         }
         if r.command == Commands.networkTargets { return await network.targets(terminals: await networkTerminals(caller), owner: caller == nil) }
         if r.command == "network.status", given == NetTarget.host.id { return await network.hostStatus() }
-        if r.command == "network.status", given == nil, await Self.defaultable(network.attached).isEmpty {
+        if r.command == "network.status", given == nil, Self.defaultable(await network.attached, own: own).isEmpty {
             return .object(["attached": .bool(false)])
         }
-        let serial = try await networkSerial(r)
+        let serial = try await networkSerial(r, own: own)
         switch r.command {
         case "network.attach": return try await network.attach(serial)
         case "network.detach": return try await network.detach(serial, purge: r.args["purge"] == .bool(true))
@@ -116,8 +116,12 @@ extension CommandRouter {
         let rules = network.rules
         func visible(_ rule: MapRule) -> Bool {
             guard let me = caller else { return true }
+            // n9: an app rule aimed at another terminal's `term:` is that terminal's business, not this one's
+            if let t = rule.target, NetTarget(id: t)?.kind == "terminal", t != NetTarget.terminal(me.id).id { return false }
             return rule.owner == me.id || (own == nil && rule.owner == nil)
         }
+        // n9: a terminal reads rules with credentials masked (a rule copied `--from` a flow carries its Set-Cookie)
+        func out(_ rule: MapRule) -> JSONValue { NetworkService.ruleJSON(rule, mask: caller != nil) }
         func seen(_ id: String) async throws -> MapRule {
             let rule = try await rules.rule(id)
             guard visible(rule) else { throw ProtocolError(code: .notFound, message: "No rule '\(id)'") }
@@ -134,26 +138,26 @@ extension CommandRouter {
             if let path = str(r, "file") { body = try await ruleBodyFile(path, r, caller: caller, flag: "--file") }
             if let own, str(r, "from") != nil, !(await network.isAttached(own)) { throw Self.noNet(own) }
             var serial: String?
-            if str(r, "from") != nil { if let own { serial = own } else { serial = try await networkSerial(r) } }
+            if str(r, "from") != nil { if let own { serial = own } else { serial = try await networkSerial(r, own: caller.map { NetTarget.terminal($0.id).id }) } }
             var rule = try await network.makeRule(r.args, bodyFile: body, serial: serial)
             rule.target = str(r, "target").flatMap { $0.isEmpty ? nil : $0 }   // checked by networkCommand (targetArg)
             if let own, let me = caller {   // its own session: owned, scoped, born as asked
                 rule.owner = me.id; rule.target = own
-                return NetworkService.ruleJSON(try await rules.add(rule))
+                return out(try await rules.add(rule))
             }
             let wanted = rule.enabled
             if caller != nil { rule.enabled = false }   // a terminal's rule is born off; only the card turns it on
             rule = try await rules.add(rule)
             if let me = caller, wanted { try await approveRule(rule, by: me) }
-            return NetworkService.ruleJSON(try await rules.rule(rule.id))
-        case "network.rule-list": return .array(await rules.all().filter(visible).map(NetworkService.ruleJSON))
+            return out(try await rules.rule(rule.id))
+        case "network.rule-list": return .array(await rules.all().filter(visible).map(out))
         case "network.rule-remove": try await rules.remove(try await seen(try need(r, "id")).id); return .object([:])
         case "network.rule-enable", "network.rule-disable":
             let rule = try await seen(try need(r, "id"))
             let on = r.command == "network.rule-enable"
             if on, let me = caller, rule.owner != me.id, !rule.enabled { try await approveRule(rule, by: me) }
             try await rules.setEnabled(rule.id, on)
-            return NetworkService.ruleJSON(try await rules.rule(rule.id))
+            return out(try await rules.rule(rule.id))
         case "network.rule-clear":
             if caller == nil { await rules.clear() } else { await rules.remove(ids: Set(await rules.all().filter(visible).map(\.id))) }
             return .object([:])
@@ -271,7 +275,17 @@ extension CommandRouter {
         return out
     }
 
-    private func networkSerial(_ r: Request) async throws(ProtocolError) -> String {
+    /// `own`: the calling terminal's `term:` (nil: the app). n9: whatever is resolved, a terminal never lands on `host` nor
+    /// on another terminal's `term:` (`notFound`: it does not exist for this caller).
+    private func networkSerial(_ r: Request, own: String?) async throws(ProtocolError) -> String {
+        let s = try await resolveSerial(r, own: own)
+        if own != nil, s == NetTarget.host.id || (NetTarget(id: s)?.kind == "terminal" && s != own) {
+            throw ProtocolError(code: .notFound, message: "No network session '\(s)'")
+        }
+        return s
+    }
+
+    private func resolveSerial(_ r: Request, own: String?) async throws(ProtocolError) -> String {
         let given = try Self.targetArg(serial: str(r, "serial"), target: str(r, "target"))
         if r.args["all-sims"] == .bool(true) {   // every booted simulator through the Mac's proxy: target sim:*
             if let given, given != "sim:*" { throw ProtocolError(code: .invalidArgs, message: "--all-sims is target sim:*, not \(given)") }
@@ -280,7 +294,7 @@ extension CommandRouter {
         if let s = given { return s }
         let candidates = r.command == "network.attach"
             ? try await devices.devices().filter { $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial)
-            : Self.defaultable(await network.attached)
+            : Self.defaultable(await network.attached, own: own)
         switch candidates.count {
         case 1: return candidates[0]
         case 0: throw ProtocolError(code: .invalidArgs, message: r.command == "network.attach" ? "No emulator online" : "No emulator is being captured")
@@ -288,27 +302,32 @@ extension CommandRouter {
         }
     }
 
-    /// The sessions a command without `--target` may fall to: never `host` (named only, by the owner).
-    static func defaultable(_ attached: [String]) -> [String] { attached.filter { $0 != NetTarget.host.id } }
+    /// The sessions a command without `--target` may fall to: never `host` (named only, by the owner). n9: for a
+    /// terminal (`own`, its `term:`), never another terminal's `term:` either.
+    static func defaultable(_ attached: [String], own: String? = nil) -> [String] {
+        attached.filter { $0 != NetTarget.host.id && (own == nil || NetTarget(id: $0)?.kind != "terminal" || $0 == own) }
+    }
 
     /// A network event for `serial`, to every network panel (panels are not bound to a serial: the payload names it).
     func networkEmitted(serial: String, name: String, payload: JSONValue) async {
         for p in ws.panels where p.pluginId == "network" {
-            // n5: a host flow goes to the app only, never into the panel's event ring a leashed agent reads (`events`)
-            if serial == NetTarget.host.id { await hub.emit(.pluginEvent(panel: p.id, name: name, payload: payload)); continue }
+            // n5: a host flow goes to the app only, never into the panel's event ring a leashed agent reads (`events`).
+            // n9: a `term:` flow too: its owner reads it through its own commands, no other agent through a panel
+            if serial == NetTarget.host.id || NetTarget(id: serial)?.kind == "terminal" { await hub.emit(.pluginEvent(panel: p.id, name: name, payload: payload)); continue }
             await pluginEmitted(panel: p.id, name: name, payload: payload)
         }
     }
 
-    /// The last network panel closed: every capture stops and its device is restored (in the background: closing a
-    /// panel must not wait on adb). Captures the app started with no panel open are left alone.
+    /// The last network panel closed: every capture that lives by a panel (emulators, simulators) stops and its device
+    /// is restored (in the background: closing a panel must not wait on adb). n9: a `term:` (`summon --net`) is skipped:
+    /// its environment points at its proxy for the terminal's whole life; `host` too: it is the app's (its banner,
+    /// `admin.network.detach-host`).
     func networkPanelClosed(_ p: Panel) async {
         guard !ws.panels.contains(where: { $0.pluginId == "network" }) else { return }
-        let network = network, serials = await network.attached   // these, not whatever is attached when the task runs
-        // n5: `host` too: its banner lives in the panel, and the whole Mac never stays proxied with no banner on screen
-        Task {
-            for s in serials where s != NetTarget.host.id { _ = try? await network.detach(s) }
-            if serials.contains(NetTarget.host.id) { _ = try? await network.detachHost(removeCA: false) }
-        }
+        let network = network, serials = await network.attached.filter(Self.panelBound)   // these, not whatever is attached when the task runs
+        Task { for s in serials { _ = try? await network.detach(s) } }
     }
+
+    /// A session that a network panel holds up (an emulator, a simulator): not `host`, not a `term:`.
+    static func panelBound(_ id: String) -> Bool { id != NetTarget.host.id && NetTarget(id: id)?.kind != "terminal" }
 }

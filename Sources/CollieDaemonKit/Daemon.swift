@@ -41,6 +41,8 @@ public struct DaemonConfig: Sendable {
     public var mitmdumpPath: URL?
     /// Tests: a fake capture proxy per session (nil: mitmdump).
     var networkProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
+    /// Tests: the whole network service, built around the router's event sink (fake devices, simulators, host).
+    var networkService: (@Sendable (_ emit: @escaping @Sendable (String, String, JSONValue) async -> Void) -> NetworkService)?
     /// How long a terminal's map rule waits for the user's card (seconds; tests shorten it).
     public var ruleCardWait: Double = PluginManifest.confirmWait
     /// How long `collie work run` waits for the owner's approval card (seconds; tests shorten it).

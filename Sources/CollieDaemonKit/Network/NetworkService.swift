@@ -352,10 +352,13 @@ actor NetworkService {
     static let secretHeaders: Set<String> = ["authorization", "proxy-authorization", "cookie", "set-cookie"]
     static let maskedValue = "••• (masked; --reveal on your own term:)"
 
+    static func hideSecrets(_ hs: [Header]) -> [Header] {
+        hs.map { secretHeaders.contains($0.name.lowercased()) ? Header(name: $0.name, value: maskedValue) : $0 }
+    }
+
     static func masked(_ f: Flow) -> Flow {
         var f = f
-        func hide(_ hs: [Header]) -> [Header] { hs.map { secretHeaders.contains($0.name.lowercased()) ? Header(name: $0.name, value: maskedValue) : $0 } }
-        f.reqHeaders = hide(f.reqHeaders); f.resHeaders = hide(f.resHeaders)
+        f.reqHeaders = hideSecrets(f.reqHeaders); f.resHeaders = hideSecrets(f.resHeaders)
         return f
     }
 
@@ -444,7 +447,8 @@ actor NetworkService {
     /// Every rule, in order, without bodies (`bodySize` instead).
     func ruleList() async -> JSONValue { .array(await rules.all().map(Self.ruleJSON)) }
 
-    static func ruleJSON(_ r: MapRule) -> JSONValue {
+    /// `mask`: credentials in the response headers hidden (for a terminal: a rule copied `--from` a flow keeps them).
+    static func ruleJSON(_ r: MapRule, mask: Bool = false) -> JSONValue {
         var o: [String: JSONValue] = ["id": .string(r.id), "enabled": .bool(r.enabled), "delayMs": .number(Double(r.delayMs)),
                                       "match": json(r.match), "empty": .bool(r.match.isEmpty)]
         if let n = r.name { o["name"] = .string(n) }
@@ -454,7 +458,7 @@ actor NetworkService {
         switch r.action {
         case .drop, .unknown: break
         case .local(let status, let headers, _):
-            o["status"] = .number(Double(status)); o["headers"] = json(headers)
+            o["status"] = .number(Double(status)); o["headers"] = json(mask ? hideSecrets(headers) : headers)
             o["bodySize"] = .number(Double(r.body?.count ?? 0))
         case .remote(let scheme, let host, let port, let prefix):
             var d: [String: JSONValue] = [:]

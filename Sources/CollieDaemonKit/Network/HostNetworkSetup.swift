@@ -65,13 +65,16 @@ struct HostNetworkSetup: Sendable {
     }
 
     /// Adds the CA to the login keychain with SSL trust, unless it is trusted already. Asks macOS once.
-    func trust(_ ca: URL) async throws(ProtocolError) {
-        if await caTrusted(ca) { return }
+    /// n16: true when this call added the trust (its attach takes it away again if it does not end attached).
+    @discardableResult
+    func trust(_ ca: URL) async throws(ProtocolError) -> Bool {
+        if await caTrusted(ca) { return false }
         do { _ = try await security(["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", keychain.path, ca.path]) } catch {
             throw ProtocolError(code: .unavailable, message: tr(
                 "A CA do Collie não foi confiada (pedido do macOS negado ou indisponível: \(error.message.prefix(200))). O proxy do Mac não foi ligado. Para confiar à mão: security add-trusted-cert -r trustRoot -p ssl -k \(keychain.path) \(ca.path), e ligue de novo.",
                 "Collie's CA was not trusted (the macOS prompt was refused or unavailable: \(error.message.prefix(200))). The Mac's proxy was not turned on. To trust it by hand: security add-trusted-cert -r trustRoot -p ssl -k \(keychain.path) \(ca.path), then attach again."))
         }
+        return true
     }
 
     /// `detach-host --remove-ca`: the trust setting goes (`security remove-trusted-cert`).
@@ -104,7 +107,8 @@ extension HostNetworkSetup: NetworkDevice {
         return try await attachProxy(port: port, caCert: caCert)
     }
     /// n12: the system proxy half of `attach` (the CA trusted already). `NetworkService` runs it inside the system
-    /// proxy's queue and the trust outside it, so a macOS prompt never holds a detach.
+    /// proxy's queue and the trust outside it, so a macOS prompt never holds a detach (n16: the trust in the host CA's
+    /// queue, with its removal).
     func attachProxy(port: Int, caCert: URL, check: SimulatorNetworkSetup.Check = { () throws(ProtocolError) in }) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult {
         try await proxy.attach(target: NetTarget.host.id, port: port, caCert: caCert, check: check)
         return .init(sdk: 0, hash: "", system: "system-proxy", user: "login-keychain", previousProxy: "")

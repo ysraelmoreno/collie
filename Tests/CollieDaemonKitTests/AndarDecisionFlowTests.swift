@@ -25,13 +25,13 @@ private func landAuto(files: Int = 5, lines: Int = 100, deny: String = #""secret
 
 /// The curator's fake: its calls counted, its answer mapped by the real `AndarCurator.verdict` (or a fixed verdict:
 /// the judge's own failures, a timeout or no terminal, are `.ask` with the cause).
-private final class FakeCurator: @unchecked Sendable {
+private final class DecisionCurator: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0
     let answer: @Sendable (String) -> AndarCurator.Verdict
     init(_ answer: @escaping @Sendable (String) -> AndarCurator.Verdict) { self.answer = answer }
-    static func says(_ verdict: String, findings: String = "[]") -> FakeCurator {
-        FakeCurator { nonce in
+    static func says(_ verdict: String, findings: String = "[]") -> DecisionCurator {
+        DecisionCurator { nonce in
             AndarCurator.verdict(ReviewPrompt.endMarker(nonce) + "\n" + #"{"persona":"curador","nonce":"\#(nonce)","verdict":"\#(verdict)","findings":\#(findings)}"#, nonce: nonce)
         }
     }
@@ -153,23 +153,15 @@ private func withRig(factory: String? = landNoAuto, _ body: (Rig) async throws -
     await r.stop()
 }
 
-private func obj(_ out: Response) -> [String: JSONValue] {
+private func cardObj(_ out: Response) -> [String: JSONValue] {
     guard case .object(let o)? = out.result else { return [:] }
     return o
 }
-private func blockedKind(_ out: Response) -> String? {
-    guard case .object(let b)? = obj(out)["blocked"], case .string(let k)? = b["kind"] else { return nil }
+private func cardBlocked(_ out: Response) -> String? {
+    guard case .object(let b)? = cardObj(out)["blocked"], case .string(let k)? = b["kind"] else { return nil }
     return k
 }
 
-private func obj(_ out: Response) -> [String: JSONValue] {
-    guard case .object(let o)? = out.result else { return [:] }
-    return o
-}
-private func blockedKind(_ out: Response) -> String? {
-    guard case .object(let b)? = obj(out)["blocked"], case .string(let k)? = b["kind"] else { return nil }
-    return k
-}
 private func strings(_ v: JSONValue?) -> [String] {
     guard case .array(let a)? = v else { return [] }
     return a.compactMap { if case .string(let s) = $0 { s } else { nil } }
@@ -178,15 +170,15 @@ private func tree(_ dir: URL) async throws -> String {
     try await GitRunner.run(["rev-parse", "HEAD^{tree}"], in: dir).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-extension Rig {
-    func curator(_ c: FakeCurator) async { await d.router.landTestsCurator { _, _, _, _ in c.judge() } }
+private extension Rig {
+    func curator(_ c: DecisionCurator) async { await d.router.landTestsCurator { _, _, _, _ in c.judge() } }
 }
 
 /// r5-4: the decision after a green pre-check: `auto` within the limits lands, everything else is the owner's card.
 @Suite(.serialized, .timeLimit(.minutes(5))) struct AndarDecisionFlowTests {
     /// The card's answer: `ask`, the reasons, the card's id, and the andar `pronto` with that card and the paddock untouched.
     private func expectAsk(_ r: Rig, _ out: Response, before: String, file: String = #filePath, line: Int = #line) async throws -> AndarDecision {
-        let o = obj(out)
+        let o = cardObj(out)
         #expect(out.ok && o["decision"] == .string("ask") && o["needsOwner"] == .bool(true) && o["state"] == .string("pronto"), "\(out)")
         #expect(o["landed"] == nil)
         #expect(try await r.head(r.f.paddock) == before)   // the paddock got no commit
@@ -199,7 +191,7 @@ extension Rig {
 
     @Test func withoutAutoAsksNoCuratorNoCommit() async throws {
         try await withRig { r in
-            await r.use(FakeRunner()); let c = FakeCurator.says("approve"); await r.curator(c)
+            await r.use(FakeRunner()); let c = DecisionCurator.says("approve"); await r.curator(c)
             try await r.makeAndar()
             let before = try await r.head(r.f.paddock)
             let d = try await expectAsk(r, await r.shepherd("andar.land"), before: before)
@@ -211,11 +203,11 @@ extension Rig {
 
     @Test func autoWithinLimitsLands() async throws {
         try await withRig(factory: landAuto()) { r in
-            let runner = FakeRunner(); await r.use(runner); let c = FakeCurator.says("reject"); await r.curator(c)
+            let runner = FakeRunner(); await r.use(runner); let c = DecisionCurator.says("reject"); await r.curator(c)
             try await r.makeAndar()
             let before = try await r.head(r.f.paddock)
             let out = await r.shepherd("andar.land")
-            let o = obj(out)
+            let o = cardObj(out)
             #expect(out.ok && o["decision"] == .string("auto") && o["landed"] == .bool(true) && o["state"] == .string("aterrissado"), "\(out)")
             let after = try await r.head(r.f.paddock)
             #expect(after != before && o["sha"] == .string(after))
@@ -227,7 +219,7 @@ extension Rig {
 
     @Test func autoOverMaxFilesAsksCuratorNotCalled() async throws {
         try await withRig(factory: landAuto(files: 1, curator: true)) { r in
-            await r.use(FakeRunner()); let c = FakeCurator.says("approve"); await r.curator(c)
+            await r.use(FakeRunner()); let c = DecisionCurator.says("approve"); await r.curator(c)
             try await r.makeAndar()
             try r.commit("y.txt", "y\n", in: r.andarDir())
             let before = try await r.head(r.f.paddock)
@@ -238,7 +230,7 @@ extension Rig {
 
     @Test func autoOverMaxLinesAsksCuratorNotCalled() async throws {
         try await withRig(factory: landAuto(lines: 2, curator: true)) { r in
-            await r.use(FakeRunner()); let c = FakeCurator.says("approve"); await r.curator(c)
+            await r.use(FakeRunner()); let c = DecisionCurator.says("approve"); await r.curator(c)
             try await r.makeAndar(text: "a\nb\nc\n")
             let before = try await r.head(r.f.paddock)
             let d = try await expectAsk(r, await r.shepherd("andar.land"), before: before)
@@ -248,7 +240,7 @@ extension Rig {
 
     @Test func deniedPathAsksCuratorOkDoesNotLowerIt() async throws {
         try await withRig(factory: landAuto(curator: true)) { r in
-            await r.use(FakeRunner()); let c = FakeCurator.says("approve"); await r.curator(c)
+            await r.use(FakeRunner()); let c = DecisionCurator.says("approve"); await r.curator(c)
             try await r.makeAndar()
             try FileManager.default.createDirectory(at: r.andarDir().appendingPathComponent("secret"), withIntermediateDirectories: true)
             try r.commit("secret/k.txt", "k\n", in: r.andarDir())
@@ -260,7 +252,7 @@ extension Rig {
 
     @Test func collieWorkJsonAsksWithEmptyDenyPaths() async throws {
         try await withRig(factory: landAuto(deny: "", curator: true)) { r in
-            await r.use(FakeRunner()); let c = FakeCurator.says("approve"); await r.curator(c)
+            await r.use(FakeRunner()); let c = DecisionCurator.says("approve"); await r.curator(c)
             try await r.makeAndar()
             try r.commit("collie-work.json", landAuto(files: 99, deny: ""), in: r.andarDir())
             let before = try await r.head(r.f.paddock)
@@ -271,18 +263,19 @@ extension Rig {
 
     @Test func curatorApproveKeepsAuto() async throws {
         try await withRig(factory: landAuto(curator: true)) { r in
-            await r.use(FakeRunner()); let c = FakeCurator.says("approve"); await r.curator(c)
+            await r.use(FakeRunner()); let c = DecisionCurator.says("approve"); await r.curator(c)
             try await r.makeAndar()
             let out = await r.shepherd("andar.land")
-            #expect(obj(out)["decision"] == .string("auto") && obj(out)["landed"] == .bool(true), "\(out)")
-            #expect(c.calls == 1 && (await r.andar())?.state == .aterrissado)
+            #expect(cardObj(out)["decision"] == .string("auto") && cardObj(out)["landed"] == .bool(true), "\(out)")
+            let st = await r.andar()?.state
+            #expect(c.calls == 1 && st == .aterrissado)
         }
     }
 
     @Test func curatorRejectAsksWithItsNotesOnTheCard() async throws {
         try await withRig(factory: landAuto(curator: true)) { r in
             await r.use(FakeRunner())
-            let c = FakeCurator.says("reject", findings: #"[{"severity":"major","file":"x.txt","line":1,"claim":"workflow de release mudou","fix":"olhar"}]"#)
+            let c = DecisionCurator.says("reject", findings: #"[{"severity":"major","file":"x.txt","line":1,"claim":"workflow de release mudou","fix":"olhar"}]"#)
             await r.curator(c)
             try await r.makeAndar()
             let before = try await r.head(r.f.paddock)
@@ -295,7 +288,7 @@ extension Rig {
     @Test func curatorInvalidOutputAsksWithTheCause() async throws {
         try await withRig(factory: landAuto(curator: true)) { r in
             await r.use(FakeRunner())
-            let c = FakeCurator { nonce in AndarCurator.verdict("não é json", nonce: nonce) }; await r.curator(c)
+            let c = DecisionCurator { nonce in AndarCurator.verdict("não é json", nonce: nonce) }; await r.curator(c)
             try await r.makeAndar()
             let before = try await r.head(r.f.paddock)
             let d = try await expectAsk(r, await r.shepherd("andar.land"), before: before)
@@ -307,7 +300,7 @@ extension Rig {
         for cause in ["sem resposta no prazo", "curador não convocado: no terminal"] {
             try await withRig(factory: landAuto(curator: true)) { r in
                 await r.use(FakeRunner())
-                let c = FakeCurator { _ in .ask([cause]) }; await r.curator(c)
+                let c = DecisionCurator { _ in .ask([cause]) }; await r.curator(c)
                 try await r.makeAndar()
                 let before = try await r.head(r.f.paddock)
                 let d = try await expectAsk(r, await r.shepherd("andar.land"), before: before)
@@ -328,8 +321,9 @@ extension Rig {
             await r.use(runner)
             try await r.makeAndar()
             let out = await r.shepherd("andar.land")
-            #expect(obj(out)["decision"] == .string("auto") && obj(out)["landed"] == .bool(true), "\(out)")
-            #expect(runner.calls == 2 && (await r.andar())?.state == .aterrissado)
+            #expect(cardObj(out)["decision"] == .string("auto") && cardObj(out)["landed"] == .bool(true), "\(out)")
+            let st = await r.andar()?.state
+            #expect(runner.calls == 2 && st == .aterrissado)
         }
     }
 
@@ -344,7 +338,7 @@ extension Rig {
             await r.use(runner)
             try await r.makeAndar()
             let out = await r.shepherd("andar.land")
-            #expect(blockedKind(out) == "base-mudou", "\(out)")
+            #expect(cardBlocked(out) == "base-mudou", "\(out)")
             let a = try #require(await r.andar())
             #expect(runner.calls == 3 && a.state == .bloqueado && a.decision == nil)
         }
@@ -352,10 +346,10 @@ extension Rig {
 
     @Test func redPrecheckNoDecisionNoCuratorNoCard() async throws {
         try await withRig(factory: landAuto(curator: true)) { r in
-            await r.use(FakeRunner(status: 1)); let c = FakeCurator.says("approve"); await r.curator(c)
+            await r.use(FakeRunner(status: 1)); let c = DecisionCurator.says("approve"); await r.curator(c)
             try await r.makeAndar()
             let out = await r.shepherd("andar.land")
-            #expect(blockedKind(out) == "testes" && obj(out)["decision"] == nil, "\(out)")
+            #expect(cardBlocked(out) == "testes" && cardObj(out)["decision"] == nil, "\(out)")
             let a = try #require(await r.andar())
             #expect(a.state == .bloqueado && a.decision == nil && c.calls == 0)
         }
@@ -369,7 +363,7 @@ extension Rig {
             #expect(await r.andar()?.decision != nil)
             try r.commit("c.txt", "base\n", in: r.f.paddock)
             let out = await r.shepherd("andar.land")
-            #expect(blockedKind(out) == "conflito", "\(out)")
+            #expect(cardBlocked(out) == "conflito", "\(out)")
             #expect(await r.andar()?.decision == nil)
         }
     }
@@ -411,8 +405,9 @@ extension Rig {
             try r.commit("y.txt", "y\n", in: r.andarDir())
             let out = await r.shepherd("andar.land")
             let second = try #require(await r.andar()?.decision)
-            #expect(second.id != first.id && obj(out)["card"] == .string(second.id.uuidString))
-            #expect(try await second.andarHead == r.head(r.andarDir()))
+            #expect(second.id != first.id && cardObj(out)["card"] == .string(second.id.uuidString))
+            let h = try await r.head(r.andarDir())
+            #expect(second.andarHead == h)
         }
     }
 
@@ -430,12 +425,12 @@ extension Rig {
 
     @Test func ownerLandClearsTheCard() async throws {
         try await withRig { r in
-            await r.use(FakeRunner()); let c = FakeCurator.says("reject"); await r.curator(c)
+            await r.use(FakeRunner()); let c = DecisionCurator.says("reject"); await r.curator(c)
             try await r.makeAndar()
             #expect(await r.shepherd("andar.land").ok)
             #expect(await r.andar()?.decision != nil)
             let out = try await r.admin("admin.andar.land")
-            #expect(out.ok && obj(out)["landed"] == .bool(true) && obj(out)["decision"] == nil, "\(out)")
+            #expect(out.ok && cardObj(out)["landed"] == .bool(true) && cardObj(out)["decision"] == nil, "\(out)")
             let a = try #require(await r.andar())
             #expect(a.state == .aterrissado && a.decision == nil && c.calls == 0)
         }

@@ -193,6 +193,9 @@ private func response(_ id: String, secret: String) -> String {
         #expect(CommandRouter.cardText(r) == CommandRouter.plainCardText(r))
         #expect(!CommandRouter.cardText(r).contains("copi"))
         var copied = r; copied.copiedFrom = "emulator-5554"
+        // n20: a body "x" is a real value, not a shape: the card says so; only a shape earns "só a forma"
+        #expect(CommandRouter.cardText(copied).contains(NetworkService.realCopiedNote("emulator-5554")))
+        copied.action = .local(status: 200, headers: [], bodyB64: nil)
         #expect(CommandRouter.cardText(copied).contains(NetworkService.copiedNote("emulator-5554")))
     }
 

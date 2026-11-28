@@ -139,7 +139,7 @@ private struct OpenFacts: GitFacts {
                     let records = try await store.run { $0.store.all().records }
                     let r = MemoryObservability.compute(events: [], since: ago(7), now: now, records: records, verified: { _ in true }, scores: [:],
                                                         openDigest: [], curator: nil, lifecycle: await lc.all(), calendar: utc)
-                    #expect(r.lifecycle.earnedBy == .init(evidence: 0, implicit: 1, unknown: 0) && r.lifecycle.provisionalExpiring == 1)
+                    #expect(r.lifecycle.earnedBy == .init(evidence: 1, implicit: 1, unknown: 0) && r.lifecycle.provisionalExpiring == 1)
                 }
                 await d.router.lifecyclePass(store, now: now)
                 out = await lc.all().mapValues { var e = $0; e.store = nil; return e }   // `store` is the temp repo's path

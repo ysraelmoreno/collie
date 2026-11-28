@@ -255,7 +255,8 @@ enum MemoryObservability {
             case .provisional:
                 lc.provisional += 1; co.provisional.add(e.tierSince)
                 if LifecycleRules.expiringSoon(r, e, now: now) { expiring += 1 }
-            case .earned: lc.earned += 1; co.earned.add(e.tierSince); by.add(e.earnedBy)
+            case .earned:   // stored provisional but earned by `tier`: by evidence (ma3), as the next pass writes it
+                lc.earned += 1; co.earned.add(e.tierSince); by.add(e.tier == .provisional ? "evidence" : e.earnedBy)
             case .longTerm: lc.longTerm += 1; co.longTerm.add(e.tierSince)
             }
             if e.contestedNow { lc.contestedOpen += 1 }

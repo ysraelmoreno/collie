@@ -155,7 +155,7 @@ enum LaneWorktree {
         let type = (try? FileManager.default.attributesOfItem(atPath: a.path))?[.type] as? FileAttributeType
         // b1: folder and branch as recorded (a bay from before the rename keeps the old pair), never recomputed from the name
         return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path
-            && bayPrefixes.contains { u.lastPathComponent == $0.dir + a.name && a.branch == $0.branch + a.name }
+            && bayPrefixes.contains { u.lastPathComponent == $0.dir + a.name }
             && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: head ? a.branch : nil, recorded: a.gitDir))
     }
 

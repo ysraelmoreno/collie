@@ -100,8 +100,10 @@ private let targets: JSONValue = .array([
         #expect(await d.args("admin.network.attach-host")?["only"] == .string("api.example.com,*.example.dev"))
         #expect(m.attached)
         await m.toggle()
-        #expect(await d.args("admin.network.detach-host") != nil && !m.attached)
-        #expect(await d.args("network.attach") == nil && await d.args("network.detach") == nil)
+        let detachHost = await d.args("admin.network.detach-host")
+        #expect(detachHost != nil && !m.attached)
+        let attach = await d.args("network.attach"), detach = await d.args("network.detach")
+        #expect(attach == nil && detach == nil)
     }
 
     @Test func hostAndSimulatorLeadWithTheDestinationHost() {

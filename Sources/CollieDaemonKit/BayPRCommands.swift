@@ -72,9 +72,12 @@ extension CommandRouter {
         // f6-1: the repo's hooks run only from `<common>/hooks` (closed to the agent's sandbox); that dir is then pinned by
         // `-c core.hooksPath` so config changed after this check can't redirect it. Any other dir: the push runs without hooks.
         // Decision: `hooksIgnored` only when the ignored dir exists (no folder, no hook skipped, nothing to warn about).
+        // Decision: both calls pass `config`, which replaces an inherited GIT_CONFIG_* list (a daemon started from a
+        // terminal whose env carries the harness's core.hooksPath): the lookup and the push read the repository's config.
+        let pushConfig = [("push.followTags", "false"), ("push.recurseSubmodules", "no")]
         let where_: ProcessResult? = try? await GitRunner.$sandbox.withValue(nil) {
             try await GitRunner.run(["rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-common-dir"],
-                                    in: dir, timeout: .seconds(10), repoHooks: true)
+                                    in: dir, timeout: .seconds(10), config: pushConfig, repoHooks: true)
         }
         var paths: [String] = []
         if let where_, where_.status == 0 { paths = where_.stdout.split(separator: "\n").map(String.init) }
@@ -89,9 +92,8 @@ extension CommandRouter {
         let pushed: ProcessResult
         do {
             pushed = try await GitRunner.$sandbox.withValue(nil) {
-                try await GitRunner.run(pinned + ["-c", "push.followTags=false", "-c", "push.recurseSubmodules=no",
-                                                  "push", remote, "refs/heads/\(branch):refs/heads/\(branch)"],
-                                        in: dir, timeout: .seconds(120), cap: Self.bayPushCap, repoHooks: trusted)
+                try await GitRunner.run(pinned + ["push", remote, "refs/heads/\(branch):refs/heads/\(branch)"],
+                                        in: dir, timeout: .seconds(120), config: pushConfig, cap: Self.bayPushCap, repoHooks: trusted)
             }
         } catch { throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)") }
         let raw = pushed.stderr + "\n" + pushed.stdout

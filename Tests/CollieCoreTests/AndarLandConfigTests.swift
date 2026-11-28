@@ -68,7 +68,8 @@ private func factoryError(_ land: String) -> PE? {
         L10n.$override.withValue(.pt) { #expect(e.message.contains("botão \"Abrir PR\"")) }
         L10n.$override.withValue(.en) { #expect(e.message.contains("\"Open PR\" button")) }
         // the hint is only for `pr` at factory.land.mode
-        #expect(!(factoryError(#"{"mode":"ff"}"#)?.message ?? "PR").contains("PR"))
+        let other = try #require(factoryError(#"{"mode":"ff"}"#)).message
+        #expect(other.range(of: "PR") == nil, "\(other)")
     }
 
     @Test func eachBaseValue() {

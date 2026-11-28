@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the andares wave 4 (docs/superpowers/specs/andares-4/l4-*.md): scripts/check-andares-4.sh l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13
+# Checks of the andares wave 4 (docs/superpowers/specs/andares-4/l4-*.md): scripts/check-andares-4.sh l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13|l4-14
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13}"
+ID="${1:?l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13|l4-14}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -54,5 +54,7 @@ case "$ID" in
         swift_min 48 --filter AndarLandMarkerLifecycleTests --filter AndarLandRepairTests --filter AndarLandShepherdTests --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
   l4-13) suite AndarLandFinalStateMarkerTests; suite AndarLandMarkerLifecycleTests
         swift_min 54 --filter AndarLandFinalStateMarkerTests --filter AndarLandMarkerLifecycleTests --filter AndarLandRepairTests --filter AndarLandShepherdTests --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
+  l4-14) suite AndarLandDroppedRepairTests; suite AndarLandFinalStateMarkerTests
+        swift_min 59 --filter AndarLandDroppedRepairTests --filter AndarLandFinalStateMarkerTests --filter AndarLandMarkerLifecycleTests --filter AndarLandRepairTests --filter AndarLandShepherdTests --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

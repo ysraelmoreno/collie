@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14|n15|n16|n17|n18
+# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14|n15|n16|n17|n18|n19
 # Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14|n15|n16|n17|n18}"
+ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14|n15|n16|n17|n18|n19}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -rq "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -55,5 +55,7 @@ case "$ID" in
   n18) suite NetworkHostCaRetryTests; suite NetworkHostTrustRollbackTests
       need "pendingForget" Sources/CollieDaemonKit/Network/NetworkService.swift
       swift_min 90 --filter NetworkHostCaRetryTests --filter NetworkHostTrustRollbackTests --filter NetworkProxyNeverDeadTests --filter NetworkSystemProxyStageTests --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkSimulatorTests --filter NetworkHostTests $OLD ;;
+  n19) suite NetworkFromFlowShapeOnlyTests; suite NetworkFromFlowSecretsTests
+      swift_min 72 --filter NetworkFromFlowShapeOnlyTests --filter NetworkFromFlowSecretsTests --filter NetworkRuleCreatorVisibilityTests --filter NetworkHostRuleVisibilityTests --filter NetworkReviewFixTests --filter NetworkTerminalTests --filter NetworkHostTests --filter NetworkHostMigrationTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

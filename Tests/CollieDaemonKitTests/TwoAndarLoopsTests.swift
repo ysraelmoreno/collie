@@ -275,30 +275,20 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
     @Test func thePauseAndTheHarnessGoByAndar() async throws {
         try await withPad { x in
             let (a, pa, wa) = try await x.andar("a"), (b, pb, wb) = try await x.andar("b")
+            let d = x.d, asks = await d.router.asks
             // a plain terminal of `a`: summoned by S running `/bin/cat`, then put on the andar
             let args: [String: JSONValue] = ["name": .string("dev"), "preset": .string("custom"), "command": .string("/bin/cat")]
-            _ = try await x.d.router.shepherd(Request(id: "m", terminalId: x.s.id, command: "summon", args: args), from: x.s.uuid)
-            let dev = try #require(await x.d.router.taRecord(named: "dev"))
-            let d = x.d, asks = await d.router.asks
+            _ = try await d.router.shepherd(Request(id: "m", terminalId: x.s.id, command: "summon", args: args), from: x.s.uuid)
+            let dev = try #require(await d.router.taRecord(named: "dev"))
             #expect(await waitFor(10) { await asks.commandState(dev.id) != nil })
             #expect(await waitFor(10) { await d.badge(dev.id) == .idle })
             await d.router.taPutInAndar(dev.id, a)
-            await asks.promptSubmitted(dev.id)
-            // each loop asks "who else works here" between its agent's turn and its reset: its host, by its context
-            // (asked here with no attempt agent of its own in a turn, as the loop asks it)
-            func busy(_ andar: Andar?, _ starter: Term, _ work: UUID) async -> String? {
-                let host = RouterLoopHost(router: d.router, starter: starter.uuid, root: x.p.root, work: work, paddock: x.pid,
-                                          dir: andar.map { URL(fileURLWithPath: $0.path) } ?? x.dir, sandbox: nil, andar: andar)
-                return await host.othersWorking()
-            }
-            #expect(await busy(a, pa, wa) == "dev", "a's own loop pauses")
-            #expect(await busy(b, pb, wb) == nil, "b's loop goes on")
-            #expect(await busy(nil, x.s, x.work) == nil, "the paddock's loop goes on")
+
+            // the harness: each loop frees its own agent only
             for t in [pa, pb, x.s] { try await x.task(t, "T", check: "false") }
             for t in [pa, pb, x.s] { #expect(try await x.run(t).ok) }
             let agentA = try #require(await x.attemptAgent(wa)), agentB = try #require(await x.attemptAgent(wb))
             _ = try #require(await x.attemptAgent(x.work))
-            // the harness: each loop frees its own agent only
             let works = try await [d.router.work.get(wa), d.router.work.get(wb), d.router.work.get(x.work)].compactMap { $0 }
             let ra = try #require(await d.router.taRecord(agentA.id)), rb = try #require(await d.router.taRecord(agentB.id))
             let workA = try #require(works.first { $0.id == wa }), workB = try #require(works.first { $0.id == wb })
@@ -307,6 +297,18 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
             let devRec = try #require(await d.router.taRecord(dev.id))
             #expect(!CommandRouter.harnessLoopRuns(devRec, in: works), "a plain terminal of a is no loop's")
             for (t, w) in [(pa, wa), (pb, wb), (x.s, x.work)] { try await x.stop(t, w) }
+
+            // the pause: each loop asks "who else works here" between its agent's turn and its reset, by its context
+            // (asked with no attempt agent of its own in a turn, as the loop asks it)
+            await asks.promptSubmitted(dev.id)
+            func busy(_ andar: Andar?, _ starter: Term, _ work: UUID) async -> String? {
+                let host = RouterLoopHost(router: d.router, starter: starter.uuid, root: x.p.root, work: work, paddock: x.pid,
+                                          dir: andar.map { URL(fileURLWithPath: $0.path) } ?? x.dir, sandbox: nil, andar: andar)
+                return await host.othersWorking()
+            }
+            #expect(await busy(a, pa, wa) == "dev", "a's own loop pauses")
+            #expect(await busy(b, pb, wb) == nil, "b's loop goes on")
+            #expect(await busy(nil, x.s, x.work) == nil, "the paddock's loop goes on")
         }
     }
 

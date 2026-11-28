@@ -209,7 +209,8 @@ private func state(_ v: JSONValue) -> String? {
             await r.d.router.lshRunner(OkRunner())
             let p = try await r.shepherdInTurn()
             await r.d.router.lshOnlyWaits(p.id)
-            #expect(state(try await r.ownerLand()) == "aterrissado")
+            let out = try await r.ownerLand()
+            #expect(state(out) == "aterrissado", "\(out)")
             #expect(await r.integratorStarter() == p.id)
         }
     }
@@ -217,7 +218,8 @@ private func state(_ v: JSONValue) -> String? {
     @Test func theIntegratorStarterIsTheShepherdWithSandboxToo() async throws {
         try await withRig(sandbox: true) { r in
             await r.d.router.lshRunner(OkRunner())
-            #expect(state(try await r.ownerLand()) == "aterrissado")
+            let out = try await r.ownerLand()
+            #expect(state(out) == "aterrissado", "\(out)")
             #expect(await r.integratorStarter() == r.s.id)
         }
     }

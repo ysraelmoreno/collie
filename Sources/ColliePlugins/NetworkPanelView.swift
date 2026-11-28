@@ -31,7 +31,6 @@ struct NetworkView: View {
         }
         .background(Color.collieSurface)
         .task { await model.loadRules(); await model.pollLoop() }   // on screen only: cancelled when the view leaves its window
-        .task { await model.hostLoop() }
     }
 
     static func hostLine(_ h: NetworkPanelModel.HostBanner) -> String {

@@ -204,6 +204,7 @@ public struct BodyPreview: Equatable, Sendable {
     public func pollLoop() async {
         while !Task.isCancelled, !stopped {
             await poll()
+            await loadHost()   // n5: the host banner rides the same poll
             try? await Task.sleep(for: pollInterval)
         }
     }
@@ -211,15 +212,8 @@ public struct BodyPreview: Equatable, Sendable {
     /// The panel closed.
     public func stop() { stopped = true }
 
-    /// n5: the `host` banner's own poll (beside `pollLoop`): on while the whole Mac is captured. A failure hides nothing
-    /// it knew: the banner stays until a status says off.
-    public func hostLoop() async {
-        while !Task.isCancelled, !stopped {
-            await loadHost()
-            try? await Task.sleep(for: pollInterval)
-        }
-    }
-
+    /// n5: the `host` banner (polled by `pollLoop`, not `poll`): on while the whole Mac is captured. A failed read keeps
+    /// what it knew: the banner stays until a status says off.
     public func loadHost() async {
         guard let s = try? await fetch(HostBanner.self, "network.status", ["target": .string("host")]) else { return }
         host = s.attached ? s : nil

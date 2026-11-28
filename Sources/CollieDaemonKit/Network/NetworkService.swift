@@ -90,7 +90,7 @@ actor NetworkService {
     private let capacity: Int
     private let stopBudget: Duration
     /// The map rules every proxy applies (one file for all: rules are global, not per serial).
-    let rules: RuleStore
+    nonisolated let rules: RuleStore
 
     /// `emit(serial, name, payload)` reaches the network panels. `startProxy(serial)` returns a proxy that already
     /// listens with its CA on disk.

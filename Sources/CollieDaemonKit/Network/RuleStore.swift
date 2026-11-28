@@ -10,7 +10,7 @@ import CollieCore
 /// n3: a session with rules of its own (`target`, a `term:` agent's) reads `active(for:)`, `rules-<target>.json` next to
 /// `active`: its rules plus the untargeted ones; the shared file never holds a targeted rule.
 actor RuleStore {
-    let file: URL, active: URL
+    nonisolated let file: URL, active: URL
     private var rules: [MapRule]
     /// The targets whose own active file exists: rewritten on every change.
     private var targets: Set<String> = []

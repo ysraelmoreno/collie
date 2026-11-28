@@ -101,7 +101,7 @@ import CollieNetwork
                                     rules: URL(fileURLWithPath: "/r.json"), target: "host", upstreamCA: URL(fileURLWithPath: "/u.pem"))
         #expect(args.contains("ssl_verify_upstream_trusted_ca=/u.pem"))
         #expect(!args.contains { $0.contains("ssl_insecure") })
-        #expect(!AddonScript.source.contains("ssl_insecure") && !AddonScript.source.contains("ssl_verify"))
+        #expect(!AddonScript.source.contains("ssl_insecure") && !AddonScript.source.contains("options.ssl") && !AddonScript.source.contains("options.update"))
     }
 
     // MARK: rule-add args

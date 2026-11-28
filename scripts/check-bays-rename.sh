@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the andar -> bay rename (docs/superpowers/specs/bays-rename/b*.md): scripts/check-bays-rename.sh b1|b3
+# Checks of the andar -> bay rename (docs/superpowers/specs/bays-rename/b*.md): scripts/check-bays-rename.sh b1|b3|b4
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,5 +19,7 @@ case "$ID" in
       swift_min 20 --filter BayLegacyDecodeTests --filter BayLegacyFilesTests --filter BayLegacyGitNamesTests --filter BayLegacyConfigTests --filter BayLegacyUpgradeTests $OLD ;;
   b3) suite BayUiTextTests; suite BaySweepTests
       swift_min 15 --filter BayUiTextTests --filter BaySweepTests --filter BayLegacyUpgradeTests --filter BayPaletteTests --filter BayBarTests --filter NewBayFormTests $OLD ;;
+  b4) suite BayLegacyFreeKeysTests; suite BayWordSweepTests
+      swift_min 9 --filter BayLegacyFreeKeysTests --filter BayWordSweepTests --filter BayLegacyUpgradeTests --filter BaySweepTests --filter BayUiTextTests --filter DeviceLeaseTests --filter WorkChatCommandTests --filter WorkPanelTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

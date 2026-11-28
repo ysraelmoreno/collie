@@ -72,7 +72,7 @@ enum AndarPrecheckRunner {
         }
         if Task.isCancelled { return .cancelled }
         let command: String
-        switch await command(rules, base: base, head: head, paddock: paddock, host: host) {
+        switch await Self.command(rules, base: base, head: head, paddock: paddock, host: host) {
         case .success(let c): command = c
         case .failure(let e): return .failed(e.message)
         }

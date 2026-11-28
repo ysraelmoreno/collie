@@ -5,7 +5,7 @@ import CollieProtocol
 @testable import CollieDaemonKit
 @testable import ColliePlugins
 
-/// b4: the rename's script matched the old word inside "mandar" and wrote "mbay" in a text the user reads. No
+/// b4: the rename's script matched the old word inside "mandar" and broke it in a text the user reads. No
 /// `bay`/`baia` glued to a letter survives in `Sources/`, `Tests/`, `scripts/`, except the identifiers: camelCase
 /// (`newBay`, `BayLegacy`, `bayId`, `baysMaxChecks`: the word starts at a capital or is followed by one) and plurals.
 @Suite struct BayWordSweepTests {
@@ -20,6 +20,8 @@ import CollieProtocol
     private static let after = try! NSRegularExpression(pattern: #"\b[Bb](?:ay|aia)(?!s?(?:[^a-zà-ÿ]|$))[a-zà-ÿ][A-Za-zÀ-ÿ]*"#)
 
     /// Every text file under `Sources/`, `Tests/`, `scripts/` (no build folders, nothing hidden), by relative path, with its lines.
+    private static let swept = files()
+    private static let brokenRe = try! NSRegularExpression(pattern: #"\b(?:"# + broken.joined(separator: "|") + #")\b"#, options: .caseInsensitive)
     private static func files() -> [(path: String, lines: [String])] {
         var out: [(String, [String])] = []
         for top in ["Sources", "Tests", "scripts"] {
@@ -41,7 +43,7 @@ import CollieProtocol
     }
     /// `path:line: word` for each hit of `find` in the swept files.
     private static func sweep(_ find: (String) -> [String]) -> [String] {
-        files().flatMap { f in f.lines.enumerated().flatMap { i, line in find(line).map { "\(f.path):\(i + 1): \($0)" } } }
+        swept.flatMap { f in f.lines.enumerated().flatMap { i, line in find(line).map { "\(f.path):\(i + 1): \($0)" } } }
     }
 
     @Test func theRulesBite() {
@@ -52,13 +54,14 @@ import CollieProtocol
     }
 
     @Test func noBayGluedToALetterOutsideTheIdentifiers() {
-        #expect(Self.files().count > 500, "swept \(Self.files().count) files")
+        #expect(Self.swept.count > 500, "swept \(Self.swept.count) files")
         let bad = Self.sweep { Self.words(Self.before, $0) + Self.words(Self.after, $0).filter { !Self.allowedWords.contains($0) } }
         #expect(bad.isEmpty, "\(bad)")
     }
 
     @Test func noKnownBrokenPortugueseWord() {
-        let bad = Self.sweep { line in Self.broken.filter { line.range(of: "\\b\($0)\\b", options: [.regularExpression, .caseInsensitive]) != nil } }
+        #expect(Self.words(Self.brokenRe, "x " + Self.broken[0] + " y") == [Self.broken[0]])
+        let bad = Self.sweep { Self.words(Self.brokenRe, $0) }
         #expect(bad.isEmpty, "\(bad)")
     }
 

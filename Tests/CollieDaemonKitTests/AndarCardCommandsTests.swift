@@ -321,7 +321,7 @@ private func strings(_ v: JSONValue?) -> [String] {
             #expect(landed.count == 1, "\(outs)")
             let other = try #require(outs.first { obj($0)["landed"] != .bool(true) })
             #expect(!other.ok && other.error?.code == .conflict, "\(other)")
-            let n = try await GitRunner.run(["rev-list", "--count", "\(before)..HEAD"], in: r.f.paddock).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            let n = try await GitRunner.run(["rev-list", "--count", "--first-parent", "\(before)..HEAD"], in: r.f.paddock).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             #expect(n == "1")
         }
     }

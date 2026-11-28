@@ -29,6 +29,11 @@ protocol NetworkDevice: Sendable {
     func attach(serial: String, port: Int, caCert: URL) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult
     func detach(serial: String, port: Int?) async throws(ProtocolError) -> [String]
     func reconcile(serial: String, activePort: Int?, caCert: URL?) async throws(ProtocolError) -> DeviceNetworkSetup.Reconcile
+    /// `network.detach --purge`: also forget what the device keeps (a simulator's keychain); the same as `detach` elsewhere.
+    func detach(serial: String, port: Int?, purge: Bool) async throws(ProtocolError) -> [String]
+}
+extension NetworkDevice {
+    func detach(serial: String, port: Int?, purge: Bool) async throws(ProtocolError) -> [String] { try await detach(serial: serial, port: port) }
 }
 extension DeviceNetworkSetup: NetworkDevice {}
 
@@ -68,6 +73,8 @@ actor NetworkService {
     private let device: @Sendable () async throws(ProtocolError) -> any NetworkDevice
     private let onlineEmulators: @Sendable () async -> [String]
     private let simulators: SimulatorLister
+    /// The iOS simulator side (`SimulatorNetworkSetup`): nil, simulators do not attach (`targets` says unavailable).
+    private let simulatorDevice: (any NetworkDevice)?
     private let emit: @Sendable (String, String, JSONValue) async -> Void
     private let pollInterval: Duration
     private let capacity: Int
@@ -84,10 +91,11 @@ actor NetworkService {
          device: @escaping @Sendable () async throws(ProtocolError) -> any NetworkDevice,
          onlineEmulators: @escaping @Sendable () async -> [String],
          simulators: @escaping SimulatorLister = { [] },
+         simulatorDevice: (any NetworkDevice)? = nil,
          emit: @escaping @Sendable (String, String, JSONValue) async -> Void) {
         self.capacity = capacity; self.pollInterval = pollInterval; self.stopBudget = stopBudget; self.rules = rules
         self.startProxy = startProxy; self.device = device; self.onlineEmulators = onlineEmulators; self.simulators = simulators
-        self.emit = emit
+        self.simulatorDevice = simulatorDevice; self.emit = emit
     }
 
     /// The daemon's: mitmdump from `mitmdump()` (looked up per use: it may be installed while the daemon runs), its CA in
@@ -110,6 +118,10 @@ actor NetworkService {
             device: { () throws(ProtocolError) in DeviceNetworkSetup(adb: try await devices.tool()) },
             onlineEmulators: { ((try? await devices.devices()) ?? []).filter { $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial) },
             simulators: { ((try? await devices.simulators()) ?? []).filter { $0.state == "booted" } },
+            simulatorDevice: SimulatorNetworkSetup(
+                networksetup: { a throws(ProtocolError) in try await SimulatorNetworkSetup.system(a) },
+                simctl: { a throws(ProtocolError) in try await devices.sim.simctl(a, timeout: .seconds(60), cap: 8 << 20).stdout },
+                stage: root.appendingPathComponent("network/sim-stage.json")),
             emit: emit)
     }
 
@@ -119,9 +131,14 @@ actor NetworkService {
 
     /// Starts capturing `serial` (idempotent: an attached serial is re-checked, its device repaired if needed).
     func attach(_ serial: String) async throws(ProtocolError) -> JSONValue {
-        try DeviceNetworkSetup.guardEmulator(serial)
+        try guardTarget(serial)
+        if Self.isSim(serial), let other = (Array(sessions.keys) + Array(attaching.keys)).first(where: { Self.isSim($0) && $0 != serial }) {
+            throw ProtocolError(code: .invalidArgs, message: tr(
+                "\(other) já usa o proxy do Mac; desligue-o antes (network.detach --target \(other))",
+                "\(other) already uses the Mac's proxy; detach it first (network.detach --target \(other))"))
+        }
         if let s = sessions[serial] {
-            _ = try await device().reconcile(serial: serial, activePort: s.proxy.port, caCert: s.proxy.caCert)
+            _ = try await dev(serial).reconcile(serial: serial, activePort: s.proxy.port, caCert: s.proxy.caCert)
             return status(serial)
         }
         let t: Task<Void, Error>
@@ -136,7 +153,7 @@ actor NetworkService {
                 }
                 guard self.attaching[serial]?.id == id else {   // detached (or stopped) meanwhile: undo what this attach did
                     s.reader.cancel(); s.proxy.stop()
-                    _ = try? await self.device().detach(serial: serial, port: s.proxy.port)
+                    _ = try? await self.dev(serial).detach(serial: serial, port: s.proxy.port)
                     throw Self.cancelled
                 }
                 self.attaching[serial] = nil
@@ -158,7 +175,7 @@ actor NetworkService {
     private func startSession(_ serial: String) async throws(ProtocolError) -> Session {
         let proxy = try await startProxy(serial)
         let d: any NetworkDevice
-        do { d = try await device() } catch { proxy.stop(); throw error }
+        do { d = try await dev(serial) } catch { proxy.stop(); throw error }
         do {
             let r = try await d.attach(serial: serial, port: proxy.port, caCert: proxy.caCert)
             return Session(proxy: proxy, store: FlowStore(capacity: capacity, serial: serial, target: serial), reader: read(serial, proxy), attach: r)
@@ -172,14 +189,14 @@ actor NetworkService {
     /// Stops capturing `serial` and restores its device; an attach under way is cancelled (it undoes itself). Flows are
     /// dropped with the session. When the device side fails (adb gone, device offline) the error is returned and the
     /// detach stays pending: the poller retries it.
-    func detach(_ serial: String) async throws(ProtocolError) -> JSONValue {
-        try DeviceNetworkSetup.guardEmulator(serial)
+    func detach(_ serial: String, purge: Bool = false) async throws(ProtocolError) -> JSONValue {
+        try guardTarget(serial)
         attaching.removeValue(forKey: serial)?.task.cancel()
         let s = sessions.removeValue(forKey: serial)
         s?.reader.cancel(); s?.proxy.stop()
         let port = s?.proxy.port ?? pendingDetach[serial] ?? nil
         do {
-            let log = try await device().detach(serial: serial, port: port)
+            let log = try await dev(serial).detach(serial: serial, port: port, purge: purge)
             if sessions[serial] == nil { pendingDetach[serial] = nil }
             stopPollingIfIdle()
             return .object(["serial": .string(serial), "target": .string(serial), "attached": .bool(false), "steps": .array(log.map { .string($0) })])
@@ -203,6 +220,9 @@ actor NetworkService {
             "upstreamCA": .string(up.mode.rawValue),
         ]
         if let n = up.certs { o["certs"] = .number(Double(n)) }
+        if Self.isSim(serial) {   // the Mac's proxy: only traffic that honours it is seen; no Android sdk or CA hash
+            o["coverage"] = .string("system-proxy"); o["sdk"] = nil; o["ca"] = nil
+        }
         return .object(o)
     }
 
@@ -352,7 +372,7 @@ actor NetworkService {
         for e in emulators.sorted() { if let t = NetTarget(id: e), case .emulator = t { out.append(row(t, e, reason: nil)) } }
         let later = tr("captura ainda não disponível para este alvo", "capture not available for this target yet")
         for d in await simulators() where NetTarget(id: "sim:" + d.udid) != nil {
-            out.append(row(.simulator(d.udid), "\(d.name) (\(d.runtime))", reason: later))
+            out.append(row(.simulator(d.udid), "\(d.name) (\(d.runtime))", reason: simulatorDevice == nil ? later : nil))
         }
         for t in terminals { out.append(row(.terminal(t.id), t.name, reason: later)) }
         out.append(row(.host, tr("Este computador", "This computer"),
@@ -365,6 +385,7 @@ actor NetworkService {
     /// Daemon start: undo what a previous daemon left on the online emulators (no session survives a restart). Each
     /// serial is checked again right before its reconcile: an attach may have started meanwhile.
     func reconcileAtStart() async {
+        await reconcileOrphanSim()
         guard let d = try? await device() else { return }   // no adb: nothing to undo
         for serial in await onlineEmulators() {
             guard sessions[serial] == nil, attaching[serial] == nil else { continue }
@@ -386,12 +407,13 @@ actor NetworkService {
                 proxy = fresh
             }
             guard sessions[serial]?.id == s.id else { continue }
-            _ = try? await device().reconcile(serial: serial, activePort: proxy.port, caCert: proxy.caCert)
+            _ = try? await dev(serial).reconcile(serial: serial, activePort: proxy.port, caCert: proxy.caCert)
         }
         for serial in Array(pendingDetach.keys) where sessions[serial] == nil && attaching[serial] == nil {
-            if (try? await device().reconcile(serial: serial, activePort: nil, caCert: nil)) != nil,
+            if (try? await dev(serial).reconcile(serial: serial, activePort: nil, caCert: nil)) != nil,
                sessions[serial] == nil { pendingDetach[serial] = nil }
         }
+        await reconcileOrphanSim()
         stopPollingIfIdle()
     }
 
@@ -404,10 +426,14 @@ actor NetworkService {
         let pending = pendingDetach; pendingDetach = [:]
         var targets = pending
         for (serial, s) in all { s.reader.cancel(); s.proxy.stop(); targets[serial] = s.proxy.port }
-        guard !targets.isEmpty, let d = try? await device() else { return }
+        guard !targets.isEmpty else { return }
+        let emulator = targets.keys.contains { !Self.isSim($0) } ? try? await device() : nil
         // unstructured: a task group would wait for its children, and an adb call does not stop when cancelled
         let (done, cont) = AsyncStream.makeStream(of: Void.self)
-        for (serial, port) in targets { Task { _ = try? await d.detach(serial: serial, port: port); cont.yield() } }
+        for (serial, port) in targets {
+            let d = Self.isSim(serial) ? simulatorDevice : emulator
+            Task { _ = try? await d?.detach(serial: serial, port: port); cont.yield() }
+        }
         let budget = stopBudget, timer = Task { try? await Task.sleep(for: budget); cont.finish() }
         var n = 0
         for await _ in done { n += 1; if n == targets.count { break } }
@@ -415,6 +441,31 @@ actor NetworkService {
     }
 
     // MARK: internals
+
+    static func isSim(_ id: String) -> Bool { NetTarget(id: id)?.kind == "simulator" }
+
+    /// Emulators, and simulators when the simulator side is wired.
+    private func guardTarget(_ serial: String) throws(ProtocolError) {
+        if Self.isSim(serial), simulatorDevice != nil { return }
+        try DeviceNetworkSetup.guardEmulator(serial)
+    }
+
+    /// The device side of `serial`'s target.
+    private func dev(_ serial: String) async throws(ProtocolError) -> any NetworkDevice {
+        if Self.isSim(serial) {
+            guard let s = simulatorDevice else { throw ProtocolError(code: .invalidArgs, message: "Network capture works on emulators only (got \(serial))") }
+            return s
+        }
+        return try await device()
+    }
+
+    /// The Mac's proxy left on by a simulator session that is gone (a crashed daemon, a failed detach): restored.
+    /// Reads only the stage file when there is nothing to undo.
+    private func reconcileOrphanSim() async {
+        guard let s = simulatorDevice,
+              !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.isSim) else { return }
+        _ = try? await s.reconcile(serial: "sim:*", activePort: nil, caCert: nil)
+    }
 
     private func startPolling() {
         guard poller == nil else { return }

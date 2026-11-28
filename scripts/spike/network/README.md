@@ -59,3 +59,32 @@ Measured on API 37 (host GPU, 4 cores): attach ~4 s.
 
 For DeviceSetup: run `status` logic in the device poll; ORPHAN with a live attach → re-run step 8; ORPHAN without one
 (daemon restarted) → detach.
+
+## iOS simulator — manual check on a real Mac (n2)
+
+`SimulatorNetworkSetup` (Swift) does the steps below; its tests only use fakes and **never run `networksetup`**. Run
+these by hand once on your Mac to confirm the real tools answer as the code expects. `SVC` is the active service
+(the first one without `*` that has an IP; usually `Wi-Fi`), `P` the mitmdump port, `U` the simulator's UDID.
+
+| # | Step | Command | Expected |
+|---|---|---|---|
+| 1 | Booted sims | `xcrun simctl list devices booted -j` | exactly one device with `"state" : "Booted"` (two or more: only `--all-sims`) |
+| 2 | Active service | `networksetup -listallnetworkservices`, then `networksetup -getinfo "$SVC"` | `Wi-Fi` listed without `*`; `IP address: 192.168.…` |
+| 3 | Save previous | `networksetup -getwebproxy "$SVC"`; `networksetup -getsecurewebproxy "$SVC"` | `Enabled: No` / `Server:` / `Port: 0` (or another app's values); Collie keeps only enabled, server, port in `~/Library/Application Support/Collie/network/sim-stage.json` (mode 0600) |
+| 4 | Proxy on | `networksetup -setwebproxy "$SVC" 127.0.0.1 $P`; `networksetup -setsecurewebproxy "$SVC" 127.0.0.1 $P` | no output; may ask for an admin password on a managed Mac (`** Error` → attach fails and undoes) |
+| 5 | Check | `networksetup -getwebproxy "$SVC"` | `Enabled: Yes` / `Server: 127.0.0.1` / `Port: $P` |
+| 6 | CA in the sim | `xcrun simctl keychain $U add-root-cert .mitm/mitmproxy-ca-cert.pem` | no output; Safari in the simulator opens an HTTPS site and the flow shows in mitmdump |
+
+Undo (what `network.detach` does; do it by hand if anything is left):
+
+```sh
+networksetup -setwebproxystate "$SVC" off          # or -setwebproxy "$SVC" <old host> <old port> if one was on
+networksetup -setsecurewebproxystate "$SVC" off
+xcrun simctl keychain $U reset                     # only with --purge: forgets every cert added to that simulator
+rm -f ~/Library/Application\ Support/Collie/network/sim-stage.json
+```
+
+Expected after undo: `networksetup -getwebproxy "$SVC"` shows the values of step 3. Known limit: a server that was empty
+before stays `127.0.0.1` with `Enabled: No` (networksetup cannot set an empty server); it is harmless while off.
+Only traffic that honours the system proxy is seen (`network.status` says `"coverage":"system-proxy"`); every other Mac
+app that honours it goes through the proxy too while a simulator session is on.

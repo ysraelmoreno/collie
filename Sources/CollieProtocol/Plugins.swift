@@ -255,9 +255,11 @@ extension PluginRegistry {
         placements: [.dockBottom, .dockRight, .dockLeft, .canvas], defaultPlacement: .dockBottom,
         commands: [
             ncmd("attach", "Intercept an Android emulator's HTTP(S): start the proxy, install its CA and set the emulator's proxy",
-                 [ParamSpec("serial", .string, help: "Emulator serial (default: the only one running)"), tgt], timeout: 120),
+                 [ParamSpec("serial", .string, help: "Emulator serial (default: the only one running)"), tgt,
+                  ParamSpec("all-sims", .flag, help: "iOS: every booted simulator through the Mac's proxy (target sim:*)")], timeout: 120),
             ncmd("detach", "Stop intercepting: clear the emulator's proxy and stop the proxy",
-                 [ParamSpec("serial", .string, help: "Emulator serial (default: the attached one)"), tgt], timeout: 60),
+                 [ParamSpec("serial", .string, help: "Emulator serial (default: the attached one)"), tgt,
+                  ParamSpec("purge", .flag, help: "iOS: also reset the simulator's keychain (removes the CA)")], timeout: 60),
             ncmd("status", "Interceptor state {attached,serial,target,port,flows}", [serial, tgt]),
             ncmd("list", "Captured flows, oldest first [{id,method,host,path,status,size,durationMs,state}]",
                  [ParamSpec("limit", .int, help: "Newest N flows (default 100)"), ParamSpec("host", .string, help: "Keep flows whose host contains this text"),

@@ -22,7 +22,7 @@ extension CommandRouter {
         let serial = try await networkSerial(r)
         switch r.command {
         case "network.attach": return try await network.attach(serial)
-        case "network.detach": return try await network.detach(serial)
+        case "network.detach": return try await network.detach(serial, purge: r.args["purge"] == .bool(true))
         case "network.status": return await network.status(serial)
         case "network.list":
             return try await network.list(serial, limit: try DeviceService.int(r.args, "limit", 1...10_000) ?? 100, host: str(r, "host"))
@@ -166,7 +166,12 @@ extension CommandRouter {
     }
 
     private func networkSerial(_ r: Request) async throws(ProtocolError) -> String {
-        if let s = try Self.targetArg(serial: str(r, "serial"), target: str(r, "target")) { return s }
+        let given = try Self.targetArg(serial: str(r, "serial"), target: str(r, "target"))
+        if r.args["all-sims"] == .bool(true) {   // every booted simulator through the Mac's proxy: target sim:*
+            if let given, given != "sim:*" { throw ProtocolError(code: .invalidArgs, message: "--all-sims is target sim:*, not \(given)") }
+            return "sim:*"
+        }
+        if let s = given { return s }
         let candidates = r.command == "network.attach"
             ? try await devices.devices().filter { $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial)
             : await network.attached

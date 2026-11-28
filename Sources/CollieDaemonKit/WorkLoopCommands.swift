@@ -721,6 +721,8 @@ extension CommandRouter {
             let host = laneSweepHost(p, work: UUID(), starter: UUID())
             let s = await LaneWorktree.sweep(await LaneWorktree.orphans(repoRoot: URL(fileURLWithPath: p.repoRoot), knownWork: known, host: host), host: host) { !known.contains($0) }
             if let note = Self.sparedNote(s) { FileHandle.standardError.write(Data("collied: \(note)\n".utf8)) }
+            // l4-3: no pre-check outlives the daemon; the ones it marked that a crash left go here
+            _ = await LaneWorktree.sweep(await LaneWorktree.prechecks(repoRoot: URL(fileURLWithPath: p.repoRoot), host: host), host: host)
         }
     }
 

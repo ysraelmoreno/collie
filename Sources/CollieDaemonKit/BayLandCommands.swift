@@ -11,6 +11,7 @@ extension CommandRouter {
     private func landError(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
 
     func bayLandCommand(_ op: String, _ a: Bay, paddock p: Paddock, by shepherd: UUID?, owner: Bool, approved: String? = nil) async throws -> JSONValue {
+        if op != "bay.cancel", bayPushing.contains(a.id) { throw Self.bayPushBusy(a) }   // p6-3
         switch op {
         case "bay.ready":
             switch a.state {
@@ -85,6 +86,7 @@ extension CommandRouter {
         let busy = ProtocolError(code: .conflict, message: tr("a baia '\(a.name)' já está em andamento", "the bay '\(a.name)' is already in progress"))
         guard let d = a.decision, d.id.uuidString.caseInsensitiveCompare(card) == .orderedSame else { throw stale }
         guard bayLandTasks[a.id] == nil else { throw busy }
+        guard !bayPushing.contains(a.id) else { throw Self.bayPushBusy(a) }   // p6-3
         if deny {
             try await clearCard(a.id)
             return .object(["denied": .bool(true), "name": .string(a.name), "state": .string(a.state.rawValue)])

@@ -8,12 +8,15 @@ enum GitRunner {
     /// R4: the profile of the open-mode terminal whose request this is (set by the router per request): its git and gh
     /// run under it (sandbox-exec), so whatever an agent planted in the repo can't reach Collie's internals.
     @TaskLocal static var sandbox: URL?
+    /// p6-3: the tests' window: a fake `git` (named `git`) that records each call; nil: `executable`.
+    @TaskLocal static var testExecutable: URL?
 
     /// `config`: settings for this call, passed as GIT_CONFIG_COUNT/KEY_n/VALUE_n (command scope, like `-c`, but a key may
     /// hold `=`, which `-c key=value` would split).
     static func run(_ args: [String], in dir: URL, timeout: Duration = .seconds(120),
                     executable: URL = URL(fileURLWithPath: "/usr/bin/git"), config: [(String, String)] = [],
-                    cap: Int = 1 << 20, stdin: Data? = nil) async throws(ProtocolError) -> GitResult {
+                    cap: Int = 1 << 20, stdin: Data? = nil, repoHooks: Bool = false) async throws(ProtocolError) -> GitResult {
+        let executable = testExecutable ?? executable
         var env = ProcessInfo.processInfo.environment
         if !config.isEmpty {   // replaces any inherited GIT_CONFIG_* list
             for k in env.keys where k.hasPrefix("GIT_CONFIG_KEY_") || k.hasPrefix("GIT_CONFIG_VALUE_") { env[k] = nil }
@@ -30,8 +33,12 @@ enum GitRunner {
         // core.fsmonitor and hooks in the (agent-writable) repo would run arbitrary code in the daemon's git (R4); so would
         // an `ext::` remote (a command as transport), never one the daemon needs.
         // ponytail: other planted config (filters, sshCommand, gpg.program) still runs; sandboxed for an open terminal's request
+        // p6-3: `repoHooks` (only the owner's `admin.bay.pr` push): the repository's own hooks run (its `pre-push` refusal
+        // is shown, never bypassed). ponytail: agent-writable code runs as the daemon on the owner's click, as a push from
+        // the owner's own shell would; a sandboxed push needs a profile of its own.
+        let hooks = repoHooks ? [] : ["-c", "core.hooksPath=/dev/null"]
         let args = executable.lastPathComponent == "git"
-            ? ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never",
+            ? hooks + ["-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never",
                "-c", "core.commitGraph=false"] + args : args
         if let sandbox {
             return try await BoundedProcess.run(executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"),

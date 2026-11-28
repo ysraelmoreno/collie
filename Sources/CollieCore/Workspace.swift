@@ -128,12 +128,14 @@ public struct Bay: Codable, Sendable, Equatable {
     public var precheck: BayPrecheck? = nil
     /// r5-4: the card of the last landing that asked the owner; nil when none (or unreadable).
     public var decision: BayDecision? = nil
+    /// p6-3: what the owner's `admin.bay.pr` last published (the pushed commit, for p6-4 to check); nil when never.
+    public var pr: BayPR? = nil
     public init(id: UUID = UUID(), name: String, paddockId: UUID, branch: String, base: String, path: String,
                 createdAt: Date, state: State = .ativo, gitDir: String? = nil) {
         self.id = id; self.name = name; self.paddockId = paddockId; self.branch = branch; self.base = base
         self.path = path; self.createdAt = createdAt; self.state = state; self.gitDir = gitDir
     }
-    private enum CodingKeys: String, CodingKey { case id, name, paddockId, branch, base, path, createdAt, state, gitDir, blockedReason, precheck, decision }
+    private enum CodingKeys: String, CodingKey { case id, name, paddockId, branch, base, path, createdAt, state, gitDir, blockedReason, precheck, decision, pr }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
@@ -145,6 +147,7 @@ public struct Bay: Codable, Sendable, Equatable {
         blockedReason = try? c.decodeIfPresent(BayBlock.self, forKey: .blockedReason)
         precheck = try? c.decodeIfPresent(BayPrecheck.self, forKey: .precheck)
         decision = try? c.decodeIfPresent(BayDecision.self, forKey: .decision)
+        pr = try? c.decodeIfPresent(BayPR.self, forKey: .pr)
     }
     /// l4-1: moves to `next` when `canGo` allows it; `bloqueado` needs a `block`. Leaving `bloqueado` clears the reason;
     /// `precheck` is never touched here. false: refused, nothing changed. r5-4: `aterrissado`, `bloqueado` and
@@ -155,6 +158,20 @@ public struct Bay: Codable, Sendable, Equatable {
         blockedReason = next == .bloqueado ? block : nil
         if [.aterrissado, .bloqueado, .descartado].contains(next) { decision = nil }
         return true
+    }
+}
+
+/// p6-3: a bay's branch as the owner's `admin.bay.pr` pushed it: the remote's name (never its URL, which may hold a
+/// token), the pushed commit, the PR's target, and where the PR is opened (`url`, nil for an unknown provider).
+public struct BayPR: Codable, Sendable, Equatable {
+    public enum Provider: String, Codable, Sendable { case github, gitlab, azure, unknown }
+    public var remote: String, branch: String, pushedHead: String, target: String
+    public var url: String?
+    public var provider: Provider
+    public var pushedAt: Date
+    public init(remote: String, branch: String, pushedHead: String, target: String, url: String?, provider: Provider, pushedAt: Date) {
+        self.remote = remote; self.branch = branch; self.pushedHead = pushedHead; self.target = target
+        self.url = url; self.provider = provider; self.pushedAt = pushedAt
     }
 }
 

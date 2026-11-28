@@ -56,6 +56,7 @@ extension CommandRouter {
                                          "createdAt": .string(ISO8601DateFormatter().string(from: d.createdAt))])
             }
         }
+        if let pr = a.pr { o["pr"] = Self.prJSON(pr) }
         if !FileManager.default.fileExists(atPath: a.path) { o["missing"] = .bool(true) }
         else if !LaneWorktree.bayIntact(a) { o["invalid"] = .bool(true) }   // x2: swapped (a symlink, renamed)
         return .object(o)
@@ -189,6 +190,7 @@ extension CommandRouter {
             }
             // x1: marked before the first await (the actor is reentrant): a second drop and `summon --bay` refused
             guard !bayDropping.contains(a.id) else { throw bayError("a baia '\(name)' já está sendo descartada") }
+            guard !bayPushing.contains(a.id) else { throw Self.bayPushBusy(a) }
             // x4: a summon into it in flight would put its agent in a worktree about to go
             guard baySummoning[a.id] == nil else { throw bayError("a baia '\(name)' não foi descartada: há um summon em andamento nela; tente de novo quando terminar") }
             bayDropping.insert(a.id)
@@ -205,6 +207,11 @@ extension CommandRouter {
                 throw ProtocolError(code: .notFound, message: "nenhuma baia '\(name)' neste cercado")
             }
             return try await answerBayCard(r, a, paddock: p)
+        case "bay.pr" where r.command == "admin.bay.pr":   // p6-3: the owner's alone; no terminal command pushes
+            guard let a = ws.bays.first(where: { $0.paddockId == p.id && $0.name == name }) else {
+                throw ProtocolError(code: .notFound, message: "nenhuma baia '\(name)' neste cercado")
+            }
+            return try await bayPR(a, paddock: p)
         default: throw ProtocolError(code: .internal, message: "'\(r.command)' not implemented yet")
         }
     }

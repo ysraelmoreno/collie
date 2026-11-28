@@ -800,6 +800,10 @@ public enum Commands {
                              ParamSpec("card", .string, required: true, help: "The card's id, as shown"),
                              ParamSpec("allow", .flag, help: "Land it"), ParamSpec("deny", .flag, help: "Drop the card; the bay stays ready")],
                     timeoutSeconds: 1800, exposedToMCP: false),
+        CommandSpec(name: "admin.bay.pr", summary: "Push only the bay's branch to the paddock's remote and show where its pull request is opened (app only; no terminal command pushes)",
+                    params: [ParamSpec("paddock", .string, required: true, help: "Paddock id"),
+                             ParamSpec("name", .string, positional: true, required: true, help: "Bay name")],
+                    timeoutSeconds: 180, exposedToMCP: false),
         // Network n5: the whole Mac through the proxy, the owner's alone (never a terminal, never MCP)
         CommandSpec(name: "admin.network.attach-host", summary: "Capture the whole Mac's HTTP(S) through the system proxy, only for the allowed hosts; trusts Collie's CA in your login keychain (macOS asks) (app only)",
                     params: [ParamSpec("only", .string, required: true, help: "Allowed hosts, comma-separated globs (api.example.com,*.example.dev); every other host is a tunnel, never opened nor kept")],

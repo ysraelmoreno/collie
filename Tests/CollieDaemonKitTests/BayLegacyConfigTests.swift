@@ -33,8 +33,8 @@ import CollieCore
     @Test func workConfigShowsTheOldFilesLimitAndTheWarning() async throws {
         try await withLegacyRig { r in
             try #"{"bays": {"maxChecks": 2}, "andares": {"maxChecks": 4}}"#.write(to: r.f.paddock.appendingPathComponent("collie-work.json"), atomically: true, encoding: .utf8)
-            let out = await r.call("work.config")
-            guard case .object(let o)? = out.result, case .string(let text)? = o["output"] else { Issue.record("\(out)"); return }
+            let out = try await r.d.router.workConfig(r.s)
+            guard case .object(let o) = out, case .string(let text)? = o["output"] else { Issue.record("\(out)"); return }
             #expect(text.contains("bays.maxChecks: 2") && text.contains("andares"), "\(text)")
         }
     }

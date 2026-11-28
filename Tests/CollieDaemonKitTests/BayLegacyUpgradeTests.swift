@@ -64,8 +64,8 @@ import CollieProtocol
             let got = await r.call("bay.get", ["name": .string("x")])
             guard case .object(let g)? = got.result, case .object(let b)? = g["bay"] else { Issue.record("\(got)"); return }
             #expect(b["invalid"] == nil && b["missing"] == nil && b["decision"] != nil, "\(b)")
-            let cfg = await r.call("work.config")
-            guard case .object(let c)? = cfg.result, case .string(let text)? = c["output"] else { Issue.record("\(cfg)"); return }
+            let cfg = try await r.d.router.workConfig(r.s)
+            guard case .object(let c) = cfg, case .string(let text)? = c["output"] else { Issue.record("\(cfg)"); return }
             #expect(text.contains("bays.maxChecks: 3"), "\(text)")
 
             // saved back: only the new keys (the old names stay only as values: the bay's own branch and path)

@@ -58,12 +58,13 @@ extension CommandRouter {
             await run(args).flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
         }
 
-        // the private ref only: no FETCH_HEAD (a race with other fetches), no refs/remotes, no local branch, no tags
+        // the private ref only: no FETCH_HEAD (a race with other fetches), no refs/remotes (`--refmap=`: git would update
+        // the remote-tracking ref of a configured remote opportunistically), no local branch, no tags
         var failure: Error?
         var probe: (how: String?, base: String)?
         do {
             let fetched = try await GitRunner.$sandbox.withValue(nil) {
-                try await GitRunner.run(["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+                try await GitRunner.run(["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=",
                                          pr.remote, "+refs/heads/\(pr.target):\(ref)"],
                                         in: dir, timeout: .seconds(120), cap: Self.bayPushCap)
             }

@@ -147,7 +147,8 @@ private func noPrivateRef(_ refs: [String]) -> Bool { !refs.contains { $0.hasPre
             #expect(obj(out)["base"] == .string(String(main.prefix(12))))
             let a = try #require(await r.bay())
             #expect(a.state == .aterrissado && a.pr == pr && a.blockedReason == nil)
-            #expect(try await r.localRefs() == before)   // branch, base, refs/remotes untouched; no private ref left
+            let after = try await r.localRefs()
+            #expect(after == before, "\(Set(after).symmetricDifference(before).sorted())")   // branch, base, refs/remotes untouched; no private ref left
             #expect(noPrivateRef(before))
             #expect(!FileManager.default.fileExists(atPath: r.f.repo.appendingPathComponent(".git/FETCH_HEAD").path))
         }

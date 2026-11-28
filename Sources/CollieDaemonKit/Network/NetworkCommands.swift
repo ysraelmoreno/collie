@@ -120,6 +120,8 @@ extension CommandRouter {
             if rule.target == NetTarget.host.id { return false }
             // n9: an app rule aimed at another terminal's `term:` is that terminal's business, not this one's
             if let t = rule.target, NetTarget(id: t)?.kind == "terminal", t != NetTarget.terminal(me.id).id { return false }
+            // n13: an untargeted rule another agent made (`creator`) mocks that agent's `term:`: never this one's business
+            if let c = rule.creator, c != me.id { return false }
             return rule.owner == me.id || (own == nil && rule.owner == nil)
         }
         // n9: a terminal reads rules with credentials masked (a rule copied `--from` a flow carries its Set-Cookie)

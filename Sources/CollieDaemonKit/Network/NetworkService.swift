@@ -31,9 +31,14 @@ protocol NetworkDevice: Sendable {
     func reconcile(serial: String, activePort: Int?, caCert: URL?) async throws(ProtocolError) -> DeviceNetworkSetup.Reconcile
     /// `network.detach --purge`: also forget what the device keeps (a simulator's keychain); the same as `detach` elsewhere.
     func detach(serial: String, port: Int?, purge: Bool) async throws(ProtocolError) -> [String]
+    /// n14: `check` runs before each change of the Mac's proxy (a simulator's, `host`'s); elsewhere the plain attach.
+    func attach(serial: String, port: Int, caCert: URL, check: SimulatorNetworkSetup.Check) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult
 }
 extension NetworkDevice {
     func detach(serial: String, port: Int?, purge: Bool) async throws(ProtocolError) -> [String] { try await detach(serial: serial, port: port) }
+    func attach(serial: String, port: Int, caCert: URL, check: SimulatorNetworkSetup.Check) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult {
+        try await attach(serial: serial, port: port, caCert: caCert)
+    }
 }
 extension DeviceNetworkSetup: NetworkDevice {}
 
@@ -108,6 +113,8 @@ actor NetworkService {
     // ponytail: continuations instead of a chained Task, so each turn keeps its typed error and actor isolation
     private var systemProxyBusy = false
     private var systemProxyWaiters: [CheckedContinuation<Void, Never>] = []
+    /// n14: `stop()` ran: no poller starts again (a rollback that fails after it leaves its stage on disk for the next start).
+    private var stopped = false
     private let emit: @Sendable (String, String, JSONValue) async -> Void
     private let pollInterval: Duration
     private let capacity: Int
@@ -366,13 +373,19 @@ actor NetworkService {
         do { d = try await dev(serial) } catch { proxy.stop(); throw error }
         do {
             if host, let h = hostDevice { try await h.trust(proxy.caCert); hostCATrusted = true }
+            // n14: checked again right before each -set of the Mac's proxy: a target stopped or replaced aborts (and rolls back)
+            let check: SimulatorNetworkSetup.Check = { () throws(ProtocolError) in try await self.stillAttaching(serial, id) }
             let r = try await onTarget(serial) { () throws(ProtocolError) -> DeviceNetworkSetup.AttachResult in
-                guard !Self.systemProxy(serial) || attaching[serial]?.id == id else { throw Self.cancelled }
+                try stillAttaching(serial, id)
                 do throws(ProtocolError) {
-                    if host, let h = hostDevice { return try await h.attachProxy(port: proxy.port, caCert: proxy.caCert) }
-                    return try await d.attach(serial: serial, port: proxy.port, caCert: proxy.caCert)
+                    if host, let h = hostDevice { return try await h.attachProxy(port: proxy.port, caCert: proxy.caCert, check: check) }
+                    return try await d.attach(serial: serial, port: proxy.port, caCert: proxy.caCert, check: check)
                 } catch {
-                    _ = try? await d.detach(serial: serial, port: proxy.port)
+                    // n14: a rollback that fails (the same flaky networksetup) never leaves the Mac on a dead proxy unseen
+                    do throws(ProtocolError) { _ = try await d.detach(serial: serial, port: proxy.port) } catch let undo {
+                        FileHandle.standardError.write(Data("collied: \(serial): rollback failed, pending: \(undo.message)\n".utf8))
+                        if !Self.systemProxy(serial) || stageOnDisk { pendingDetach.updateValue(proxy.port, forKey: serial); startPolling() }
+                    }
                     throw error
                 }
             }
@@ -396,15 +409,9 @@ actor NetworkService {
         let s = sessions.removeValue(forKey: serial)
         s?.reader.cancel(); s?.proxy.stop()
         let port = s?.proxy.port ?? pendingDetach[serial] ?? nil
-        do {
-            let log = try await devDetach(serial, port: port, purge: purge)
-            if sessions[serial] == nil { pendingDetach[serial] = nil }
-            stopPollingIfIdle()
-            return .object(["serial": .string(serial), "target": .string(serial), "attached": .bool(false), "steps": .array(log.map { .string($0) })])
-        } catch {
-            if sessions[serial] == nil { pendingDetach.updateValue(port, forKey: serial); startPolling() }
-            throw error
-        }
+        let log = try await devDetach(serial, port: port, purge: purge)   // a failure or a skip stays pending (devDetach)
+        stopPollingIfIdle()
+        return .object(["serial": .string(serial), "target": .string(serial), "attached": .bool(false), "steps": .array(log.map { .string($0) })])
     }
 
     func status(_ serial: String) -> JSONValue {
@@ -761,12 +768,15 @@ actor NetworkService {
 
     /// Daemon stop: every proxy stopped, every device detached in parallel, all within `stopBudget` (a hung adb must
     /// not hold the daemon's exit; what is left is undone by the next daemon's start reconcile).
+    /// n14: the system proxy's detaches run in its queue, after an attach turn under way (which, its target gone, aborts
+    /// before its next -set and rolls back). Past the budget the stage stays on disk: the next start restores it.
     func stop() async {
+        stopped = true
         poller?.cancel(); poller = nil
+        var targets = pendingDetach; pendingDetach = [:]
+        for serial in attaching.keys where Self.systemProxy(serial) && !targets.keys.contains(serial) { targets.updateValue(nil, forKey: serial) }
         attaching.values.forEach { $0.task.cancel() }; attaching = [:]
         let all = sessions; sessions = [:]
-        let pending = pendingDetach; pendingDetach = [:]
-        var targets = pending
         for (serial, s) in all { s.reader.cancel(); s.proxy.stop(); targets[serial] = s.proxy.port }
         targets = targets.filter { NetTarget(id: $0.key)?.kind != "terminal" }   // nothing on a device to undo
         guard !targets.isEmpty else { return }
@@ -776,7 +786,7 @@ actor NetworkService {
         let (done, cont) = AsyncStream.makeStream(of: Void.self)
         for (serial, port) in targets {
             let d: (any NetworkDevice)? = Self.isSim(serial) ? simulatorDevice : serial == host ? hostDevice : emulator
-            Task { _ = try? await d?.detach(serial: serial, port: port); cont.yield() }
+            Task { await self.stopDetach(serial, port: port, device: d); cont.yield() }
         }
         let budget = stopBudget, timer = Task { try? await Task.sleep(for: budget); cont.finish() }
         var n = 0
@@ -784,7 +794,26 @@ actor NetworkService {
         timer.cancel()
     }
 
+    private func stopDetach(_ serial: String, port: Int?, device: (any NetworkDevice)?) async {
+        guard let device else { return }
+        do throws(ProtocolError) {
+            _ = try await onTarget(serial) { () throws(ProtocolError) -> [String] in try await device.detach(serial: serial, port: port) }
+        } catch {   // the stage (if any) stays on disk: the next daemon's start reconcile restores it
+            FileHandle.standardError.write(Data("collied: stop: \(serial) not restored: \(error.message)\n".utf8))
+        }
+    }
+
     // MARK: internals
+
+    /// n14: this attach (`id`) is still the one under way (system proxy targets; the others are not checked here).
+    private func stillAttaching(_ serial: String, _ id: UUID) throws(ProtocolError) {
+        guard !Self.systemProxy(serial) || attaching[serial]?.id == id else { throw Self.cancelled }
+    }
+
+    /// The system proxy's stage is on disk (unknown: a simulator side that keeps its own state, as in tests).
+    private var stageOnDisk: Bool {
+        (hostDevice?.proxy ?? simulatorDevice as? SimulatorNetworkSetup).map { $0.readStage() != nil } ?? true
+    }
 
     /// n10: who else holds the Mac's one system proxy: a session, an attach under way, a pending detach, or the stage on
     /// disk of the other kind (a simulator's while `host` attaches, and the reverse).
@@ -868,15 +897,27 @@ actor NetworkService {
 
     /// A detach's device side. n12: the system proxy's in its queue, and only while nothing re-attached the target (a
     /// session or an attach under way owns the stage then: undoing it would leave a live session with no stage).
+    /// n14: `pendingDetach` goes only once the device side really ran; skipped for an attach not yet installed, or
+    /// failed, it stays (with the poller): that attach clears it if it works, the retry restores if it fails.
     private func devDetach(_ serial: String, port: Int?, purge: Bool) async throws(ProtocolError) -> [String] {
-        try await onTarget(serial) { () throws(ProtocolError) -> [String] in
-            if Self.systemProxy(serial), sessions[serial] != nil || attaching[serial] != nil { return ["skipped: \(serial) is attached again"] }
-            return try await dev(serial).detach(serial: serial, port: port, purge: purge)
+        do {
+            return try await onTarget(serial) { () throws(ProtocolError) -> [String] in
+                if Self.systemProxy(serial), sessions[serial] != nil || attaching[serial] != nil {
+                    if sessions[serial] == nil { pendingDetach.updateValue(port, forKey: serial); startPolling() }
+                    return ["skipped: \(serial) is attached again"]
+                }
+                let log = try await dev(serial).detach(serial: serial, port: port, purge: purge)
+                if sessions[serial] == nil { pendingDetach[serial] = nil }
+                return log
+            }
+        } catch {
+            if sessions[serial] == nil { pendingDetach.updateValue(port, forKey: serial); startPolling() }
+            throw error
         }
     }
 
     private func startPolling() {
-        guard poller == nil else { return }
+        guard poller == nil, !stopped else { return }
         let interval = pollInterval
         poller = Task { while !Task.isCancelled { try? await Task.sleep(for: interval); await self.reconcileSessions() } }
     }

@@ -15,6 +15,8 @@ import CollieProtocol
 /// The manual check on a real Mac: `scripts/spike/network/README.md`, "iOS simulator".
 struct SimulatorNetworkSetup: Sendable {
     typealias Run = @Sendable ([String]) async throws(ProtocolError) -> String
+    /// n14: run before each change of the Mac's proxy; throws once the attach is no longer the one under way.
+    typealias Check = @Sendable () async throws(ProtocolError) -> Void
     /// `networksetup <args>`.
     let networksetup: Run
     /// `xcrun simctl <args>`.
@@ -82,7 +84,7 @@ struct SimulatorNetworkSetup: Sendable {
     /// Turns both proxies on at our port and gives the CA to the target's simulators; returns what it changed (empty:
     /// nothing was missing). A first attach that fails part way restores the proxies and removes the stage.
     @discardableResult
-    func attach(target: String, port: Int, caCert: URL) async throws(ProtocolError) -> [String] {
+    func attach(target: String, port: Int, caCert: URL, check: Check = { () throws(ProtocolError) in }) async throws(ProtocolError) -> [String] {
         let sims = try await self.sims(for: target)
         let existing = readStage()
         var st: Stage
@@ -97,7 +99,9 @@ struct SimulatorNetworkSetup: Sendable {
         do {
             for k in Kind.allCases {
                 guard try await get(k, st.service) != Self.ours(port) else { continue }
+                try await check()   // n14: never a -set for a target stopped or replaced meanwhile
                 _ = try await networksetup([k.set, st.service, "127.0.0.1", String(port)])
+                try await check()
                 _ = try await networksetup([k.state, st.service, "on"])
                 log.append("\(k.rawValue): 127.0.0.1:\(port)")
             }
@@ -108,7 +112,9 @@ struct SimulatorNetworkSetup: Sendable {
                 log.append("ca: \(u)")
             }
         } catch {
-            if existing == nil { _ = try? await detach(purge: false) }   // nothing left half done
+            // nothing left half done; n14: if this undo fails the stage stays, and the caller's rollback (NetworkService)
+            // tries again and turns a failure into its pendingDetach
+            if existing == nil { _ = try? await detach(purge: false) }
             throw error
         }
         return log
@@ -251,7 +257,10 @@ struct SimulatorNetworkSetup: Sendable {
 /// The `NetworkService` side: a simulator session is keyed `sim:<udid>` or `sim:*` like any target.
 extension SimulatorNetworkSetup: NetworkDevice {
     func attach(serial: String, port: Int, caCert: URL) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult {
-        try await attach(target: serial, port: port, caCert: caCert)
+        try await attach(serial: serial, port: port, caCert: caCert, check: { () throws(ProtocolError) in })
+    }
+    func attach(serial: String, port: Int, caCert: URL, check: Check) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult {
+        try await attach(target: serial, port: port, caCert: caCert, check: check)
         return .init(sdk: 0, hash: "", system: "system-proxy", user: "", previousProxy: "")
     }
     func detach(serial: String, port: Int?) async throws(ProtocolError) -> [String] { try await detach(purge: false) }

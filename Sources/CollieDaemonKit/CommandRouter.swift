@@ -265,9 +265,11 @@ actor CommandRouter {
                                                                    home: NSHomeDirectory(), runDir: config.paths.runDir)
         let mitmdumpPath = config.mitmdumpPath
         let networkEmit: @Sendable (String, String, JSONValue) async -> Void = { s, n, pl in await me.router?.networkEmitted(serial: s, name: n, payload: pl) }
-        self.network = config.networkService?(networkEmit) ?? NetworkService(root: config.paths.root, runDir: config.paths.runDir, devices: devices,
-            mitmdump: { mitmdumpPath ?? MitmTool.locate(env: ProcessInfo.processInfo.environment) },
-            proxy: config.networkProxy, emit: networkEmit)
+        if let make = config.networkService { self.network = make(networkEmit) } else {   // no `??`: its autoclosure captures self
+            self.network = NetworkService(root: config.paths.root, runDir: config.paths.runDir, devices: devices,
+                mitmdump: { mitmdumpPath ?? MitmTool.locate(env: ProcessInfo.processInfo.environment) },
+                proxy: config.networkProxy, emit: networkEmit)
+        }
         FigcraftEngine.cleanStaging(root: config.paths.root)   // an install a daemon death left behind (the throwaway side)
         let pin = config.figcraftPinFile.flatMap(FigcraftPin.load)
         let engineDirs = (env: config.figcraftDir, bundle: config.figcraftBundleDir, vendor: config.figcraftVendorDir,

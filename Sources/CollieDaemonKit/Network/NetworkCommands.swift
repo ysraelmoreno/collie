@@ -116,7 +116,8 @@ extension CommandRouter {
             var body: Data?
             if let path = str(r, "body-file") { body = try await ruleBodyFile(path, r, caller: caller) }
             if let own, str(r, "from") != nil, !(await network.isAttached(own)) { throw Self.noNet(own) }
-            let serial = str(r, "from") != nil ? (own ?? (try await networkSerial(r))) : nil
+            var serial: String?
+            if str(r, "from") != nil { if let own { serial = own } else { serial = try await networkSerial(r) } }
             var rule = try await network.makeRule(r.args, bodyFile: body, serial: serial)
             if let own, let me = caller {   // its own session: owned, scoped, born as asked
                 rule.owner = me.id; rule.target = own

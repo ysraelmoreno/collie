@@ -60,9 +60,10 @@ enum AndarCurator {
         defer { WorkLoop.dropScratch(scratch) }
         let deadline = WorkLoop.reviewOneCopyDeadline(Int(timeout.components.seconds))
         let (master, copy) = await WorkLoop.reviewOneCopy(precheck.andarHead, dir, agent: andar.name, deadline: deadline, host: host)
+        let cloned = copy.flatMap { WorkLoop.reviewClone($0.url, into: scratch) }
         if let master { WorkLoop.dropScratch(master) }
         let snap: URL
-        switch copy.flatMap({ WorkLoop.reviewClone($0.url, into: scratch) }) {
+        switch cloned {
         case .success(let u): snap = u
         case .failure(let f): return .ask([tr("cópia do commit falhou", "commit copy failed") + " (" + AndarRisk.Reason.safe(f.why) + ")"])
         }

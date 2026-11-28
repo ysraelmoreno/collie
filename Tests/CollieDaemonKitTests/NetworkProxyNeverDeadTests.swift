@@ -190,11 +190,13 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
                               emit: { _, _, _ in })
     }
 
-    private func attach(_ s: NetworkService, _ target: String) async throws(ProtocolError) {
-        if target == "host" { _ = try await s.attachHost(only: ["api.x.com"]) } else { _ = try await s.attach(target) }
+    @discardableResult
+    private func attach(_ s: NetworkService, _ target: String) async throws(ProtocolError) -> JSONValue {
+        target == "host" ? try await s.attachHost(only: ["api.x.com"]) : try await s.attach(target)
     }
-    private func detach(_ s: NetworkService, _ target: String) async throws(ProtocolError) {
-        if target == "host" { _ = try await s.detachHost(removeCA: false) } else { _ = try await s.detach(target) }
+    @discardableResult
+    private func detach(_ s: NetworkService, _ target: String) async throws(ProtocolError) -> JSONValue {
+        target == "host" ? try await s.detachHost(removeCA: false) : try await s.detach(target)
     }
     private func other(_ target: String) -> String { target == "host" ? "sim:SIM-A" : "host" }
 
@@ -212,7 +214,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
     /// The property: the Mac on a proxy of ours only with the stage on disk and either a live session or a pending restore.
     private func neverDead(_ mac: FakeMac, _ s: NetworkService, _ target: String, _ why: String) async {
         guard mac.onOurs else { return }
-        let live = await s.isAttached(target), pend = await pending(s, target)
+        let live = await s.isAttached(target), pend = await pending(s, "\(target)")
         #expect(mac.stageOnDisk && (live || pend), "dead proxy, \(why): stage \(mac.stageOnDisk) live \(live) pending \(pend)")
     }
 
@@ -228,26 +230,27 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
     private func skippedDetachThenFailedReattach(_ target: String) async throws {
         let mac = FakeMac(), s = service(mac)
         mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.pauseOn = "-setsecurewebproxystate" }
-        let id1 = Task { () throws(ProtocolError) in try await attach(s, target) }
+        let id1 = Task { () throws(ProtocolError) -> JSONValue in try await attach(s, "\(target)") }
         await mac.paused.wait()   // id1 past its last check, its last -set parked (a subprocess already launched)
-        let detach = Task { () throws(ProtocolError) in try await detach(s, target) }
+        let off = Task { () throws(ProtocolError) -> JSONValue in try await detach(s, "\(target)") }
         try await queued(s)
         mac.set { $0.parkStart = true; $0.failStart = true }
-        let id2 = Task { () throws(ProtocolError) in try await attach(s, target) }
+        let id2 = Task { () throws(ProtocolError) -> JSONValue in try await attach(s, "\(target)") }
         await mac.startReached.wait()   // id2 under way, before its turn
         mac.pauseGate.open()
-        try await detach.value   // skipped: id2 is under way
+        _ = try await off.value   // skipped: id2 is under way
         await #expect(throws: ProtocolError.self) { try await id1.value }   // its own undo skipped too
         mac.startGate.open()
         await #expect(throws: ProtocolError.self) { try await id2.value }
-        #expect(mac.onOurs && mac.stageOnDisk, target)
+        #expect(mac.onOurs && mac.stageOnDisk, "\(target)")
         #expect(await pending(s, target), "\(target): the pending must survive the skip")
-        #expect(await s.polling, target)
+        #expect(await s.polling, "\(target)")
         await neverDead(mac, s, target, "after id2 failed")
         mac.set { $0.failStart = false }
         await s.reconcileSessions()
-        restored(mac, target)
-        #expect(!(await pending(s, target)) && !(await s.polling), target)
+        restored(mac, "\(target)")
+        let left = await pending(s, target), polls = await s.polling
+        #expect(!left && !polls, "\(target)")
         try await attach(s, other(target))   // the other kind attaches again
         #expect(await s.isAttached(other(target)))
     }
@@ -263,19 +266,20 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
     @Test func aSkippedDetachWhoseReattachWorksLeavesNoPending() async throws {
         let mac = FakeMac(), s = service(mac)
         mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.pauseOn = "-setsecurewebproxystate" }
-        let id1 = Task { () throws(ProtocolError) in try await s.attach("sim:SIM-A") }
+        let id1 = Task { () throws(ProtocolError) -> JSONValue in try await s.attach("sim:SIM-A") }
         await mac.paused.wait()
-        let detach = Task { () throws(ProtocolError) in try await s.detach("sim:SIM-A") }
+        let off = Task { () throws(ProtocolError) -> JSONValue in try await s.detach("sim:SIM-A") }
         try await queued(s)
         mac.set { $0.parkStart = true }
-        let id2 = Task { () throws(ProtocolError) in try await s.attach("sim:SIM-A") }
+        let id2 = Task { () throws(ProtocolError) -> JSONValue in try await s.attach("sim:SIM-A") }
         await mac.startReached.wait()
         mac.pauseGate.open()
-        try await detach.value
+        _ = try await off.value
         _ = await id1.result
         mac.startGate.open()
-        try await id2.value
-        #expect(await s.isAttached("sim:SIM-A") && !(await pending(s, "sim:SIM-A")))
+        _ = try await id2.value
+        let live = await s.isAttached("sim:SIM-A"), left = await pending(s, "sim:SIM-A")
+        #expect(live && !left)
         #expect(mac.sim.readStage()?.web == charles && mac.proxy(true) == SimulatorNetworkSetup.ours(42002))
         try await detach(s, "sim:SIM-A")
         restored(mac, "after the last detach")
@@ -288,20 +292,21 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         let mac = FakeMac(), s = service(mac)
         mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.failFrom = "-setsecurewebproxy " }
         await #expect(throws: ProtocolError.self) { try await attach(s, target) }   // web on ours, then networksetup times out
-        #expect(mac.proxy(false) == SimulatorNetworkSetup.ours(target == "host" ? Self.hostPort : 42001), target)
-        #expect(mac.stageOnDisk, target)
+        #expect(mac.proxy(false) == SimulatorNetworkSetup.ours(target == "host" ? Self.hostPort : 42001), "\(target)")
+        #expect(mac.stageOnDisk, "\(target)")
         #expect(await pending(s, target), "\(target): the failed rollback must be pending")
-        #expect(await s.polling, target)
-        await reconcileWhileBroken(mac, s, target)
+        #expect(await s.polling, "\(target)")
+        await reconcileWhileBroken(mac, s, "\(target)")
         mac.set { $0.failAll = false }
         await s.reconcileSessions()
-        restored(mac, target)
-        #expect(!(await pending(s, target)) && !(await s.polling), target)
+        restored(mac, "\(target)")
+        let left = await pending(s, target), polls = await s.polling
+        #expect(!left && !polls, "\(target)")
     }
 
     private func reconcileWhileBroken(_ mac: FakeMac, _ s: NetworkService, _ target: String) async {
         await s.reconcileSessions()   // still broken: still pending, never dropped
-        #expect(await pending(s, target), target)
+        #expect(await pending(s, target), "\(target)")
         await neverDead(mac, s, target, "retry while broken")
     }
 
@@ -315,7 +320,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         for target in Self.targets {
             let mac = FakeMac(), s = service(mac)
             mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.pauseOn = "-getsecurewebproxy" }
-            let a = Task { () throws(ProtocolError) in try await attach(s, target) }
+            let a = Task { () throws(ProtocolError) -> JSONValue in try await attach(s, "\(target)") }
             await mac.paused.wait()   // web already on ours, the secure one next
             let stop = Task { await s.stop() }
             try await queued(s)   // the stop's restore waits for the turn under way
@@ -323,7 +328,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
             await stop.value
             await #expect(throws: ProtocolError.self) { try await a.value }
             #expect(!mac.log.contains { $0.hasPrefix("ns -setsecurewebproxy Wi-Fi 127.0.0.1") }, "\(target): a -set after stop")
-            restored(mac, target)
+            restored(mac, "\(target)")
         }
     }
 
@@ -331,15 +336,15 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         for target in Self.targets {
             let mac = FakeMac(), s = service(mac, stopBudget: .milliseconds(50))
             mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.pauseOn = "-setsecurewebproxy " }
-            let a = Task { () throws(ProtocolError) in try await attach(s, target) }
+            let a = Task { () throws(ProtocolError) -> JSONValue in try await attach(s, "\(target)") }
             await mac.paused.wait()   // a -set stuck (networksetup hung)
             await s.stop()   // returns within its budget, nothing removed under the stuck -set
             #expect(mac.stageOnDisk, "\(target): the stage must stay on disk")
-            #expect(mac.sim.readStage()?.web == charles, target)
+            #expect(mac.sim.readStage()?.web == charles, "\(target)")
             // the daemon is gone; its stuck -set lands later anyway
             mac.set { $0.secure["Wi-Fi"] = SimulatorNetworkSetup.ours(target == "host" ? Self.hostPort : 42001) }
             await service(mac).reconcileAtStart()   // the next daemon
-            restored(mac, target)
+            restored(mac, "\(target)")
             a.cancel()
         }
     }
@@ -364,7 +369,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
             for step in Self.attachSteps {
                 let mac = FakeMac(), s = service(mac), why = "\(target) attach, failing from \(step)"
                 mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.failFrom = step }
-                await #expect(throws: ProtocolError.self, "\(why)") { try await attach(s, target) }
+                await #expect(throws: ProtocolError.self, "\(why)") { try await attach(s, "\(target)") }
                 await neverDead(mac, s, target, why)
                 if !mac.onOurs { #expect(mac.proxy(false) == charles && mac.proxy(true) == squid, "\(why)") }
                 mac.set { $0.failAll = false }
@@ -385,9 +390,9 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
             for step in Self.detachSteps {
                 let mac = FakeMac(), s = service(mac), why = "\(target) detach, failing from \(step)"
                 mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid }
-                try await attach(s, target)
+                try await attach(s, "\(target)")
                 mac.set { $0.failFrom = step }
-                await #expect(throws: ProtocolError.self, "\(why)") { try await detach(s, target) }
+                await #expect(throws: ProtocolError.self, "\(why)") { try await detach(s, "\(target)") }
                 #expect(await pending(s, target), "\(why)")
                 await neverDead(mac, s, target, why)
                 mac.set { $0.failAll = false }

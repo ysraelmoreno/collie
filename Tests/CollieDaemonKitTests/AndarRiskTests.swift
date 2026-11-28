@@ -117,12 +117,13 @@ struct AndarRiskTests {
         #expect(AndarRisk.decide(stats: nil, rules: rules()) == .ask([.statsUnavailable]))
     }
 
-    @Test func pathReasonsAreCappedAt50() {
+    // r5-7: no cap here any more: the card's one cut is `AndarDecision.init` (AndarCardReasonsTests)
+    @Test func pathReasonsAreAllKeptInOrder() {
         let s = AndarDiffStats(entries: (0..<60).map { entry(String(format: ".github/%02d", $0)) })
         let r = reasons(AndarRisk.decide(stats: s, rules: rules(100, 1000)))
-        #expect(r.count == 51)
+        #expect(r.count == 60)
         #expect(r.first == .deniedPath(".github/00", ".github/**"))
-        #expect(r.last == .moreFiles(10))
+        #expect(r.last == .deniedPath(".github/59", ".github/**"))
     }
 
     // MARK: combine

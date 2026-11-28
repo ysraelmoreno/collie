@@ -79,7 +79,7 @@ struct AndarRiskPathEdgeTests {
         try await repo.commitAll()
         let read = try await repo.read(base)
         let s = try #require(read)
-        #expect(AndarRisk.decide(stats: s, rules: rules()) == .ask([.builtInPath(".collie"), .symlink(".collie")]))
+        #expect(AndarRisk.decide(stats: s, rules: rules()) == .ask([.symlink(".collie"), .builtInPath(".collie")]))   // r5-7: symlink first
     }
 
     @Test func plainFileStaysAuto() async throws {

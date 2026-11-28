@@ -464,8 +464,12 @@ actor CommandRouter {
         let profile = caller.flatMap { startedOpen($0) && sandboxed($0) ? SandboxLaunch.profileFile($0.id, root: config.paths.root) : nil }
         if let id = caller?.id { requestBegan(id) }
         defer { if let id = caller?.id { requestEnded(id) } }
-        return await GitRunner.$sandbox.withValue(profile) { await route(req, peer: peer) }
+        return await GitRunner.$sandbox.withValue(profile) { await Self.$requestPeer.withValue(peer) { await route(req, peer: peer) } }
     }
+
+    /// r5-7: the client pid of the request in flight (0: unknown), for what holds past the request's own reach (the
+    /// Shepherd's `andar.land` hold, whose flow runs in a `Task` that inherits it).
+    @TaskLocal static var requestPeer: pid_t = 0
 
     private func route(_ req: Request, peer: pid_t) async -> Response {
         do {

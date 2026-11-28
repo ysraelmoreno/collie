@@ -13,6 +13,9 @@ struct AndarDiffStats: Sendable, Equatable {
     /// r5-6: paths whose old or new mode is `120000` (a symlink), from `git diff --raw` of the same diff: the numstat
     /// does not show modes. Defaulted, so every `AndarDiffStats(entries:)` stays as it was.
     var symlinks: [String] = []
+    /// r5-7: paths whose old or new mode is `160000` (a gitlink: a submodule's commit), from the same raw diff. The numstat
+    /// counts a bump as one line while it brings another repository's whole commit.
+    var submodules: [String] = []
     var files: Int { entries.count }
     var lines: Int { entries.reduce(0) { $0 + $1.added + $1.deleted } }
 
@@ -21,23 +24,29 @@ struct AndarDiffStats: Sendable, Equatable {
         guard let r = try? await host.laneGit(["diff", "--numstat", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
               var stats = parse(r),
               let raw = try? await host.laneGit(["diff", "--raw", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
-              let links = parseSymlinks(raw) else { return nil }
-        stats.symlinks = links
+              let modes = parseRaw(raw) else { return nil }
+        stats.symlinks = modes.symlinks
+        stats.submodules = modes.submodules
         return stats
     }
 
     /// r5-6: `:oldmode newmode oldsha newsha status\0path\0` per file; the paths with a `120000` mode on either side.
-    static func parseSymlinks(_ r: ProcessResult) -> [String]? {
+    static func parseSymlinks(_ r: ProcessResult) -> [String]? { parseRaw(r)?.symlinks }
+
+    /// r5-7: the raw diff's special modes, either side: `120000` (symlink) and `160000` (gitlink).
+    static func parseRaw(_ r: ProcessResult) -> (symlinks: [String], submodules: [String])? {
         guard r.status == 0, !r.truncated else { return nil }
         let f = r.stdout.split(separator: "\0", omittingEmptySubsequences: true)
         guard f.count % 2 == 0 else { return nil }
-        var links: [String] = []
+        var links: [String] = [], subs: [String] = []
         for i in stride(from: 0, to: f.count, by: 2) {
             let h = f[i].split(separator: " ")
             guard h.count == 5, h[0].hasPrefix(":"), !f[i + 1].isEmpty else { return nil }
-            if h[0].dropFirst() == "120000" || h[1] == "120000" { links.append(String(f[i + 1])) }
+            let old = h[0].dropFirst(), new = h[1]
+            if old == "120000" || new == "120000" { links.append(String(f[i + 1])) }
+            if old == "160000" || new == "160000" { subs.append(String(f[i + 1])) }
         }
-        return links
+        return (links, subs)
     }
 
     /// `added\tdeleted\tpath\0` per file (`-\t-` for a binary one).
@@ -76,8 +85,10 @@ enum AndarRisk {
         case binaryFile(String)
         /// r5-6: a symlink brought in (mode `120000`): what reads it follows it out of the repository.
         case symlink(String)
+        /// r5-7: a submodule moved (mode `160000`) or `.gitmodules` changed: another repository's code comes in.
+        case submodule(String)
         case statsUnavailable
-        /// More file reasons than `maxShown`: how many were left out.
+        /// The card's last line when reasons past `AndarDecision.maxReasons` were left out: how many.
         case moreFiles(Int)
         /// One line of the curator's `ask`.
         case curator(String)
@@ -92,8 +103,9 @@ enum AndarRisk {
             case .builtInPath(let p): tr("\(Self.safe(p)) é do Collie: sempre pergunta", "\(Self.safe(p)) belongs to Collie: always asks")
             case .binaryFile(let p): tr("\(Self.safe(p)) é binário", "\(Self.safe(p)) is binary")
             case .symlink(let p): tr("\(Self.safe(p)) é um symlink: sempre pergunta", "\(Self.safe(p)) is a symlink: always asks")
+            case .submodule(let p): tr("\(Self.safe(p)) é um submódulo: sempre pergunta", "\(Self.safe(p)) is a submodule: always asks")
             case .statsUnavailable: tr("o diff do resultado não pôde ser lido", "the result's diff could not be read")
-            case .moreFiles(let n): tr("e mais \(n)", "and \(n) more")
+            case .moreFiles(let n): AndarDecision.more(n)
             case .curator(let s):
                 s.isEmpty ? tr("o curador pediu o dono", "the curator asked the owner") : tr("curador: \(Self.safe(s))", "curator: \(Self.safe(s))")
             }
@@ -103,10 +115,33 @@ enum AndarRisk {
             let one = String(String.UnicodeScalarView(s.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? "?" : $0 }))
             return one.count > max ? String(one.prefix(max)) + "…" : one
         }
+
+        /// r5-7: the card's order before `AndarDecision.init` cuts: the strong reasons first, so a weak one is the cut one.
+        var rank: Int {
+            switch self {
+            case .symlink: 0
+            case .submodule: 1
+            case .builtInPath: 2
+            case .deniedPath: 3
+            case .noAutoRule, .statsUnavailable: 4
+            case .tooManyFiles, .tooManyLines: 5
+            case .binaryFile: 6
+            case .curator: 7
+            case .moreFiles: 8
+            }
+        }
+        var path: String {
+            switch self {
+            case .symlink(let p), .submodule(let p), .builtInPath(let p), .deniedPath(let p, _), .binaryFile(let p): p
+            default: ""
+            }
+        }
     }
 
-    /// Path reasons shown on the card; the rest is one `moreFiles`.
-    static let maxShown = 50
+    /// Stable by `rank`, then path (`combine` keeps the curator last: its rank is the lowest).
+    static func prioritized(_ rs: [Reason]) -> [Reason] {
+        rs.enumerated().sorted { ($0.element.rank, $0.element.path, $0.offset) < ($1.element.rank, $1.element.path, $1.offset) }.map(\.element)
+    }
 
     /// Collie's own files: the root `collie-work.json`, the root `.collie` itself (a file or symlink there) and anything
     /// under it (APFS: any case). `docs/collie-work.json` and `docs/.collie` are not.
@@ -121,7 +156,7 @@ enum AndarRisk {
         PersonaRouter.matches(glob: glob, path: path) || (glob.hasSuffix("/**") && path == glob.dropLast(3))
     }
 
-    /// Every reason that applies (the card shows them all), in a stable order: limits, then each path by name.
+    /// Every reason that applies, strongest first (`prioritized`); the card's one cut is `AndarDecision.init`'s.
     static func decide(stats: AndarDiffStats?, rules: LandRules) -> Decision {
         guard let auto = rules.auto else { return .ask([.noAutoRule]) }
         guard let stats else { return .ask([.statsUnavailable]) }
@@ -129,7 +164,7 @@ enum AndarRisk {
         if stats.files > auto.maxFiles { reasons.append(.tooManyFiles(stats.files, auto.maxFiles)) }
         if stats.lines > auto.maxLines { reasons.append(.tooManyLines(stats.lines, auto.maxLines)) }
         let globs = auto.denyPaths.map { ($0, $0.lowercased()) }
-        let links = Set(stats.symlinks)
+        let links = Set(stats.symlinks), subs = Set(stats.submodules)
         var paths: [Reason] = []
         for e in stats.entries.sorted(by: { $0.path < $1.path }) {
             let lower = e.path.lowercased()
@@ -137,13 +172,14 @@ enum AndarRisk {
             else if let g = globs.first(where: { denied(glob: $0.1, path: lower) }) { paths.append(.deniedPath(e.path, g.0)) }
             if e.binary { paths.append(.binaryFile(e.path)) }
             if links.contains(e.path) { paths.append(.symlink(e.path)) }
+            if subs.contains(e.path) || lower == ".gitmodules" { paths.append(.submodule(e.path)) }
         }
-        // ponytail: raw and numstat read the same diff; a symlink missing from the numstat still asks
+        // ponytail: raw and numstat read the same diff; a symlink or gitlink missing from the numstat still asks
         let listed = Set(stats.entries.map(\.path))
-        paths += stats.symlinks.filter { !listed.contains($0) }.sorted().map(Reason.symlink)
-        reasons += paths.prefix(maxShown)
-        if paths.count > maxShown { reasons.append(.moreFiles(paths.count - maxShown)) }
-        return reasons.isEmpty ? .auto : .ask(reasons)
+        paths += stats.symlinks.filter { !listed.contains($0) }.map(Reason.symlink)
+        paths += stats.submodules.filter { !listed.contains($0) }.map(Reason.submodule)
+        reasons += paths
+        return reasons.isEmpty ? .auto : .ask(prioritized(reasons))
     }
 
     /// `.ask` absorbs: no curator turns the rule's `.ask` into `.auto`. Reasons in the order rule, then curator.
@@ -153,7 +189,7 @@ enum AndarRisk {
         switch (risk, asked) {
         case (.auto, nil): return .auto
         case (.auto, let c?): return .ask(c)
-        case (.ask(let r), let c): return .ask(r + (c ?? []))
+        case (.ask(let r), let c): return .ask(prioritized(r + (c ?? [])))
         }
     }
 }

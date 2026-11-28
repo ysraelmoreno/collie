@@ -287,10 +287,14 @@ extension CommandRouter {
         let run = andarRun
         guard owner else {
             // r5-6: the calling Shepherd is in its own turn (this request) while the land waits for the paddock to be free:
-            // a hold as `field land`'s, so `fieldPaddockBusy` leaves it out (only it, never another terminal), released on
-            // any exit (error or cancel included). Only the caller's own id: with no caller, nobody's turn is ours.
-            if let shepherd { fieldLandHolds[shepherd, default: 0] += 1 }
-            defer { if let shepherd { fieldLandHolds[shepherd, default: 1] -= 1; if fieldLandHolds[shepherd] ?? 0 <= 0 { fieldLandHolds[shepherd] = nil } } }
+            // a hold, so `fieldPaddockBusy` leaves it out (only it, never another terminal), released on any exit (error or
+            // cancel included). Only the caller's own id: with no caller, nobody's turn is ours.
+            // r5-7: not `fieldLandHolds` (the `field land`'s, a bare count: debt kept), but a wait as `ownWaits`' with the
+            // client's pid and the activity `seq`: `shepherdSkip`'s filter drops it once the client is gone (MCP timeout,
+            // Ctrl-C: this `Task` goes on) or the Shepherd called another tool since (a real turn). Its `work` is the andar's
+            // id, never a work's, so the loop's `liveWaits(on:)` never counts it.
+            let hold = shepherd.map { ($0, ownWaitBegan($0, on: id, pid: Self.requestPeer)) }
+            defer { if let hold { ownWaitEnded(hold.0, hold.1) } }
             let out = await AndarPrecheckRunner.run(andar: a, paddock: p, rules: rules, baseCommit: land.baseCommit, runner: runner,
                                                     host: host, now: { Date() })
             switch out {

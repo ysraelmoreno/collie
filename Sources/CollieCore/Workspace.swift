@@ -165,9 +165,11 @@ public struct AndarDecision: Codable, Sendable, Equatable {
         public var files: Int, lines: Int
         public init(files: Int, lines: Int) { self.files = files; self.lines = lines }
     }
+    /// r5-7: the card's one cut (no other limit on reasons): past it, the last line is `more(n)`, `n` the ones left out.
     public static let maxReasons = 12
+    public static func more(_ n: Int) -> String { tr("e mais \(n)", "and \(n) more") }
     public var id: UUID, andarHead: String, baseCommit: String, treeHash: String
-    /// One line each, already cleaned (`AndarRisk.Reason.message`), at most `maxReasons`.
+    /// One line each, already cleaned (`AndarRisk.Reason.message`), strongest first, at most `maxReasons`.
     public var reasons: [String]
     public var stats: Stats?
     /// The curator's notes when it raised the risk; empty otherwise.
@@ -176,7 +178,7 @@ public struct AndarDecision: Codable, Sendable, Equatable {
     public init(id: UUID = UUID(), andarHead: String, baseCommit: String, treeHash: String, reasons: [String], stats: Stats? = nil,
                 curator: [String] = [], createdAt: Date) {
         self.id = id; self.andarHead = andarHead; self.baseCommit = baseCommit; self.treeHash = treeHash
-        self.reasons = Array(reasons.prefix(Self.maxReasons)); self.stats = stats; self.curator = curator; self.createdAt = createdAt
+        self.reasons = reasons.count > Self.maxReasons ? Array(reasons.prefix(Self.maxReasons - 1)) + [Self.more(reasons.count - Self.maxReasons + 1)] : reasons; self.stats = stats; self.curator = curator; self.createdAt = createdAt
     }
     /// Still the andar's card for its branch's head now: the andar `pronto` with this card, and no commit since.
     public func isCurrent(for andar: Andar, headNow: String) -> Bool {

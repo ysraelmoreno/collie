@@ -94,41 +94,48 @@ private let somePrecheck = AndarPrecheck(baseCommit: String(repeating: "b", coun
 
     @Test func aDenyInAskIsHarnessToo() async throws {
         let r = try await Repo.make(deny("ask")); defer { r.remove() }
-        #expect(await r.gates(try await r.andar())?.kind == .harness)
+        let b = await r.gates(try await r.andar())
+        #expect(b?.kind == .harness)
     }
 
     @Test func aDenyInAdvisoryDoesNotBlock() async throws {
         let r = try await Repo.make(deny("advisory")); defer { r.remove() }
-        #expect(await r.gates(try await r.andar()) == nil)
+        let b = await r.gates(try await r.andar())
+        #expect(b == nil)
     }
 
     @Test func noHarnessIsFree() async throws {
         let r = try await Repo.make(noHarness); defer { r.remove() }
-        #expect(await r.gates(try await r.andar()) == nil)
+        let b = await r.gates(try await r.andar())
+        #expect(b == nil)
     }
 
     @Test func aRuleOnlyOnTheAndarsBranchDoesNotCount() async throws {
         let r = try await Repo.make(otherHarness); defer { r.remove() }
         try await r.pin(otherHarness)
-        #expect(await r.gates(try await r.andar(file: deny("block"))) == nil)
+        let b = await r.gates(try await r.andar(file: deny("block")))
+        #expect(b == nil)
     }
 
     @Test func theAndarDoesNotRemoveThePaddocksRule() async throws {
         let r = try await Repo.make(deny("block")); defer { r.remove() }
         try await r.pin(deny("block"))
-        #expect(await r.gates(try await r.andar(file: noHarness))?.kind == .harness)
+        let b = await r.gates(try await r.andar(file: noHarness))
+        #expect(b?.kind == .harness)
     }
 
     @Test func thePinCountsWhenTheHeadLoosened() async throws {
         let r = try await Repo.make(deny("block")); defer { r.remove() }
         try await r.pin(deny("block"))
         try await r.commit("collie-work.json", noHarness, in: r.paddockDir)   // HEAD looser than the base: ignored
-        #expect(await r.gates(try await r.andar())?.kind == .harness)
+        let b = await r.gates(try await r.andar())
+        #expect(b?.kind == .harness)
     }
 
     @Test func aProtectedBaseIsBaseProtegida() async throws {
         let r = try await Repo.make(noHarness); defer { r.remove() }
-        #expect(await r.gates(try await r.andar(), base: .protected)?.kind == .baseProtegida)
+        let b = await r.gates(try await r.andar(), base: .protected)
+        #expect(b?.kind == .baseProtegida)
     }
 
     // MARK: the queue's entry (l4-4)
@@ -144,8 +151,8 @@ private let somePrecheck = AndarPrecheck(baseCommit: String(repeating: "b", coun
         let out = await AndarLand.land(andar: a, paddock: r.paddock, precheck: p, rules: LandRules(), daemonRoot: r.daemon,
                                        integrators: r.integrators, host: r.host, wait: .seconds(10), nap: { _ in await naps.add() })
         guard case .blocked(let b) = out else { Issue.record("not blocked: \(out)"); return }
-        #expect(b.kind == .harness && (await naps.n) == 0)
-        #expect(try await git(r.paddockDir, "rev-parse", "HEAD") == base)
+        let naps0 = await naps.n, head = try await git(r.paddockDir, "rev-parse", "HEAD")
+        #expect(b.kind == .harness && naps0 == 0 && head == base)
     }
 
     @Test func theFlowBlocksWithNoPrecheckSpent() async throws {
@@ -156,15 +163,15 @@ private let somePrecheck = AndarPrecheck(baseCommit: String(repeating: "b", coun
             let out = await AndarLandFlow.run(andar: a, paddock: r.paddock, daemonRoot: r.daemon, integrators: r.integrators,
                                               runner: runner, host: r.host, wait: .seconds(10))
             guard case .blocked(let b) = out else { Issue.record("not blocked: \(out)"); continue }
-            #expect(b.kind == kind && (await runner.calls) == 0 && r.prechecks().isEmpty)
-            #expect(await r.integrators.beginAndarLanding(paddock: r.paddock.id))   // never taken
+            let calls = await runner.calls, free = await r.integrators.beginAndarLanding(paddock: r.paddock.id)   // never taken
+            #expect(b.kind == kind && calls == 0 && r.prechecks().isEmpty && free)
         }
     }
 
     // MARK: messages and block(_:on:)
 
     @Test func everyKindHasAOneLineMessageInBothLanguages() {
-        for lang in [L10n.Lang.pt, .en] {
+        for lang in [Lang.pt, .en] {
             L10n.$override.withValue(lang) {
                 for k in AndarBlock.Kind.allCases {
                     let m = AndarBlock(k, detail: ["x"]).message
@@ -178,12 +185,12 @@ private let somePrecheck = AndarPrecheck(baseCommit: String(repeating: "b", coun
     @Test func fiveHundredConflictsStayShort() {
         let files = (0..<500).map { "Sources/a/very/long/path/to/some/file-number-\($0)-with-a-long-name.swift" }
         let m = AndarBlock(.conflito, detail: files).message
-        #expect(m.count <= AndarBlock.maxMessage && m.contains("500") && !m.contains("\n"), m)
+        #expect(m.count <= AndarBlock.maxMessage && m.contains("500") && !m.contains("\n"), "\(m)")
     }
 
     @Test func controlAndBidiCharactersComeOutClean() {
         let m = AndarBlock(.conflito, detail: ["a\u{202E}b.txt", "c\nd\u{0007}.txt", "e\u{200B}f"]).message
-        #expect(!m.unicodeScalars.contains { [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }, m)
+        #expect(!m.unicodeScalars.contains { [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }, "\(m)")
         #expect(m.contains("a b.txt"))
     }
 

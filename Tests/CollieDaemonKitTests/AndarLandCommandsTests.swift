@@ -401,7 +401,8 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
                 #expect(out.ok && blockedKind(out) == "harness", "\(out)")
                 #expect("\(obj(out)["blocked"] ?? .null)".contains("landing só depois da revisão"))
             }
-            #expect(runner.calls == 0 && r.prechecks().isEmpty && (try await r.head(r.f.paddock)) == before)
+            let after = try await r.head(r.f.paddock)
+            #expect(runner.calls == 0 && r.prechecks().isEmpty && after == before)
             let a = try #require(await r.andar())
             #expect(a.state == .bloqueado && a.blockedReason?.kind == .harness && a.precheck == somePrecheck)
         }
@@ -438,7 +439,8 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
             for out in [await r.shepherd("andar.land"), try await r.admin("admin.andar.land")] {
                 #expect(out.ok && blockedKind(out) == "base-protegida", "\(out)")
             }
-            #expect(runner.calls == 0 && r.prechecks().isEmpty && (try await r.head(r.f.paddock)) == before)
+            let after = try await r.head(r.f.paddock)
+            #expect(runner.calls == 0 && r.prechecks().isEmpty && after == before)
             #expect(await r.andar()?.state == .bloqueado)
         }
     }

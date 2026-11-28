@@ -212,6 +212,11 @@ extension CommandRouter {
                 throw ProtocolError(code: .notFound, message: "nenhuma baia '\(name)' neste cercado")
             }
             return try await bayPR(a, paddock: p)
+        case "bay.pr-check" where r.command == "admin.bay.pr-check", "bay.merged" where r.command == "admin.bay.merged":   // p6-4: the owner's alone
+            guard let a = ws.bays.first(where: { $0.paddockId == p.id && $0.name == name }) else {
+                throw ProtocolError(code: .notFound, message: "nenhuma baia '\(name)' neste cercado")
+            }
+            return op == "bay.merged" ? try await bayMerged(a) : try await bayPRCheck(a, paddock: p)
         default: throw ProtocolError(code: .internal, message: "'\(r.command)' not implemented yet")
         }
     }

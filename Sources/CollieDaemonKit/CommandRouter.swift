@@ -1034,7 +1034,8 @@ actor CommandRouter {
         case "admin.paddock.trust-loops": return try await trustLoops(r)
         case "admin.paddock.auto-pin": return try await autoPinCommand(r)
         case "admin.bay.cards": return await bayCards()
-        case "admin.bay.list", "admin.bay.new", "admin.bay.drop", "admin.bay.ready", "admin.bay.land", "admin.bay.cancel", "admin.bay.answer", "admin.bay.pr":
+        case "admin.bay.list", "admin.bay.new", "admin.bay.drop", "admin.bay.ready", "admin.bay.land", "admin.bay.cancel", "admin.bay.answer", "admin.bay.pr",
+             "admin.bay.pr-check", "admin.bay.merged":
             return try await adminBayCommand(r)
         case "admin.network.attach-host": return try await network.attachHost(only: NetworkService.listArg(r.args["only"]))
         case "admin.network.detach-host": return try await network.detachHost(removeCA: !flag(r, "keep-ca"))   // n10: removed by default

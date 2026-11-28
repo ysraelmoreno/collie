@@ -57,6 +57,16 @@ extension CommandRouter {
     /// for its end. The Shepherd's own `andar.land` only verifies, in a worktree of its own: the Shepherd is its starter.
     static func andarLandStarter(shepherd: UUID?, owner: Bool) -> UUID { owner ? UUID() : shepherd ?? UUID() }
 
+    /// l4-10: the paddock's Shepherd of a land flow: the caller, else the paddock's first. Never filtered by sandbox (a
+    /// daemon without terminal sandbox has no `sandboxHome`, and with no Shepherd chosen the busy look would count it
+    /// while it only waits, and the integrator would get a random starter); `andarRunner` refuses to run without its profile.
+    func landShepherd(paddock: UUID, caller: UUID?) -> UUID? {
+        caller ?? ws.terminals.first(where: { $0.isShepherd && $0.paddockId == paddock })?.id
+    }
+
+    /// l4-8/l4-10: the starter of the host the paddock's integrator keeps: its Shepherd; a fresh id only with none.
+    static func paddockHostStarter(_ shepherd: UUID?) -> UUID { shepherd ?? UUID() }
+
     /// At the daemon's start: no flow outlives its daemon, so an andar left `verificando` is `pronto` again (its
     /// `precheck-*` worktree goes with the start sweep, `sweepOrphanLanes`). l4-8: first, a landing cut off in a paddock's
     /// tree (`AndarLandMarker`) is repaired, or its andar `bloqueado` with the tree left as it is.
@@ -106,12 +116,13 @@ extension CommandRouter {
         if let b = await AndarLand.gates(andar: a, paddock: p, rules: rules, daemonRoot: config.paths.root) {
             return try await settle(id, .blocked(b))   // no pre-check spent; the last one kept
         }
-        let shepherdId = shepherd ?? ws.terminals.first(where: { $0.isShepherd && $0.paddockId == p.id && sandboxed($0) })?.id
+        // l4-10: one Shepherd for the busy look, the hosts and the runner, sandboxed or not (only the runner needs a profile)
+        let shepherdId = landShepherd(paddock: p.id, caller: shepherd)
         let host = RouterLoopHost(router: self, starter: Self.andarLandStarter(shepherd: shepherdId, owner: owner), root: config.paths.root, work: UUID(), paddock: p.id,
                                   dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
         // l4-8: the paddock's integrator, if this land makes it, keeps a host whose starter is the paddock's Shepherd (as the
         // fields' and the loop's), never the owner's fresh one
-        let paddockHost = RouterLoopHost(router: self, starter: shepherdId ?? UUID(), root: config.paths.root, work: UUID(), paddock: p.id,
+        let paddockHost = RouterLoopHost(router: self, starter: Self.paddockHostStarter(shepherdId), root: config.paths.root, work: UUID(), paddock: p.id,
                                          dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
         let runner = await andarRunner(shepherd: shepherdId)
         // l4-9: who blocks the paddock's tree, as for a field: the paddock's Shepherd only waiting (a `field land` queued

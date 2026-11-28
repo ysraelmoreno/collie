@@ -109,8 +109,8 @@ enum AndarLand {
                 if let o = await waitFree(dir: dir, host: host, busy: busy, deadline: deadline, poll: poll, now: now, nap: nap) { return o }
                 let turn = await integrator.exclusive { () async -> Turn in
                     if let o = await treeBusy(dir: dir, host: host, busy: busy) {
-                        if case .blocked(let b) = o { return .busy(b) }
-                        return .done(o)
+                        if case .blocked(let b) = o, b.kind == .integradorOcupado { return .busy(b) }
+                        return .done(o)   // l4-10: a dirty tree (or git failing) ends it now
                     }
                     return .done(await landing(andar: andar, paddock: paddock, precheck: precheck, rules: rules, daemonRoot: daemonRoot, host: host, run: run))
                 }
@@ -131,14 +131,15 @@ enum AndarLand {
     private enum Turn: Sendable { case done(Outcome), busy(AndarBlock) }
 
     /// The tree free, as `FieldLand.landing`: never stashed nor reset while it is the owner's. nil: free; `.blocked`:
-    /// dirty or someone in a turn; `.failed`: git could not tell.
+    /// someone in a turn (`integrador-ocupado`: wait) or, with no one, dirty (`base-suja`: final); `.failed`: git could not tell.
+    /// l4-10: who works is asked first, so a tree dirty by someone's turn in it waits for the turn as before.
     private static func treeBusy(dir: URL, host: some LoopHost, busy: @Sendable () async -> String?) async -> Outcome? {
+        if let who = await busy() { return .blocked(AndarBlock(.integradorOcupado, detail: [tr("'\(who)' está num turno no cercado", "'\(who)' is in a turn in the paddock")])) }
         guard let r = try? await host.laneGit(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"], in: dir), r.status == 0 else {
             return .failed(tr("git status falhou no cercado", "git status failed in the paddock"))
         }
         let st = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         if !st.isEmpty { return .blocked(AndarBlock(.baseSuja, detail: st.split(separator: "\n").prefix(AndarMergeSim.maxFiles).map(String.init))) }
-        if let who = await busy() { return .blocked(AndarBlock(.integradorOcupado, detail: [tr("'\(who)' está num turno no cercado", "'\(who)' is in a turn in the paddock")])) }
         return nil
     }
 
@@ -146,7 +147,7 @@ enum AndarLand {
     private static func waitFree(dir: URL, host: some LoopHost, busy: @Sendable () async -> String?, deadline: ContinuousClock.Instant, poll: Duration,
                                  now: @Sendable () -> ContinuousClock.Instant, nap: @Sendable (Duration) async -> Void) async -> Outcome? {
         while let o = await treeBusy(dir: dir, host: host, busy: busy) {
-            guard case .blocked = o, now() < deadline, !Task.isCancelled else { return o }
+            guard case .blocked(let b) = o, b.kind == .integradorOcupado, now() < deadline, !Task.isCancelled else { return o }
             await nap(poll)
         }
         return nil

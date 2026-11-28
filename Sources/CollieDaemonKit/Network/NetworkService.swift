@@ -445,7 +445,7 @@ actor NetworkService {
     }
 
     /// Every rule, in order, without bodies (`bodySize` instead).
-    func ruleList() async -> JSONValue { .array(await rules.all().map(Self.ruleJSON)) }
+    func ruleList() async -> JSONValue { .array(await rules.all().map { Self.ruleJSON($0) }) }
 
     /// `mask`: credentials in the response headers hidden (for a terminal: a rule copied `--from` a flow keeps them).
     static func ruleJSON(_ r: MapRule, mask: Bool = false) -> JSONValue {

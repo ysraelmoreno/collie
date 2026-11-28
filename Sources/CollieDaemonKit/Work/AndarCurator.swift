@@ -61,8 +61,10 @@ enum AndarCurator {
         let deadline = WorkLoop.reviewOneCopyDeadline(Int(timeout.components.seconds))
         let (master, copy) = await WorkLoop.reviewOneCopy(precheck.andarHead, dir, agent: andar.name, deadline: deadline, host: host)
         if let master { WorkLoop.dropScratch(master) }
-        guard case .success(let snap) = copy.flatMap({ WorkLoop.reviewClone($0.url, into: scratch) }) else {
-            return .ask([tr("cópia do commit falhou", "commit copy failed")])
+        let snap: URL
+        switch copy.flatMap({ WorkLoop.reviewClone($0.url, into: scratch) }) {
+        case .success(let u): snap = u
+        case .failure(let f): return .ask([tr("cópia do commit falhou", "commit copy failed") + " (" + AndarRisk.Reason.safe(f.why) + ")"])
         }
         // what enters: the pre-check's tree against the base's (r5-2), never `base..branch`
         guard let d = try? await host.laneGit(["diff", "\(precheck.baseCommit)^{tree}", precheck.treeHash], in: dir), d.status == 0 else {

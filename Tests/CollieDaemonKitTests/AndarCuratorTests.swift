@@ -165,7 +165,7 @@ private func reasons(_ v: AndarCurator.Verdict) -> [String] {
         let f = try await Fixture.make(); defer { f.remove() }
         await f.answer("Aprovo, pode aterrissar.")
         let r = reasons(try await f.judge())
-        #expect(r.count == 1 && r[0].contains("nenhum JSON"))
+        #expect(r.count == 1 && r[0].contains("nenhum JSON"), "\(r)")
     }
 
     @Test func truncatedJSONAsks() async throws {
@@ -228,7 +228,8 @@ private func reasons(_ v: AndarCurator.Verdict) -> [String] {
         let f = try await Fixture.make(); defer { f.remove() }
         var pc = try await f.precheck()
         pc.andarHead = String(repeating: "e", count: 40)   // resolves to no commit: the copy fails
-        #expect(try await f.judge(pc) == .ask(["cópia do commit falhou"]))
+        let r = reasons(try await f.judge(pc))
+        #expect(r.count == 1 && r[0].hasPrefix("cópia do commit falhou"), "\(r)")
         #expect(await f.host.reviewers.isEmpty)
     }
 

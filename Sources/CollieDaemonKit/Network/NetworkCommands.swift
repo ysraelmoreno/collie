@@ -305,6 +305,10 @@ extension CommandRouter {
     func networkPanelClosed(_ p: Panel) async {
         guard !ws.panels.contains(where: { $0.pluginId == "network" }) else { return }
         let network = network, serials = await network.attached   // these, not whatever is attached when the task runs
-        Task { for s in serials { _ = try? await network.detach(s) } }
+        // n5: `host` too: its banner lives in the panel, and the whole Mac never stays proxied with no banner on screen
+        Task {
+            for s in serials where s != NetTarget.host.id { _ = try? await network.detach(s) }
+            if serials.contains(NetTarget.host.id) { _ = try? await network.detachHost(removeCA: false) }
+        }
     }
 }

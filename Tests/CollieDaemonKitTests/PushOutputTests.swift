@@ -32,7 +32,7 @@ import CollieCore
     }
 
     @Test func trailingPunctuationIsStripped() throws {
-        #expect(try url("remote: see <https://github.com/acme/app/pull/new/x>.\n")
+        #expect(try url("remote: see https://github.com/acme/app/pull/new/x>),.\n")
             == "https://github.com/acme/app/pull/new/x")
     }
 

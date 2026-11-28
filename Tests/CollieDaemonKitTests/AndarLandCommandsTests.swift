@@ -391,8 +391,10 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
             let a = await r.andar()
             #expect(a?.state == .bloqueado && a?.blockedReason?.message.contains("git status") == true, "\(String(describing: a))")
             let sym = try await GitRunner.run(["symbolic-ref", "-q", "HEAD"], in: r.f.paddock)
-            #expect(sym.status != 0 && (try await r.head(r.f.paddock)) == ah)
-            #expect(try String(contentsOf: r.f.paddock.appendingPathComponent("x.txt"), encoding: .utf8) == "owner's edit\n")
+            let at = try await r.head(r.f.paddock)
+            #expect(sym.status != 0 && at == ah)
+            let text = try String(contentsOf: r.f.paddock.appendingPathComponent("x.txt"), encoding: .utf8)
+            #expect(text == "owner's edit\n")
         }
     }
 

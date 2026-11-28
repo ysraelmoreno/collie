@@ -76,11 +76,13 @@ extension CommandRouter {
     /// or its marker by `andarRun`) is no crash: neither repaired nor put back to `pronto`.
     /// l4-12: the markers go only after the states are on disk (`AndarLandMarker.repair`'s `persist`); an andar already
     /// `bloqueado(land-interrompido)` keeps its marker and is not repaired again until the owner resolves it.
-    /// l4-13: an andar already final (`aterrissado`, `descartado`) has its marker removed without a repair (`settled`).
+    /// l4-13: an andar `aterrissado` has its marker removed without a repair (`settled`): its `made` is in the landed history.
+    /// l4-14: only `aterrissado`. A `descartado` one (a land cut off whose undo and settle failed, then dropped) still runs
+    /// the repair: its unproven `made` undone, a rebase or merge aborted; a block it cannot take goes as an orphan.
     func resetAndaresLeftChecking() async {
         let run = andarRun, flowing = Set(andarLandTasks.keys)
         let held = Set(ws.andares.filter { $0.state == .bloqueado && $0.blockedReason?.kind == .landInterrompido }.map(\.id))
-        let final = Set(ws.andares.filter { $0.state == .aterrissado || $0.state == .descartado }.map(\.id))
+        let final = Set(ws.andares.filter { $0.state == .aterrissado }.map(\.id))
         await AndarLandMarker.repair(daemonRoot: config.paths.root, live: { $0.daemon == run || flowing.contains($0.andar) || held.contains($0.andar) },
                                      settled: { final.contains($0.andar) && !flowing.contains($0.andar) },
                                      persist: { [self] found in await self.settleRepairs(found) })

@@ -298,8 +298,9 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     /// (an empty list too) and writes the andares' states; only once it returns true are the markers removed, and never a
     /// `land-interrompido` one (it stays until the owner resolves it). An unreadable marker is removed; each is told in
     /// `log`; a live one (`live`: this daemon's own landing, or an andar already blocked by it) is left as it is.
-    /// l4-13: one whose andar is already final (`settled`: `aterrissado`, `descartado`) has nothing to undo: removed once
-    /// `persist` returns true, the paddock's tree and HEAD untouched (no git at all).
+    /// l4-13: one whose andar is already `aterrissado` (`settled`) has nothing to undo: removed once `persist` returns
+    /// true, the paddock's tree and HEAD untouched (no git at all). l4-14: a block is logged with its reason before
+    /// `persist`, so one the andar cannot take (the router's orphans) is told to the owner before its marker goes.
     @discardableResult
     static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false }, settled: (AndarLandMarker) -> Bool = { _ in false },
                        log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
@@ -320,7 +321,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
             case .back: log("andar \(m.andar.uuidString): landing cut off; paddock back on \(m.branch)"); done.append(f)
             case .landed(let sha): log("andar \(m.andar.uuidString): landing cut off after it landed at \(sha.prefix(12)); kept"); done.append(f)
             case .blocked(let b):
-                log("andar \(m.andar.uuidString): landing cut off; paddock left as is (see git status in \(m.paddockPath))")
+                log("andar \(m.andar.uuidString): landing cut off; paddock left as is: \(b.message) (see git status in \(m.paddockPath))")
                 if b.kind != .landInterrompido { done.append(f) }
             }
         }

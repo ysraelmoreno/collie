@@ -168,16 +168,16 @@ private final class Calls: @unchecked Sendable {
         }
     }
 
+    /// l4-14: a `descartado` andar's marker still runs the repair (only `aterrissado` skips git): its unproven `made` is undone.
     @Test func aDiscardedAndarsMarkerGoes() async throws {
         try await withRig { r in
-            let (base, made) = try await r.crash()
+            let (base, _) = try await r.crash()
             try await r.d.router.finalEdit(r.andar.id) { $0.state = .descartado }
             try r.git(r.f.paddock, "checkout", "-q", "--detach", base)
             try await r.restart()
             #expect(!r.hasMarker)
             #expect(await r.state()?.state == .descartado)
-            #expect(try r.head() == base && r.headBranch() == nil, "no checkout for a final andar")
-            #expect(try r.tip() == made, "nothing undone")
+            #expect(try r.tip() == base && r.headBranch() == "collie/p", "the unproven `made` undone")
         }
     }
 

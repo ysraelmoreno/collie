@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8
+# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8|n9|n10
 # Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8}"
+ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8|n9|n10}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -rq "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -32,5 +32,10 @@ case "$ID" in
   n8) suite NetworkReviewFixTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
       if grep -nE 'Task\.yield' Tests/CollieDaemonKitTests/NetworkReviewFixTests.swift >&2; then echo "NetworkReviewFixTests nao pode esperar por Task.yield fixo (spec n8)" >&2; exit 1; fi
       swift_min 48 --filter NetworkReviewFixTests --filter NetworkTargetTests --filter NetworkSimulatorTests --filter NetworkTerminalTests --filter NetworkRemoteRuleTests --filter NetworkHostTests --filter NetworkPanelTargetTests $OLD ;;
+  n9) suite NetworkReviewFixTests
+      if grep -nE 'Task\.yield' Tests/CollieDaemonKitTests/NetworkReviewFixTests.swift >&2; then echo "teste nao pode esperar por Task.yield fixo (spec n9)" >&2; exit 1; fi
+      swift_min 36 --filter NetworkReviewFixTests --filter NetworkTargetTests --filter NetworkSimulatorTests --filter NetworkTerminalTests --filter NetworkRemoteRuleTests --filter NetworkHostTests --filter NetworkPanelTargetTests $OLD ;;
+  n10) suite NetworkHostMigrationTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
+      swift_min 56 --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkTargetTests --filter NetworkSimulatorTests --filter NetworkTerminalTests --filter NetworkRemoteRuleTests --filter NetworkHostTests --filter NetworkPanelTargetTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

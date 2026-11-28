@@ -104,6 +104,10 @@ extension CommandRouter {
         let shepherdId = shepherd ?? ws.terminals.first(where: { $0.isShepherd && $0.paddockId == p.id && sandboxed($0) })?.id
         let host = RouterLoopHost(router: self, starter: Self.andarLandStarter(shepherd: shepherdId, owner: owner), root: config.paths.root, work: UUID(), paddock: p.id,
                                   dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
+        // l4-8: the paddock's integrator, if this land makes it, keeps a host whose starter is the paddock's Shepherd (as the
+        // fields' and the loop's), never the owner's fresh one
+        let paddockHost = RouterLoopHost(router: self, starter: shepherdId ?? UUID(), root: config.paths.root, work: UUID(), paddock: p.id,
+                                         dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
         let runner = await andarRunner(shepherd: shepherdId)
         guard owner else {
             let out = await AndarPrecheckRunner.run(andar: a, paddock: p, rules: rules, baseCommit: land.baseCommit, runner: runner,
@@ -124,14 +128,14 @@ extension CommandRouter {
             .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
         if let pc = a.precheck, let head, pc.matches(base: land.baseCommit, head: head, mode: rules.mode) {
             switch await AndarLand.land(andar: a, paddock: p, precheck: pc, rules: rules, daemonRoot: config.paths.root,
-                                        integrators: integrators, host: host) {
+                                        integrators: integrators, host: host, paddockHost: paddockHost) {
             case .landed(let sha): out = .landed(sha: sha, precheck: pc)
             case .redo: out = nil
             case .blocked(let b): out = .blocked(b)
             case .failed(let m): out = .failed(m)
             }
         }
-        if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, daemonRoot: config.paths.root, integrators: integrators, runner: runner, host: host) }
+        if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, daemonRoot: config.paths.root, integrators: integrators, runner: runner, host: host, paddockHost: paddockHost) }
         return try await settle(id, out ?? .failed("internal"))
     }
 

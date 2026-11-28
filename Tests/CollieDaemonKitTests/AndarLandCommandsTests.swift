@@ -367,6 +367,43 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
         }
     }
 
+    /// l4-8: a daemon that died mid-landing (its marker, the paddock detached at the andar's head) and the andar left
+    /// `verificando`: the real start (`recoverAndares`, then `resetAndaresLeftChecking`). `dirty`: the owner edited.
+    private func cutOffLanding(dirty: Bool, _ check: @escaping (Rig, _ andarHead: String) async throws -> Void) async throws {
+        try await withRig { r in
+            try await r.makeAndar()
+            let a = try #require(await r.andar())
+            try await r.edit { $0.state = .verificando }
+            let base = try await r.head(r.f.paddock), ah = try await r.head(r.andarDir())
+            let branch = try await GitRunner.run(["symbolic-ref", "--short", "HEAD"], in: r.f.paddock).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            #expect(AndarLandMarker(andar: a.id, paddockPath: r.paddock.path, branch: branch, baseCommit: base, andarHead: ah, made: nil)
+                .save(daemonRoot: r.paths.root))
+            try FakeHome.git(["checkout", "-q", "--detach", ah], in: r.f.paddock)
+            if dirty { try "owner's edit\n".write(to: r.f.paddock.appendingPathComponent("x.txt"), atomically: true, encoding: .utf8) }
+            try await r.restart()
+            #expect(((try? FileManager.default.contentsOfDirectory(atPath: AndarLandMarker.dir(daemonRoot: r.paths.root).path)) ?? []).isEmpty)
+            try await check(r, ah)
+        }
+    }
+
+    @Test func startRepairBlocksTheAndarAndLeavesADirtyTreeAlone() async throws {
+        try await cutOffLanding(dirty: true) { r, ah in
+            let a = await r.andar()
+            #expect(a?.state == .bloqueado && a?.blockedReason?.message.contains("git status") == true, "\(String(describing: a))")
+            let sym = try await GitRunner.run(["symbolic-ref", "-q", "HEAD"], in: r.f.paddock)
+            #expect(sym.status != 0 && (try await r.head(r.f.paddock)) == ah)
+            #expect(try String(contentsOf: r.f.paddock.appendingPathComponent("x.txt"), encoding: .utf8) == "owner's edit\n")
+        }
+    }
+
+    @Test func startRepairPutsACleanDetachedPaddockBackAndTheAndarReady() async throws {
+        try await cutOffLanding(dirty: false) { r, _ in
+            #expect(await r.andar()?.state == .pronto)
+            let sym = try await GitRunner.run(["symbolic-ref", "-q", "--short", "HEAD"], in: r.f.paddock)
+            #expect(sym.status == 0)
+        }
+    }
+
     @Test func dropWhileCheckingCancelsThenRemoves() async throws {
         try await withRig { r in
             try await r.makeAndar()

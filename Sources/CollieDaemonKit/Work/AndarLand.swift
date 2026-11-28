@@ -77,7 +77,7 @@ enum AndarLand {
     }
 
     static func land(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, integrators: PaddockIntegrators,
-                     host: some LoopHost, wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
+                     host: some LoopHost, paddockHost: (any LoopHost)? = nil, wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                      now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                      nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) }) async -> Outcome {
         guard rules.mode != .pr, precheck.mode != .pr else { return .failed("internal: mode pr does not land here") }
@@ -93,7 +93,11 @@ enum AndarLand {
         // l4-8: in the paddock's integrator, the queue of its fields and its loop: the tree's checks and the apply in one
         // turn, no other merge between them. ponytail: the turn is held while the tree waits to be free (as long as `wait`)
         let dir = URL(fileURLWithPath: paddock.path)
-        let integrator = await integrators.landingIntegrator(paddock: paddock.id) { LaneIntegrator(host: host, dir: dir) }
+        // `paddockHost`: the one the integrator keeps if this landing makes it (the paddock's, its Shepherd the starter),
+        // never `host`, whose starter (the owner's land: a fresh id) would make the fields and the loop see their own
+        // Shepherd as someone else in a turn. The landing's checks run on `host`, passed to `landing`.
+        let own = paddockHost ?? host
+        let integrator = await integrators.landingIntegrator(paddock: paddock.id) { LaneIntegrator(host: own, dir: dir) }
         let out = await integrator.exclusive {
             await landing(andar: andar, paddock: paddock, precheck: precheck, rules: rules, daemonRoot: daemonRoot, host: host,
                           deadline: deadline, poll: poll, now: now, nap: nap)
@@ -276,7 +280,7 @@ enum AndarLandFlow {
     static let maxRedo = 2
 
     static func run(andar: Andar, paddock: Paddock, daemonRoot: URL, integrators: PaddockIntegrators, runner: some AndarCheckRunner, host: some LoopHost,
-                    wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
+                    paddockHost: (any LoopHost)? = nil, wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                     nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
                     date: () -> Date = { Date() }) async -> Outcome {
@@ -296,7 +300,7 @@ enum AndarLandFlow {
             case let other: return .precheck(other)
             }
             switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, daemonRoot: daemonRoot, integrators: integrators,
-                                        host: host, wait: wait, poll: poll, now: now, nap: nap) {
+                                        host: host, paddockHost: paddockHost, wait: wait, poll: poll, now: now, nap: nap) {
             case .landed(let sha): return .landed(sha: sha, precheck: p)
             case .redo: continue
             case .blocked(let b): return .blocked(b)

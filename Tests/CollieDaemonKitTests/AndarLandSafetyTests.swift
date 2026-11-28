@@ -290,6 +290,44 @@ private struct Repo {
         #expect(r.markers().isEmpty)
     }
 
+    @Test func aFailedApplyStepNeverResetsTheOwnersCommitOnTheBase() async throws {
+        let r = try await Repo.make(.squash); defer { r.remove() }
+        let a = try await r.andar()
+        let p = try await r.precheck(a, .squash), dir = r.paddockDir
+        let once = Flag()
+        // the apply's commit ran; meanwhile the owner's commit took its place (parent: the base); then git said it failed
+        await r.host.setGitProbe { args in
+            guard args.starts(with: AndarMergeSim.identity + ["commit"]), once.all.isEmpty else { return }
+            once.add("x")
+            _ = try? await git(dir, "reset", "-q", "--hard", "HEAD^")
+            _ = try? await r.commit("owner.txt", "o\n", in: dir)
+        }
+        await r.host.setFault(AndarMergeSim.identity + ["commit"], "hook refused")
+        guard case .failed = await r.land(a, p) else { Issue.record("not failed"); return }
+        let owner = try await r.head(dir)
+        #expect(owner != p.baseCommit)
+        #expect(try await git(dir, "rev-parse", "HEAD^") == p.baseCommit)
+        #expect(try await git(dir, "log", "-1", "--format=%ae") == "t@t")
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("owner.txt").path))
+        #expect(r.markers().isEmpty)
+    }
+
+    @Test func theOwnersLandingDoesNotMakeThePaddocksIntegratorWithItsFreshStarter() async throws {
+        let r = try await Repo.make(); defer { r.remove() }
+        let a = try await r.andar()
+        let p = try await r.precheck(a)
+        let own = LoopFakeHost(dir: r.root)
+        // the owner's land runs first, its `host` (`r.host`) not the paddock's: the integrator keeps `own`
+        guard case .landed = await AndarLand.land(andar: a, paddock: r.paddock, precheck: p, rules: LandRules(mode: .merge), daemonRoot: r.daemonRoot,
+                                                  integrators: r.integrators, host: r.host, paddockHost: own) else { Issue.record("not landed"); return }
+        let i = await r.integrator
+        let before = await own.gits.count
+        let lane = Lane(repoRoot: r.root, path: r.root.appendingPathComponent(".collie/paddocks/field-z"), branch: "collie/field/z",
+                        base: try await r.head(r.paddockDir))
+        _ = try? await i.integrate(lane, title: "field z", attempt: 1, tries: 1, gate: nil, gateTimeout: .seconds(5))
+        #expect(await own.gits.count > before, "the integrator's own host is the paddock's")
+    }
+
     // MARK: the repair at the daemon's start
 
     @Test func repairBringsADetachedPaddockBackToItsBranch() async throws {

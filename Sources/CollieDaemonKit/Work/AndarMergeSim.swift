@@ -45,11 +45,15 @@ enum AndarMergeSim {
             guard r?.status != 0 else { continue }
             let files = (out(await git(["diff", "--name-only", "--diff-filter=U"])) ?? "").split(separator: "\n").map(String.init).sorted()
             _ = await git(abort)
-            // l4-8: a step that failed after making its commit (a hook's refusal): HEAD moved across this apply's own git,
-            // so that commit is this apply's and is undone here; anything else on the branch is never reset
+            // l4-8: a step that failed after making its commit (a hook's refusal) is undone here, only when HEAD is that
+            // commit: its parents exactly `before` (and `andarHead` for a merge), the daemon's identity and this apply's
+            // message. A commit of anyone else (the owner's, in the paddock meanwhile) does not match and is never reset.
             if mode != .rebase, let before, let now = out(await git(["rev-parse", "HEAD"])), now != before,
-               out(await git(["rev-parse", "HEAD^"])) == before {
-                _ = await git(["reset", "-q", "--hard", before])
+               let made = out(await git(["log", "-1", "--format=%P%n%ae%n%B", now])) {
+                let parents = mode == .merge ? "\(before) \(andarHead)" : before
+                if made == [parents, "collie@localhost", message.trimmingCharacters(in: .whitespacesAndNewlines)].joined(separator: "\n") {
+                    _ = await git(["reset", "-q", "--hard", before])
+                }
             }
             if files.isEmpty { return .failed(why(r)) }
             let more = files.count - maxFiles

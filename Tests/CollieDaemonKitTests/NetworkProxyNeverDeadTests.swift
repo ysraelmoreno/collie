@@ -229,6 +229,8 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
     /// leave `pendingDetach` and the poller; the retry restores, and the other target attaches again.
     private func skippedDetachThenFailedReattach(_ target: String) async throws {
         let mac = FakeMac(), s = service(mac)
+        // a simulator's stage reads as its own only once a simulator got the CA (`sims`); a fresh one reads as host's (n10)
+        if target != "host" { try mac.sim.writeStage(.init(service: "Wi-Fi", port: 41000, web: charles, secure: squid, sims: ["SIM-A"])) }
         mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.pauseOn = "-setsecurewebproxystate" }
         let id1 = Task { () throws(ProtocolError) -> JSONValue in try await attach(s, "\(target)") }
         await mac.paused.wait()   // id1 past its last check, its last -set parked (a subprocess already launched)
@@ -265,6 +267,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
 
     @Test func aSkippedDetachWhoseReattachWorksLeavesNoPending() async throws {
         let mac = FakeMac(), s = service(mac)
+        try mac.sim.writeStage(.init(service: "Wi-Fi", port: 41000, web: charles, secure: squid, sims: ["SIM-A"]))
         mac.set { $0.web["Wi-Fi"] = self.charles; $0.secure["Wi-Fi"] = self.squid; $0.pauseOn = "-setsecurewebproxystate" }
         let id1 = Task { () throws(ProtocolError) -> JSONValue in try await s.attach("sim:SIM-A") }
         await mac.paused.wait()

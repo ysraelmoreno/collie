@@ -39,7 +39,7 @@ private struct Repo {
     var paddock: Paddock { Paddock(id: UUID(), name: "p", repoRoot: root.path, path: paddockDir.path, branch: "collie/p", baseBranch: "main") }
 
     static func make() async throws -> Repo {
-        let d = FileManager.default.temporaryDirectory.appendingPathComponent("andar-precheck-\(UUID().uuidString)")
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("andar-pc-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         let root = d.resolvingSymlinksInPath()
         let r = Repo(root: root, paddockDir: root.appendingPathComponent(".collie/paddocks/p"), host: LoopFakeHost(dir: root))

@@ -97,7 +97,7 @@ import CollieCore
 
     @Test func orientationAsksForASearchPerTaskWithinTheCap() {
         let c = CollieOrientation.text(terminal: "Ana", isShepherd: false, paddock: nil, peers: [], panels: [], agent: "claude")
-        #expect(c.contains("- Memory: each new task: collie memory search \"<area>\" before reading code; cite the id used; collie memory save."))
+        #expect(c.contains("- Memory: each task: memory search <area> first; cite the id."))
         #expect(c.count <= 1500)
         let many = (1...40).map { "agent-with-a-long-name-\($0)" }
         let ps = ["design", "browser"].flatMap { id in (1...3).map { (name: "\(id)-" + String(repeating: "x", count: 30) + "\($0)", pluginId: id) } }
@@ -106,7 +106,7 @@ import CollieCore
                                               lot: (name: String(repeating: "l", count: 40), goal: String(repeating: "g", count: 300)),
                                               morePanels: true, agent: "claude", sharedFolder: many)
             #expect(full.count <= 1500, "\(full.count)")
-            #expect(full.contains("collie memory search"))
+            #expect(full.contains("memory search"))
         }
     }
 

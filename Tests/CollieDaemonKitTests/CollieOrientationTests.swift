@@ -333,7 +333,7 @@ import CollieProtocol
         let c = CollieOrientation.text(terminal: "Ana", isShepherd: false, paddock: nil, peers: [], panels: [], agent: "cursor", memoryTask: true)
         #expect(c.contains("\n- Memory: each task, first memory_task \"<task>\"; save: collie memory save.\n"), "\(c)")
         let plain = CollieOrientation.text(terminal: "Ana", isShepherd: false, paddock: nil, peers: [], panels: [], agent: "cursor")
-        #expect(plain.contains("- Memory: each new task: collie memory search \"<area>\" before reading code; cite the id used; collie memory save.") && !plain.contains("memory_task"))
+        #expect(plain.contains("- Memory: each task: memory search <area> first; cite the id.") && !plain.contains("memory_task"))
     }
 
     @Test func shepherdCursorLongNamesSameCompactLevel() {

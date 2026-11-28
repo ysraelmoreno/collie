@@ -110,7 +110,7 @@ enum CollieOrientation {
             // memory_task (spec 2026-11-17 cursor memory §4): a hookless agent pulls the prompt's memory itself
             memoryTask ? (tight ? "- Memory: memory_task \"<task>\" first; memory save." : "- Memory: each task, first memory_task \"<task>\"; save: collie memory save.")
                 : tight ? "- Memory: collie memory search|save — check before re-reading."
-                : "- Memory: each new task: collie memory search \"<area>\" before reading code; cite the id used; collie memory save.",
+                : "- Memory: each task: memory search <area> first; cite the id.",
             "- Work log: collie work status; collie work task defer <task> \"<reason>\" | drop …; collie work done.",
         ]
         // agent-comms: a crossed blocking ask (or wait) is refused as a deadlock; a hookless Cursor answers by command

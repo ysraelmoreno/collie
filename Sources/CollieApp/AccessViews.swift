@@ -523,7 +523,7 @@ struct AppCardView: View {
                 Text(tr("Responder no lugar do servidor?", "Answer in place of the server?")).font(.collieUI(13, .semibold))
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
                     ForEach(Array(zip(["Terminal", tr("Requisição", "Request"), tr("Resposta", "Response"), tr("Alcance", "Scope")],
-                                      [by ?? "?", parts.first ?? "", parts.count > 1 ? parts[1] : "", tr("todo emulador capturado", "every captured emulator")]).enumerated()), id: \.offset) { _, row in
+                                      [by ?? "?", parts.first ?? "", parts.count > 1 ? parts[1] : "", card.scope ?? tr("todo emulador capturado", "every captured emulator")]).enumerated()), id: \.offset) { _, row in
                         GridRow {
                             Text(row.0).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary)
                             Text(verbatim: AccessCopy.shown(row.1)).font(.collieMono(12))

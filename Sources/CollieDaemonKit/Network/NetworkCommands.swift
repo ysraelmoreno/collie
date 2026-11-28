@@ -170,21 +170,22 @@ extension CommandRouter {
     /// A terminal's rule turns on only with the user's Permitir on a card (the apps' `confirm` card); Negar or no
     /// answer: it stays off and the call is refused.
     private func approveRule(_ rule: MapRule, by me: TerminalRecord) async throws {
-        let card = AppCard(kind: .confirm, paddock: me.paddockId ?? UUID(), paddockName: ws.paddocks.first { $0.id == me.paddockId }?.name ?? "",
-                           app: "network", name: "Rede", base: nil, call: String(Self.cardText(rule).prefix(300)), command: "rule", by: me.id)
+        let card = Self.ruleCard(rule, by: me, paddockName: ws.paddocks.first { $0.id == me.paddockId }?.name ?? "")
         guard await confirmCard(card, wait: config.ruleCardWait) else {
             throw ProtocolError(code: .unauthorized, message: "the user did not allow map rule '\(rule.id)'; it stays off (network.rule-list)")
         }
         try await network.rules.setEnabled(rule.id, true)
     }
 
-    /// Two lines, as the card shows them: the request ("GET api.example.com/pdp") and the response ("418 · 2 KB · atraso 300 ms").
-    /// n10: a rule with no owner and no target gets a third, where it applies (`NetworkService.reach`).
-    static func cardText(_ r: MapRule) -> String {
-        cardLines(r) + (NetworkService.reach(r).map { "\n" + $0 } ?? "")
+    /// The confirm card of a terminal's rule. n10 (7): with no owner and no target, `scope` says where it applies
+    /// (`NetworkService.reach`), in the card's Alcance row.
+    static func ruleCard(_ rule: MapRule, by me: TerminalRecord, paddockName: String) -> AppCard {
+        AppCard(kind: .confirm, paddock: me.paddockId ?? UUID(), paddockName: paddockName, app: "network", name: "Rede", base: nil,
+                call: String(cardText(rule).prefix(300)), command: "rule", by: me.id, scope: NetworkService.reach(rule))
     }
 
-    private static func cardLines(_ r: MapRule) -> String {
+    /// Two lines, as the card shows them: the request ("GET api.example.com/pdp") and the response ("418 · 2 KB · atraso 300 ms").
+    static func cardText(_ r: MapRule) -> String {
         let m = r.match
         let query = m.query.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
         let target = m.isEmpty ? tr("qualquer requisição", "any request")

@@ -369,16 +369,19 @@ private func activeRules(_ data: Data) -> [String] {
     @Test func aRuleWithNoOwnerNorTargetSaysWhereItAppliesInPtAndEn() {
         let app = MapRule(id: "r1", name: nil, enabled: false, match: .init(host: "api.x.com"), action: .drop)
         var agent = app; agent.creator = UUID()
-        let pt = L10n.$override.withValue(.pt) { CommandRouter.cardText(agent) }
-        let en = L10n.$override.withValue(.en) { CommandRouter.cardText(agent) }
+        let me = TerminalRecord(id: UUID(), name: "agent", preset: .shell, command: nil, cwd: "/tmp", isShepherd: true)
+        let pt = L10n.$override.withValue(.pt) { CommandRouter.ruleCard(agent, by: me, paddockName: "p").scope ?? "" }
+        let en = L10n.$override.withValue(.en) { CommandRouter.ruleCard(agent, by: me, paddockName: "p").scope ?? "" }
         #expect(pt.contains("nunca no host nem em terminais de outros agentes"), "\(pt)")
         #expect(en.contains("never on host nor on other agents' terminals"), "\(en)")
-        let appPt = L10n.$override.withValue(.pt) { CommandRouter.cardText(app) }
+        let appPt = L10n.$override.withValue(.pt) { NetworkService.reach(app) ?? "" }
+        let appEn = L10n.$override.withValue(.en) { NetworkService.reach(app) ?? "" }
         #expect(appPt.contains("vale em todas as sessões, inclusive terminais de outros agentes"), "\(appPt)")
-        #expect(obj(NetworkService.ruleJSON(app))["reach"] != nil)
+        #expect(appEn.contains("applies to every session, other agents' terminals included"), "\(appEn)")
+        #expect(obj(NetworkService.ruleJSON(app))["reach"] == .string(NetworkService.reach(app)!))   // rule-list shows it too
         var targeted = app; targeted.target = "emulator-5554"
-        #expect(NetworkService.reach(targeted) == nil && !CommandRouter.cardText(targeted).contains("\n\n"))
-        #expect(CommandRouter.cardText(targeted).split(separator: "\n").count == 2)
+        #expect(NetworkService.reach(targeted) == nil && CommandRouter.ruleCard(targeted, by: me, paddockName: "p").scope == nil)
+        #expect(CommandRouter.cardText(agent).split(separator: "\n").count == 2)   // the request and response lines as before
     }
 
     @Test func anAgentsUntargetedRuleIsBornOffMarkedAsItsAndNeverOnHost() async throws {

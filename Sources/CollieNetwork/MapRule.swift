@@ -42,10 +42,26 @@ public struct MapRule: Codable, Equatable, Sendable {
         public var isEmpty: Bool { method == nil && host == nil && path == nil && query.isEmpty }
     }
 
-    /// JSON: `{"local":{"status":…,"headers":[…],"bodyB64":…}}` or `{"drop":{}}` (the addon reads this shape).
-    public enum Action: Codable, Equatable, Sendable {
+    /// JSON: `{"local":{"status":…,"headers":[…],"bodyB64":…}}`, `{"drop":{}}` or `{"remote":{"scheme":…,"host":…,"port":…,
+    /// "pathPrefix":…}}` (the addon reads this shape). n4: `remote` sends the request, method, body and headers as they
+    /// are, to another destination (nil fields keep the request's), still verified by `UpstreamTrust`.
+    public enum Action: Equatable, Sendable {
         case local(status: Int, headers: [Header], bodyB64: String?)
         case drop
+        case remote(scheme: String?, host: String?, port: Int?, pathPrefix: String?)
+        /// A kind from a newer build: decoded, never applied (the addon skips it), listed as `unknown`.
+        /// ponytail: its fields are not kept; saved again as `{"<kind>":{}}`, still inert. Keep the raw JSON if a
+        /// downgrade-then-upgrade ever needs the rule back intact.
+        case unknown(String)
+
+        public var kind: String {
+            switch self {
+            case .local: "local"
+            case .drop: "drop"
+            case .remote: "remote"
+            case .unknown: "unknown"
+            }
+        }
     }
 
     public init(id: String, name: String?, enabled: Bool, match: Match, action: Action, delayMs: Int = 0,
@@ -72,10 +88,16 @@ public struct MapRule: Codable, Equatable, Sendable {
     public static let maxDelayMs = 60_000
 
     /// The addon's rules file: `{"v":1,"rules":[…]}`, the enabled rules only, in order. `target`: the file of that
-    /// session (its own rules and the untargeted ones); nil: the shared file (untargeted rules only).
+    /// session (its own rules and the untargeted ones); nil: the shared file, read by every non-terminal session
+    /// (untargeted rules and those of an emulator, simulator or `host`: each addon skips another target's, `collie_target`).
+    /// A `term:` rule is never in the shared file.
     public static func activeFile(_ rules: [MapRule], target: String? = nil) -> Data {
         struct File: Encodable { var v = 1; var rules: [MapRule] }
-        let on = rules.filter { $0.enabled && ($0.target == nil || $0.target == target) }
+        let on = rules.filter { r in
+            guard r.enabled else { return false }
+            guard let t = r.target else { return true }
+            return target == nil ? !t.hasPrefix("term:") : t == target
+        }
         return (try? JSONEncoder().encode(File(rules: on))) ?? Data(#"{"v":1,"rules":[]}"#.utf8)
     }
 
@@ -95,6 +117,9 @@ public struct MapRule: Codable, Equatable, Sendable {
         for r in rules {
             for g in [r.match.host, r.match.path].compactMap({ $0 }) where !(1...200).contains(g.count) { throw .glob(g) }
             guard (0...maxDelayMs).contains(r.delayMs) else { throw .delay(r.delayMs) }
+            if case .remote(let scheme, let host, let port, let prefix) = r.action {
+                try validateRemote(scheme: scheme, host: host, port: port, pathPrefix: prefix)
+            }
             guard case .local(let status, let headers, let b64) = r.action else { continue }
             guard (100...599).contains(status) else { throw .status(status) }
             if let h = headers.first(where: { ["content-encoding", "content-length"].contains($0.name.lowercased()) }) {
@@ -110,6 +135,20 @@ public struct MapRule: Codable, Equatable, Sendable {
         guard size <= maxFile else { throw .fileTooLarge(size) }
     }
 
+    /// At least one field; `http`/`https`; a bare host (no scheme, path, port or space); a port 1-65535; a prefix that
+    /// starts with `/` and has no query or fragment.
+    static func validateRemote(scheme: String?, host: String?, port: Int?, pathPrefix: String?) throws(MapRuleError) {
+        guard scheme != nil || host != nil || port != nil || pathPrefix != nil else { throw .remote("give at least one of scheme, host, port, path prefix") }
+        if let scheme, !["http", "https"].contains(scheme) { throw .remote("scheme must be http or https (got '\(scheme)')") }
+        if let host, !(1...253).contains(host.count) || host.contains(where: { " /:?#@\\".contains($0) || $0.isWhitespace || !$0.isASCII }) {
+            throw .remote("host must be a bare host name or IPv4 address (got '\(host)')")
+        }
+        if let port, !(1...65535).contains(port) { throw .remote("port must be 1 to 65535 (got \(port))") }
+        if let p = pathPrefix, !p.hasPrefix("/") || p.count > 200 || p.contains(where: { "?# ".contains($0) || $0.isNewline }) {
+            throw .remote("path prefix must start with / and have no query, fragment or space (got '\(p)')")
+        }
+    }
+
     /// The default `Content-Type` for a body with none given.
     public static func guessedContentType(_ body: Data) -> String {
         if (try? JSONSerialization.jsonObject(with: body)) != nil { return "application/json" }
@@ -123,7 +162,7 @@ public struct MapRule: Codable, Equatable, Sendable {
 
 public enum MapRuleError: Error, Equatable, Sendable {
     case tooMany(Int), glob(String), delay(Int), status(Int), forbiddenHeader(String), badBody, bodyTooLarge(Int)
-    case fileTooLarge(Int)
+    case fileTooLarge(Int), remote(String)
 
     public var message: String {
         switch self {
@@ -135,6 +174,46 @@ public enum MapRuleError: Error, Equatable, Sendable {
         case .badBody: "Body is not valid base64"
         case .bodyTooLarge(let n): "Body is \(n) bytes; at most \(MapRule.maxBody) (5 MiB)"
         case .fileTooLarge(let n): "Rules take \(n) bytes; at most \(MapRule.maxFile) (20 MiB)"
+        case .remote(let why): "Map remote: " + why
+        }
+    }
+}
+
+extension MapRule.Action: Codable {
+    private struct Key: CodingKey {
+        var stringValue: String
+        init(_ s: String) { stringValue = s }
+        init?(stringValue: String) { self.init(stringValue) }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { nil }
+    }
+    private struct Local: Codable { var status: Int; var headers: [Header]; var bodyB64: String? }
+    private struct Remote: Codable { var scheme: String?; var host: String?; var port: Int?; var pathPrefix: String? }
+    private struct Empty: Codable {}
+
+    /// The shapes Swift synthesized before n4 (`{"local":{…}}`, `{"drop":{}}`) plus `remote`; any other key: `unknown`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        if c.contains(Key("local")) {
+            let l = try c.decode(Local.self, forKey: Key("local")); self = .local(status: l.status, headers: l.headers, bodyB64: l.bodyB64)
+        } else if c.contains(Key("drop")) {
+            self = .drop
+        } else if c.contains(Key("remote")) {
+            let r = try c.decode(Remote.self, forKey: Key("remote"))
+            self = .remote(scheme: r.scheme, host: r.host, port: r.port, pathPrefix: r.pathPrefix)
+        } else {
+            self = .unknown(c.allKeys.first?.stringValue ?? "")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        switch self {
+        case .local(let status, let headers, let b64): try c.encode(Local(status: status, headers: headers, bodyB64: b64), forKey: Key("local"))
+        case .drop: try c.encode(Empty(), forKey: Key("drop"))
+        case .remote(let scheme, let host, let port, let prefix):
+            try c.encode(Remote(scheme: scheme, host: host, port: port, pathPrefix: prefix), forKey: Key("remote"))
+        case .unknown(let k): try c.encode(Empty(), forKey: Key(k.isEmpty ? "unknown" : k))
         }
     }
 }

@@ -119,11 +119,17 @@ extension CommandRouter {
         switch r.command {
         case "network.rule-add":
             var body: Data?
+            // n4: `--file` is `--body-file` by another name: read once, now, and copied into the store
+            if str(r, "body-file") != nil, str(r, "file") != nil {
+                throw ProtocolError(code: .invalidArgs, message: tr("passe --file ou --body-file, não os dois", "pass --file or --body-file, not both"))
+            }
             if let path = str(r, "body-file") { body = try await ruleBodyFile(path, r, caller: caller) }
+            if let path = str(r, "file") { body = try await ruleBodyFile(path, r, caller: caller, flag: "--file") }
             if let own, str(r, "from") != nil, !(await network.isAttached(own)) { throw Self.noNet(own) }
             var serial: String?
             if str(r, "from") != nil { if let own { serial = own } else { serial = try await networkSerial(r) } }
             var rule = try await network.makeRule(r.args, bodyFile: body, serial: serial)
+            rule.target = str(r, "target").flatMap { $0.isEmpty ? nil : $0 }   // checked by networkCommand (targetArg)
             if let own, let me = caller {   // its own session: owned, scoped, born as asked
                 rule.owner = me.id; rule.target = own
                 return NetworkService.ruleJSON(try await rules.add(rule))
@@ -168,6 +174,10 @@ extension CommandRouter {
         let delay = r.delayMs > 0 ? tr(" · atraso \(r.delayMs) ms", " · delay \(r.delayMs) ms") : ""
         switch r.action {
         case .drop: return target + tr("\nqueda (corta a conexão)", "\ndrop (cuts the connection)") + delay
+        case .remote(let scheme, let host, let port, let prefix):
+            let dest = (scheme.map { $0 + "://" } ?? "") + (host ?? "*") + (port.map { ":\($0)" } ?? "") + (prefix ?? "")
+            return target + tr("\nredireciona para ", "\nsends to ") + dest + delay
+        case .unknown(let k): return target + tr("\nação desconhecida (\(k)): inerte", "\nunknown action (\(k)): inert") + delay
         case .local(let status, _, _):
             let n = r.body?.count ?? 0
             return target + "\n\(status) · " + (n == 0 ? tr("sem corpo", "no body") : "\(max(1, Int((Double(n) / 1024).rounded()))) KB") + delay

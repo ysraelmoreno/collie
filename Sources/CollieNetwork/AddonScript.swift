@@ -38,6 +38,20 @@ def _matches(m, r):
             return False
     return True
 
+# Map remote: another destination, same method, body and headers. The upstream is still verified (mitmdump's
+# ssl_verify_upstream_trusted_ca, UpstreamTrust): nothing here turns verification off.
+def _remote(r, a):
+    if a.get("scheme"):
+        r.scheme = a["scheme"]
+        if not a.get("port"):
+            r.port = 443 if r.scheme == "https" else 80
+    if a.get("host"):
+        r.host = a["host"]
+    if a.get("port"):
+        r.port = int(a["port"])
+    if a.get("pathPrefix"):
+        r.path = a["pathPrefix"].rstrip("/") + r.path
+
 class Collie:
     def __init__(self):
         self.rules, self.stamp = [], None
@@ -45,6 +59,7 @@ class Collie:
     def load(self, loader):
         loader.add_option("collie_body_cap", int, 10 * 1024 * 1024, "Max body bytes sent per message")
         loader.add_option("collie_rules", str, "", "Map rules file written by collied")
+        loader.add_option("collie_target", str, "", "This session's target id: rules of another target are skipped")
 
     # The daemon replaces the file atomically; it is reread when it changes. Unreadable, invalid or of an unknown
     # version: the previous rules stay. Gone: no rules.
@@ -70,9 +85,15 @@ class Collie:
                 ctx.log.warn("collie: rules file ignored: %s" % e)
         return self.rules
 
+    # A rule of another session (target), or whose action this addon does not know (a newer build's), never matches.
     def _rule(self, r):
+        me = ctx.options.collie_target
         for rule in self._rules():
             try:
+                if rule.get("target") and rule["target"] != me:
+                    continue
+                if not any(k in (rule.get("action") or {}) for k in ("local", "drop", "remote")):
+                    continue
                 if _matches(rule.get("match") or {}, r):
                     return rule
             except Exception:
@@ -95,6 +116,9 @@ class Collie:
         if delay > 0:
             await asyncio.sleep(delay / 1000)
         action = rule.get("action") or {}
+        if "remote" in action:
+            _remote(r, action["remote"])
+            return
         if "local" not in action:
             flow.kill()
             return

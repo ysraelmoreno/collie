@@ -19,7 +19,7 @@ final class MitmProcess: Sendable {
     private let proc: LongProcess
     private let exitCode: OSAllocatedUnfairLock<Int32?>
     private let queue: LineQueue
-    private let tool: MitmTool, addon: URL, runDir: URL, rules: URL?
+    private let tool: MitmTool, addon: URL, runDir: URL, rules: URL?, target: String?
     private let resolveCA: @Sendable () -> UpstreamCA
     /// What this mitmdump verifies upstream servers with (asked again on every start, `restarted` included).
     let upstreamCA: UpstreamCA
@@ -41,20 +41,22 @@ final class MitmProcess: Sendable {
     /// The last line that was not addon JSON (mitmdump's own errors), for messages.
     var lastNoise: String? { queue.lastNoise }
 
-    static func args(port: Int, confdir: URL, addon: URL, rules: URL? = nil, upstreamCA: URL? = nil) -> [String] {
+    /// n4: `target`, the session's id (`collie_target`): its addon skips rules of another target.
+    static func args(port: Int, confdir: URL, addon: URL, rules: URL? = nil, target: String? = nil, upstreamCA: URL? = nil) -> [String] {
         ["--listen-host", "127.0.0.1", "-p", "\(port)", "--set", "confdir=\(confdir.path)", "--set", "http2=false", "-q", "-s", addon.path]
             + (rules.map { ["--set", "collie_rules=\($0.path)"] } ?? [])
+            + (target.map { ["--set", "collie_target=\($0)"] } ?? [])
             + (upstreamCA.map { ["--set", "ssl_verify_upstream_trusted_ca=\($0.path)"] } ?? [])
     }
 
-    private init(tool: MitmTool, port: Int, confdir: URL, addon: URL, runDir: URL, rules: URL?,
+    private init(tool: MitmTool, port: Int, confdir: URL, addon: URL, runDir: URL, rules: URL?, target: String?,
                  resolveCA: @escaping @Sendable () -> UpstreamCA, upstreamCA: UpstreamCA, env: [String: String]) throws(ProtocolError) {
         let (stream, cont) = AsyncStream.makeStream(of: String.self)
         let code = OSAllocatedUnfairLock<Int32?>(initialState: nil)
         let queue = LineQueue(limit: Self.queueLimit, yield: { cont.yield($0) })
         let splitter = OSAllocatedUnfairLock(initialState: LineSplitter(maxLine: Self.maxLine))
         // sh only to merge stderr into stdout (LongProcess drops stderr); exec: mitmdump keeps the pid and the group
-        let sh = ["-c", "exec \"$0\" \"$@\" 2>&1", tool.url.path] + Self.args(port: port, confdir: confdir, addon: addon, rules: rules, upstreamCA: upstreamCA.url)
+        let sh = ["-c", "exec \"$0\" \"$@\" 2>&1", tool.url.path] + Self.args(port: port, confdir: confdir, addon: addon, rules: rules, target: target, upstreamCA: upstreamCA.url)
         proc = try LongProcess(executable: URL(fileURLWithPath: "/bin/sh"), args: sh, env: env, runDir: runDir,
             onData: { data in
                 let (lines, overlong) = splitter.withLock { $0.feed(data) }
@@ -67,7 +69,7 @@ final class MitmProcess: Sendable {
                 code.withLock { $0 = c }; cont.finish()
             })
         self.port = port; self.confdir = confdir; self.lines = stream; self.exitCode = code; self.queue = queue
-        self.tool = tool; self.addon = addon; self.runDir = runDir; self.rules = rules
+        self.tool = tool; self.addon = addon; self.runDir = runDir; self.rules = rules; self.target = target
         self.resolveCA = resolveCA; self.upstreamCA = upstreamCA
     }
 
@@ -77,18 +79,18 @@ final class MitmProcess: Sendable {
     /// error carries mitmdump's last line. `runDir` is the daemon's: the orphan reap looks for the pidfile there.
     /// `upstreamCA` is asked on every attempt (the retry and `restarted` too): the bundle is rebuilt and the user's
     /// config.yaml reread each time a mitmdump starts.
-    static func start(tool: MitmTool, addonSource: String, confdir: URL, runDir: URL, rules: URL? = nil, port: Int? = nil,
+    static func start(tool: MitmTool, addonSource: String, confdir: URL, runDir: URL, rules: URL? = nil, target: String? = nil, port: Int? = nil,
                       upstreamCA: @escaping @Sendable () -> UpstreamCA = { .none },
                       ready: Duration = .seconds(20)) async throws(ProtocolError) -> MitmProcess {
-        do { return try await startOnce(tool: tool, addonSource: addonSource, confdir: confdir, runDir: runDir, rules: rules, port: port,
+        do { return try await startOnce(tool: tool, addonSource: addonSource, confdir: confdir, runDir: runDir, rules: rules, target: target, port: port,
                                         upstreamCA: upstreamCA, ready: ready) }
         catch where port == nil && error.code == .internal && error.message.hasPrefix(ErrorTag.mitmExited) {
-            return try await startOnce(tool: tool, addonSource: addonSource, confdir: confdir, runDir: runDir, rules: rules, port: nil,
+            return try await startOnce(tool: tool, addonSource: addonSource, confdir: confdir, runDir: runDir, rules: rules, target: target, port: nil,
                                        upstreamCA: upstreamCA, ready: ready)
         }
     }
 
-    private static func startOnce(tool: MitmTool, addonSource: String, confdir: URL, runDir: URL, rules: URL?, port: Int?,
+    private static func startOnce(tool: MitmTool, addonSource: String, confdir: URL, runDir: URL, rules: URL?, target: String?, port: Int?,
                                   upstreamCA: @escaping @Sendable () -> UpstreamCA, ready: Duration) async throws(ProtocolError) -> MitmProcess {
         let p: Int
         if let port { p = port } else { p = try freePort() }
@@ -100,7 +102,7 @@ final class MitmProcess: Sendable {
         } catch { throw ProtocolError(code: .internal, message: "cannot prepare mitmdump files: \(error.localizedDescription)") }
         let env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("COLLIE_") }   // no tokens or socket
         let ca = upstreamCA()   // after prepareConfdir: it reads <confdir>/config.yaml; the bundle is on disk before the args name it
-        let m = try MitmProcess(tool: tool, port: p, confdir: confdir, addon: addon, runDir: runDir, rules: rules,
+        let m = try MitmProcess(tool: tool, port: p, confdir: confdir, addon: addon, runDir: runDir, rules: rules, target: target,
                                 resolveCA: upstreamCA, upstreamCA: ca, env: env)
         let deadline = ContinuousClock.now + ready
         while true {
@@ -125,7 +127,7 @@ final class MitmProcess: Sendable {
         stop()
         let deadline = ContinuousClock.now + .seconds(3)   // the port frees once the old group is gone (TERM, KILL after 1 s)
         while Self.listening(port: port), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
-        return try await Self.start(tool: tool, addonSource: source, confdir: confdir, runDir: runDir, rules: rules, port: port,
+        return try await Self.start(tool: tool, addonSource: source, confdir: confdir, runDir: runDir, rules: rules, target: target, port: port,
                                     upstreamCA: resolveCA, ready: ready)
     }
 

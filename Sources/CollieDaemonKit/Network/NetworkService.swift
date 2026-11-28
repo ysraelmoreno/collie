@@ -122,7 +122,7 @@ actor NetworkService {
             startProxy: proxy ?? { target throws(ProtocolError) in
                 guard let u = mitmdump() else { throw MitmTool.missing }
                 return try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: confdir, runDir: runDir,
-                                                   rules: await rules.active(for: target), upstreamCA: {
+                                                   rules: await rules.active(for: target), target: target, upstreamCA: {
                     UpstreamTrust.resolve(confdir: confdir, out: bundle, snapshot: UpstreamTrust.systemSnapshot,
                                           log: { FileHandle.standardError.write(Data(("collied: " + $0 + "\n").utf8)) })
                 })
@@ -333,9 +333,33 @@ actor NetworkService {
             query[String(kv[0])] = String(kv[1])
         }
         let match = MapRule.Match(method: s("method"), host: s("host"), path: s("path"), query: query)
-        let action: MapRule.Action = on("drop") ? .drop : .local(status: status, headers: headers, bodyB64: body?.base64EncodedString())
+        var action: MapRule.Action = on("drop") ? .drop : .local(status: status, headers: headers, bodyB64: body?.base64EncodedString())
+        if let url = s("remote") {   // n4: another destination; nothing of a response goes with it
+            let given = ["drop", "status", "header", "body", "from"].filter { a[$0] != nil } + (bodyFile != nil ? ["file"] : [])
+            if let k = given.first {
+                throw ProtocolError(code: .invalidArgs, message: tr("--remote não combina com --\(k): a requisição vai ao outro destino como está",
+                                                                    "--remote does not go with --\(k): the request goes to the other destination as is"))
+            }
+            action = try Self.remoteAction(url)
+        }
         return MapRule(id: MapRule.makeID(), name: s("name"), enabled: !on("disabled"), match: match, action: action,
                        delayMs: try DeviceService.int(a, "delay", 0...MapRule.maxDelayMs) ?? 0)
+    }
+
+    /// `--remote`: `https://localhost:3000/v2`, or `localhost:3000` (the request's scheme kept). A path other than `/` is
+    /// put before the request's.
+    static func remoteAction(_ text: String) throws(ProtocolError) -> MapRule.Action {
+        let bad = ProtocolError(code: .invalidArgs, message: tr(
+            "--remote recebe esquema://host[:porta][/prefixo] ou host[:porta], não '\(text)'",
+            "--remote takes scheme://host[:port][/prefix] or host[:port], not '\(text)'"))
+        guard let c = URLComponents(string: text.contains("://") ? text : "//" + text), c.query == nil, c.fragment == nil,
+              c.user == nil, c.password == nil, let host = c.host, !host.isEmpty else { throw bad }
+        let action = MapRule.Action.remote(scheme: c.scheme?.lowercased(), host: host, port: c.port,
+                                           pathPrefix: c.path.isEmpty || c.path == "/" ? nil : c.path)
+        guard case .remote(let sc, let h, let p, let pre) = action else { throw bad }
+        do throws(MapRuleError) { try MapRule.validateRemote(scheme: sc, host: h, port: p, pathPrefix: pre) }
+        catch { throw ProtocolError(code: .invalidArgs, message: error.message) }
+        return action
     }
 
     /// Every rule, in order, without bodies (`bodySize` instead).
@@ -347,11 +371,19 @@ actor NetworkService {
         if let n = r.name { o["name"] = .string(n) }
         if let t = r.target { o["target"] = .string(t) }
         if let w = r.owner { o["owner"] = .string(w.uuidString) }
+        o["action"] = .string(r.action.kind)
         switch r.action {
-        case .drop: o["action"] = .string("drop")
+        case .drop, .unknown: break
         case .local(let status, let headers, _):
-            o["action"] = .string("local"); o["status"] = .number(Double(status)); o["headers"] = json(headers)
+            o["status"] = .number(Double(status)); o["headers"] = json(headers)
             o["bodySize"] = .number(Double(r.body?.count ?? 0))
+        case .remote(let scheme, let host, let port, let prefix):
+            var d: [String: JSONValue] = [:]
+            if let scheme { d["scheme"] = .string(scheme) }
+            if let host { d["host"] = .string(host) }
+            if let port { d["port"] = .number(Double(port)) }
+            if let prefix { d["pathPrefix"] = .string(prefix) }
+            o["remote"] = .object(d)
         }
         return .object(o)
     }

@@ -34,7 +34,7 @@ public struct RuleRow: Decodable, Identifiable, Equatable, Sendable {
     public let name: String?
     public let enabled: Bool
     public let match: Match
-    /// "local" or "drop".
+    /// "local", "drop", "remote" or "unknown" (a newer build's kind: inert).
     public let action: String
     public let status: Int?
     public let bodySize: Int?
@@ -47,7 +47,12 @@ public struct RuleRow: Decodable, Identifiable, Equatable, Sendable {
         let q = (match.query ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
         let target = empty ? tr("toda requisição", "every request")
             : [match.method, (match.host ?? "*") + (match.path ?? "") + (q.isEmpty ? "" : "?" + q)].compactMap { $0 }.joined(separator: " ")
-        let what = action == "drop" ? tr("queda", "drop") : "\(status ?? 200) · \(NetworkPanelModel.size(bodySize ?? 0))"
+        let what = switch action {
+        case "drop": tr("queda", "drop")
+        case "remote": tr("outro destino", "another destination")
+        case "local": "\(status ?? 200) · \(NetworkPanelModel.size(bodySize ?? 0))"
+        default: tr("desconhecida (inerte)", "unknown (inert)")
+        }
         return "\(target) → \(what)" + (delayMs > 0 ? tr(" · atraso \(NetworkPanelModel.duration(delayMs))", " · delay \(NetworkPanelModel.duration(delayMs))") : "")
     }
 }

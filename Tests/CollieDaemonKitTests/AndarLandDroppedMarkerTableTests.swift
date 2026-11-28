@@ -124,7 +124,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.restart()
             #expect(try r.tip() == made && r.headBranch() == "collie/p")
             #expect(!r.hasMarker)
-            #expect(await r.state()?.state == .descartado && self.warning(r) == nil)
+            let a = await r.state()
+            #expect(a?.state == .descartado && a?.blockedReason == nil)
         }
     }
 
@@ -134,7 +135,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.drop()
             try await r.restart()
             #expect(try r.tip() == base && r.headBranch() == "collie/p")
-            #expect(!r.hasMarker && self.warning(r) == nil)
+            let w = await self.warning(r)
+            #expect(!r.hasMarker && w == nil)
         }
     }
 
@@ -144,7 +146,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.drop()
             try await r.restart()
             #expect(try r.tip() == base && r.headBranch() == "collie/p")
-            #expect(!r.hasMarker && self.warning(r) == nil)
+            let w = await self.warning(r)
+            #expect(!r.hasMarker && w == nil)
         }
     }
 
@@ -154,7 +157,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.drop()
             try await r.restart()
             #expect(try r.tip() == base && r.headBranch() == "collie/p" && r.clean())
-            #expect(!r.hasMarker && self.warning(r) == nil)
+            let w = await self.warning(r)
+            #expect(!r.hasMarker && w == nil)
         }
     }
 
@@ -170,12 +174,14 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             #expect(await r.state()?.state == .descartado)
             #expect(w?.kind == .landInterrompido && (w?.message.contains("não está limpa") == true || w?.message.contains("not clean") == true), "\(String(describing: w))")
             try await r.restart()   // still dirty: the warning is on disk, the marker still there
-            #expect(r.hasMarker && self.warning(r)?.kind == .landInterrompido)
+            let still = await self.warning(r)
+            #expect(r.hasMarker && still?.kind == .landInterrompido)
             try r.git(r.f.paddock, "checkout", "-q", "--", "x.txt")
             try await r.restart()
             #expect(try r.tip() == base && r.clean())
             #expect(!r.hasMarker)
-            #expect(await r.state()?.state == .descartado && self.warning(r) == nil, "the warning goes with the undo")
+            let a = await r.state()
+            #expect(a?.state == .descartado && a?.blockedReason == nil, "the warning goes with the undo")
         }
     }
 
@@ -187,7 +193,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
                 args.first == "reset" ? ProcessResult(status: 1, stdout: "", stderr: "no", truncated: false) : await real(args, d)
             })
             #expect(out.first?.block.kind == .landInterrompido)
-            #expect(r.hasMarker && (try r.tip()) == made)
+            #expect(r.hasMarker)
+            #expect(try r.tip() == made)
         }
     }
 
@@ -233,7 +240,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     @Test func aLandedAndarRunsNoGit() async throws {
         try await withRig { r in
             let (_, made) = try await r.cutOff()
-            try await r.tableEdit(r.andar.id) { $0.state = .aterrissado }
+            try await r.d.router.tableEdit(r.andar.id) { $0.state = .aterrissado }
             try r.git(r.f.paddock, "checkout", "-q", "--detach", made)
             try await r.restart()
             #expect(try r.head() == made && r.headBranch() == nil && r.tip() == made)

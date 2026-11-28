@@ -167,6 +167,12 @@ extension WorkLoop {
     /// it the batch is killed, or the writing stops, and the copy fails with `reviewOneCopyLate`.
     func reviewSnapshot(_ judged: String, _ dir: URL, into scratch: URL,
                         until end: ContinuousClock.Instant = .now + .seconds(600)) async -> Result<Snapshot, SnapshotFailure> {
+        await Self.reviewSnapshot(judged, dir, into: scratch, until: end, host: host)
+    }
+
+    /// r5-3: `reviewSnapshot` with the host given, for a judge with no loop (`AndarCurator`).
+    static func reviewSnapshot(_ judged: String, _ dir: URL, into scratch: URL,
+                               until end: ContinuousClock.Instant, host: any LoopHost) async -> Result<Snapshot, SnapshotFailure> {
         func fail(_ why: String) -> Result<Snapshot, SnapshotFailure> {
             .failure(SnapshotFailure(why: ContinuousClock.now >= end ? Self.reviewOneCopyLate : tr("cópia do commit: ", "commit copy: ") + why))
         }
@@ -257,11 +263,16 @@ extension WorkLoop {
     /// each reviewer's folder (`reviewClone`) and drops `master` (always, whatever the result).
     // ponytail: `rev-parse` and `ls-tree` keep `laneGit`'s own 120 s; the end is checked after them, not inside
     func reviewOneCopy(_ judged: String, _ dir: URL, agent: String, deadline: Int) async -> (master: URL?, Result<Snapshot, SnapshotFailure>) {
+        await Self.reviewOneCopy(judged, dir, agent: agent, deadline: deadline, host: host)
+    }
+
+    /// r5-3: `reviewOneCopy` with the host given, for a judge with no loop (`AndarCurator`).
+    static func reviewOneCopy(_ judged: String, _ dir: URL, agent: String, deadline: Int, host: any LoopHost) async -> (master: URL?, Result<Snapshot, SnapshotFailure>) {
         let end = ContinuousClock.now + .seconds(deadline)
         guard let master = Self.reviewScratch(Self.reviewerName(agent, persona: "copia"), in: host.reviewRoot) else {
             return (nil, .failure(SnapshotFailure(why: tr("cópia do commit: pasta não criada", "commit copy: folder not created"))))
         }
-        return (master, await reviewSnapshot(judged, dir, into: master, until: end))
+        return (master, await reviewSnapshot(judged, dir, into: master, until: end, host: host))
     }
 
     /// T1 f2fix8 (reviewOneCopy): the copy cloned into `<scratch>/reviewSnapshot` (`clonefile`: APFS shares the blocks

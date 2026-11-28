@@ -340,7 +340,8 @@ private struct Repo {
         try "owner's edit\n".write(to: r.paddockDir.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
         let out = await r.repair()
         #expect(out.stuck == [a.id])
-        #expect(try await r.onBranch() == nil && r.head(r.paddockDir) == ah)
+        let (here, at) = (try await r.onBranch(), try await r.head(r.paddockDir))
+        #expect(here == nil && at == ah)
         #expect(try String(contentsOf: r.paddockDir.appendingPathComponent("f.txt"), encoding: .utf8) == "owner's edit\n")
         #expect(r.markers().isEmpty)
         // the andar, left `verificando` by the dead flow, is `bloqueado` with what to do
@@ -358,7 +359,8 @@ private struct Repo {
         let owner = try await r.head(r.paddockDir)
         let out = await r.repair()
         #expect(out.stuck == [a.id] && out.log.first?.contains("git status") == true)
-        #expect(try await r.onBranch() == nil && r.head(r.paddockDir) == owner)
+        let (here, at) = (try await r.onBranch(), try await r.head(r.paddockDir))
+        #expect(here == nil && at == owner)
         #expect(try await r.status() == "")
         #expect(r.markers().isEmpty)
     }
@@ -383,7 +385,8 @@ private struct Repo {
         try await git(r.paddockDir, "checkout", "-q", "--detach", ah)
         let out = await r.repair()
         #expect(out.stuck.isEmpty && out.log.isEmpty)
-        #expect(try await r.onBranch() == nil && r.head(r.paddockDir) == ah)
+        let (here, at) = (try await r.onBranch(), try await r.head(r.paddockDir))
+        #expect(here == nil && at == ah)
     }
 }
 

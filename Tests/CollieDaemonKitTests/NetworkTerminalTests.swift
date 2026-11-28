@@ -167,7 +167,8 @@ private func settle(_ cond: () async -> Bool) async -> Bool {
         let fileA = await rules.active(for: "term:" + a.uuidString)
         await s.terminalGone(a)
         #expect(await s.attached == ["term:" + b.uuidString])
-        #expect(await rules.all().map(\.id) == ["rb"] && !FileManager.default.fileExists(atPath: fileA.path))
+        let left = await rules.all()
+        #expect(left.map(\.id) == ["rb"] && !FileManager.default.fileExists(atPath: fileA.path))
         await s.stop()
     }
 
@@ -241,8 +242,9 @@ private func settle(_ cond: () async -> Bool) async -> Bool {
             let r = try await call(p, a, "network.rule-add", ["host": "api.example.com", "status": 500])
             guard case .object(let o)? = r.result else { Issue.record("\(r)"); return }
             #expect(o["enabled"] == .bool(true) && o["target"] == .string("term:" + a.id.uuidString) && o["owner"] == .string(a.id.uuidString))
-            let file = await d.router.network.rules.active(for: "term:" + a.id.uuidString)
-            #expect(try activeRules(file).count == 1 && activeRules(await d.router.network.rules.active).isEmpty)
+            let rules = d.router.network.rules
+            let file = await rules.active(for: "term:" + a.id.uuidString)
+            #expect(try activeRules(file).count == 1 && activeRules(rules.active).isEmpty)
         }
     }
 
@@ -311,11 +313,13 @@ private func settle(_ cond: () async -> Bool) async -> Bool {
             let res = try await send(p, Request(id: "a", token: d.adminToken, command: "network.attach", args: ["target": .string("term:" + id)]))
             #expect(res.error?.code == .unavailable && (res.error?.message.contains("--net") ?? false), "\(res)")
             #expect(await d.process(u).map(ObjectIdentifier.init) == ObjectIdentifier(before) && before.isRunning)
-            #expect(await d.router.ntRecord(u)?.net == nil && (await d.router.network.attached).isEmpty)
+            let rec = await d.router.ntRecord(u), attached = await d.router.network.attached
+            #expect(rec?.net == nil && attached.isEmpty)
             // a terminal that is not running yet is marked: it starts with the proxy
             let idle = try await agent(d, "idle", net: false)
             let ok = try await send(p, Request(id: "a", token: d.adminToken, command: "network.attach", args: ["target": .string("term:" + idle.id.uuidString)]))
-            #expect(ok.ok && (await d.router.ntRecord(idle.id)?.net == true), "\(ok)")
+            let marked = await d.router.ntRecord(idle.id)?.net
+            #expect(ok.ok && marked == true, "\(ok)")
         }
     }
 
@@ -324,7 +328,8 @@ private func settle(_ cond: () async -> Bool) async -> Bool {
             let a = try await agent(d, "a", net: true)
             #expect(try await call(p, a, "network.rule-add", ["host": "a.example.com"]).ok)
             try await d.router.remove(try #require(await d.router.ntRecord(a.id)))
-            #expect(await d.router.network.attached.isEmpty && (await d.router.network.rules.all()).isEmpty)
+            let attached = await d.router.network.attached, left = await d.router.network.rules.all()
+            #expect(attached.isEmpty && left.isEmpty)
         }
     }
 }

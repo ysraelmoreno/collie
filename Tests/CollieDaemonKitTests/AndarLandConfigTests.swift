@@ -84,6 +84,15 @@ private struct Repo {
         #expect(e.message.hasPrefix("collie-work.json do HEAD do cercado: ") || e.message.hasPrefix("collie-work.json at the paddock's HEAD: "))
     }
 
+    /// r5-1: a bad `auto` fails the whole rule, never a partial rule without it.
+    @Test func badAutoAtTheBaseFailsWithAMessage() async throws {
+        let r = try await Repo.make(base: land(#"{"mode":"merge","auto":{"maxFiles":5}}"#))
+        defer { r.remove() }
+        guard case .failure(let e) = await AndarLandConfig.load(paddock: r.paddock) else { Issue.record("a rule without its auto loaded"); return }
+        #expect(e.code == .invalidArgs)
+        #expect(e.message.contains("factory.land.auto.maxLines"))
+    }
+
     @Test func symlinkAtTheBaseFails() async throws {
         let r = try await Repo.make(base: nil)
         defer { r.remove() }

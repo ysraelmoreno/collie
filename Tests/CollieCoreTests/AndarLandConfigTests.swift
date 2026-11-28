@@ -80,8 +80,7 @@ private func factoryError(_ land: String) -> PE? {
 
     @Test func unknownFieldsAreRefusedWithThePath() {
         #expect(factoryError(#"{"foo":1}"#) == .unknownField("factory.land.foo"))
-        #expect(factoryError(#"{"auto":{"maxFiles":10}}"#) == .unknownField("factory.land.auto"))
-        #expect(factoryError(#"{"curator":true}"#) == .unknownField("factory.land.curator"))
+        #expect(factoryError(#"{"tests":"smoke","foo":true}"#) == .unknownField("factory.land.foo"))   // r5-1: auto and curator are known now
         #expect(factoryError(#"{"tests":{"command":"x","run":"y"}}"#) == .unknownField("factory.land.tests.run"))
     }
 

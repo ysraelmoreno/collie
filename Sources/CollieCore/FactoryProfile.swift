@@ -7,6 +7,8 @@ public struct FactoryProfile: Sendable, Equatable {
     public static let maxArchitecture = 50, maxRatchets = 50, maxScenarios = 100, maxPersonas = 20
     public static let maxDestructive = 50, maxDestructiveText = 200, maxTraps = 200, maxBaseline = 200
     public static let budgetRange = 60...86400, triesRange = 1...10, autoLandPerDayRange = 1...20
+    /// r5-1: `factory.land.auto`'s limits. Never defaulted: a missing limit is an error, not "unlimited".
+    public static let autoMaxFilesRange = 1...500, autoMaxLinesRange = 1...20000, maxDenyPaths = 40, maxGlob = 200
 
     public struct Ratchet: Sendable, Equatable {
         public var name: String, measure: String, baseline: String?
@@ -60,6 +62,8 @@ public struct FactoryProfile: Sendable, Equatable {
         case outOfRange(path: String, value: Int, range: ClosedRange<Int>)
         case badText(path: String)
         case badTrap(path: String, value: String)
+        /// r5-1: a `factory.land.auto.denyPaths` glob outside the rule of `confinedGlob`.
+        case badGlob(path: String, value: String)
 
         /// One line, in Portuguese, with the path. Values come from the file: the renderer cleans them.
         public var message: String {
@@ -79,6 +83,7 @@ public struct FactoryProfile: Sendable, Equatable {
             case .outOfRange(let p, let v, let r): tr("'\(p)' é \(v); precisa ser inteiro de \(r.lowerBound) a \(r.upperBound)", "'\(p)' is \(v); must be an integer from \(r.lowerBound) to \(r.upperBound)")
             case .badText(let p): tr("'\(p)' precisa ser texto não vazio de até \(maxDestructiveText) caracteres, sem controle", "'\(p)' must be non-empty text of up to \(maxDestructiveText) characters, no control characters")
             case .badTrap(let p, let v): tr("id de armadilha inválido '\(v)' em '\(p)': use 8 caracteres hexadecimais minúsculos", "invalid pitfall id '\(v)' in '\(p)': use 8 lowercase hexadecimal characters")
+            case .badGlob(let p, let v): tr("glob inválido '\(v)' em '\(p)': precisa ser texto não vazio de até \(maxGlob) caracteres, relativo ao repositório (sem '/', '~' ou '$' inicial, sem componente '..', sem '\\', sem controle)", "invalid glob '\(v)' in '\(p)': must be non-empty text of up to \(maxGlob) characters, relative to the repository (no leading '/', '~' or '$', no '..' component, no '\\', no control characters)")
             }
         }
     }
@@ -185,7 +190,7 @@ public struct FactoryProfile: Sendable, Equatable {
     /// areas exist is `ProjectWorkConfig.parse`'s check: this parser sees only `factory`.
     private static func landRules(_ v: Any) throws -> LandRules {
         let path = "factory.land"
-        let o = try object(v, path, known: ["tests", "mode", "base", "areas"])
+        let o = try object(v, path, known: ["tests", "mode", "base", "areas", "auto", "curator"])
         var r = LandRules()
         if let t = o["tests"] {
             let tp = "\(path).tests"
@@ -216,7 +221,40 @@ public struct FactoryProfile: Sendable, Equatable {
             }
             r.areas = names
         }
+        // r5-1: absent is off; null, false or [] are not a way to say "off".
+        if let a = o["auto"] { r.auto = try landAuto(a, "\(path).auto") }
+        if let c = o["curator"] {
+            // ponytail: valid without `auto` (owner sets them in any order); it has no effect there
+            guard let b = c as? NSNumber, isBool(b) else { throw ProfileError.wrongType(path: "\(path).curator", expected: tr("booleano", "a boolean")) }
+            r.curator = b.boolValue
+        }
         return r
+    }
+
+    /// r5-1: `factory.land.auto`. `maxFiles` and `maxLines` are required: an `auto: {}` must never mean an unlimited auto-land.
+    private static func landAuto(_ v: Any, _ path: String) throws -> LandAuto {
+        let o = try object(v, path, known: ["maxFiles", "maxLines", "denyPaths"])
+        let files = try integer(try required(o, "maxFiles", path), "\(path).maxFiles", autoMaxFilesRange)
+        let lines = try integer(try required(o, "maxLines", path), "\(path).maxLines", autoMaxLinesRange)
+        var deny: [String] = []
+        if let d = o["denyPaths"] {
+            let dp = "\(path).denyPaths"
+            for (i, x) in try list(d, dp, limit: maxDenyPaths).enumerated() {
+                let ip = "\(dp)[\(i)]"
+                guard let s = x as? String else { throw ProfileError.wrongType(path: ip, expected: tr("texto", "text")) }
+                guard confinedGlob(s) else { throw ProfileError.badGlob(path: ip, value: s) }
+                guard !deny.contains(s) else { throw ProfileError.duplicate(path: ip, value: s) }
+                deny.append(s)
+            }
+        }
+        return LandAuto(maxFiles: files, maxLines: lines, denyPaths: deny)
+    }
+
+    /// r5-1: a `denyPaths` glob, matched with `PersonaRouter.matches(glob:path:)` (`**` crosses '/', `*` and `?` do not): not empty,
+    /// at most `maxGlob` characters, no control, no leading '/', '~' or '$', no '..' component, no backslash.
+    public static func confinedGlob(_ s: String) -> Bool {
+        guard !s.isEmpty, s.count <= maxGlob, !hasControl(s), !s.hasPrefix("/"), !s.hasPrefix("~"), !s.hasPrefix("$"), !s.contains("\\") else { return false }
+        return !s.split(separator: "/", omittingEmptySubsequences: false).contains("..")
     }
 
     private static func object(_ v: Any, _ path: String, known: Set<String>) throws -> [String: Any] {
@@ -296,7 +334,16 @@ public struct LandRules: Sendable, Equatable {
     public var tests: LandTests, mode: LandMode, base: LandBase
     /// Only read when `tests` is `.areas`; nil there: the areas come from the changed files.
     public var areas: [String]?
-    public init(tests: LandTests = .smoke, mode: LandMode = .merge, base: LandBase = .open, areas: [String]? = nil) {
-        self.tests = tests; self.mode = mode; self.base = base; self.areas = areas
+    /// r5-1: nil, the landing always asks the owner; the curator is only called with `auto`.
+    public var auto: LandAuto?
+    public var curator: Bool
+    public init(tests: LandTests = .smoke, mode: LandMode = .merge, base: LandBase = .open, areas: [String]? = nil, auto: LandAuto? = nil, curator: Bool = false) {
+        self.tests = tests; self.mode = mode; self.base = base; self.areas = areas; self.auto = auto; self.curator = curator
     }
+}
+
+/// r5-1: `factory.land.auto`, the owner's limits for an automatic landing. No field has an "unlimited" default.
+public struct LandAuto: Sendable, Equatable {
+    public var maxFiles: Int, maxLines: Int, denyPaths: [String]
+    public init(maxFiles: Int, maxLines: Int, denyPaths: [String] = []) { self.maxFiles = maxFiles; self.maxLines = maxLines; self.denyPaths = denyPaths }
 }

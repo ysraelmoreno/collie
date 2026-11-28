@@ -350,11 +350,14 @@ private func activeRules(_ data: Data) -> [String] {
             func admin(_ cmd: String, _ args: [String: JSONValue] = [:]) async throws -> Response {
                 try await send(p, Request(id: "a", token: d.adminToken, command: cmd, args: args), timeoutSeconds: 30)
             }
-            #expect(try await admin("admin.network.attach-host", ["only": .string("api.x.com")]).error == nil)
-            #expect(try await admin("admin.network.detach-host", ["keep-ca": .bool(true)]).error == nil)
+            let on = try await admin("admin.network.attach-host", ["only": .string("api.x.com")])
+            #expect(on.error == nil, "\(on)")
+            let kept = try await admin("admin.network.detach-host", ["keep-ca": .bool(true)])
+            #expect(kept.error == nil, "\(kept)")
             await d.router.network.keychainSettled()
             #expect(mac.trusted(mac.hostCA))
-            #expect(try await admin("admin.network.detach-host").error == nil)
+            let off = try await admin("admin.network.detach-host")
+            #expect(off.error == nil, "\(off)")
             await d.router.network.keychainSettled()
             #expect(!mac.trusted(mac.hostCA))
         }

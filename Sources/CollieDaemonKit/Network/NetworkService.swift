@@ -86,10 +86,17 @@ actor NetworkService {
     /// The iOS simulator side (`SimulatorNetworkSetup`): nil, simulators do not attach (`targets` says unavailable).
     private let simulatorDevice: (any NetworkDevice)?
     /// n5: the whole Mac (`host`): its device side and its proxy (`startHostProxy(allowHostsRegex)`); nil: not offered.
-    private let hostDevice: HostNetworkSetup?
+    let hostDevice: HostNetworkSetup?
     private let startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
     /// The `host` session's allowlist (`--only`), set by `attachHost`, cleared by `detachHost`.
     private var hostAllow: (globs: [String], regex: String)?
+    /// n10: the keychain's queue (`security` may wait up to 180 s on a macOS prompt): every trust removal and the legacy
+    /// migration run here, one after the other, never on the way that restores the Mac's proxy (`detach-host`, `stop`,
+    /// the watchdog, the start reconcile restore first and only then queue). Their outcome only updates the status.
+    private var keychain: Task<Void, Never>?
+    /// n10: the pre-n10 shared CA is still trusted (its removal failed or was refused): status and banner say so.
+    private var legacyCATrusted = false
+    private var legacyMigrated = false
     private let emit: @Sendable (String, String, JSONValue) async -> Void
     private let pollInterval: Duration
     private let capacity: Int
@@ -121,7 +128,10 @@ actor NetworkService {
     init(root: URL, runDir: URL, devices: DeviceService, mitmdump: @escaping @Sendable () -> URL?,
          proxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)? = nil,
          emit: @escaping @Sendable (String, String, JSONValue) async -> Void) {
-        let confdir = root.appendingPathComponent("network/mitm")
+        let confdir = HostNetworkSetup.sharedConfdir(root: root), hostConfdir = HostNetworkSetup.confdir(root: root)
+        // n10: one system-proxy stage for simulators and host (the pre-n10 host stage merged into it once)
+        let stage = root.appendingPathComponent("network/sim-stage.json")
+        SimulatorNetworkSetup.mergeLegacy(root.appendingPathComponent("network/host-stage.json"), into: stage)
         let rules = RuleStore(file: root.appendingPathComponent("network/rules.json"), active: runDir.appendingPathComponent("network/rules.json"))
         let bundle = root.appendingPathComponent("network/upstream-ca.pem")
         self.init(
@@ -140,22 +150,26 @@ actor NetworkService {
             simulatorDevice: SimulatorNetworkSetup(
                 networksetup: { a throws(ProtocolError) in try await SimulatorNetworkSetup.system(a) },
                 simctl: { a throws(ProtocolError) in try await devices.sim.simctl(a, timeout: .seconds(60), cap: 8 << 20).stdout },
-                stage: root.appendingPathComponent("network/sim-stage.json")),
+                stage: stage),
             hostDevice: HostNetworkSetup(
                 proxy: SimulatorNetworkSetup(
                     networksetup: { a throws(ProtocolError) in try await SimulatorNetworkSetup.system(a) },
                     simctl: { _ throws(ProtocolError) in throw ProtocolError(code: .internal, message: "host uses no simulator") },
-                    stage: root.appendingPathComponent("network/host-stage.json")),
+                    stage: stage),
                 security: { a throws(ProtocolError) in try await HostNetworkSetup.system(a) },
-                keychain: HostNetworkSetup.loginKeychain(), ca: MitmProcess.caCert(in: confdir)),
+                keychain: HostNetworkSetup.loginKeychain(), ca: MitmProcess.caCert(in: hostConfdir),
+                confdir: hostConfdir, legacyCA: MitmProcess.caCert(in: confdir)),
             startHostProxy: proxy ?? { allow throws(ProtocolError) in
                 guard let u = mitmdump() else { throw MitmTool.missing }
                 let target = NetTarget.host.id
-                return try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: confdir, runDir: runDir,
-                                                   rules: await rules.active(for: target), target: target, allowHosts: allow, upstreamCA: {
+                // n10: its own confdir, so its own CA; the upstream trust still reads the user's config in the shared one
+                let p = try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: hostConfdir, runDir: runDir,
+                                                    rules: await rules.active(for: target), target: target, allowHosts: allow, upstreamCA: {
                     UpstreamTrust.resolve(confdir: confdir, out: bundle, snapshot: UpstreamTrust.systemSnapshot,
                                           log: { FileHandle.standardError.write(Data(("collied: " + $0 + "\n").utf8)) })
                 })
+                HostNetworkSetup.lockDown(hostConfdir)
+                return p
             },
             emit: emit)
     }
@@ -189,32 +203,80 @@ actor NetworkService {
                 "host is already on with another list (\(cur.globs.joined(separator: ","))); turn it off first (admin.network.detach-host)"))
         }
         hostAllow = (globs, regex)
+        migrateLegacyCA()   // n10: queued, never awaited here
         do { return try await attachAny(host) } catch {
             if sessions[host] == nil, attaching[host] == nil { hostAllow = nil }
             throw error
         }
     }
 
-    /// `admin.network.detach-host`: the Mac's proxy restored; `removeCA`: the CA's trust removed too (also with no session).
+    /// `admin.network.detach-host`: the Mac's proxy restored; `removeCA` (n10: the default, `--keep-ca` keeps it): then the
+    /// host CA's trust removed and its key and CA deleted (also with no session). B: the proxy first; the keychain is
+    /// queued after (`keychain`) and never awaited here: a macOS prompt must not keep the Mac on a dead proxy.
     func detachHost(removeCA: Bool) async throws(ProtocolError) -> JSONValue {
-        guard hostDevice != nil else { throw ProtocolError(code: .unavailable, message: tr("modo host indisponível neste daemon", "host mode is not available in this daemon")) }
+        guard let h = hostDevice else { throw ProtocolError(code: .unavailable, message: tr("modo host indisponível neste daemon", "host mode is not available in this daemon")) }
         defer { if sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil { hostAllow = nil } }
-        return try await detachAny(NetTarget.host.id, purge: removeCA)
-    }
-
-    /// `network.status --target host`: the live status, or (off) whether the CA is still trusted.
-    func hostStatus() async -> JSONValue {
-        let host = NetTarget.host.id
-        guard sessions[host] == nil, let d = hostDevice, case .object(var o) = status(host) else { return status(host) }
-        o["caTrusted"] = .bool(await d.caTrusted(d.ca))
+        defer {
+            if removeCA, sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil {
+                onKeychain { _ in _ = try? await h.forget() }
+                migrateLegacyCA()
+            }
+        }
+        guard case .object(var o) = try await detachAny(NetTarget.host.id, purge: false) else { return .null }
+        if removeCA, case .array(let steps)? = o["steps"] { o["steps"] = .array(steps + [.string("ca: removal queued")]) }
         return .object(o)
     }
 
+    /// `network.status --target host`: the live status, or (off) whether the CA is still trusted. n10: `caWarnings` says
+    /// when a CA of Collie is still trusted with `host` off (`--keep-ca`, a failed removal) or the pre-n10 one is.
+    /// While the keychain queue is busy (a prompt open) nothing is asked: `keychain: "pending"`.
+    func hostStatus() async -> JSONValue {
+        let host = NetTarget.host.id
+        guard sessions[host] == nil, let d = hostDevice, case .object(var o) = status(host) else { return status(host) }
+        if keychain != nil { o["keychain"] = .string("pending"); return .object(o) }
+        let trusted = await d.caTrusted(d.ca)
+        o["caTrusted"] = .bool(trusted)
+        if trusted { o["caWarnings"] = .array([.string(Self.caStillTrusted)] + Self.warnings(legacy: legacyCATrusted)) }
+        return .object(o)
+    }
+
+    static var caStillTrusted: String { tr("CA do Collie ainda confiada", "Collie's CA still trusted") }
+    static var legacyStillTrusted: String { tr("CA do Collie ainda confiada (antiga)", "Collie's CA still trusted (old one)") }
+    static func warnings(legacy: Bool) -> [JSONValue] { legacy ? [.string(legacyStillTrusted)] : [] }
+
+    /// Waits until the keychain queue is empty (tests; nothing on a restore path calls it).
+    func keychainSettled() async {
+        while let t = keychain { await t.value; if keychain == t { keychain = nil } }
+    }
+
+    /// Queued after whatever keychain work is under way.
+    private func onKeychain(_ op: @escaping @Sendable (HostNetworkSetup) async -> Void) {
+        guard let h = hostDevice else { return }
+        let prev = keychain
+        let t = Task { await prev?.value; await op(h) }
+        keychain = t
+        Task { await t.value; self.keychainDone(t) }
+    }
+
+    private func keychainDone(_ t: Task<Void, Never>) { if keychain == t { keychain = nil } }
+
+    /// Restriction A: the pre-n10 shared CA's trust removed, once (again on the next start or `attach-host` until it works).
+    private func migrateLegacyCA() {
+        guard let h = hostDevice, h.legacyCA != nil, !legacyMigrated else { return }
+        onKeychain { h in
+            let still = await h.migrateLegacy()
+            await self.legacyChecked(still: still)
+        }
+    }
+
+    private func legacyChecked(still: Bool) { legacyCATrusted = still; legacyMigrated = !still }
+
     private func attachAny(_ serial: String) async throws(ProtocolError) -> JSONValue {
-        if Self.systemProxy(serial), let other = (Array(sessions.keys) + Array(attaching.keys)).first(where: { Self.systemProxy($0) && $0 != serial }) {
+        if Self.systemProxy(serial), let other = systemProxyHolder(besides: serial) {
+            let off = other == NetTarget.host.id ? "admin.network.detach-host" : "network.detach --target \(other)"
             throw ProtocolError(code: .invalidArgs, message: tr(
-                "\(other) já usa o proxy do Mac; desligue-o antes (network.detach --target \(other))",
-                "\(other) already uses the Mac's proxy; detach it first (network.detach --target \(other))"))
+                "\(other) já usa o proxy do Mac (sessão, ligação em curso, desligamento pendente ou estágio); desligue-o antes (\(off))",
+                "\(other) already uses the Mac's proxy (session, attach under way, pending detach or stage); detach it first (\(off))"))
         }
         if let s = sessions[serial] {
             _ = try await dev(serial).reconcile(serial: serial, activePort: s.proxy.port, caCert: s.proxy.caCert)
@@ -318,6 +380,7 @@ actor NetworkService {
         if serial == NetTarget.host.id {   // n5: the Mac's proxy, and only the allowed hosts are opened and kept
             o["coverage"] = .string("system-proxy, allowlist"); o["sdk"] = nil; o["ca"] = nil
             o["hosts"] = .array((hostAllow?.globs ?? []).map { .string($0) }); o["caTrusted"] = .bool(true)   // attach trusted it
+            if legacyCATrusted { o["caWarnings"] = .array(Self.warnings(legacy: true)) }
         }
         return .object(o)
     }
@@ -454,6 +517,8 @@ actor NetworkService {
         if let n = r.name { o["name"] = .string(n) }
         if let t = r.target { o["target"] = .string(t) }
         if let w = r.owner { o["owner"] = .string(w.uuidString) }
+        if let c = r.creator { o["creator"] = .string(c.uuidString) }
+        if let reach = reach(r) { o["reach"] = .string(reach) }
         o["action"] = .string(r.action.kind)
         switch r.action {
         case .drop, .unknown: break
@@ -469,6 +534,16 @@ actor NetworkService {
             o["remote"] = .object(d)
         }
         return .object(o)
+    }
+
+    /// n10 (7): what a rule with no owner and no target reaches, for its card and `rule-list` (nil: it has one of them).
+    static func reach(_ r: MapRule) -> String? {
+        guard r.owner == nil, r.target == nil else { return nil }
+        return r.creator == nil
+            ? tr("vale em todas as sessões, inclusive terminais de outros agentes; no host, não (lá só regras --target host)",
+                 "applies to every session, other agents' terminals included; not on host (only --target host rules there)")
+            : tr("vale em todas as sessões de emulador e simulador; nunca no host nem em terminais de outros agentes",
+                 "applies to every emulator and simulator session; never on host nor on other agents' terminals")
     }
 
     /// Repeated values: an array (MCP, the app), or the CLI's comma-joined string.
@@ -575,8 +650,8 @@ actor NetworkService {
     /// Daemon start: undo what a previous daemon left on the online emulators (no session survives a restart). Each
     /// serial is checked again right before its reconcile: an attach may have started meanwhile.
     func reconcileAtStart() async {
-        await reconcileOrphanSim()
-        await reconcileOrphanHost()
+        await reconcileOrphanSystemProxy()
+        migrateLegacyCA()   // B: after the Mac's proxy is back, queued, never awaited
         guard let d = try? await device() else { return }   // no adb: nothing to undo
         for serial in await onlineEmulators() {
             guard sessions[serial] == nil, attaching[serial] == nil else { continue }
@@ -611,8 +686,7 @@ actor NetworkService {
             if (try? await dev(serial).reconcile(serial: serial, activePort: nil, caCert: nil)) != nil,
                sessions[serial] == nil { pendingDetach[serial] = nil }
         }
-        await reconcileOrphanSim()
-        await reconcileOrphanHost()
+        await reconcileOrphanSystemProxy()
         stopPollingIfIdle()
     }
 
@@ -642,6 +716,15 @@ actor NetworkService {
     }
 
     // MARK: internals
+
+    /// n10: who else holds the Mac's one system proxy: a session, an attach under way, a pending detach, or the stage on
+    /// disk (whatever wrote it; an older build's, with no owner, counts too until it is restored).
+    private func systemProxyHolder(besides serial: String) -> String? {
+        let busy = Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)
+        if let other = busy.first(where: { Self.systemProxy($0) && $0 != serial }) { return other }
+        guard let st = hostDevice?.proxy.readStage(), st.owner != serial else { return nil }
+        return st.owner ?? tr("um estágio antigo do proxy do Mac", "an old stage of the Mac's proxy")
+    }
 
     static func isSim(_ id: String) -> Bool { NetTarget(id: id)?.kind == "simulator" }
     /// Simulators and `host`: the Mac has one system proxy, so one of them at a time.
@@ -673,19 +756,14 @@ actor NetworkService {
         return try await device()
     }
 
-    /// The Mac's proxy left on by a simulator session that is gone (a crashed daemon, a failed detach): restored.
-    /// Reads only the stage file when there is nothing to undo.
-    private func reconcileOrphanSim() async {
-        guard let s = simulatorDevice,
-              !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.isSim) else { return }
-        _ = try? await s.reconcile(serial: "sim:*", activePort: nil, caCert: nil)
-    }
-
-    /// The Mac's proxy left on by a `host` session that is gone: restored from its stage (the CA stays trusted).
-    private func reconcileOrphanHost() async {
-        let host = NetTarget.host.id
-        guard let h = hostDevice, sessions[host] == nil, attaching[host] == nil, pendingDetach[host] == nil else { return }
-        _ = try? await h.reconcile(serial: host, activePort: nil, caCert: nil)
+    /// The Mac's proxy left on by a simulator or `host` session that is gone (a crashed daemon, a failed detach):
+    /// restored from the one stage (n10), only while no simulator nor `host` holds it. Reads only the stage file when
+    /// there is nothing to undo. The keychain is never touched here.
+    private func reconcileOrphanSystemProxy() async {
+        guard !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.systemProxy) else { return }
+        if let s = simulatorDevice { _ = try? await s.reconcile(serial: "sim:*", activePort: nil, caCert: nil) }
+        guard !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.systemProxy) else { return }
+        if let h = hostDevice { _ = try? await h.reconcile(serial: NetTarget.host.id, activePort: nil, caCert: nil) }
     }
 
     private func startPolling() {

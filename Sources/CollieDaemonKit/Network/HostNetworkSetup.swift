@@ -10,15 +10,53 @@ import CollieProtocol
 /// the prompt. A refused prompt is `unavailable` with the manual step, asked once (no retry loop), and the proxy is never
 /// turned on without the CA trusted. `security` is a seam (argv → stdout): a fake in tests, nothing touches the Mac.
 /// The manual check on a real Mac: `scripts/spike/network/README.md`, "Whole Mac (host)".
+/// n10: `host` has a CA of its own, in its own `confdir` (`<root>/network/host-mitm`, 0700, files 0600; under Collie's
+/// root, which no agent sandbox reads), never the emulator's and simulator's (`network/mitm`). `legacyCA` is that shared
+/// CA: a Mac that used `host` before n10 trusts it in the login keychain, and `migrateLegacy` takes that trust away.
 struct HostNetworkSetup: Sendable {
-    /// The system proxy side (its `stage` is the host's own, `network/host-stage.json`).
+    /// The system proxy side (n10: the same stage as the simulators', `network/sim-stage.json`).
     let proxy: SimulatorNetworkSetup
     /// `security <args>`.
     let security: SimulatorNetworkSetup.Run
     /// The user's login keychain.
     let keychain: URL
-    /// The mitm CA (`MitmProcess.caCert(in: confdir)`), for `--remove-ca` when no session is left.
+    /// The host's mitm CA (`MitmProcess.caCert(in: confdir)`), for `--remove-ca` when no session is left.
     let ca: URL
+    /// n10: the host's own confdir (deleted with the key once the trust is gone); nil: none to delete (tests).
+    var confdir: URL? = nil
+    /// n10: the CA shared with emulators and simulators, trusted by a pre-n10 `host`; nil: nothing to migrate.
+    var legacyCA: URL? = nil
+
+    /// The host's confdir under the daemon's `root`, and the shared one of emulators and simulators.
+    static func confdir(root: URL) -> URL { root.appendingPathComponent("network/host-mitm") }
+    static func sharedConfdir(root: URL) -> URL { root.appendingPathComponent("network/mitm") }
+
+    /// The confdir 0700 and every file in it 0600 (mitmdump writes the key 0600; the rest is made so too).
+    static func lockDown(_ dir: URL) {
+        let fm = FileManager.default
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dir.appendingPathComponent(f).path)
+        }
+    }
+
+    /// `detach-host` (by default): the host CA's trust removed, then its key and CA deleted (the confdir goes: the next
+    /// `attach-host` makes a new CA). A CA file already gone: nothing to untrust. The trust removal failing keeps the files.
+    func forget() async throws(ProtocolError) -> [String] {
+        var log: [String] = []
+        if FileManager.default.fileExists(atPath: ca.path) { log.append(try await removeCA(ca)) }
+        if let confdir { try? FileManager.default.removeItem(at: confdir); log.append("confdir: removed") }
+        return log
+    }
+
+    /// n10 migration: the shared CA trusted by a pre-n10 `host` loses its trust (only that file: never another CA).
+    /// Returns whether it is still trusted (the removal failed or was refused): the status says so until it works.
+    /// Idempotent: not trusted (or no such file), nothing is asked.
+    func migrateLegacy() async -> Bool {
+        guard let legacyCA, legacyCA.standardizedFileURL != ca.standardizedFileURL,
+              FileManager.default.fileExists(atPath: legacyCA.path), await caTrusted(legacyCA) else { return false }
+        return (try? await removeCA(legacyCA)) == nil
+    }
 
     /// Trusted for SSL by this user: `security verify-cert` passes with local certificates only (no network).
     func caTrusted(_ ca: URL) async -> Bool {

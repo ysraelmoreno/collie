@@ -1023,7 +1023,7 @@ actor CommandRouter {
         case "admin.andar.list", "admin.andar.new", "admin.andar.drop", "admin.andar.ready", "admin.andar.land", "admin.andar.cancel":
             return try await adminAndarCommand(r)
         case "admin.network.attach-host": return try await network.attachHost(only: NetworkService.listArg(r.args["only"]))
-        case "admin.network.detach-host": return try await network.detachHost(removeCA: flag(r, "remove-ca"))
+        case "admin.network.detach-host": return try await network.detachHost(removeCA: !flag(r, "keep-ca"))   // n10: removed by default
         case "admin.language": return try setLanguage(str(r, "language"))
         case "admin.loop-model": return try setLoopModel(str(r, "model"))
         case let c where c == "admin.remote" || c.hasPrefix("admin.remote."): return try await remoteCommand(r)

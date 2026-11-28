@@ -42,7 +42,9 @@ struct NetworkView: View {
         let flows: String = tr("\(h.flows ?? 0) fluxos", "\(h.flows ?? 0) flows")
         let yes: String = (h.caTrusted ?? false) ? tr("sim", "yes") : tr("não", "no")
         let ca: String = tr("CA do Collie confiada: ", "Collie's CA trusted: ") + yes
-        return tr("Hosts permitidos: ", "Allowed hosts: ") + hosts + " · " + flows + " · " + ca
+        let warn: String = (h.caWarnings ?? []).map { " · " + $0 }.joined()
+        guard h.attached else { return (h.caWarnings ?? []).joined(separator: " · ") }   // n10: off, a CA still trusted
+        return tr("Hosts permitidos: ", "Allowed hosts: ") + hosts + " · " + flows + " · " + ca + warn
     }
 
     /// n5: while the whole Mac goes through Collie's proxy: what is opened, how much was kept, and the way out.
@@ -50,14 +52,17 @@ struct NetworkView: View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.shield").foregroundStyle(Color.collieDanger)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tr("Interceptando o Mac inteiro", "Intercepting the whole Mac")).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText)
+                Text(h.attached ? tr("Interceptando o Mac inteiro", "Intercepting the whole Mac") : tr("Modo host desligado", "Host mode off")).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText)
                 Text(Self.hostLine(h))
                     .font(.collieUI(12)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            Button(tr("Desligar", "Turn off")) { Task { await model.detachHost() } }.buttonStyle(CollieButtonStyle(.primary))
-            Button(tr("Desligar e remover CA", "Turn off and remove CA")) { Task { await model.detachHost(removeCA: true) } }
-                .buttonStyle(CollieButtonStyle(.quiet))
+            Button(h.attached ? tr("Desligar", "Turn off") : tr("Remover CA", "Remove CA")) { Task { await model.detachHost() } }
+                .buttonStyle(CollieButtonStyle(.primary))
+            if h.attached {
+                Button(tr("Desligar e manter CA", "Turn off, keep CA")) { Task { await model.detachHost(keepCA: true) } }
+                    .buttonStyle(CollieButtonStyle(.quiet))
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(Color.collieDanger.opacity(0.14))

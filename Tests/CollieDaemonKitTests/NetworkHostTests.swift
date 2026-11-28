@@ -351,10 +351,12 @@ private extension CommandRouter {
         let mac = FakeMac(), s = service(mac)
         _ = try await s.attachHost(only: ["api.x.com"])
         _ = try await s.detachHost(removeCA: true)
+        await s.keychainSettled()   // n10 B: the trust is removed after the proxy, off the detach's way
         #expect(mac.log.contains("security remove-trusted-cert \(mac.ca.path)") && !mac.state.withLock { $0.trusted })
         #expect(obj(await s.hostStatus())["caTrusted"] == .bool(false))
         mac.set { $0.trusted = true }
         _ = try await s.detachHost(removeCA: true)
+        await s.keychainSettled()
         #expect(!mac.state.withLock { $0.trusted })
     }
 

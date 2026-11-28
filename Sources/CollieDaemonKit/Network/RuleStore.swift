@@ -31,9 +31,10 @@ actor RuleStore {
 
     func all() -> [MapRule] { rules }
 
-    /// The addon's file for `target`'s session: the shared one, unless `target` may have rules of its own (`term:`).
+    /// The addon's file for `target`'s session: the shared one, unless `target` has a file of its own (`term:`, and n10
+    /// `host`: only the owner's `--target host` rules, never the shared file).
     func active(for target: String) -> URL {
-        guard NetTarget(id: target)?.kind == "terminal" else { return active }
+        guard NetTarget(id: target)?.kind == "terminal" || target == NetTarget.host.id else { return active }
         let url = Self.activeURL(active, target)
         if targets.insert(target).inserted { try? Self.write(MapRule.activeFile(rules, target: target), to: url) }
         return url

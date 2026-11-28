@@ -146,7 +146,9 @@ extension CommandRouter {
                 return out(try await rules.add(rule))
             }
             let wanted = rule.enabled
-            if caller != nil { rule.enabled = false }   // a terminal's rule is born off; only the card turns it on
+            // a terminal's rule is born off; only the card turns it on. n10: untargeted, it is marked as this agent's
+            // (`creator`): it never applies on host nor on another agent's `term:`
+            if let me = caller { rule.enabled = false; if rule.target == nil { rule.creator = me.id } }
             rule = try await rules.add(rule)
             if let me = caller, wanted { try await approveRule(rule, by: me) }
             return out(try await rules.rule(rule.id))
@@ -177,7 +179,12 @@ extension CommandRouter {
     }
 
     /// Two lines, as the card shows them: the request ("GET api.example.com/pdp") and the response ("418 · 2 KB · atraso 300 ms").
+    /// n10: a rule with no owner and no target gets a third, where it applies (`NetworkService.reach`).
     static func cardText(_ r: MapRule) -> String {
+        cardLines(r) + (NetworkService.reach(r).map { "\n" + $0 } ?? "")
+    }
+
+    private static func cardLines(_ r: MapRule) -> String {
         let m = r.match
         let query = m.query.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
         let target = m.isEmpty ? tr("qualquer requisição", "any request")

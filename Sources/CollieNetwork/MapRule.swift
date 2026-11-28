@@ -14,8 +14,11 @@ public struct MapRule: Codable, Equatable, Sendable {
     /// n3: the terminal whose agent made it (`network.rule-*` from that terminal); it alone lists, changes and removes
     /// it, and it goes when that terminal closes. nil: the app's, or a rule from before owners.
     public var owner: UUID?
-    /// n3/n4: the session it applies to (a `NetTarget` id); nil: every session.
+    /// n3/n4: the session it applies to (a `NetTarget` id); nil: every session but `host` (n10: `host` reads only its own).
     public var target: String?
+    /// n10: the terminal whose agent made an untargeted rule through a panel (no `owner`: it stays visible to the app and
+    /// other leashed agents). Such a rule never applies to another terminal's `term:` nor to `host`. nil: the app's.
+    public var creator: UUID?
 
     /// Empty fields match anything; an empty `Match` matches every request.
     public struct Match: Codable, Equatable, Sendable {
@@ -65,9 +68,9 @@ public struct MapRule: Codable, Equatable, Sendable {
     }
 
     public init(id: String, name: String?, enabled: Bool, match: Match, action: Action, delayMs: Int = 0,
-                owner: UUID? = nil, target: String? = nil) {
+                owner: UUID? = nil, target: String? = nil, creator: UUID? = nil) {
         self.id = id; self.name = name; self.enabled = enabled; self.match = match; self.action = action; self.delayMs = delayMs
-        self.owner = owner; self.target = target
+        self.owner = owner; self.target = target; self.creator = creator
     }
 
     /// The new fields are lenient: an unreadable owner or target (another build's) is nil, never the rule file lost.
@@ -78,6 +81,7 @@ public struct MapRule: Codable, Equatable, Sendable {
         action = try c.decode(Action.self, forKey: .action); delayMs = try c.decode(Int.self, forKey: .delayMs)
         owner = try? c.decodeIfPresent(UUID.self, forKey: .owner)
         target = try? c.decodeIfPresent(String.self, forKey: .target)
+        creator = try? c.decodeIfPresent(UUID.self, forKey: .creator)
     }
 
     public static let maxRules = 100
@@ -88,15 +92,22 @@ public struct MapRule: Codable, Equatable, Sendable {
     public static let maxDelayMs = 60_000
 
     /// The addon's rules file: `{"v":1,"rules":[…]}`, the enabled rules only, in order. `target`: the file of that
-    /// session (its own rules and the untargeted ones); nil: the shared file, read by every non-terminal session
-    /// (untargeted rules and those of an emulator, simulator or `host`: each addon skips another target's, `collie_target`).
-    /// A `term:` rule is never in the shared file.
+    /// session; nil: the shared file, read by emulators and simulators (untargeted rules and those of an emulator or
+    /// simulator: each addon skips another target's, `collie_target`). A `term:` or `host` rule is never in the shared file.
+    /// A `term:` file: its own rules and the untargeted ones, but never an untargeted rule another agent made (`creator`).
+    /// n10: the `host` file holds only the owner's rules aimed at `host` (no `owner`, no `creator`): an untargeted rule,
+    /// a terminal's or an agent's never reaches the whole Mac.
     public static func activeFile(_ rules: [MapRule], target: String? = nil) -> Data {
         struct File: Encodable { var v = 1; var rules: [MapRule] }
+        let host = "host"
         let on = rules.filter { r in
             guard r.enabled else { return false }
-            guard let t = r.target else { return true }
-            return target == nil ? !t.hasPrefix("term:") : t == target
+            if target == host { return r.target == host && r.owner == nil && r.creator == nil }
+            guard let t = r.target else {
+                guard let target, let c = r.creator else { return true }
+                return target == "term:" + c.uuidString
+            }
+            return target == nil ? !t.hasPrefix("term:") && t != host : t == target
         }
         return (try? JSONEncoder().encode(File(rules: on))) ?? Data(#"{"v":1,"rules":[]}"#.utf8)
     }

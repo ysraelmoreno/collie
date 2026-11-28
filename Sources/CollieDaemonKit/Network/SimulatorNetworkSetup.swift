@@ -28,14 +28,19 @@ struct SimulatorNetworkSetup: Sendable {
 
     /// What `detach` needs to put the Mac back: the service touched, our port, the two settings before us, and the
     /// simulators given the CA (for `--purge`). Unknown fields (a newer build) are ignored; a missing `sims` is none.
+    /// n10: simulators and `host` share one stage (the Mac has one system proxy): `owner` is the target that wrote it
+    /// (nil: an older build's), `ports` every port of ours it pointed the Mac at (a previous setting on one of them is
+    /// never put back: it is a dead proxy of ours, restored as off).
     struct Stage: Codable, Equatable, Sendable {
         var v = 1
         var service: String, port: Int
         var web: Proxy, secure: Proxy
         var sims: [String] = []
+        var owner: String?
+        var ports: [Int] = []
 
-        init(service: String, port: Int, web: Proxy, secure: Proxy) {
-            self.service = service; self.port = port; self.web = web; self.secure = secure
+        init(service: String, port: Int, web: Proxy, secure: Proxy, owner: String? = nil) {
+            self.service = service; self.port = port; self.web = web; self.secure = secure; self.owner = owner; self.ports = [port]
         }
         init(from d: Decoder) throws {
             let c = try d.container(keyedBy: CodingKeys.self)
@@ -43,6 +48,14 @@ struct SimulatorNetworkSetup: Sendable {
             service = try c.decode(String.self, forKey: .service); port = try c.decode(Int.self, forKey: .port)
             web = try c.decode(Proxy.self, forKey: .web); secure = try c.decode(Proxy.self, forKey: .secure)
             sims = try c.decodeIfPresent([String].self, forKey: .sims) ?? []
+            owner = try? c.decodeIfPresent(String.self, forKey: .owner)
+            ports = (try? c.decodeIfPresent([Int].self, forKey: .ports)) ?? []
+            if !ports.contains(port) { ports.append(port) }
+        }
+
+        /// A previous setting that is one of our own proxies (loopback, on a port this stage used).
+        func isOurs(_ p: Proxy) -> Bool {
+            ["127.0.0.1", "localhost", "::1"].contains(p.host.lowercased()) && ports.contains(p.port)
         }
     }
 
@@ -64,9 +77,11 @@ struct SimulatorNetworkSetup: Sendable {
         var st: Stage
         if let existing { st = existing } else {
             let service = try await activeService()
-            st = Stage(service: service, port: port, web: try await get(.web, service), secure: try await get(.secure, service))
+            st = Stage(service: service, port: port, web: try await get(.web, service), secure: try await get(.secure, service), owner: target)
         }
         st.port = port
+        if !st.ports.contains(port) { st.ports = Array((st.ports + [port]).suffix(32)) }
+        if st.owner == nil { st.owner = target }
         try writeStage(st)   // before any change: a crash from here on can still be undone
         var log: [String] = []
         do {
@@ -96,8 +111,14 @@ struct SimulatorNetworkSetup: Sendable {
         guard let st = readStage() else { return ["stage: absent"] }
         var log: [String] = []
         for k in Kind.allCases {
-            let prev = k == .web ? st.web : st.secure
+            var prev = k == .web ? st.web : st.secure
             guard try await get(k, st.service) == Self.ours(st.port) else { log.append("\(k.rawValue): left (not ours)"); continue }
+            if st.isOurs(prev) {   // n10: a dead proxy of ours recorded as "before" (an older build): off, and said
+                log.append(tr("\(k.rawValue): o anterior era um proxy nosso (127.0.0.1:\(prev.port)), desligado",
+                              "\(k.rawValue): the previous one was a proxy of ours (127.0.0.1:\(prev.port)), turned off"))
+                FileHandle.standardError.write(Data("collied: system proxy \(k.rawValue): previous 127.0.0.1:\(prev.port) was ours; restored as off\n".utf8))
+                prev = Proxy(enabled: false, host: "", port: 0)
+            }
             // ponytail: a previous empty server stays 127.0.0.1 (off): networksetup cannot set an empty one
             if !prev.host.isEmpty { _ = try await networksetup([k.set, st.service, prev.host, String(prev.port)]) }
             _ = try await networksetup([k.state, st.service, prev.enabled ? "on" : "off"])
@@ -163,6 +184,24 @@ struct SimulatorNetworkSetup: Sendable {
         let out = try await networksetup([k.get, service])
         return Proxy(enabled: NetShell.value("Enabled", in: out) == "Yes", host: NetShell.value("Server", in: out) ?? "",
                      port: NetShell.value("Port", in: out).flatMap { Int($0) } ?? 0)
+    }
+
+    /// n10: before one shared stage, `host` kept its own (`legacy`). Moved into `stage` once, at daemon start: alone, as
+    /// is; both there (one attached while the other's detach failed), the one whose previous settings are not a proxy of
+    /// ours is kept, with every port of both (so the other's port is never put back). Owner dropped: an orphan.
+    static func mergeLegacy(_ legacy: URL, into stage: URL) {
+        let a = SimulatorNetworkSetup(networksetup: { _ in "" }, simctl: { _ in "" }, stage: legacy)
+        let b = SimulatorNetworkSetup(networksetup: { _ in "" }, simctl: { _ in "" }, stage: stage)
+        guard let old = a.readStage() else { return }
+        var keep = old
+        if let cur = b.readStage() {
+            let ports = Array(Set(old.ports + cur.ports)).sorted()
+            var o = old; o.ports = ports
+            keep = o.isOurs(o.web) || o.isOurs(o.secure) ? cur : old
+            keep.ports = ports; keep.sims = Array(Set(old.sims + cur.sims)).sorted()
+        }
+        keep.owner = nil
+        if (try? b.writeStage(keep)) != nil { try? FileManager.default.removeItem(at: legacy) }
     }
 
     /// nil: none, or unreadable (then nothing can be undone from it; it is left for the owner to look at).

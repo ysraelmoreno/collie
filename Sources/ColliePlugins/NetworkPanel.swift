@@ -235,6 +235,8 @@ public struct BodyPreview: Equatable, Sendable {
     @Published public private(set) var host: HostBanner?
     public struct HostBanner: Decodable, Equatable, Sendable {
         public var attached: Bool; public var hosts: [String]?; public var flows: Int?; public var caTrusted: Bool?
+        /// n10: a CA of Collie still trusted (`--keep-ca`, a failed removal, the pre-n10 one): the banner stays to say so.
+        public var caWarnings: [String]?
     }
     /// n6: `network.targets`, the chips (emulators, simulators, terminals, `host`). Empty: an older daemon, the picker.
     @Published public private(set) var targets: [TargetChip] = []
@@ -326,7 +328,7 @@ public struct BodyPreview: Equatable, Sendable {
     /// what it knew: the banner stays until a status says off.
     public func loadHost() async {
         guard let s = try? await fetch(HostBanner.self, "network.status", ["target": .string("host")]) else { return }
-        host = s.attached ? s : nil
+        host = s.attached || !(s.caWarnings ?? []).isEmpty ? s : nil
     }
 
     /// n6: the chips. A row a newer build added that does not decode is skipped; a failed read keeps the last list.
@@ -338,10 +340,11 @@ public struct BodyPreview: Equatable, Sendable {
     /// n6: the "Todos" chip.
     public func selectAll() { allTargets = true; selected = nil; detail = nil }
 
-    /// The banner's Desligar: the Mac's proxy restored; `removeCA`: the CA's trust removed from the login keychain too.
-    public func detachHost(removeCA: Bool = false) async {
+    /// The banner's Desligar: the Mac's proxy restored, then (n10: by default) the CA's trust removed from the login
+    /// keychain; `keepCA`: it stays trusted (the banner then warns).
+    public func detachHost(keepCA: Bool = false) async {
         do throws(ProtocolError) {
-            _ = try await call("admin.network.detach-host", removeCA ? ["remove-ca": .bool(true)] : [:])
+            _ = try await call("admin.network.detach-host", keepCA ? ["keep-ca": .bool(true)] : [:])
             host = nil
         } catch { self.error = Self.describe(error) }
         await loadHost()

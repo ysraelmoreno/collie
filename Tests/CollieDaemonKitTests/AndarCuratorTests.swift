@@ -50,8 +50,9 @@ private struct Fixture {
         return AndarPrecheck(baseCommit: base, andarHead: head, treeHash: tree, mode: .merge, tests: "swift test --filter Smoke", at: Date())
     }
 
-    func judge(_ pc: AndarPrecheck? = nil) async throws -> AndarCurator.Verdict {
-        let pc = try await pc ?? precheck()
+    func judge(_ given: AndarPrecheck? = nil) async throws -> AndarCurator.Verdict {
+        let pc: AndarPrecheck
+        if let given { pc = given } else { pc = try await precheck() }
         let (host, andar, paddock) = (host, andar, paddock)
         return await L10n.$override.withValue(.pt) {
             await AndarCurator.judge(andar: andar, paddock: paddock, precheck: pc, diff: AndarDiffStats(entries: []), host: host)

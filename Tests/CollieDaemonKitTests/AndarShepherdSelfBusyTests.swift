@@ -65,8 +65,9 @@ private final class Rig: @unchecked Sendable {
         #expect(out.ok, "\(out)")
         let rec = try #require(await d.router.selfBusyRecord(name))
         let asks = await d.router.asks, d = d
-        #expect(await waitFor(10) { await asks.commandState(rec.id) != nil })
-        #expect(await waitFor(10) { await d.badge(rec.id) == .idle })
+        let tracked = await waitFor(10) { await asks.commandState(rec.id) != nil }
+        let idle = await waitFor(10) { await d.badge(rec.id) == .idle }
+        #expect(tracked && idle, "\(name) tracked and idle")
         return rec
     }
     /// The Shepherd P, in a turn (`working`, no wait): `fieldPaddockBusy` counts it.
@@ -81,13 +82,15 @@ private final class Rig: @unchecked Sendable {
     /// P's `andar.land` as the socket runs it: one request open for the whole call.
     func landAsRequest(_ p: TerminalRecord) async -> Response {
         await d.router.requestBegan(p.id)
-        #expect(await d.router.selfBusyOpen(p.id) == 1 && (await d.router.selfBusyHolds(p.id)) == nil)
+        let open = await d.router.selfBusyOpen(p.id), held = await d.router.selfBusyHolds(p.id)
+        #expect(open == 1 && held == nil)
         let out = await call("andar.land", from: p.id, ["name": .string("x")])
         await d.router.requestEnded(p.id)
         return out
     }
     func makeAndar() async throws {
-        #expect((await call("andar.new", from: s.id, ["name": .string("x")])).ok)
+        let out = await call("andar.new", from: s.id, ["name": .string("x")])
+        #expect(out.ok, "\(out)")
         try commit("x.txt", "x\n", in: f.repo.appendingPathComponent(".collie/paddocks/andar-x"))
     }
     func paddockBusy(_ shepherd: UUID) async -> String? { await d.router.fieldPaddockBusy(paddock: paddock.id, dir: dir, shepherd: shepherd) }
@@ -133,10 +136,11 @@ private final class Seen: @unchecked Sendable {
             #expect(out.ok && o["decision"] == .string("auto") && o["landed"] == .bool(true), "\(out)")
             let after = try r.head()
             #expect(after != before && o["sha"] == .string(after))   // the paddock got the commit, not `integradorOcupado`
-            #expect(await d.router.selfBusyAndar("x")?.state == .aterrissado)
+            let st = await d.router.selfBusyAndar("x")?.state
+            #expect(st == .aterrissado)
             #expect(seen.busy == [nil] && seen.holds == [1])          // inside the call: P held, nobody busy
-            #expect(await d.router.selfBusyHolds(p.id) == nil)        // released at the end
-            #expect(await r.paddockBusy(p.id) == "P")                 // and P in its turn counts again
+            let held = await d.router.selfBusyHolds(p.id), busy = await r.paddockBusy(p.id)
+            #expect(held == nil && busy == "P")                       // released at the end; P in its turn counts again
         }
     }
 
@@ -153,9 +157,11 @@ private final class Seen: @unchecked Sendable {
             let before = try r.head()
             let out = await r.landAsRequest(p)
             #expect(!out.ok, "\(out)")                                // the land failed (its runner threw)
-            #expect(try r.head() == before)
+            let now = try r.head()
+            #expect(now == before)
             #expect(seen.busy == ["w"] && seen.holds == [1])          // the hold leaves only P out: w still blocks
-            #expect(await d.router.selfBusyHolds(p.id) == nil)        // released on the error too
+            let held = await d.router.selfBusyHolds(p.id)
+            #expect(held == nil)                                      // released on the error too
         }
     }
 }

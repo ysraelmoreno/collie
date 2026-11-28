@@ -63,7 +63,8 @@ struct AndarRiskPathEdgeTests {
         let base = try await repo.head()
         try FileManager.default.createSymbolicLink(atPath: repo.root.appendingPathComponent("link").path, withDestinationPath: "/etc")
         try await repo.commitAll()
-        let s = try #require(try await repo.read(base))
+        let read = try await repo.read(base)
+        let s = try #require(read)
         #expect(s.symlinks == ["link"] && s.files == 1 && s.lines == 1)
         let risk = AndarRisk.decide(stats: s, rules: rules())
         #expect(risk == .ask([.symlink("link")]))
@@ -76,7 +77,8 @@ struct AndarRiskPathEdgeTests {
         let base = try await repo.head()
         try FileManager.default.createSymbolicLink(atPath: repo.root.appendingPathComponent(".collie").path, withDestinationPath: "/tmp")
         try await repo.commitAll()
-        let s = try #require(try await repo.read(base))
+        let read = try await repo.read(base)
+        let s = try #require(read)
         #expect(AndarRisk.decide(stats: s, rules: rules()) == .ask([.builtInPath(".collie"), .symlink(".collie")]))
     }
 
@@ -86,7 +88,8 @@ struct AndarRiskPathEdgeTests {
         let base = try await repo.head()
         try "two\n".write(to: repo.root.appendingPathComponent("g.txt"), atomically: true, encoding: .utf8)
         try await repo.commitAll()
-        let s = try #require(try await repo.read(base))
+        let read = try await repo.read(base)
+        let s = try #require(read)
         #expect(s.symlinks.isEmpty)
         #expect(AndarRisk.decide(stats: s, rules: rules()) == .auto)
     }

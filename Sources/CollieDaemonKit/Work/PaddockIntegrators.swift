@@ -34,6 +34,11 @@ actor PaddockIntegrators {
     func endLanding(_ branch: String) { landing.remove(branch) }
     /// F4: the field (`branch`) is landing now (its dismissal removes the worktree only after).
     func isLanding(_ branch: String) -> Bool { landing.contains(branch) }
+
+    /// l4-4: one andar's landing per paddock at a time (any branch); false: another andar of the paddock is landing.
+    func beginAndarLanding(paddock: UUID) -> Bool { andarLanding.insert(paddock).inserted }
+    func endAndarLanding(paddock: UUID) { andarLanding.remove(paddock) }
+    private var andarLanding: Set<UUID> = []
 }
 
 /// F3: a field's land: the integrator joins the field's branch to the paddock's, the gate again on the merged tree.

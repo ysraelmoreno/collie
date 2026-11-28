@@ -6,8 +6,8 @@ import CollieProtocol
 import CollieNetwork
 @testable import CollieDaemonKit
 
-/// n15: `rule-add --from` by a terminal, of a flow of a session that is not its own `term:`, masks the copied secrets at
-/// the source, never lands in its creator's `term:` file, and its card says where it came from.
+/// n15: `rule-add --from` by a terminal, of a flow of a session that is not its own `term:`, keeps no secret (n19: only
+/// the response's shape), never lands in its creator's `term:` file, and its card says where it came from.
 /// Fakes only: proxies whose addon lines the test writes, a device that logs; nothing touches this Mac.
 private final class FakeProxy: NetworkProxy, @unchecked Sendable {
     let port: Int
@@ -136,7 +136,7 @@ private func response(_ id: String, secret: String) -> String {
             for s in ["emu-cookie", "emu-auth", "emu-xkey", "emu-xtok", "emu-tok", "emu-pw", "emu-key"] { #expect(!all.contains(s), "\(s) in \(all)") }
             #expect(rule.copiedFrom == Self.emu && rule.creator == a.id && rule.target == nil)
             let body = try JSONSerialization.jsonObject(with: rule.body ?? Data()) as? [String: Any]
-            #expect((body?["user"] as? [String: Any])?["name"] as? String == "ana")   // the rest of the body kept
+            #expect((body?["user"] as? [String: Any])?["name"] as? String == "<omitido>")   // n19: the shape kept, no value
             // its own rule-list does not see them either, nor does the owner (stored masked)
             let mine = String(decoding: try JSONEncoder().encode(try await call(p, a, "network.rule-list").result), as: UTF8.self)
             #expect(mine.contains(id) && !mine.contains("emu-") && mine.contains(Self.emu))
@@ -182,7 +182,7 @@ private func response(_ id: String, secret: String) -> String {
         try await withRig { d, p, a in
             guard let id = added(try await call(p, a, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu), "disabled": true])) else { Issue.record("not added"); return }
             let card = CommandRouter.cardText(try await d.router.network.rules.rule(id))
-            #expect(card.contains(Self.emu) && (card.contains("mascarad") || card.contains("masked")), "\(card)")
+            #expect(card.contains(Self.emu) && (card.contains("só a forma") || card.contains("shape only")), "\(card)")
             #expect(card.contains("copiada de") || card.contains("copied from"), "\(card)")
         }
     }
@@ -193,7 +193,7 @@ private func response(_ id: String, secret: String) -> String {
         #expect(CommandRouter.cardText(r) == CommandRouter.plainCardText(r))
         #expect(!CommandRouter.cardText(r).contains("copi"))
         var copied = r; copied.copiedFrom = "emulator-5554"
-        #expect(CommandRouter.cardText(copied).contains("emulator-5554") && !CommandRouter.cardText(copied).contains("mascarad") && !CommandRouter.cardText(copied).contains("masked"))
+        #expect(CommandRouter.cardText(copied).contains(NetworkService.copiedNote("emulator-5554")))
     }
 
     @Test func anOldRuleJSONWithoutTheNewFieldDecodesTheSame() throws {
@@ -207,11 +207,9 @@ private func response(_ id: String, secret: String) -> String {
         #expect(ids(MapRule.activeFile([r], target: term)) == ["ab12cd"])   // an untargeted rule by an agent: in its term: as before
     }
 
-    @Test func textBodiesAndBinaryBodiesAreMaskedOrDropped() {
-        let form = NetworkService.hideBodySecrets(Data("a=1&session_id=s3cr3t&jwt=eyJhbGciOi.eyJzdWIi.sig&x=2".utf8))
-        let s = String(decoding: form ?? Data(), as: UTF8.self)
-        #expect(s.hasPrefix("a=1&session_id=") && !s.contains("s3cr3t") && !s.contains("eyJ") && s.hasSuffix("&x=2"), "\(s)")
-        #expect(NetworkService.hideBodySecrets(Data([0xff, 0xfe, 0x00, 0x81])) == nil)
+    @Test func textBodiesAndBinaryBodiesAreDropped() {
+        #expect(NetworkService.shapeOnly(Data("a=1&session_id=s3cr3t&jwt=eyJhbGciOi.eyJzdWIi.sig&x=2".utf8)).isEmpty)
+        #expect(NetworkService.shapeOnly(Data([0xff, 0xfe, 0x00, 0x81])).isEmpty)
         #expect(NetworkService.isSecretHeader("X-Api-Key") && NetworkService.isSecretHeader("x-auth-token") && !NetworkService.isSecretHeader("Content-Type"))
     }
 }

@@ -143,9 +143,9 @@ extension CommandRouter {
             if let own, str(r, "from") != nil, !(await network.isAttached(own)) { throw Self.noNet(own) }
             var serial: String?
             if str(r, "from") != nil { if let own { serial = own } else { serial = try await networkSerial(r, own: caller.map { NetTarget.terminal($0.id).id }) } }
-            // n15: a terminal copying a flow of a session that is not its own `term:` gets its secrets masked at the source
+            // n15/n19: a terminal copying a flow of a session that is not its own `term:` keeps only its shape
             let foreign = caller.map { me in own == nil && serial.map { $0 != NetTarget.terminal(me.id).id } == true } ?? false
-            var rule = try await network.makeRule(r.args, bodyFile: body, serial: serial, maskFrom: foreign)
+            var rule = try await network.makeRule(r.args, bodyFile: body, serial: serial, shapeOnly: foreign)
             rule.target = str(r, "target").flatMap { $0.isEmpty ? nil : $0 }   // checked by networkCommand (targetArg)
             if let own, let me = caller {   // its own session: owned, scoped, born as asked
                 rule.owner = me.id; rule.target = own
@@ -198,14 +198,10 @@ extension CommandRouter {
     }
 
     /// Two lines, as the card shows them: the request ("GET api.example.com/pdp") and the response ("418 · 2 KB · atraso 300 ms").
-    /// n15: a rule copied from another session's real flow says so, and whether secrets were masked.
+    /// n19: a rule copied from another session's flow says so, and that it carries only the shape.
     static func cardText(_ r: MapRule) -> String {
         guard let from = r.copiedFrom else { return plainCardText(r) }
-        let mark = Data(NetworkService.maskedValue.utf8)
-        var masked = r.body.map { $0.range(of: mark) != nil } ?? false
-        if case .local(_, let hs, _) = r.action, hs.contains(where: { $0.value == NetworkService.maskedValue }) { masked = true }
-        return String(plainCardText(r).prefix(200)) + tr("\ncopiada de \(from): leva respostas reais", "\ncopied from \(from): carries real responses")
-            + (masked ? tr(" · segredos mascarados", " · secrets masked") : "")
+        return String(plainCardText(r).prefix(180)) + "\n" + NetworkService.copiedNote(from)
     }
 
     static func plainCardText(_ r: MapRule) -> String {

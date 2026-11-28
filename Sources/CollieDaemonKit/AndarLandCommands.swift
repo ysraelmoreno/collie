@@ -83,33 +83,49 @@ extension CommandRouter {
         let run = andarRun, flowing = Set(andarLandTasks.keys)
         let held = Set(ws.andares.filter { $0.state == .bloqueado && $0.blockedReason?.kind == .landInterrompido }.map(\.id))
         let final = Set(ws.andares.filter { $0.state == .aterrissado }.map(\.id))
+        let known = Set(ws.andares.filter { $0.state != .descartado }.map(\.id))
         await AndarLandMarker.repair(daemonRoot: config.paths.root, live: { $0.daemon == run || flowing.contains($0.andar) || held.contains($0.andar) },
                                      settled: { final.contains($0.andar) && !flowing.contains($0.andar) },
+                                     dropped: { !known.contains($0.andar) },
                                      persist: { [self] found in await self.settleRepairs(found) })
     }
 
     /// The start's states from the repair's results, then `verificando` back to `pronto`, persisted. false: not on disk.
     private func settleRepairs(_ found: [(andar: UUID, result: AndarLandMarker.Repaired)]) async -> Bool {
-        var changed = false, orphans: [UUID] = []   // l4-13: also an andar whose state refuses the block (final): nothing to undo
+        var changed = false, orphans: [UUID] = [], warned: [Andar] = []   // l4-13: also an andar whose state refuses the block (final)
         for (id, r) in found {
             guard andarLandTasks[id] == nil, let i = ws.andares.firstIndex(where: { $0.id == id }) else {
-                if andarLandTasks[id] == nil { orphans.append(id) }   // ponytail: an andar gone keeps no marker, its block has no one to show
+                // ponytail: an andar gone has no card for the warning; a `retry` keeps its marker for the next start
+                if andarLandTasks[id] == nil, !Self.retrying(r) { orphans.append(id) }
                 continue
             }
             if ws.andares[i].state == .pronto { _ = ws.andares[i].go(.verificando) }   // `recoverAndares` moved it from there
             switch r {
-            case .back: break
-            case .landed: changed = ws.andares[i].go(.aterrissado) || changed
-            case .blocked(let b): if AndarLand.block(b, on: &ws.andares[i]) { changed = true } else { orphans.append(id) }
+            case .back, .landed:
+                if case .landed = r { changed = ws.andares[i].go(.aterrissado) || changed }
+                // l4-15: a final andar's warning from an earlier start goes once its undo ran (or `made` was proven)
+                if ws.andares[i].state != .bloqueado, ws.andares[i].blockedReason != nil {
+                    ws.andares[i].blockedReason = nil; changed = true; warned.append(ws.andares[i])
+                }
+            case .blocked(let b), .retry(let b):
+                if AndarLand.block(b, on: &ws.andares[i]) { changed = true; continue }
+                // l4-15: a final andar keeps its state; the reason goes on its card and event (the owner's, as a block's).
+                // Only a final `blocked` loses its marker; a `retry` keeps it and runs again at the next start.
+                ws.andares[i].blockedReason = b; changed = true; warned.append(ws.andares[i])
+                if !Self.retrying(r) { orphans.append(id) }
             }
         }
         for i in ws.andares.indices where ws.andares[i].state == .verificando && andarLandTasks[ws.andares[i].id] == nil {
             changed = ws.andares[i].go(.pronto) || changed
         }
         if changed { do { try await persist() } catch { return false } }
+        let hub = hub
+        for a in warned { Task { await hub.emit(.andar(a)) } }
         for id in orphans { AndarLandMarker.remove(id, daemonRoot: config.paths.root) }
         return true
     }
+
+    private static func retrying(_ r: AndarLandMarker.Repaired) -> Bool { if case .retry = r { true } else { false } }
 
     /// The andar `id` moved to `next` (`go`'s rules; already there is fine), with `precheck` when given, and its event.
     @discardableResult

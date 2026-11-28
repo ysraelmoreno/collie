@@ -41,7 +41,7 @@ extension CommandRouter {
             "state": .string(a.state.rawValue), "commits": n.map { .number(Double($0)) } ?? .null,
             "terminals": .array(andarTerminals(a).map { .string($0.name) }),
         ]
-        if a.state == .bloqueado, let b = a.blockedReason { o["blocked"] = Self.blockedJSON(b) }
+        if let b = a.blockedReason { o["blocked"] = Self.blockedJSON(b) }   // l4-15: also a final andar's repair warning
         if let p = a.precheck {
             o["precheck"] = .object(["baseCommit": .string(String(p.baseCommit.prefix(12))), "andarHead": .string(String(p.andarHead.prefix(12))),
                                      "treeHash": .string(String(p.treeHash.prefix(12))), "mode": .string(p.mode.rawValue),

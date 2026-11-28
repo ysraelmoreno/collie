@@ -257,7 +257,11 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         case back
         /// `made` is the branch's tip and its tree the pre-check's: the landing happened, the andar is `aterrissado`.
         case landed(String)
+        /// Final (l4-15): the repair will never be able to undo it (`base-andou`, an alien operation, a stuck tree).
         case blocked(AndarBlock)
+        /// l4-15: `made` on the base and the undo failed for a passing reason (a dirty tree, a checkout or reset that
+        /// failed): the marker always stays, so a later start undoes it once the tree allows.
+        case retry(AndarBlock)
     }
 
     static func dir(daemonRoot: URL) -> URL { daemonRoot.appendingPathComponent("andar-landing") }
@@ -301,8 +305,11 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     /// l4-13: one whose andar is already `aterrissado` (`settled`) has nothing to undo: removed once `persist` returns
     /// true, the paddock's tree and HEAD untouched (no git at all). l4-14: a block is logged with its reason before
     /// `persist`, so one the andar cannot take (the router's orphans) is told to the owner before its marker goes.
+    /// l4-15: `dropped`, an andar `descartado` (or gone): the land ended before the drop, so a detached HEAD is the owner's
+    /// and is checked out only when there is an undo to run; a `made` proven by its tree is kept with no checkout either.
     @discardableResult
     static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false }, settled: (AndarLandMarker) -> Bool = { _ in false },
+                       dropped: (AndarLandMarker) -> Bool = { _ in false },
                        log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
                        git: @Sendable ([String], URL) async -> ProcessResult? = { try? await RouterLoopHost.loopGit($0, in: $1, profile: nil) },
                        persist: @Sendable ([(andar: UUID, result: Repaired)]) async -> Bool = { _ in true }) async -> [(andar: UUID, block: AndarBlock)] {
@@ -315,7 +322,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
             }
             if live(m) { continue }
             if settled(m) { log("andar \(m.andar.uuidString): landing marker of a final andar; removed, paddock untouched"); done.append(f); continue }
-            let r = await m.repaired(git: git)
+            let r = await m.repaired(git: git, dropped: dropped(m))
             found.append((m.andar, r))
             switch r {
             case .back: log("andar \(m.andar.uuidString): landing cut off; paddock back on \(m.branch)"); done.append(f)
@@ -323,6 +330,8 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
             case .blocked(let b):
                 log("andar \(m.andar.uuidString): landing cut off; paddock left as is: \(b.message) (see git status in \(m.paddockPath))")
                 if b.kind != .landInterrompido { done.append(f) }
+            case .retry(let b):
+                log("andar \(m.andar.uuidString): landing cut off; undo put off, marker kept: \(b.message) (see git status in \(m.paddockPath))")
             }
         }
         guard await persist(found) else { return blocks(found) }
@@ -332,14 +341,16 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
 
     private static func blocks(_ found: [(andar: UUID, result: Repaired)]) -> [(andar: UUID, block: AndarBlock)] {
         found.compactMap { f -> (andar: UUID, block: AndarBlock)? in
-            guard case .blocked(let b) = f.result else { return nil }
-            return (f.andar, b)
+            switch f.result {
+            case .blocked(let b), .retry(let b): return (f.andar, b)
+            case .back, .landed: return nil
+            }
         }
     }
 
     /// The paddock back on its branch (at `baseCommit` if `made` was its unproven tip), `made` kept as landed, or the
     /// andar's block, the tree left as it is.
-    private func repaired(git: @Sendable ([String], URL) async -> ProcessResult?) async -> Repaired {
+    private func repaired(git: @Sendable ([String], URL) async -> ProcessResult?, dropped: Bool) async -> Repaired {
         let d = URL(fileURLWithPath: paddockPath)
         func out(_ args: [String]) async -> String? {
             guard let r = await git(args, d), r.status == 0 else { return nil }
@@ -365,13 +376,16 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
             }
             onBase = tip == made
         } else { onBase = false }
+        // l4-15: a dropped andar's repair with nothing to undo runs no checkout (the owner's HEAD stays where it is)
+        if dropped, !onBase { return .back }
+        if dropped, onBase, let made, let tree, await out(["rev-parse", "--verify", "\(made)^{tree}"]) == tree { return .landed(made) }
         guard await out(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"]) == "",
               let h = await out(["rev-parse", "HEAD"]), ([baseCommit, andarHead] + (made.map { [$0] } ?? [])).contains(h) else {
-            return onBase ? .blocked(interrupted(tr("a árvore do cercado não está limpa", "the paddock's tree is not clean"))) : .blocked(Self.stuck)
+            return onBase ? .retry(interrupted(tr("a árvore do cercado não está limpa", "the paddock's tree is not clean"))) : .blocked(Self.stuck)
         }
         if await out(["symbolic-ref", "-q", "--short", "HEAD"]) != branch {
             guard await git(["checkout", "-q", branch], d)?.status == 0 else {
-                return onBase ? .blocked(interrupted(tr("o checkout da branch falhou", "the branch's checkout failed"))) : .blocked(Self.stuck)
+                return onBase ? .retry(interrupted(tr("o checkout da branch falhou", "the branch's checkout failed"))) : .blocked(Self.stuck)
             }
         }
         guard onBase, let made else { return .back }
@@ -383,7 +397,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         // only while HEAD and the branch are still `made` (the checkout above put HEAD on the branch)
         guard await out(["rev-parse", "HEAD"]) == made, await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch,
               await git(["reset", "-q", "--hard", baseCommit], d)?.status == 0, await out(["rev-parse", "HEAD"]) == baseCommit else {
-            return .blocked(interrupted(tr("o reset para a base falhou", "the reset to the base failed")))
+            return .retry(interrupted(tr("o reset para a base falhou", "the reset to the base failed")))
         }
         return .back
     }

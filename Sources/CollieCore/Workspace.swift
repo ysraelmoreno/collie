@@ -122,6 +122,7 @@ public struct Andar: Codable, Sendable, Equatable {
     /// x4: the worktree's own git dir (`<common>/worktrees/andar-<name>`) as git made it; nil on a record older than x4.
     public var gitDir: String? = nil
     /// l4-1: why it is `bloqueado`; set only with that state (`go`), nil otherwise or on a record from before l4-1.
+    /// l4-15: also on a final andar (`descartado`, `aterrissado`), the start repair's warning about its landing marker.
     public var blockedReason: AndarBlock? = nil
     /// l4-1: the last green pre-check; kept across states (only a new pre-check replaces it), nil when none.
     public var precheck: AndarPrecheck? = nil

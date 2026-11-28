@@ -552,7 +552,7 @@ actor NetworkService {
 
     /// Headers that carry credentials; an agent sees `masked` in their place unless it reveals its own terminal's.
     static let secretHeaders: Set<String> = ["authorization", "proxy-authorization", "cookie", "set-cookie"]
-    static let maskedValue = "••• (masked; --reveal on your own term:)"
+    static let maskedValue = MapRule.maskedValue
 
     /// n15: also `*-token` and `*-key` (X-Auth-Token, X-Api-Key).
     static func isSecretHeader(_ name: String) -> Bool {
@@ -564,33 +564,27 @@ actor NetworkService {
         hs.map { isSecretHeader($0.name) ? Header(name: $0.name, value: maskedValue) : $0 }
     }
 
-    /// n19: the only response headers a rule copied from another session's flow keeps (allowlist; status kept apart).
-    static let shapeHeaders: Set<String> = ["content-type", "content-encoding", "cache-control", "content-language", "vary"]
-    static func isShapeHeader(_ name: String) -> Bool {
-        let n = name.lowercased()
-        return shapeHeaders.contains(n) || n.hasPrefix("access-control-")
-    }
-
-    static let omittedValue = "<omitido>"
-
-    /// n19: a copied body with only its shape: JSON keeps keys, arrays and nesting, every string becomes `<omitido>`,
-    /// every number `0`, booleans and nulls kept. Anything else (HTML, text, binary, form): empty. No value leaves the flow.
-    static func shapeOnly(_ d: Data) -> Data {
-        guard let j = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) else { return Data() }
-        func walk(_ v: Any) -> Any {
-            if let o = v as? [String: Any] { return o.mapValues(walk) }
-            if let a = v as? [Any] { return a.map(walk) }
-            if let n = v as? NSNumber { return CFGetTypeID(n) == CFBooleanGetTypeID() ? n : NSNumber(value: 0) }
-            if v is String { return omittedValue }
-            return v   // NSNull
-        }
-        return (try? JSONSerialization.data(withJSONObject: walk(j), options: [.fragmentsAllowed, .sortedKeys])) ?? Data()
-    }
+    /// n19: the response-header allowlist, the omitted value and the shape of a body live in `MapRule` (n20: the rules
+    /// file reduces an old copied rule with them).
+    static func isShapeHeader(_ name: String) -> Bool { MapRule.isShapeHeader(name) }
+    static let omittedValue = MapRule.omittedValue
+    static func shapeOnly(_ d: Data) -> Data { MapRule.shapeOnly(d) }
 
     /// n19: what the card and `rule-list` say of a rule copied from another session's flow.
     static func copiedNote(_ from: String) -> String {
         tr("copiada de \(from) (só a forma; valores omitidos; use --file ou o app para o corpo real)",
            "copied from \(from) (shape only; values omitted; use --file or the app for the real body)")
+    }
+
+    /// n20: the note of a copied rule that does not hold only its shape (n15 kept the real body).
+    static func realCopiedNote(_ from: String) -> String {
+        tr("leva respostas reais copiadas de \(from) (regra antiga; num term: vai só a forma)",
+           "carries real responses copied from \(from) (old rule; a term: gets only the shape)")
+    }
+
+    /// n20: the note the stored rule earns (`MapRule.isShapeOnly`), never a fixed text. nil: not copied.
+    static func copiedNote(for r: MapRule) -> String? {
+        r.copiedFrom.map { r.isShapeOnly ? copiedNote($0) : realCopiedNote($0) }
     }
 
     static func masked(_ f: Flow) -> Flow {
@@ -697,7 +691,7 @@ actor NetworkService {
         if let t = r.target { o["target"] = .string(t) }
         if let w = r.owner { o["owner"] = .string(w.uuidString) }
         if let c = r.creator { o["creator"] = .string(c.uuidString) }
-        if let f = r.copiedFrom { o["copiedFrom"] = .string(f); o["copied"] = .string(copiedNote(f)) }
+        if let f = r.copiedFrom { o["copiedFrom"] = .string(f); o["copied"] = copiedNote(for: r).map(JSONValue.string) }
         if let reach = reach(r, termName: termName) { o["reach"] = .string(reach) }
         o["action"] = .string(r.action.kind)
         switch r.action {

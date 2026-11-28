@@ -198,10 +198,11 @@ extension CommandRouter {
     }
 
     /// Two lines, as the card shows them: the request ("GET api.example.com/pdp") and the response ("418 · 2 KB · atraso 300 ms").
-    /// n19: a rule copied from another session's flow says so, and that it carries only the shape.
+    /// n19: a rule copied from another session's flow says so, and that it carries only the shape. n20: only when it
+    /// does (`MapRule.isShapeOnly`); an older one says it carries real responses.
     static func cardText(_ r: MapRule) -> String {
-        guard let from = r.copiedFrom else { return plainCardText(r) }
-        return String(plainCardText(r).prefix(180)) + "\n" + NetworkService.copiedNote(from)
+        guard let note = NetworkService.copiedNote(for: r) else { return plainCardText(r) }
+        return String(plainCardText(r).prefix(180)) + "\n" + note
     }
 
     static func plainCardText(_ r: MapRule) -> String {

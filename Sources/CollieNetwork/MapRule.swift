@@ -20,7 +20,8 @@ public struct MapRule: Codable, Equatable, Sendable {
     /// other leashed agents). Such a rule never applies to another terminal's `term:` nor to `host`. nil: the app's.
     public var creator: UUID?
     /// n15: the session whose real flow a terminal copied (`rule-add --from`) when it is not that terminal's own `term:`;
-    /// its secrets were masked at creation. Such a rule never applies on its creator's `term:`. nil: not copied, or the app's.
+    /// its secrets were masked at creation (n19: only its shape kept; n20: an older one is reduced to it on a `term:`,
+    /// `isShapeOnly`). Such a rule never applies on its creator's `term:`. nil: not copied, or the app's.
     public var copiedFrom: String?
 
     /// Empty fields match anything; an empty `Match` matches every request.
@@ -114,7 +115,70 @@ public struct MapRule: Codable, Equatable, Sendable {
             }
             return target == nil ? !t.hasPrefix("term:") && t != host : t == target
         }
-        return (try? JSONEncoder().encode(File(rules: on))) ?? Data(#"{"v":1,"rules":[]}"#.utf8)
+        // n20: a copied rule n15 saved with real values reaches a `term:` only as its shape
+        let out = target?.hasPrefix("term:") == true ? on.map(\.shaped) : on
+        return (try? JSONEncoder().encode(File(rules: out))) ?? Data(#"{"v":1,"rules":[]}"#.utf8)
+    }
+
+    /// n15: what a secret header's value became when copied (`NetworkService.hideSecrets`); not a real value.
+    public static let maskedValue = "••• (masked; --reveal on your own term:)"
+    /// n19: the only response headers a rule copied from another session's flow keeps (allowlist; status kept apart).
+    public static let shapeHeaders: Set<String> = ["content-type", "content-encoding", "cache-control", "content-language", "vary"]
+    public static func isShapeHeader(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return shapeHeaders.contains(n) || n.hasPrefix("access-control-")
+    }
+    public static let omittedValue = "<omitido>"
+
+    /// n20: an object key kept as is in `shapeOnly`: an identifier, not a token, uuid, e-mail or long hex
+    /// (or a `<chave-N>` a previous pass gave). ponytail: a pattern list; a real secret named like an identifier
+    /// (`csrf_abc123`) stays, its value never does.
+    public static func isPlainKey(_ k: String) -> Bool {
+        if k.range(of: #"^<chave-[0-9]+>$"#, options: .regularExpression) != nil { return true }
+        return k.range(of: #"^[A-Za-z_][A-Za-z0-9_.-]{0,40}$"#, options: .regularExpression) != nil && !k.hasPrefix("eyJ")
+            && k.range(of: #"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-"#, options: .regularExpression) == nil
+            && k.range(of: #"^[0-9A-Fa-f]{16,}$"#, options: .regularExpression) == nil
+    }
+
+    /// n19: a copied body with only its shape: JSON keeps arrays, nesting and identifier keys (n20: any other key is
+    /// `<chave-N>`, numbered in sorted-key order), every string becomes `<omitido>`, every number `0`, booleans and
+    /// nulls kept. Anything else (HTML, text, binary, form): empty. No value leaves the flow. Idempotent.
+    public static func shapeOnly(_ d: Data) -> Data {
+        guard let j = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) else { return Data() }
+        var n = 0
+        func walk(_ v: Any) -> Any {
+            if let o = v as? [String: Any] {
+                var out: [String: Any] = [:]
+                for k in o.keys.sorted() {
+                    var key = k
+                    if !isPlainKey(k) { n += 1; key = "<chave-\(n)>" }
+                    if out[key] == nil { out[key] = walk(o[k]!) }
+                }
+                return out
+            }
+            if let a = v as? [Any] { return a.map(walk) }
+            if let n = v as? NSNumber { return CFGetTypeID(n) == CFBooleanGetTypeID() ? n : NSNumber(value: 0) }
+            if v is String { return omittedValue }
+            return v   // NSNull
+        }
+        return (try? JSONSerialization.data(withJSONObject: walk(j), options: [.fragmentsAllowed, .sortedKeys])) ?? Data()
+    }
+
+    /// n20: a rule copied from another session (`copiedFrom`) holds only a shape: every header allowlisted (or
+    /// already masked) and its body its own `shapeOnly`. False: a rule n15 saved with the real body.
+    public var isShapeOnly: Bool {
+        guard case .local(_, let headers, _) = action else { return true }
+        let body = self.body ?? Data()
+        return headers.allSatisfy { Self.isShapeHeader($0.name) || $0.value == Self.maskedValue } && Self.shapeOnly(body) == body
+    }
+
+    /// n20: the rule reduced to its shape (`isShapeOnly` holds after): no-op on anything not copied.
+    public var shaped: MapRule {
+        guard copiedFrom != nil, case .local(let status, let headers, let b64) = action else { return self }
+        var r = self
+        r.action = .local(status: status, headers: headers.filter { Self.isShapeHeader($0.name) || $0.value == Self.maskedValue },
+                          bodyB64: b64.map { _ in Self.shapeOnly(body ?? Data()).base64EncodedString() })
+        return r
     }
 
     /// 6 characters of `a-z0-9`.

@@ -289,9 +289,10 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
             await d.router.taPutInAndar(dev.id, a)
             await asks.promptSubmitted(dev.id)
             let ha = try #require(await d.router.taHost(wa)), hb = try #require(await d.router.taHost(wb)), hp = try #require(await d.router.taHost(x.work))
-            #expect(await ha.othersWorking() == "dev", "a's own loop pauses")
-            #expect(await hb.othersWorking() == nil, "b's loop goes on")
-            #expect(await hp.othersWorking() == nil, "the paddock's loop goes on")
+            let (oa, ob, op) = (await ha.othersWorking(), await hb.othersWorking(), await hp.othersWorking())
+            #expect(oa == "dev", "a's own loop pauses")
+            #expect(ob == nil, "b's loop goes on")
+            #expect(op == nil, "the paddock's loop goes on")
             // the harness: each loop frees its own agent only
             let works = try await [d.router.work.get(wa), d.router.work.get(wb), d.router.work.get(x.work)].compactMap { $0 }
             let ra = try #require(await d.router.taRecord(agentA.id)), rb = try #require(await d.router.taRecord(agentB.id))

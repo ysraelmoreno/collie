@@ -89,9 +89,10 @@ private struct Repo {
         guard case .green(let p, _) = o else { Issue.record("pre-check not green: \(o)"); throw CancellationError() }
         return p
     }
-    func land(_ a: Andar, _ p: AndarPrecheck, clock: FakeClock = FakeClock(), wait: Duration = .seconds(10)) async -> AndarLand.Outcome {
+    func land(_ a: Andar, _ p: AndarPrecheck, clock: FakeClock = FakeClock(), wait: Duration = .seconds(10),
+              busy: (@Sendable () async -> String?)? = nil) async -> AndarLand.Outcome {
         await AndarLand.land(andar: a, paddock: paddock, precheck: p, rules: LandRules(mode: p.mode), daemonRoot: daemonRoot, integrators: integrators,
-                             host: host, wait: wait, poll: .seconds(2), now: { clock.now() }, nap: { await clock.nap($0) })
+                             host: host, busy: busy, wait: wait, poll: .seconds(2), now: { clock.now() }, nap: { await clock.nap($0) })
     }
     func undo(made: String?, base: String, andarHead: String) async {
         await AndarLand.undo(made: made, branch: "collie/p", base: base, andarHead: andarHead, in: paddockDir, host: host)
@@ -99,10 +100,10 @@ private struct Repo {
     func marker(_ a: Andar, base: String, andarHead: String, made: String? = nil) -> AndarLandMarker {
         AndarLandMarker(andar: a.id, paddockPath: paddockDir.path, branch: "collie/p", baseCommit: base, andarHead: andarHead, made: made)
     }
-    func repair() async -> (stuck: [UUID], log: [String]) {
+    func repair(live: (AndarLandMarker) -> Bool = { _ in false }) async -> (stuck: [UUID], log: [String], blocks: [AndarBlock]) {
         let log = Flag()
-        let stuck = await AndarLandMarker.repair(daemonRoot: daemonRoot, log: { log.add($0) })
-        return (stuck, log.all)
+        let stuck = await AndarLandMarker.repair(daemonRoot: daemonRoot, live: live, log: { log.add($0) })
+        return (stuck.map(\.andar), log.all, stuck.map(\.block))
     }
 
     func onBranch() async throws -> String? {
@@ -417,6 +418,129 @@ private struct Repo {
         try await r.expectPaddock(at: base)
     }
 
+    // MARK: l4-9: the wait for a free tree never holds the integrator's turn
+
+    @Test func aShepherdOnlyWaitingOnAQueuedFieldLandLetsTheFieldIn() async throws {
+        let r = try await Repo.make(); defer { r.remove() }
+        let a = try await r.andar(), p = try await r.precheck(a)
+        let integ = await r.integrator, field = Flag(), other = OtherBox(), looks = Counter()
+        // free at the look off the turn; in the turn, the Shepherd's `field land` is queued behind it and reads as busy
+        // until that field has merged (what the old turn-holding wait would never let happen)
+        let busy: @Sendable () async -> String? = {
+            let n = looks.next()
+            if n == 1 { return nil }
+            if n == 2 {
+                other.task = Task { await integ.exclusive { try? await r.commit("field.txt", "field\n", in: r.paddockDir); field.add("merged") } }
+                await integ.untilWaiting(1)
+            }
+            return field.all.isEmpty ? "S" : nil
+        }
+        let clock = FakeClock(after: [1: { await other.task?.value }])
+        let out = await r.land(a, p, clock: clock, busy: busy)
+        #expect(field.all == ["merged"], "the field got the turn the landing gave back")
+        #expect(out == .redo, "its next turn checks again: the field moved the base")
+        #expect(FileManager.default.fileExists(atPath: r.paddockDir.appendingPathComponent("field.txt").path))
+        #expect(r.markers().isEmpty)
+    }
+
+    @Test func aShepherdOnlyWaitingOffTheTurnIsWaitedForOutsideIt() async throws {
+        let r = try await Repo.make(); defer { r.remove() }
+        let a = try await r.andar(), p = try await r.precheck(a)
+        let integ = await r.integrator, field = Flag()
+        let busy: @Sendable () async -> String? = { field.all.isEmpty ? "S" : nil }
+        // the first nap is off the turn: a field asking for the integrator then enters at once
+        let clock = FakeClock(after: [1: { await integ.exclusive { try? await r.commit("field.txt", "field\n", in: r.paddockDir); field.add("merged") } }])
+        #expect(await r.land(a, p, clock: clock, busy: busy) == .redo)
+        #expect(field.all == ["merged"])
+        try await r.expectPaddock(at: try await r.head(r.paddockDir))
+    }
+
+    @Test func aRealTurnBlocksAtTheDeadlineOnlyAndNeverHoldsTheTurn() async throws {
+        let r = try await Repo.make(); defer { r.remove() }
+        let a = try await r.andar(), p = try await r.precheck(a)
+        await r.host.setBusy("S")
+        let integ = await r.integrator, entered = Flag()
+        let clock = FakeClock(after: [1: { await integ.exclusive { entered.add("field") } }])
+        guard case .blocked(let b) = await r.land(a, p, clock: clock, wait: .seconds(10)) else { Issue.record("not blocked"); return }
+        #expect(b.kind == .integradorOcupado && b.detail.first?.contains("S") == true)
+        #expect(entered.all == ["field"], "the integrator stayed free while the landing waited")
+        #expect(clock.now() - clock.t0 >= .seconds(10), "blocked only at the deadline")
+        try await r.expectPaddock(at: p.baseCommit)
+        #expect(r.markers().isEmpty)
+    }
+
+    // MARK: l4-9: the repair aborts only the landing's own operation
+
+    @Test func repairLeavesTheOwnersRebaseOntoAnotherCommitAndBlocks() async throws {
+        let r = try await Repo.make(.rebase); defer { r.remove() }
+        let a = try await r.andar(file: "f.txt", text: "andar\n")
+        try await r.commit("f.txt", "base\n", in: r.paddockDir)
+        let base = try await r.head(r.paddockDir), ah = try await r.branchHead(a)
+        #expect(r.marker(a, base: base, andarHead: ah).save(daemonRoot: r.daemonRoot))
+        // the owner's own rebase with the daemon down: its commit onto the andar's head, a conflict it is resolving
+        try await git(r.paddockDir, "checkout", "-q", "-b", "own", "HEAD^")
+        try await r.commit("f.txt", "owner\n", in: r.paddockDir)
+        #expect(try await gitMayFail(r.paddockDir, "rebase", "-q", ah) != 0)
+        try "owner's resolution\n".write(to: r.paddockDir.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
+        let out = await r.repair()
+        #expect(out.stuck == [a.id] && out.blocks.first?.message.contains("não é do Collie") == true, "\(out)")
+        let g = try await r.gitDir()
+        #expect(AndarLandMarker.inProgress(gitDir: g.path), "the owner's rebase is still there")
+        #expect(try String(contentsOf: g.appendingPathComponent("rebase-merge/onto"), encoding: .utf8).hasPrefix(ah))
+        #expect(try String(contentsOf: r.paddockDir.appendingPathComponent("f.txt"), encoding: .utf8) == "owner's resolution\n")
+        #expect(r.markers().isEmpty)
+    }
+
+    @Test func repairLeavesTheOwnersRebaseOfItsOwnCommitOntoTheBase() async throws {
+        let r = try await Repo.make(.rebase); defer { r.remove() }
+        let a = try await r.andar(file: "f.txt", text: "andar\n")
+        try await r.commit("f.txt", "base\n", in: r.paddockDir)
+        let base = try await r.head(r.paddockDir), ah = try await r.branchHead(a)
+        #expect(r.marker(a, base: base, andarHead: ah).save(daemonRoot: r.daemonRoot))
+        // onto is the marker's base, but what is rebased is the owner's commit, not the andar's head
+        try await git(r.paddockDir, "checkout", "-q", "-b", "own", "HEAD^")
+        try await r.commit("f.txt", "owner\n", in: r.paddockDir)
+        #expect(try await gitMayFail(r.paddockDir, "rebase", "-q", base) != 0)
+        let out = await r.repair()
+        #expect(out.stuck == [a.id] && out.blocks.first?.message.contains("não é do Collie") == true, "\(out)")
+        #expect(AndarLandMarker.inProgress(gitDir: try await r.gitDir().path))
+    }
+
+    @Test func repairLeavesTheOwnersMergeOfAnotherCommitAndBlocks() async throws {
+        let r = try await Repo.make(); defer { r.remove() }
+        let a = try await r.andar()
+        try await r.commit("f.txt", "base\n", in: r.paddockDir)
+        let base = try await r.head(r.paddockDir), ah = try await r.branchHead(a)
+        #expect(r.marker(a, base: base, andarHead: ah).save(daemonRoot: r.daemonRoot))
+        try await git(r.paddockDir, "checkout", "-q", "-b", "side", "HEAD^")
+        try await r.commit("f.txt", "owner\n", in: r.paddockDir)
+        let side = try await r.head(r.paddockDir)
+        try await git(r.paddockDir, "checkout", "-q", "collie/p")
+        #expect(try await gitMayFail(r.paddockDir, "merge", "--no-edit", "side") != 0)
+        let out = await r.repair()
+        #expect(out.stuck == [a.id] && out.blocks.first?.message.contains("git status") == true, "\(out)")
+        #expect(try await git(r.paddockDir, "rev-parse", "-q", "--verify", "MERGE_HEAD") == side, "the owner's merge is still there")
+        #expect(try await r.onBranch() == "collie/p" && (try await r.head(r.paddockDir)) == base)
+        #expect(r.markers().isEmpty)
+    }
+
+    @Test func repairLeavesALiveLandingsMarkerAndTree() async throws {
+        let r = try await Repo.make(.rebase); defer { r.remove() }
+        let a = try await r.andar(), base = try await r.head(r.paddockDir), ah = try await r.branchHead(a)
+        let run = UUID()
+        var m = r.marker(a, base: base, andarHead: ah); m.daemon = run
+        #expect(m.save(daemonRoot: r.daemonRoot))
+        try await git(r.paddockDir, "checkout", "-q", "--detach", ah)   // a live apply, mid-way
+        let out = await r.repair(live: { $0.daemon == run })
+        #expect(out.stuck.isEmpty && out.log.isEmpty)
+        #expect(r.markers() == ["\(a.id.uuidString).json"])
+        let (here, at) = (try await r.onBranch(), try await r.head(r.paddockDir))
+        #expect(here == nil && at == ah)
+        // another run's marker (a dead daemon's) is repaired
+        #expect(await r.repair(live: { $0.daemon == UUID() }).stuck.isEmpty)
+        try await r.expectPaddock(at: base)
+    }
+
     @Test func repairWithoutAMarkerDoesNothing() async throws {
         let r = try await Repo.make(.rebase); defer { r.remove() }
         let a = try await r.andar(), ah = try await r.branchHead(a)
@@ -436,4 +560,11 @@ private final class OtherBox: @unchecked Sendable {
         get { lock.withLock { t } }
         set { lock.withLock { t = newValue } }
     }
+}
+
+/// A thread-safe count of calls.
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func next() -> Int { lock.withLock { n += 1; return n } }
 }

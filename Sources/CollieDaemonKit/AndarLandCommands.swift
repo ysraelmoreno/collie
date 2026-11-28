@@ -60,14 +60,19 @@ extension CommandRouter {
     /// At the daemon's start: no flow outlives its daemon, so an andar left `verificando` is `pronto` again (its
     /// `precheck-*` worktree goes with the start sweep, `sweepOrphanLanes`). l4-8: first, a landing cut off in a paddock's
     /// tree (`AndarLandMarker`) is repaired, or its andar `bloqueado` with the tree left as it is.
+    /// l4-9: it runs before any client can authenticate (`Daemon.start`); even so a live flow of this daemon (its task,
+    /// or its marker by `andarRun`) is no crash: neither repaired nor put back to `pronto`.
     func resetAndaresLeftChecking() async {
         var changed = false
-        for id in await AndarLandMarker.repair(daemonRoot: config.paths.root) {
-            guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { continue }
+        let run = andarRun, flowing = Set(andarLandTasks.keys)
+        for (id, b) in await AndarLandMarker.repair(daemonRoot: config.paths.root, live: { $0.daemon == run || flowing.contains($0.andar) }) {
+            guard andarLandTasks[id] == nil, let i = ws.andares.firstIndex(where: { $0.id == id }) else { continue }
             if ws.andares[i].state == .pronto { _ = ws.andares[i].go(.verificando) }   // `recoverAndares` moved it from there
-            changed = AndarLand.block(AndarLandMarker.stuck, on: &ws.andares[i]) || changed
+            changed = AndarLand.block(b, on: &ws.andares[i]) || changed
         }
-        for i in ws.andares.indices where ws.andares[i].state == .verificando { changed = ws.andares[i].go(.pronto) || changed }
+        for i in ws.andares.indices where ws.andares[i].state == .verificando && andarLandTasks[ws.andares[i].id] == nil {
+            changed = ws.andares[i].go(.pronto) || changed
+        }
         if changed { try? await persist() }
     }
 
@@ -109,6 +114,11 @@ extension CommandRouter {
         let paddockHost = RouterLoopHost(router: self, starter: shepherdId ?? UUID(), root: config.paths.root, work: UUID(), paddock: p.id,
                                          dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
         let runner = await andarRunner(shepherd: shepherdId)
+        // l4-9: who blocks the paddock's tree, as for a field: the paddock's Shepherd only waiting (a `field land` queued
+        // behind this landing, a `work wait`) is not in a turn, or the queue and the Shepherd would wait on each other
+        let dir = URL(fileURLWithPath: p.path), pid = p.id
+        let busy: @Sendable () async -> String? = { [self] in await self.fieldPaddockBusy(paddock: pid, dir: dir, shepherd: shepherdId) }
+        let run = andarRun
         guard owner else {
             let out = await AndarPrecheckRunner.run(andar: a, paddock: p, rules: rules, baseCommit: land.baseCommit, runner: runner,
                                                     host: host, now: { Date() })
@@ -128,14 +138,15 @@ extension CommandRouter {
             .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
         if let pc = a.precheck, let head, pc.matches(base: land.baseCommit, head: head, mode: rules.mode) {
             switch await AndarLand.land(andar: a, paddock: p, precheck: pc, rules: rules, daemonRoot: config.paths.root,
-                                        integrators: integrators, host: host, paddockHost: paddockHost) {
+                                        integrators: integrators, host: host, paddockHost: paddockHost, busy: busy, run: run) {
             case .landed(let sha): out = .landed(sha: sha, precheck: pc)
             case .redo: out = nil
             case .blocked(let b): out = .blocked(b)
             case .failed(let m): out = .failed(m)
             }
         }
-        if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, daemonRoot: config.paths.root, integrators: integrators, runner: runner, host: host, paddockHost: paddockHost) }
+        if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, daemonRoot: config.paths.root, integrators: integrators, runner: runner, host: host,
+                                                    paddockHost: paddockHost, busy: busy, run: run) }
         return try await settle(id, out ?? .failed("internal"))
     }
 

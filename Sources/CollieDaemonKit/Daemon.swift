@@ -135,6 +135,8 @@ public struct DaemonConfig: Sendable {
     public var watchDenials = false
     /// The denial lines (ndjson) in place of `log stream` (tests); nil: `watchDenials` decides.
     var denialSource: (@Sendable () -> AsyncStream<String>)?
+    /// Tests only (l4-9): run right after the admin token is written, a client's first chance to authenticate.
+    var afterAuthPersist: (@Sendable () async -> Void)?
     /// First restart delay of a `log stream` that ended (doubles to 60 s).
     var denialBackoff: Duration = .seconds(1)
     /// Runs `/usr/bin/open` for `collie open` (tests record instead).
@@ -296,7 +298,10 @@ public final class Daemon: Sendable {
         sweep(hooksDir) { $0.hasSuffix(".claude.json") || $0.hasSuffix(".mcp.json") }
         await router.pluginCatalog.applyStored()   // the last accepted catalog's recalls, before loading (no network)
         await router.publishPlugins(atStart: true)   // external plug-ins' commands, before any client can authenticate
+        // l4-9: before the token (no client authenticates before the repair): an `admin.andar.land` never meets it mid-apply
+        await router.resetAndaresLeftChecking()   // l4-6: no andar's land flow survives (`verificando` back to `pronto`)
         try await auth.persist()
+        await config.afterAuthPersist?()
         await hub.start()
         await router.watchDevices()
         let network = router.network
@@ -304,7 +309,6 @@ public final class Daemon: Sendable {
         await router.userEnv.warm()
         await router.startJobSweep()
         await router.stopLoopsLeftRunning()   // a loop never survives its daemon: `collie work run` again continues it
-        await router.resetAndaresLeftChecking()   // l4-6: nor an andar's land flow (`verificando` back to `pronto`)
         await router.memory.setProposalState { [weak router] in await router?.proposalState() ?? ([], []) }
         await router.memory.setVerifier { [weak router] id, kind in await router?.enqueueVerify(id, kind: kind) ?? false }
         await router.migrateProposals()   // once: the proposals already waiting go through the curator

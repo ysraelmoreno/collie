@@ -10,6 +10,7 @@ private extension CommandRouter {
     func landTestsAndares() -> [Andar] { ws.andares }
     func landTestsToken(_ id: UUID) async -> String { await auth.issue(for: id) }
     func landTestsRunner(_ r: any AndarCheckRunner) { andarCheckRunner = r }
+    func landTestsRun() -> UUID { andarRun }
     func landTestsEdit(_ name: String, _ f: @Sendable (inout Andar) -> Void) async throws {
         guard let i = ws.andares.firstIndex(where: { $0.name == name }) else { return }
         f(&ws.andares[i]); try await persist()
@@ -79,9 +80,9 @@ private final class Rig: @unchecked Sendable {
         if factory { try commit("collie-work.json", landConfig, in: f.paddock) }
     }
     func stop() async { await d.stop() }
-    func restart() async throws {
+    func restart(afterAuth: (@Sendable () async -> Void)? = nil) async throws {
         await d.stop()
-        var c = testConfig(paths, ws); c.sandboxHome = f.home
+        var c = testConfig(paths, ws); c.sandboxHome = f.home; c.afterAuthPersist = afterAuth
         d = try Daemon(config: c)
         try await d.start()
     }
@@ -406,6 +407,50 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
         }
     }
 
+    /// l4-9: the start sequence's fake: right after the admin token is written (an `admin.andar.land`'s first chance),
+    /// the cut-off landing is already repaired: its marker gone, the paddock back on its branch.
+    @Test func startRepairsBeforeAnyClientCanAuthenticate() async throws {
+        try await withRig { r in
+            try await r.makeAndar()
+            let a = try #require(await r.andar())
+            let base = try await r.head(r.f.paddock), ah = try await r.head(r.andarDir())
+            let branch = try await GitRunner.run(["symbolic-ref", "--short", "HEAD"], in: r.f.paddock).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            #expect(AndarLandMarker(andar: a.id, paddockPath: r.paddock.path, branch: branch, baseCommit: base, andarHead: ah, made: nil)
+                .save(daemonRoot: r.paths.root))
+            try FakeHome.git(["checkout", "-q", "--detach", ah], in: r.f.paddock)
+            let seen = SeenBox(), markers = AndarLandMarker.dir(daemonRoot: r.paths.root).path, paddock = r.f.paddock
+            try await r.restart(afterAuth: {
+                let left = (try? FileManager.default.contentsOfDirectory(atPath: markers)) ?? []
+                let sym = try? await GitRunner.run(["symbolic-ref", "-q", "--short", "HEAD"], in: paddock)
+                seen.set("markers=\(left.count) branch=\(sym?.status == 0)")
+            })
+            #expect(seen.value == "markers=0 branch=true")
+        }
+    }
+
+    /// l4-9: a live land flow of this daemon (its task, its marker) is no crash: the start's reset leaves both.
+    @Test func aLiveFlowIsNeitherRepairedNorPutBackToReady() async throws {
+        try await withRig { r in
+            try await r.makeAndar()
+            let runner = FakeRunner(hang: true); await r.use(runner)
+            async let land = r.admin("admin.andar.land")
+            await runner.waitEntered()
+            let a = try #require(await r.andar())
+            #expect(a.state == .verificando)
+            let base = try await r.head(r.f.paddock), ah = try await r.head(r.andarDir())
+            var m = AndarLandMarker(andar: a.id, paddockPath: r.paddock.path, branch: "collie/p", baseCommit: base, andarHead: ah, made: nil)
+            m.daemon = await r.d.router.landTestsRun()
+            #expect(m.save(daemonRoot: r.paths.root))
+            await r.d.router.resetAndaresLeftChecking()
+            #expect(await r.andar()?.state == .verificando)
+            #expect(FileManager.default.fileExists(atPath: AndarLandMarker.file(a.id, daemonRoot: r.paths.root).path))
+            let c = try await r.admin("admin.andar.cancel")
+            #expect(c.ok, "\(c)")
+            _ = try await land
+            AndarLandMarker.remove(a.id, daemonRoot: r.paths.root)
+        }
+    }
+
     @Test func dropWhileCheckingCancelsThenRemoves() async throws {
         try await withRig { r in
             try await r.makeAndar()
@@ -502,4 +547,12 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
             }
         }
     }
+}
+
+/// What a start probe saw.
+private final class SeenBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v = ""
+    func set(_ s: String) { lock.withLock { v = s } }
+    var value: String { lock.withLock { v } }
 }

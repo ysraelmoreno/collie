@@ -76,8 +76,12 @@ enum AndarLand {
         return HarnessPin.effective(head.loaded, sha: head.sha, data: head.data, pin: pin).loaded.config?.harness
     }
 
+    /// l4-9: `busy`, who blocks the paddock's tree (nil: `host.othersWorking()`); the owner's land passes the fields'
+    /// look (`CommandRouter.fieldPaddockBusy`), which leaves out the paddock's Shepherd while it only waits. `run`: the
+    /// daemon's run that writes the marker (`AndarLandMarker.daemon`), so its own start repair skips a live landing.
     static func land(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, integrators: PaddockIntegrators,
-                     host: some LoopHost, paddockHost: (any LoopHost)? = nil, wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
+                     host: some LoopHost, paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil,
+                     wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                      now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                      nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) }) async -> Outcome {
         guard rules.mode != .pr, precheck.mode != .pr else { return .failed("internal: mode pr does not land here") }
@@ -90,41 +94,71 @@ enum AndarLand {
             }
             await nap(poll)
         }
-        // l4-8: in the paddock's integrator, the queue of its fields and its loop: the tree's checks and the apply in one
-        // turn, no other merge between them. ponytail: the turn is held while the tree waits to be free (as long as `wait`)
         let dir = URL(fileURLWithPath: paddock.path)
         // `paddockHost`: the one the integrator keeps if this landing makes it (the paddock's, its Shepherd the starter),
         // never `host`, whose starter (the owner's land: a fresh id) would make the fields and the loop see their own
         // Shepherd as someone else in a turn. The landing's checks run on `host`, passed to `landing`.
         let own = paddockHost ?? host
         let integrator = await integrators.landingIntegrator(paddock: paddock.id) { LaneIntegrator(host: own, dir: dir) }
-        let out = await integrator.exclusive {
-            await landing(andar: andar, paddock: paddock, precheck: precheck, rules: rules, daemonRoot: daemonRoot, host: host,
-                          deadline: deadline, poll: poll, now: now, nap: nap)
+        let busy = busy ?? { await host.othersWorking() }
+        // l4-8: in the paddock's integrator, the queue of its fields and its loop: the tree's checks and the apply in one
+        // turn, no other merge between them. l4-9: the wait for a free tree is outside the turn; in it, one look, and a
+        // busy tree gives the turn back (the field or loop queued behind may be what the Shepherd waits on) and waits again.
+        func attempt() async -> Outcome {
+            while true {
+                if let o = await waitFree(dir: dir, host: host, busy: busy, deadline: deadline, poll: poll, now: now, nap: nap) { return o }
+                let turn = await integrator.exclusive { () async -> Turn in
+                    if let o = await treeBusy(dir: dir, host: host, busy: busy) {
+                        if case .blocked(let b) = o { return .busy(b) }
+                        return .done(o)
+                    }
+                    return .done(await landing(andar: andar, paddock: paddock, precheck: precheck, rules: rules, daemonRoot: daemonRoot, host: host, run: run))
+                }
+                switch turn {
+                case .done(let o): return o
+                case .busy(let b):
+                    if now() >= deadline || Task.isCancelled { return .blocked(b) }
+                    await nap(poll)
+                }
+            }
         }
+        let out = await attempt()
         await integrators.endAndarLanding(paddock: paddock.id)
         return out
     }
 
+    /// One turn of the integrator: landed (or not), or the tree busy at its look (the turn given back).
+    private enum Turn: Sendable { case done(Outcome), busy(AndarBlock) }
+
+    /// The tree free, as `FieldLand.landing`: never stashed nor reset while it is the owner's. nil: free; `.blocked`:
+    /// dirty or someone in a turn; `.failed`: git could not tell.
+    private static func treeBusy(dir: URL, host: some LoopHost, busy: @Sendable () async -> String?) async -> Outcome? {
+        guard let r = try? await host.laneGit(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"], in: dir), r.status == 0 else {
+            return .failed(tr("git status falhou no cercado", "git status failed in the paddock"))
+        }
+        let st = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !st.isEmpty { return .blocked(AndarBlock(.baseSuja, detail: st.split(separator: "\n").prefix(AndarMergeSim.maxFiles).map(String.init))) }
+        if let who = await busy() { return .blocked(AndarBlock(.integradorOcupado, detail: [tr("'\(who)' está num turno no cercado", "'\(who)' is in a turn in the paddock")])) }
+        return nil
+    }
+
+    /// Off the integrator's turn: waits for a free tree up to `deadline`. nil: free now.
+    private static func waitFree(dir: URL, host: some LoopHost, busy: @Sendable () async -> String?, deadline: ContinuousClock.Instant, poll: Duration,
+                                 now: @Sendable () -> ContinuousClock.Instant, nap: @Sendable (Duration) async -> Void) async -> Outcome? {
+        while let o = await treeBusy(dir: dir, host: host, busy: busy) {
+            guard case .blocked = o, now() < deadline, !Task.isCancelled else { return o }
+            await nap(poll)
+        }
+        return nil
+    }
+
     private static func landing(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, host: some LoopHost,
-                                deadline: ContinuousClock.Instant, poll: Duration,
-                                now: @Sendable () -> ContinuousClock.Instant, nap: @Sendable (Duration) async -> Void) async -> Outcome {
+                                run: UUID?) async -> Outcome {
         let dir = URL(fileURLWithPath: paddock.path), repo = URL(fileURLWithPath: paddock.repoRoot)
         func raw(_ args: [String], in d: URL = dir) async -> ProcessResult? { try? await host.laneGit(args, in: d) }
         func out(_ args: [String], in d: URL = dir) async -> String? {
             guard let r = await raw(args, in: d), r.status == 0 else { return nil }
             return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        // the tree free, as `FieldLand.landing`: never stashed nor reset while it is the owner's
-        while true {
-            let st = await out(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"])
-            var block: AndarBlock?
-            if st == nil { return .failed(tr("git status falhou no cercado", "git status failed in the paddock")) }
-            if st?.isEmpty == false { block = AndarBlock(.baseSuja, detail: st?.split(separator: "\n").prefix(AndarMergeSim.maxFiles).map(String.init) ?? []) }
-            else if let who = await host.othersWorking() { block = AndarBlock(.integradorOcupado, detail: [tr("'\(who)' está num turno no cercado", "'\(who)' is in a turn in the paddock")]) }
-            guard let block else { break }
-            if now() >= deadline || Task.isCancelled { return .blocked(block) }
-            await nap(poll)
         }
         // the pair: anything not the pre-check's is a redo, nothing touched
         guard let branch = await out(["symbolic-ref", "-q", "--short", "HEAD"]) else {
@@ -136,7 +170,7 @@ enum AndarLand {
 
         // l4-8: marked before the tree is touched, so a daemon that dies mid-way finds it at its start (`AndarLandMarker.repair`)
         var marker = AndarLandMarker(andar: andar.id, paddockPath: paddock.path, branch: branch, baseCommit: precheck.baseCommit,
-                                     andarHead: precheck.andarHead, made: nil)
+                                     andarHead: precheck.andarHead, made: nil, daemon: run)
         guard marker.save(daemonRoot: daemonRoot) else {
             return .failed(tr("o marcador do landing não pôde ser gravado", "the landing's marker could not be written"))
         }
@@ -206,6 +240,8 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     var branch: String, baseCommit: String, andarHead: String
     /// The commit the apply created, once it did.
     var made: String?
+    /// l4-9: the daemon's run that is landing (`CommandRouter.andarRun`): its own start repair leaves it alone.
+    var daemon: UUID? = nil
 
     static func dir(daemonRoot: URL) -> URL { daemonRoot.appendingPathComponent("andar-landing") }
     static func file(_ andar: UUID, daemonRoot: URL) -> URL { dir(daemonRoot: daemonRoot).appendingPathComponent("\(andar.uuidString).json") }
@@ -230,37 +266,58 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
                                                    "the paddock was left mid-landing: see `git status` in the paddock")])
     }
 
-    /// At the daemon's start, each marker: a rebase or merge in progress aborted; then `checkout <branch>` only on a clean
-    /// tree whose HEAD is one of the marker's commits; else nothing touched and its andar returned (to block). Every marker
-    /// is removed (an unreadable one too) and told in `log`. No marker: nothing done.
-    static func repair(daemonRoot: URL, log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
-                       git: @Sendable ([String], URL) async -> ProcessResult? = { try? await RouterLoopHost.loopGit($0, in: $1, profile: nil) }) async -> [UUID] {
+    /// l4-9: the andar's block when the paddock has a rebase or a merge that is not this landing's (the owner's own).
+    static var alien: AndarBlock {
+        AndarBlock(.integradorOcupado, detail: [tr("o cercado tem uma operação git que não é do Collie: veja `git status`",
+                                                   "the paddock has a git operation that is not Collie's: see `git status`")])
+    }
+
+    /// At the daemon's start, each marker: a rebase or merge in progress aborted only when it is this landing's (l4-9: a
+    /// rebase onto `baseCommit` from `andarHead` or `baseCommit`, a merge of `andarHead`; any other is `alien`, nothing
+    /// touched); then `checkout <branch>` only on a clean tree whose HEAD is one of the marker's commits; else nothing
+    /// touched and its andar returned with its block. Every marker is removed (an unreadable one too) and told in `log`,
+    /// but a live one (`live`: this daemon's own landing), left as it is. No marker: nothing done.
+    static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false },
+                       log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
+                       git: @Sendable ([String], URL) async -> ProcessResult? = { try? await RouterLoopHost.loopGit($0, in: $1, profile: nil) }) async -> [(andar: UUID, block: AndarBlock)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: dir(daemonRoot: daemonRoot), includingPropertiesForKeys: nil)) ?? []
-        var stuck: [UUID] = []
+        var stuck: [(andar: UUID, block: AndarBlock)] = []
         for f in files.sorted(by: { $0.path < $1.path }) where f.pathExtension == "json" {
-            defer { try? FileManager.default.removeItem(at: f) }
             guard let m = (try? Data(contentsOf: f)).flatMap({ try? JSONDecoder().decode(AndarLandMarker.self, from: $0) }) else {
+                try? FileManager.default.removeItem(at: f)
                 log("andar landing marker \(f.lastPathComponent) unreadable: removed"); continue
             }
-            if await m.repaired(git: git) { log("andar \(m.andar.uuidString): landing cut off; paddock back on \(m.branch)") }
-            else { stuck.append(m.andar); log("andar \(m.andar.uuidString): landing cut off; paddock left as is (see git status in \(m.paddockPath))") }
+            if live(m) { continue }
+            defer { try? FileManager.default.removeItem(at: f) }
+            if let b = await m.repaired(git: git) {
+                stuck.append((m.andar, b)); log("andar \(m.andar.uuidString): landing cut off; paddock left as is (see git status in \(m.paddockPath))")
+            } else { log("andar \(m.andar.uuidString): landing cut off; paddock back on \(m.branch)") }
         }
         return stuck
     }
 
-    private func repaired(git: @Sendable ([String], URL) async -> ProcessResult?) async -> Bool {
+    /// nil: the paddock back on its branch; else the andar's block, the tree left as it is.
+    private func repaired(git: @Sendable ([String], URL) async -> ProcessResult?) async -> AndarBlock? {
         let d = URL(fileURLWithPath: paddockPath)
         func out(_ args: [String]) async -> String? {
             guard let r = await git(args, d), r.status == 0 else { return nil }
             return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard let g = await out(["rev-parse", "--absolute-git-dir"]) else { return false }
-        if Self.inProgress(gitDir: g) { _ = await git(["rebase", "--abort"], d) }
-        if await out(["rev-parse", "-q", "--verify", "MERGE_HEAD"]) != nil { _ = await git(["merge", "--abort"], d) }
+        guard let g = await out(["rev-parse", "--absolute-git-dir"]) else { return Self.stuck }
+        func read(_ name: String) -> String? {
+            (try? String(contentsOf: URL(fileURLWithPath: g).appendingPathComponent(name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let rebase = ["rebase-merge", "rebase-apply"].first { FileManager.default.fileExists(atPath: URL(fileURLWithPath: g).appendingPathComponent($0).path) }
+        let mergeHead = await out(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        // l4-9: only this landing's operation is aborted: the owner's own rebase or merge (its resolutions) stays
+        if let rebase, read("\(rebase)/onto") != baseCommit || !([andarHead, baseCommit].contains { $0 == read("\(rebase)/orig-head") }) { return Self.alien }
+        if let mergeHead, mergeHead != andarHead { return Self.alien }
+        if rebase != nil { _ = await git(["rebase", "--abort"], d) }
+        if mergeHead != nil { _ = await git(["merge", "--abort"], d) }
         guard await out(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"]) == "",
-              let h = await out(["rev-parse", "HEAD"]), ([baseCommit, andarHead] + (made.map { [$0] } ?? [])).contains(h) else { return false }
-        if await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch { return true }
-        return await git(["checkout", "-q", branch], d)?.status == 0
+              let h = await out(["rev-parse", "HEAD"]), ([baseCommit, andarHead] + (made.map { [$0] } ?? [])).contains(h) else { return Self.stuck }
+        if await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch { return nil }
+        return await git(["checkout", "-q", branch], d)?.status == 0 ? nil : Self.stuck
     }
 }
 
@@ -280,7 +337,8 @@ enum AndarLandFlow {
     static let maxRedo = 2
 
     static func run(andar: Andar, paddock: Paddock, daemonRoot: URL, integrators: PaddockIntegrators, runner: some AndarCheckRunner, host: some LoopHost,
-                    paddockHost: (any LoopHost)? = nil, wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
+                    paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil,
+                    wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                     nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
                     date: () -> Date = { Date() }) async -> Outcome {
@@ -300,7 +358,7 @@ enum AndarLandFlow {
             case let other: return .precheck(other)
             }
             switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, daemonRoot: daemonRoot, integrators: integrators,
-                                        host: host, paddockHost: paddockHost, wait: wait, poll: poll, now: now, nap: nap) {
+                                        host: host, paddockHost: paddockHost, busy: busy, run: run, wait: wait, poll: poll, now: now, nap: nap) {
             case .landed(let sha): return .landed(sha: sha, precheck: p)
             case .redo: continue
             case .blocked(let b): return .blocked(b)

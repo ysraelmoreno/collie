@@ -67,6 +67,8 @@ actor CommandRouter {
     var andarCreating: [UUID: Int] = [:]
     /// l4-6: the land flow in flight per andar (`andar.land`, `admin.andar.land`): one per andar; `andar.cancel` cancels it.
     var andarLandTasks: [UUID: Task<JSONValue, any Error>] = [:]
+    /// l4-9: this daemon's run, on the markers of its landings (`AndarLandMarker.daemon`).
+    let andarRun = UUID()
     /// l4-6: the tests' window: what runs the pre-check's test command (nil: `RouterLoopHost.runCheck` in a `CheckGate` slot).
     var andarCheckRunner: (any AndarCheckRunner)?
     /// x4: one in-flight mark (`andarSummoning`, `andarCreating`) off; the key leaves at zero.

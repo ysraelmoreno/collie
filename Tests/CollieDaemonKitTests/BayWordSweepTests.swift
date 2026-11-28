@@ -65,7 +65,7 @@ import CollieProtocol
         #expect(bad.isEmpty, "\(bad)")
     }
 
-    @MainActor @Test func nothingToSendSaysMandarAndThePanelKnowsItsStart() {
+    @MainActor @Test func nothingToSendTextIsWholeAndThePanelKnowsItsStart() {
         L10n.$override.withValue(.pt) { #expect(CommandRouter.nothingToSend(after: "Dev") == "Nada para mandar depois de @Dev.") }
         L10n.$override.withValue(.en) { #expect(CommandRouter.nothingToSend(after: "Dev") == "Nothing to send after @Dev.") }
         for m in ["Nada para mandar depois de @Dev.", "Nothing to send after @Dev."] {

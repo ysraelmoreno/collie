@@ -101,7 +101,7 @@ public struct Andar: Codable, Sendable, Equatable {
             case .aterrissado, .descartado: return false
             }
         }
-        /// The chip's text.
+        /// The chip's text (moved here from the app's `AndarActions.swift`).
         public var label: String {
             switch self {
             case .ativo: tr("ativo", "active")
@@ -110,7 +110,7 @@ public struct Andar: Codable, Sendable, Equatable {
             case .bloqueado: tr("bloqueado", "blocked")
             case .aguardandoPR: tr("aguardando PR", "awaiting PR")
             case .aterrissado: tr("aterrissado", "landed")
-            case .descartado: tr("descartado", "dropped")
+            case .descartado: tr("descartado", "discarded")
             }
         }
     }

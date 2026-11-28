@@ -8,17 +8,6 @@ import CollieTheme
 enum ChipKind: Equatable { case ok, info, warn, danger, muted }
 
 extension Andar.State {
-    var label: String {
-        switch self {
-        case .ativo: tr("ativo", "active")
-        case .pronto: tr("pronto", "ready")
-        case .verificando: tr("verificando", "checking")
-        case .bloqueado: tr("bloqueado", "blocked")
-        case .aguardandoPR: tr("aguardando PR", "awaiting PR")
-        case .aterrissado: tr("aterrissado", "landed")
-        case .descartado: tr("descartado", "discarded")
-        }
-    }
     var chip: ChipKind {
         switch self {
         case .ativo: .ok

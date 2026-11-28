@@ -511,14 +511,14 @@ actor NetworkService {
     func ruleList() async -> JSONValue { .array(await rules.all().map { Self.ruleJSON($0) }) }
 
     /// `mask`: credentials in the response headers hidden (for a terminal: a rule copied `--from` a flow keeps them).
-    static func ruleJSON(_ r: MapRule, mask: Bool = false) -> JSONValue {
+    static func ruleJSON(_ r: MapRule, mask: Bool = false, termName: String? = nil) -> JSONValue {
         var o: [String: JSONValue] = ["id": .string(r.id), "enabled": .bool(r.enabled), "delayMs": .number(Double(r.delayMs)),
                                       "match": json(r.match), "empty": .bool(r.match.isEmpty)]
         if let n = r.name { o["name"] = .string(n) }
         if let t = r.target { o["target"] = .string(t) }
         if let w = r.owner { o["owner"] = .string(w.uuidString) }
         if let c = r.creator { o["creator"] = .string(c.uuidString) }
-        if let reach = reach(r) { o["reach"] = .string(reach) }
+        if let reach = reach(r, termName: termName) { o["reach"] = .string(reach) }
         o["action"] = .string(r.action.kind)
         switch r.action {
         case .drop, .unknown: break
@@ -536,9 +536,15 @@ actor NetworkService {
         return .object(o)
     }
 
-    /// n10 (7): what a rule with no owner and no target reaches, for its card and `rule-list` (nil: it has one of them).
-    static func reach(_ r: MapRule) -> String? {
-        guard r.owner == nil, r.target == nil else { return nil }
+    /// n10 (7): what a rule with no owner and no target reaches, for its card and `rule-list` (nil: owned, untargeted).
+    /// n11: a targeted rule names its target (`host` says it is the whole Mac); `termName` labels a `term:` target.
+    static func reach(_ r: MapRule, termName: String? = nil) -> String? {
+        if let t = r.target {
+            if t == NetTarget.host.id { return tr("vale em: host (Mac inteiro)", "applies on: host (the whole Mac)") }
+            let label = NetTarget(id: t)?.kind == "terminal" ? "term:" + (termName ?? String(t.dropFirst(5))) : t
+            return tr("alvo: \(label)", "target: \(label)")
+        }
+        guard r.owner == nil else { return nil }
         return r.creator == nil
             ? tr("vale em todas as sessões, inclusive terminais de outros agentes; no host, não (lá só regras --target host)",
                  "applies to every session, other agents' terminals included; not on host (only --target host rules there)")
@@ -575,6 +581,8 @@ actor NetworkService {
 
     /// Serials being captured.
     var attached: [String] { Array(sessions.keys).sorted() }
+    /// n11: captured or with an attach under way (closing the last panel cancels both).
+    var attachedOrAttaching: [String] { Set(sessions.keys).union(attaching.keys).sorted() }
 
     /// `network.targets`: what could be captured now, each `{id, kind, label, state, reason?}`; lists, attaches nothing.
     /// Emulators online (and any attached one gone offline), booted simulators, the given live terminals, and `host`.

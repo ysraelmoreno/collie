@@ -116,12 +116,14 @@ extension CommandRouter {
         let rules = network.rules
         func visible(_ rule: MapRule) -> Bool {
             guard let me = caller else { return true }
+            // n11: a `--target host` rule mocks the whole Mac: the owner's alone (read, switch, remove, clear), from the app
+            if rule.target == NetTarget.host.id { return false }
             // n9: an app rule aimed at another terminal's `term:` is that terminal's business, not this one's
             if let t = rule.target, NetTarget(id: t)?.kind == "terminal", t != NetTarget.terminal(me.id).id { return false }
             return rule.owner == me.id || (own == nil && rule.owner == nil)
         }
         // n9: a terminal reads rules with credentials masked (a rule copied `--from` a flow carries its Set-Cookie)
-        func out(_ rule: MapRule) -> JSONValue { NetworkService.ruleJSON(rule, mask: caller != nil) }
+        func out(_ rule: MapRule) -> JSONValue { NetworkService.ruleJSON(rule, mask: caller != nil, termName: termName(rule.target)) }
         func seen(_ id: String) async throws -> MapRule {
             let rule = try await rules.rule(id)
             guard visible(rule) else { throw ProtocolError(code: .notFound, message: "No rule '\(id)'") }
@@ -170,7 +172,8 @@ extension CommandRouter {
     /// A terminal's rule turns on only with the user's Permitir on a card (the apps' `confirm` card); Negar or no
     /// answer: it stays off and the call is refused.
     private func approveRule(_ rule: MapRule, by me: TerminalRecord) async throws {
-        let card = Self.ruleCard(rule, by: me, paddockName: ws.paddocks.first { $0.id == me.paddockId }?.name ?? "")
+        let card = Self.ruleCard(rule, by: me, paddockName: ws.paddocks.first { $0.id == me.paddockId }?.name ?? "",
+                                 termName: termName(rule.target))
         guard await confirmCard(card, wait: config.ruleCardWait) else {
             throw ProtocolError(code: .unauthorized, message: "the user did not allow map rule '\(rule.id)'; it stays off (network.rule-list)")
         }
@@ -178,10 +181,16 @@ extension CommandRouter {
     }
 
     /// The confirm card of a terminal's rule. n10 (7): with no owner and no target, `scope` says where it applies
-    /// (`NetworkService.reach`), in the card's Alcance row.
-    static func ruleCard(_ rule: MapRule, by me: TerminalRecord, paddockName: String) -> AppCard {
+    /// (`NetworkService.reach`), in the card's Alcance row. n11: with a target, that row names it.
+    static func ruleCard(_ rule: MapRule, by me: TerminalRecord, paddockName: String, termName: String? = nil) -> AppCard {
         AppCard(kind: .confirm, paddock: me.paddockId ?? UUID(), paddockName: paddockName, app: "network", name: "Rede", base: nil,
-                call: String(cardText(rule).prefix(300)), command: "rule", by: me.id, scope: NetworkService.reach(rule))
+                call: String(cardText(rule).prefix(300)), command: "rule", by: me.id, scope: NetworkService.reach(rule, termName: termName))
+    }
+
+    /// n11: the name of the terminal a `term:` target points at (nil: not a terminal, or gone).
+    func termName(_ target: String?) -> String? {
+        guard let t = target, case .terminal(let id)? = NetTarget(id: t) else { return nil }
+        return ws.terminals.first { $0.id == id }?.name
     }
 
     /// Two lines, as the card shows them: the request ("GET api.example.com/pdp") and the response ("418 · 2 KB · atraso 300 ms").
@@ -329,10 +338,10 @@ extension CommandRouter {
     /// The last network panel closed: every capture that lives by a panel (emulators, simulators) stops and its device
     /// is restored (in the background: closing a panel must not wait on adb). n9: a `term:` (`summon --net`) is skipped:
     /// its environment points at its proxy for the terminal's whole life; `host` too: it is the app's (its banner,
-    /// `admin.network.detach-host`).
+    /// `admin.network.detach-host`). n11: an attach still under way is cancelled too (it undoes itself when it ends).
     func networkPanelClosed(_ p: Panel) async {
         guard !ws.panels.contains(where: { $0.pluginId == "network" }) else { return }
-        let network = network, serials = await network.attached.filter(Self.panelBound)   // these, not whatever is attached when the task runs
+        let network = network, serials = await network.attachedOrAttaching.filter(Self.panelBound)   // these, not whatever is attached when the task runs
         Task { for s in serials { _ = try? await network.detach(s) } }
     }
 

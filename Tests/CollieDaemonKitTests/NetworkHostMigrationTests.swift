@@ -380,7 +380,9 @@ private func activeRules(_ data: Data) -> [String] {
         #expect(appEn.contains("applies to every session, other agents' terminals included"), "\(appEn)")
         #expect(obj(NetworkService.ruleJSON(app))["reach"] == .string(NetworkService.reach(app)!))   // rule-list shows it too
         var targeted = app; targeted.target = "emulator-5554"
-        #expect(NetworkService.reach(targeted) == nil && CommandRouter.ruleCard(targeted, by: me, paddockName: "p").scope == nil)
+        // n11: a targeted rule names its target instead
+        let tPt = L10n.$override.withValue(.pt) { NetworkService.reach(targeted) }
+        #expect(tPt == "alvo: emulator-5554" && L10n.$override.withValue(.pt) { CommandRouter.ruleCard(targeted, by: me, paddockName: "p").scope } == tPt)
         #expect(CommandRouter.cardText(agent).split(separator: "\n").count == 2)   // the request and response lines as before
     }
 

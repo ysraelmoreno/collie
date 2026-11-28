@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the andares wave 4 (docs/superpowers/specs/andares-4/l4-*.md): scripts/check-andares-4.sh l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13|l4-14|l4-15|l4-16|l4-17
+# Checks of the andares wave 4 (docs/superpowers/specs/andares-4/l4-*.md): scripts/check-andares-4.sh l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13|l4-14|l4-15|l4-16|l4-17|l4-18
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13|l4-14|l4-15|l4-16|l4-17}"
+ID="${1:?l4-1|l4-2|l4-3|l4-4|l4-5|l4-6|l4-7|l4-8|l4-9|l4-10|l4-11|l4-12|l4-13|l4-14|l4-15|l4-16|l4-17|l4-18}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -62,5 +62,8 @@ case "$ID" in
         swift_min 76 --filter AndarLandAlienOpRetryTests --filter AndarFinalWarningCardTests --filter AndarActionsTests --filter AndarLandDroppedMarkerTableTests --filter AndarLandDroppedRepairTests --filter AndarLandFinalStateMarkerTests --filter AndarLandMarkerLifecycleTests --filter AndarLandRepairTests --filter AndarLandShepherdTests --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
   l4-17) suite AndarLandOrphanMarkerTests; suite AndarLandAlienOpRetryTests
         swift_min 85 --filter AndarLandOrphanMarkerTests --filter AndarLandAlienOpRetryTests --filter AndarFinalWarningCardTests --filter AndarActionsTests --filter AndarLandDroppedMarkerTableTests --filter AndarLandDroppedRepairTests --filter AndarLandFinalStateMarkerTests --filter AndarLandMarkerLifecycleTests --filter AndarLandRepairTests --filter AndarLandShepherdTests --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
+  l4-18) suite AndarLandOrphanMarkerTests; suite AndarLandAlienOpRetryTests
+        if grep -nE 'state: *\.descartado|state = *\.descartado' Sources/CollieDaemonKit/AndarLandCommands.swift Sources/CollieDaemonKit/Work/AndarLand.swift Sources/CollieDaemonKit/AndarCommands.swift >&2; then echo "codigo do daemon nao escreve .descartado (spec l4-18)" >&2; exit 1; fi
+        swift_min 87 --filter AndarLandOrphanMarkerTests --filter AndarLandAlienOpRetryTests --filter AndarFinalWarningCardTests --filter AndarActionsTests --filter AndarLandDroppedMarkerTableTests --filter AndarLandDroppedRepairTests --filter AndarLandFinalStateMarkerTests --filter AndarLandMarkerLifecycleTests --filter AndarLandRepairTests --filter AndarLandShepherdTests --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

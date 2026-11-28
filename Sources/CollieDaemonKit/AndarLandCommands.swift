@@ -10,7 +10,7 @@ import CollieProtocol
 extension CommandRouter {
     private func landError(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
 
-    func andarLandCommand(_ op: String, _ a: Andar, paddock p: Paddock, by shepherd: UUID?, owner: Bool) async throws -> JSONValue {
+    func andarLandCommand(_ op: String, _ a: Andar, paddock p: Paddock, by shepherd: UUID?, owner: Bool, approved: String? = nil) async throws -> JSONValue {
         switch op {
         case "andar.ready":
             switch a.state {
@@ -40,11 +40,79 @@ extension CommandRouter {
                 throw landError(tr("o andar '\(a.name)' está \(a.state.label): não aterrissa", "the andar '\(a.name)' is \(a.state.label): it does not land"))
             }
             let id = a.id
-            let t = Task { try await self.andarLandFlow(id, paddock: p, by: shepherd, owner: owner) }
+            let t = Task { try await self.andarLandFlow(id, paddock: p, by: shepherd, owner: owner, approved: approved) }
             andarLandTasks[id] = t
             defer { andarLandTasks[id] = nil }
             return try await t.value
         }
+    }
+
+    /// r5-5: `admin.andar.cards`, every andar's landing card in the workspace by `createdAt` then name; `current` false
+    /// once the andar moved on (a new commit, another state): the app shows it stale, an answer to it is refused.
+    func andarCards() async -> JSONValue {
+        let iso = ISO8601DateFormatter()
+        var rows: [(at: Date, name: String, row: JSONValue)] = []
+        for a in ws.andares {
+            guard let d = a.decision, let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { continue }
+            let head = await andarHead(a, paddock: p)
+            var pc: [String: JSONValue] = ["baseCommit": .string(String(d.baseCommit.prefix(12))), "andarHead": .string(String(d.andarHead.prefix(12)))]
+            if let k = a.precheck, k.andarHead == d.andarHead, k.baseCommit == d.baseCommit {
+                pc["mode"] = .string(k.mode.rawValue); pc["tests"] = .string(k.tests)
+            }
+            var o: [String: JSONValue] = [
+                "card": .string(d.id.uuidString), "paddock": .string(p.id.uuidString), "paddockName": .string(p.name),
+                "andar": .string(a.name), "branch": .string(a.branch), "reasons": .array(d.reasons.map { .string($0) }),
+                "curator": .array(d.curator.map { .string($0) }), "createdAt": .string(iso.string(from: d.createdAt)),
+                "precheck": .object(pc), "current": .bool(head.map { d.isCurrent(for: a, headNow: $0) } ?? false),
+            ]
+            if let s = d.stats { o["stats"] = .object(["files": .number(Double(s.files)), "lines": .number(Double(s.lines))]) }
+            rows.append((d.createdAt, a.name, .object(o)))
+        }
+        rows.sort { $0.at != $1.at ? $0.at < $1.at : $0.name < $1.name }
+        return .object(["cards": .array(rows.map(\.row))])
+    }
+
+    /// r5-5: `admin.andar.answer`, the owner's answer to the card `card` of `a` (only the app: `admin.*` refuses a
+    /// terminal's token). The id must be the andar's card now (an old screen is a `conflict`). `deny` drops the card, the
+    /// andar `pronto` with its pre-check. `allow` lands only while the card is current (same head, `pronto`): the owner's
+    /// flow (`admin.andar.land`: the kept pre-check when it still holds for the pair, else a new one, never the risk nor
+    /// the curator again), bound to the card's head; an andar that moved loses the card and nothing lands.
+    func answerAndarCard(_ r: Request, _ a: Andar, paddock p: Paddock) async throws -> JSONValue {
+        let allow = flag(r, "allow"), deny = flag(r, "deny")
+        guard allow != deny else { throw landError(tr("responda com --allow ou --deny (um dos dois)", "answer with --allow or --deny (one of them)")) }
+        let card = try need(r, "card")
+        let stale = ProtocolError(code: .conflict, message: tr("este card não é mais o do andar; recarregue", "this card is no longer the andar's; reload"))
+        let busy = ProtocolError(code: .conflict, message: tr("o andar '\(a.name)' já está em andamento", "the andar '\(a.name)' is already in progress"))
+        guard let d = a.decision, d.id.uuidString.caseInsensitiveCompare(card) == .orderedSame else { throw stale }
+        guard andarLandTasks[a.id] == nil else { throw busy }
+        if deny {
+            try await clearCard(a.id)
+            return .object(["denied": .bool(true), "name": .string(a.name), "state": .string(a.state.rawValue)])
+        }
+        let head = await andarHead(a, paddock: p)
+        // after the await (the actor is reentrant): still this card, no landing started meanwhile; from here to the
+        // landing's task no await, so a second `allow` finds the task
+        guard let now = ws.andares.first(where: { $0.id == a.id }), now.decision == d else { throw stale }
+        guard andarLandTasks[a.id] == nil else { throw busy }
+        guard let head, d.isCurrent(for: now, headNow: head) else {
+            try await clearCard(a.id)
+            throw ProtocolError(code: .conflict, message: AndarLandFlow.headChanged)
+        }
+        return try await andarLandCommand("andar.land", now, paddock: p, by: nil, owner: true, approved: d.andarHead)
+    }
+
+    private func andarHead(_ a: Andar, paddock p: Paddock) async -> String? {
+        let git = fieldGit(p)
+        return (try? await git.laneGit(["rev-parse", "--verify", "\(a.branch)^{commit}"], in: git.dir))
+            .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+    }
+
+    private func clearCard(_ id: UUID) async throws {
+        guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { return }
+        ws.andares[i].decision = nil
+        let a = ws.andares[i], hub = hub
+        try await persist()
+        Task { await hub.emit(.andar(a)) }
     }
 
     /// Cancels the land flow of `id` (if any) and waits for its end: its pre-check worktree removed, the andar `pronto`.
@@ -183,7 +251,8 @@ extension CommandRouter {
     }
 
     /// The flow: config, pre-check (and for the owner, the landing), then the andar's state from the outcome, persisted.
-    private func andarLandFlow(_ id: UUID, paddock p: Paddock, by shepherd: UUID?, owner: Bool) async throws -> JSONValue {
+    /// r5-5: `approved`, the andar head the owner's card answer said yes to: any other head is not landed.
+    private func andarLandFlow(_ id: UUID, paddock p: Paddock, by shepherd: UUID?, owner: Bool, approved: String? = nil) async throws -> JSONValue {
         guard let a = ws.andares.first(where: { $0.id == id }) else { throw ProtocolError(code: .notFound, message: "andar sumiu") }
         let land: AndarLandConfig
         switch await AndarLandConfig.load(paddock: p) {
@@ -239,6 +308,7 @@ extension CommandRouter {
         var out: AndarLandFlow.Outcome?
         let head = (try? await host.laneGit(["rev-parse", "--verify", "\(a.branch)^{commit}"], in: URL(fileURLWithPath: p.repoRoot)))
             .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+        if let approved, head != approved { return try await settle(id, .failed(AndarLandFlow.headChanged), marker: true) }
         if let pc = a.precheck, let head, pc.matches(base: land.baseCommit, head: head, mode: rules.mode) {
             switch await AndarLand.land(andar: a, paddock: p, precheck: pc, rules: rules, daemonRoot: config.paths.root,
                                         integrators: integrators, host: host, paddockHost: paddockHost, busy: busy, run: run, keepMarker: true) {
@@ -249,7 +319,7 @@ extension CommandRouter {
             }
         }
         if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, daemonRoot: config.paths.root, integrators: integrators, runner: runner, host: host,
-                                                    paddockHost: paddockHost, busy: busy, run: run, keepMarker: true) }
+                                                    paddockHost: paddockHost, busy: busy, run: run, keepMarker: true, head: approved) }
         return try await settle(id, out ?? .failed("internal"), marker: true)
     }
 

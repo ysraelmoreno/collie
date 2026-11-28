@@ -791,6 +791,15 @@ public enum Commands {
                     params: [ParamSpec("paddock", .string, required: true, help: "Paddock id"),
                              ParamSpec("name", .string, positional: true, required: true, help: "Andar name")],
                     timeoutSeconds: 120, exposedToMCP: false),
+        // Andares, wave 5: the owner's answer to a landing that asked (never a terminal's command)
+        CommandSpec(name: "admin.andar.cards", summary: "List the andar landing cards waiting for the owner (app only)",
+                    timeoutSeconds: 30, exposedToMCP: false),
+        CommandSpec(name: "admin.andar.answer", summary: "Answer an andar's landing card: --allow lands the asked pair, --deny drops the card (app only)",
+                    params: [ParamSpec("paddock", .string, required: true, help: "Paddock id"),
+                             ParamSpec("name", .string, positional: true, required: true, help: "Andar name"),
+                             ParamSpec("card", .string, required: true, help: "The card's id, as shown"),
+                             ParamSpec("allow", .flag, help: "Land it"), ParamSpec("deny", .flag, help: "Drop the card; the andar stays ready")],
+                    timeoutSeconds: 1800, exposedToMCP: false),
         // Network n5: the whole Mac through the proxy, the owner's alone (never a terminal, never MCP)
         CommandSpec(name: "admin.network.attach-host", summary: "Capture the whole Mac's HTTP(S) through the system proxy, only for the allowed hosts; trusts Collie's CA in your login keychain (macOS asks) (app only)",
                     params: [ParamSpec("only", .string, required: true, help: "Allowed hosts, comma-separated globs (api.example.com,*.example.dev); every other host is a tunnel, never opened nor kept")],

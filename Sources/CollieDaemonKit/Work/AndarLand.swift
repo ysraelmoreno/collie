@@ -500,6 +500,9 @@ enum AndarLandFlow {
         }
     }
 
+    /// r5-5: the andar got a commit after its card was shown.
+    static var headChanged: String { tr("o andar mudou depois da pergunta: peça de novo", "the andar changed after the question: ask again") }
+
     static var baseChanged: AndarBlock {
         AndarBlock(.baseMudou, detail: [tr("a base mudou \(maxRedo + 1) vezes durante o landing", "the base changed \(maxRedo + 1) times during the landing")])
     }
@@ -509,13 +512,15 @@ enum AndarLandFlow {
                     wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                     nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
-                    date: () -> Date = { Date() }) async -> Outcome {
+                    date: () -> Date = { Date() }, head: String? = nil) async -> Outcome {
         for _ in 0...maxRedo {
             let rules: LandRules, p: AndarPrecheck
             switch await round(andar: andar, paddock: paddock, daemonRoot: daemonRoot, runner: runner, host: host, date: date) {
             case .green(let r, let g): rules = r; p = g
             case .end(let o): return o
             }
+            // r5-5: the owner's "yes" counts for the head it was shown; a newer one is never landed by it
+            if let head, p.andarHead != head { return .failed(headChanged) }
             switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, daemonRoot: daemonRoot, integrators: integrators,
                                         host: host, paddockHost: paddockHost, busy: busy, run: run, keepMarker: keepMarker, wait: wait, poll: poll, now: now, nap: nap) {
             case .landed(let sha): return .landed(sha: sha, precheck: p)

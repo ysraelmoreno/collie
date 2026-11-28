@@ -200,6 +200,11 @@ extension CommandRouter {
                 throw ProtocolError(code: .notFound, message: "nenhum andar '\(name)' neste cercado")
             }
             return try await andarLandCommand(op, a, paddock: p, by: shepherd, owner: r.command.hasPrefix("admin."))
+        case "andar.answer" where r.command == "admin.andar.answer":   // r5-5: the owner's alone
+            guard let a = ws.andares.first(where: { $0.paddockId == p.id && $0.name == name }) else {
+                throw ProtocolError(code: .notFound, message: "nenhum andar '\(name)' neste cercado")
+            }
+            return try await answerAndarCard(r, a, paddock: p)
         default: throw ProtocolError(code: .internal, message: "'\(r.command)' not implemented yet")
         }
     }

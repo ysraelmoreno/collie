@@ -1025,7 +1025,8 @@ actor CommandRouter {
         case "admin.sandbox": return try await setSandboxMode(str(r, "mode"))
         case "admin.fonts": return try setGoogleFonts(str(r, "download"))
         case "admin.paddock.trust-loops": return try await trustLoops(r)
-        case "admin.andar.list", "admin.andar.new", "admin.andar.drop", "admin.andar.ready", "admin.andar.land", "admin.andar.cancel":
+        case "admin.andar.cards": return await andarCards()
+        case "admin.andar.list", "admin.andar.new", "admin.andar.drop", "admin.andar.ready", "admin.andar.land", "admin.andar.cancel", "admin.andar.answer":
             return try await adminAndarCommand(r)
         case "admin.network.attach-host": return try await network.attachHost(only: NetworkService.listArg(r.args["only"]))
         case "admin.network.detach-host": return try await network.detachHost(removeCA: !flag(r, "keep-ca"))   // n10: removed by default

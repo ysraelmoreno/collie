@@ -196,7 +196,7 @@ private func both<T>(_ f: () -> T) -> (pt: T, en: T) {
         #expect(t.en == ["active", "ready", "checking", "blocked", "awaiting PR", "landed", "discarded"])
     }
 
-    @Test func discardWarning() {
+    @MainActor @Test func discardWarning() {
         let t = both { BayActions.armedNotice }
         #expect(t.pt == "Clique de novo para descartar. Um patch das mudanças fica guardado.")
         #expect(t.en == "Click again to discard. A patch of the changes is kept.")

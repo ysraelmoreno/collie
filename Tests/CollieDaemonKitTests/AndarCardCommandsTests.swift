@@ -90,7 +90,8 @@ private final class Rig: @unchecked Sendable {
         try commit(file, text, in: andarDir())
         let land = await shepherd("andar.land")
         #expect(land.ok, "\(land)")
-        return try #require(await andar()?.decision)
+        let a = await andar()
+        return try #require(a?.decision)
     }
     func andarDir() -> URL { f.repo.appendingPathComponent(".collie/paddocks/andar-x") }
     func andar() async -> Andar? { await d.router.cardTestsAndares().first { $0.name == "x" } }
@@ -147,9 +148,12 @@ private func strings(_ v: JSONValue?) -> [String] {
 
     @Test func cardsEmptyWithoutCards() async throws {
         try await withRig { r in
-            #expect(try await r.cards().isEmpty)
-            #expect(await r.shepherd("andar.new").ok)
-            #expect(try await r.cards().isEmpty)
+            let none = try await r.cards()
+            #expect(none.isEmpty)
+            let made = await r.shepherd("andar.new")
+            #expect(made.ok)
+            let still = try await r.cards()
+            #expect(still.isEmpty)
         }
     }
 
@@ -159,7 +163,8 @@ private func strings(_ v: JSONValue?) -> [String] {
             let q = Paddock(id: UUID(), name: "q", repoRoot: r.f.repo.path, path: r.f.paddock.path, branch: "collie/q", baseBranch: "main")
             await r.d.router.cardTestsAdd(q)
             try await r.d.router.cardTestsEdit("x") { $0.paddockId = q.id }
-            let c = try #require(try await r.cards().first)
+            let cards = try await r.cards()
+            let c = try #require(cards.first)
             #expect(c["paddockName"] == .string("q") && c["paddock"] == .string(q.id.uuidString))
         }
     }
@@ -168,7 +173,8 @@ private func strings(_ v: JSONValue?) -> [String] {
         try await withRig { r in
             _ = try await r.asked()
             try r.commit("y.txt", "y\n", in: r.andarDir())
-            let c = try #require(try await r.cards().first)
+            let cards = try await r.cards()
+            let c = try #require(cards.first)
             #expect(c["current"] == .bool(false))
         }
     }
@@ -186,7 +192,8 @@ private func strings(_ v: JSONValue?) -> [String] {
             #expect(after != before && obj(out)["sha"] == .string(after))
             let a = try #require(await r.andar())
             #expect(a.state == .aterrissado && a.decision == nil && r.runner.calls == 1)
-            #expect(try await r.cards().isEmpty)
+            let left = try await r.cards()
+            #expect(left.isEmpty)
         }
     }
 
@@ -223,7 +230,8 @@ private func strings(_ v: JSONValue?) -> [String] {
             #expect(out.ok && obj(out)["denied"] == .bool(true), "\(out)")
             let a = try #require(await r.andar())
             #expect(a.decision == nil && a.state == .pronto && a.precheck == pc && pc != nil)
-            #expect(try await r.head(r.f.paddock) == before && r.runner.calls == 1)
+            let now = try await r.head(r.f.paddock)
+            #expect(now == before && r.runner.calls == 1)
         }
     }
 
@@ -238,7 +246,8 @@ private func strings(_ v: JSONValue?) -> [String] {
                 #expect(!out.ok && out.error?.code == .conflict && out.error?.message.contains("recarregue") == true, "\(out)")
             }
             let a = try #require(await r.andar())
-            #expect(a.decision == d && a.state == .pronto && try await r.head(r.f.paddock) == before)
+            let now = try await r.head(r.f.paddock)
+            #expect(a.decision == d && a.state == .pronto && now == before)
         }
     }
 
@@ -250,7 +259,8 @@ private func strings(_ v: JSONValue?) -> [String] {
             let out = try await r.answer(d.id.uuidString, allow: true)
             #expect(!out.ok && out.error?.code == .conflict && out.error?.message == AndarLandFlow.headChanged, "\(out)")
             let a = try #require(await r.andar())
-            #expect(a.decision == nil && a.state == .pronto && try await r.head(r.f.paddock) == before && r.runner.calls == 1)
+            let now = try await r.head(r.f.paddock)
+            #expect(a.decision == nil && a.state == .pronto && now == before && r.runner.calls == 1)
         }
     }
 
@@ -264,7 +274,8 @@ private func strings(_ v: JSONValue?) -> [String] {
             guard case .object(let b)? = obj(out)["blocked"] else { Issue.record("not blocked: \(out)"); return }
             #expect(b["kind"] == .string("conflito") && strings(b["detail"]).contains("c.txt"), "\(out)")
             let a = try #require(await r.andar())
-            #expect(a.state == .bloqueado && a.decision == nil && a.precheck == pc && try await r.head(r.f.paddock) == before)
+            let now = try await r.head(r.f.paddock)
+            #expect(a.state == .bloqueado && a.decision == nil && a.precheck == pc && now == before)
         }
     }
 
@@ -288,7 +299,7 @@ private func strings(_ v: JSONValue?) -> [String] {
     }
 
     @Test func noShepherdCommandTakesAllowOrCard() {
-        let hits = Commands.builtIn.filter { $0.shepherdOnly && $0.params.contains { ["allow", "card"].contains($0.name) } }.map(\.name)
+        let hits = Commands.all.filter { $0.shepherdOnly && $0.params.contains { ["allow", "card"].contains($0.name) } }.map(\.name)
         #expect(hits.isEmpty, "\(hits)")
         for name in ["admin.andar.cards", "admin.andar.answer"] {
             let s = Commands.spec(name)
@@ -321,10 +332,12 @@ private func strings(_ v: JSONValue?) -> [String] {
             try FakeHome.git(["init", "-q", "--bare", bare.path], in: r.f.home)
             try FakeHome.git(["remote", "add", "origin", bare.path], in: r.f.repo)
             let d = try await r.asked()
-            #expect(try await r.answer(d.id.uuidString, allow: true).ok)
+            let out = try await r.answer(d.id.uuidString, allow: true)
+            #expect(out.ok, "\(out)")
             let refs = try await GitRunner.run(["for-each-ref"], in: bare).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             #expect(refs.isEmpty, "pushed: \(refs)")
-            #expect(await r.andar()?.state == .aterrissado)
+            let st = await r.andar()?.state
+            #expect(st == .aterrissado)
         }
     }
 }

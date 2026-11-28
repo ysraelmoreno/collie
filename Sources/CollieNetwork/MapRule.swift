@@ -19,6 +19,9 @@ public struct MapRule: Codable, Equatable, Sendable {
     /// n10: the terminal whose agent made an untargeted rule through a panel (no `owner`: it stays visible to the app and
     /// other leashed agents). Such a rule never applies to another terminal's `term:` nor to `host`. nil: the app's.
     public var creator: UUID?
+    /// n15: the session whose real flow a terminal copied (`rule-add --from`) when it is not that terminal's own `term:`;
+    /// its secrets were masked at creation. Such a rule never applies on its creator's `term:`. nil: not copied, or the app's.
+    public var copiedFrom: String?
 
     /// Empty fields match anything; an empty `Match` matches every request.
     public struct Match: Codable, Equatable, Sendable {
@@ -68,9 +71,9 @@ public struct MapRule: Codable, Equatable, Sendable {
     }
 
     public init(id: String, name: String?, enabled: Bool, match: Match, action: Action, delayMs: Int = 0,
-                owner: UUID? = nil, target: String? = nil, creator: UUID? = nil) {
+                owner: UUID? = nil, target: String? = nil, creator: UUID? = nil, copiedFrom: String? = nil) {
         self.id = id; self.name = name; self.enabled = enabled; self.match = match; self.action = action; self.delayMs = delayMs
-        self.owner = owner; self.target = target; self.creator = creator
+        self.owner = owner; self.target = target; self.creator = creator; self.copiedFrom = copiedFrom
     }
 
     /// The new fields are lenient: an unreadable owner or target (another build's) is nil, never the rule file lost.
@@ -82,6 +85,7 @@ public struct MapRule: Codable, Equatable, Sendable {
         owner = try? c.decodeIfPresent(UUID.self, forKey: .owner)
         target = try? c.decodeIfPresent(String.self, forKey: .target)
         creator = try? c.decodeIfPresent(UUID.self, forKey: .creator)
+        copiedFrom = try? c.decodeIfPresent(String.self, forKey: .copiedFrom)
     }
 
     public static let maxRules = 100
@@ -95,6 +99,7 @@ public struct MapRule: Codable, Equatable, Sendable {
     /// session; nil: the shared file, read by emulators and simulators (untargeted rules and those of an emulator or
     /// simulator: each addon skips another target's, `collie_target`). A `term:` or `host` rule is never in the shared file.
     /// A `term:` file: its own rules and the untargeted ones, but never an untargeted rule another agent made (`creator`).
+    /// n15: nor its creator's own untargeted rule copied from another session's real flow (`copiedFrom`).
     /// n10: the `host` file holds only the owner's rules aimed at `host` (no `owner`, no `creator`): an untargeted rule,
     /// a terminal's or an agent's never reaches the whole Mac.
     public static func activeFile(_ rules: [MapRule], target: String? = nil) -> Data {
@@ -105,7 +110,7 @@ public struct MapRule: Codable, Equatable, Sendable {
             if target == host { return r.target == host && r.owner == nil && r.creator == nil }
             guard let t = r.target else {
                 guard let target, let c = r.creator else { return true }
-                return target == "term:" + c.uuidString
+                return target == "term:" + c.uuidString && r.copiedFrom == nil
             }
             return target == nil ? !t.hasPrefix("term:") && t != host : t == target
         }

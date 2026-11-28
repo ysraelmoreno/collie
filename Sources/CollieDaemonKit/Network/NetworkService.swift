@@ -472,8 +472,45 @@ actor NetworkService {
     static let secretHeaders: Set<String> = ["authorization", "proxy-authorization", "cookie", "set-cookie"]
     static let maskedValue = "••• (masked; --reveal on your own term:)"
 
+    /// n15: also `*-token` and `*-key` (X-Auth-Token, X-Api-Key).
+    static func isSecretHeader(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return secretHeaders.contains(n) || n.hasSuffix("-token") || n.hasSuffix("-key")
+    }
+
     static func hideSecrets(_ hs: [Header]) -> [Header] {
-        hs.map { secretHeaders.contains($0.name.lowercased()) ? Header(name: $0.name, value: maskedValue) : $0 }
+        hs.map { isSecretHeader($0.name) ? Header(name: $0.name, value: maskedValue) : $0 }
+    }
+
+    /// n15: a body field that names a credential (`access_token`, `password`, `apiKey`, `sessionId`…).
+    static func isSecretField(_ key: String) -> Bool {
+        let k = key.lowercased()
+        return ["token", "secret", "password", "passwd", "cookie", "session", "authorization", "credential"].contains { k.contains($0) }
+            || k.hasSuffix("key")
+    }
+
+    /// n15: a body copied from another session's real flow, with its secrets masked: JSON, every secret field's value
+    /// (at any depth); text, `k=v` / `k: v` pairs with a secret key and JWTs. A body that is not UTF-8 text cannot be
+    /// checked and is dropped (nil): the agent passes `--body`/`--body-file` instead.
+    /// ponytail: key-name heuristic; a secret under an innocent key in free text passes. Swap for an allowlist if it matters.
+    static func hideBodySecrets(_ d: Data) -> Data? {
+        if let j = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) {
+            func walk(_ v: Any) -> Any {
+                if let o = v as? [String: Any] { return o.reduce(into: [String: Any]()) { $0[$1.key] = isSecretField($1.key) ? maskedValue : walk($1.value) } }
+                if let a = v as? [Any] { return a.map(walk) }
+                return v
+            }
+            return try? JSONSerialization.data(withJSONObject: walk(j), options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])
+        }
+        guard var s = String(data: d, encoding: .utf8) else { return nil }
+        let words = "token|secret|password|passwd|cookie|session|authorization|credential|key"
+        for (pattern, template) in [
+            (#"(?i)([\w.-]*(?:"# + words + #")[\w.-]*["']?\s*[=:]\s*["']?)[^&\s"',;<>]+"#, "$1" + maskedValue),
+            (#"eyJ[\w-]+\.[\w-]+\.[\w-]*"#, maskedValue),
+        ] {
+            s = s.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        return Data(s.utf8)
     }
 
     static func masked(_ f: Flow) -> Flow {
@@ -493,7 +530,9 @@ actor NetworkService {
     /// A rule from `network.rule-add`'s args. `from` (a flow of `serial`) gives status, headers (no content-encoding,
     /// content-length or transfer-encoding) and the decoded body; the other args override it. `bodyFile`: the bytes of
     /// `--body-file`, read by the router (which checks the caller may read it). No Content-Type given: guessed from the body.
-    func makeRule(_ a: [String: JSONValue], bodyFile: Data?, serial: String?) throws(ProtocolError) -> MapRule {
+    /// n15 `maskFrom`: a terminal copying another session's flow: the copied headers and body go masked (`hideSecrets`,
+    /// `hideBodySecrets`) and the rule keeps where it came from (`copiedFrom`). What the caller passes itself stays as given.
+    func makeRule(_ a: [String: JSONValue], bodyFile: Data?, serial: String?, maskFrom: Bool = false) throws(ProtocolError) -> MapRule {
         func s(_ k: String) -> String? { if case .string(let v)? = a[k], !v.isEmpty { v } else { nil } }
         func on(_ k: String) -> Bool { a[k] == .bool(true) }
         var status = 200, headers: [Header] = [], body: Data?
@@ -509,6 +548,7 @@ actor NetworkService {
                 }
                 body = d
             }
+            if maskFrom { headers = Self.hideSecrets(headers); body = body.flatMap(Self.hideBodySecrets) }
         }
         if let st = try DeviceService.int(a, "status", 0...999) { status = st }
         for h in try Self.headerArgs(a["header"]) {
@@ -547,7 +587,8 @@ actor NetworkService {
             action = try Self.remoteAction(url)
         }
         return MapRule(id: MapRule.makeID(), name: s("name"), enabled: !on("disabled"), match: match, action: action,
-                       delayMs: try DeviceService.int(a, "delay", 0...MapRule.maxDelayMs) ?? 0)
+                       delayMs: try DeviceService.int(a, "delay", 0...MapRule.maxDelayMs) ?? 0,
+                       copiedFrom: maskFrom && s("from") != nil ? serial : nil)
     }
 
     /// `--remote`: `https://localhost:3000/v2`, or `localhost:3000` (the request's scheme kept). A path other than `/` is
@@ -575,6 +616,7 @@ actor NetworkService {
         if let t = r.target { o["target"] = .string(t) }
         if let w = r.owner { o["owner"] = .string(w.uuidString) }
         if let c = r.creator { o["creator"] = .string(c.uuidString) }
+        if let f = r.copiedFrom { o["copiedFrom"] = .string(f) }
         if let reach = reach(r, termName: termName) { o["reach"] = .string(reach) }
         o["action"] = .string(r.action.kind)
         switch r.action {

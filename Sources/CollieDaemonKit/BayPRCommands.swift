@@ -72,10 +72,12 @@ extension CommandRouter {
         // f6-1: the repo's hooks run only from `<common>/hooks` (closed to the agent's sandbox); that dir is then pinned by
         // `-c core.hooksPath` so config changed after this check can't redirect it. Any other dir: the push runs without hooks.
         // Decision: `hooksIgnored` only when the ignored dir exists (no folder, no hook skipped, nothing to warn about).
-        let paths = (try? await GitRunner.$sandbox.withValue(nil) {
+        let where_: ProcessResult? = try? await GitRunner.$sandbox.withValue(nil) {
             try await GitRunner.run(["rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-common-dir"],
                                     in: dir, timeout: .seconds(10), repoHooks: true)
-        }).flatMap { $0.status == 0 ? $0.stdout.split(separator: "\n").map(String.init) : nil } ?? []
+        }
+        var paths: [String] = []
+        if let where_, where_.status == 0 { paths = where_.stdout.split(separator: "\n").map(String.init) }
         let hooksDir = paths.first ?? ""
         let trusted = paths.count == 2 && BayPRHooks.trusted(hooksDir: hooksDir, commonDir: paths[1])
         let pinned = trusted ? BayPRHooks.real(hooksDir).map { ["-c", "core.hooksPath=\($0)"] } ?? [] : []

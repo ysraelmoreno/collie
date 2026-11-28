@@ -259,10 +259,11 @@ extension CommandRouter {
         case .success(let c): land = c
         case .failure(let e): throw e
         }
-        guard let rules = land.rules else {
+        guard let input = land.input else {
             throw landError(tr("landing validado desligado: acrescente `factory.land` ao collie-work.json do cercado",
                                "validated landing is off: add `factory.land` to the paddock's collie-work.json"))
         }
+        let rules = input.land
         if a.state == .ativo { moveAndar(id, .pronto) }   // design: `ativo → pronto` implicit when the owner asks to land
         // r5-4: a new land judges a new pair: the old card goes (the new one, if any, replaces it)
         if let i = ws.andares.firstIndex(where: { $0.id == id }) { ws.andares[i].decision = nil }
@@ -301,7 +302,7 @@ extension CommandRouter {
             case .green(let g, _):
                 // r5-4: `auto` within the limits lands now (no agent lands without the file's conditions); else the owner's card
                 let judge = andarCurator ?? { a, p, pc, stats in await AndarCurator.judge(andar: a, paddock: p, precheck: pc, diff: stats, host: host) }
-                let after = await AndarLandFlow.afterGreen(andar: a, paddock: p, precheck: g, rules: rules, daemonRoot: config.paths.root,
+                let after = await AndarLandFlow.afterGreen(andar: a, paddock: p, precheck: g, input: input, daemonRoot: config.paths.root,
                                                            integrators: integrators, runner: runner, host: host,
                                                            curator: { pc, stats in await judge(a, p, pc, stats) },
                                                            autoPin: { [self] in await self.paddockAutoPin(pid) },
@@ -403,43 +404,55 @@ extension CommandRouter {
     /// r5-8: the pin the landing checks, read when it decides.
     func paddockAutoPin(_ id: UUID) -> String? { ws.paddocks.first { $0.id == id }?.autoPin }
 
-    /// r5-8: `admin.paddock.auto-pin` (app only: no terminal command writes `autoPin`). Pins the `factory.land.auto` at the
-    /// paddock's HEAD now; `--clear` drops the pin; `--show` only reads (the pin, the HEAD's rule, whether they match).
+    /// r5-8: `admin.paddock.auto-pin` (app only: no terminal command writes `autoPin`). r5-9: `--show` only reads (the
+    /// pin, the HEAD's whole `LandPinInput` as `rule`, its full `hash`, whether they match); pinning needs `expect`, the
+    /// `hash` of the `--show` the owner saw, and writes only when the HEAD's input hashes to it now (else `conflict`, nothing
+    /// written): what is pinned is what was shown, never a rule an agent committed after. `--clear` drops the pin.
     func autoPinCommand(_ r: Request) async throws -> JSONValue {
         guard let i = ws.paddocks.firstIndex(where: { $0.id.uuidString.caseInsensitiveCompare(str(r, "paddock") ?? "") == .orderedSame }) else {
             throw ProtocolError(code: .notFound, message: "Paddock '\(str(r, "paddock") ?? "")' not found")
         }
         let id = ws.paddocks[i].id
-        func reply(_ auto: LandAuto?) -> JSONValue {
+        func reply(_ input: LandPinInput?) -> JSONValue {
             let f = ws.paddocks.first { $0.id == id }!
             var o: [String: JSONValue] = ["paddock": .string(f.id.uuidString), "name": .string(f.name), "pinned": .bool(f.autoPin != nil)]
-            if let pin = f.autoPin { o["hash12"] = .string(String(pin.prefix(12))); o["matches"] = .bool(auto?.pinHash == pin) }
-            if let auto {
-                o["auto"] = .object(["maxFiles": .number(Double(auto.maxFiles)), "maxLines": .number(Double(auto.maxLines)),
-                                     "denyPaths": .array(auto.denyPaths.map(JSONValue.string))])
+            if let pin = f.autoPin { o["hash12"] = .string(String(pin.prefix(12))); o["matches"] = .bool(input?.hash == pin) }
+            if let input {
+                o["hash"] = .string(input.hash)
+                if let v = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(input)) { o["rule"] = v }
+                if let auto = input.land.auto {
+                    o["auto"] = .object(["maxFiles": .number(Double(auto.maxFiles)), "maxLines": .number(Double(auto.maxLines)),
+                                         "denyPaths": .array(auto.denyPaths.map(JSONValue.string))])
+                }
             }
             return .object(o)
         }
-        func headAuto() async throws -> LandAuto? {
+        func headInput() async throws -> LandPinInput? {
             switch await AndarLandConfig.load(paddock: ws.paddocks[i]) {
-            case .success(let c): return c.rules?.auto
+            case .success(let c): return c.input
             case .failure(let e): throw e
             }
         }
         if flag(r, "clear") {
             ws.paddocks[i].autoPin = nil
         } else if flag(r, "show") {
-            return reply((try? await headAuto()) ?? nil)
+            return reply((try? await headInput()) ?? nil)
         } else {
-            guard let auto = try await headAuto() else {
+            guard let expect = str(r, "expect"), !expect.isEmpty else {
+                throw landError(tr("falta expect: o hash do --show que você viu", "missing expect: the hash of the --show you saw"))
+            }
+            guard let input = try await headInput(), input.land.auto != nil else {
                 throw landError(tr("o collie-work.json do HEAD do cercado não tem factory.land.auto: nada a fixar",
                                    "the collie-work.json at the paddock's HEAD has no factory.land.auto: nothing to pin"))
             }
+            guard input.hash == expect.lowercased() else {
+                throw ProtocolError(code: .conflict, message: tr("a regra mudou depois de mostrada; recarregue", "the rule changed after it was shown; reload"))
+            }
             guard let j = ws.paddocks.firstIndex(where: { $0.id == id }) else { throw ProtocolError(code: .notFound, message: "Paddock gone") }
-            ws.paddocks[j].autoPin = auto.pinHash
+            ws.paddocks[j].autoPin = input.hash
             try await persist()
             if let f = ws.paddocks.first(where: { $0.id == id }) { await hub.emit(.paddock(f)) }
-            return reply(auto)
+            return reply(input)
         }
         try await persist()
         if let f = ws.paddocks.first(where: { $0.id == id }) { await hub.emit(.paddock(f)) }

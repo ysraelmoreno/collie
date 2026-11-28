@@ -323,15 +323,34 @@ public struct FactoryProfile: Sendable, Equatable {
 
 /// l4-2: what `factory.land.tests` runs in the landing pre-check: `smoke`, the changed files' areas plus `smoke`
 /// (`HarnessHook.turnEndCommand`'s rule, or `LandRules.areas` when listed), or one command run on its own (not chained).
-public enum LandTests: Sendable, Equatable {
+public enum LandTests: Sendable, Equatable, Codable {
     case smoke, areas, command(String)
+
+    /// r5-9: as the file writes it (`"smoke"`, `"areas"`, `{"command": "..."}`), so `admin.paddock.auto-pin --show` reads.
+    private enum K: String, CodingKey { case command }
+    public init(from d: Decoder) throws {
+        if let s = try? d.singleValueContainer().decode(String.self) {
+            switch s {
+            case "smoke": self = .smoke
+            case "areas": self = .areas
+            default: throw DecodingError.dataCorrupted(.init(codingPath: d.codingPath, debugDescription: "tests '\(s)'"))
+            }
+        } else { self = .command(try d.container(keyedBy: K.self).decode(String.self, forKey: .command)) }
+    }
+    public func encode(to e: Encoder) throws {
+        switch self {
+        case .smoke: var c = e.singleValueContainer(); try c.encode("smoke")
+        case .areas: var c = e.singleValueContainer(); try c.encode("areas")
+        case .command(let x): var c = e.container(keyedBy: K.self); try c.encode(x, forKey: .command)
+        }
+    }
 }
 
 /// l4-2: `factory.land.base`. `protected`: the base takes no direct landing (the block is l4-5's).
-public enum LandBase: String, Sendable, Equatable, CaseIterable { case open, protected }
+public enum LandBase: String, Sendable, Equatable, CaseIterable, Codable { case open, protected }
 
 /// l4-2: `factory.land`, always read from the commit at the paddock's HEAD (`AndarLandConfig`), never from the andar.
-public struct LandRules: Sendable, Equatable {
+public struct LandRules: Sendable, Equatable, Codable {
     public var tests: LandTests, mode: LandMode, base: LandBase
     /// Only read when `tests` is `.areas`; nil there: the areas come from the changed files.
     public var areas: [String]?
@@ -344,15 +363,44 @@ public struct LandRules: Sendable, Equatable {
 }
 
 /// r5-1: `factory.land.auto`, the owner's limits for an automatic landing. No field has an "unlimited" default.
-public struct LandAuto: Sendable, Equatable {
+public struct LandAuto: Sendable, Equatable, Codable {
     public var maxFiles: Int, maxLines: Int, denyPaths: [String]
     public init(maxFiles: Int, maxLines: Int, denyPaths: [String] = []) { self.maxFiles = maxFiles; self.maxLines = maxLines; self.denyPaths = denyPaths }
+}
 
-    /// r5-8: what `Paddock.autoPin` holds: SHA-256 hex of the canonical form (sorted keys, `denyPaths` lowercased and
-    /// sorted: `AndarRisk` matches them lowercased, so order and case do not change what the rule allows).
-    public var pinHash: String {
-        let canon: [String: Any] = ["maxFiles": maxFiles, "maxLines": maxLines, "denyPaths": denyPaths.map { $0.lowercased() }.sorted()]
-        let data = (try? JSONSerialization.data(withJSONObject: canon, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+/// r5-9: everything the landing reads from the `collie-work.json` at the paddock's HEAD to decide an automatic landing
+/// and to run its pre-check: the one source of the hash `Paddock.autoPin` holds and of what `AndarRisk.decide` uses.
+/// Enumerated from the code (a field the landing reads and this type leaves out is a bug):
+/// - `land`, all of `factory.land` (`LandRules`): `base` (`AndarLand.gates`), `tests`, `areas` and `mode`
+///   (`AndarPrecheckRunner`, `AndarMergeSim`), `mode` (`AndarLand.land`), `auto` (`AndarRisk.decide`), `curator`
+///   (`AndarLandFlow.afterGreen`). Encoded by `Codable`, so a new `LandRules` field enters the hash by itself.
+/// - `smoke` (top level): `AndarPrecheckRunner.command` for `.smoke`, for `.areas` with no area touched, and the tail of
+///   `ProjectWorkConfig.composeCheck`.
+/// - `areas` (top level, area → command): `AndarPrecheckRunner.command` with `.areas` (`composeCheck`).
+/// Not read by the landing: `gate` and `fields` (the field land's), `precheck` and `full` (the harness hook's), `harness`
+/// (pinned apart, `HarnessPin`), `andares` (the machine's check slots), the rest of `factory` (the loop's). The curator's
+/// persona is built in (`AndarCurator.persona`), never the file's.
+public struct LandPinInput: Sendable, Equatable, Codable {
+    public var land: LandRules
+    public var smoke: String?
+    public var areas: [String: String]
+    public init(land: LandRules, smoke: String? = nil, areas: [String: String] = [:]) { self.land = land; self.smoke = smoke; self.areas = areas }
+
+    /// The parsed file's input; nil: no `factory.land` (validated landing off).
+    public init?(_ c: ProjectWorkConfig) {
+        guard let l = c.factory?.landing else { return nil }
+        self.init(land: l, smoke: c.smoke, areas: c.areas)
+    }
+
+    /// SHA-256 hex of the canonical form: JSON with sorted keys, `auto.denyPaths` lowercased and sorted (`AndarRisk`
+    /// matches them lowercased, so order and case do not change what the rule allows). Key order, spaces and fields the
+    /// landing does not read never change it.
+    public var hash: String {
+        var c = self
+        c.land.auto?.denyPaths = (land.auto?.denyPaths ?? []).map { $0.lowercased() }.sorted()
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = (try? enc.encode(c)) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

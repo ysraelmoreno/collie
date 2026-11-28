@@ -189,12 +189,14 @@ enum AndarRisk {
         return reasons.isEmpty ? .auto : .ask(prioritized(reasons))
     }
 
-    /// r5-8: the landing's one decision: the file's rule (`decide(stats:rules:)`), and its `auto` only counts when its
-    /// `pinHash` is the owner's `pin` (`Paddock.autoPin`). Unpinned or changed: `.ask` with `autoNotPinned` plus the file's
-    /// own reasons (its `denyPaths` still deny: the file can only restrict), so the curator is never called.
-    static func decide(stats: AndarDiffStats?, rules: LandRules, pin: String?) -> Decision {
-        let file = decide(stats: stats, rules: rules)
-        guard let auto = rules.auto, auto.pinHash != pin else { return file }
+    /// r5-8: the landing's one decision: the file's rule (`decide(stats:rules:)`), and its `auto` only counts when the
+    /// input's `hash` is the owner's `pin` (`Paddock.autoPin`). r5-9: the hash covers everything the landing reads from the
+    /// file (`LandPinInput`), so a changed `curator`, `tests`, `smoke`, `areas` or `base` is a changed rule too. Unpinned or
+    /// changed: `.ask` with `autoNotPinned` plus the file's own reasons (its `denyPaths` still deny: the file can only
+    /// restrict), so the curator is never called.
+    static func decide(stats: AndarDiffStats?, input: LandPinInput, pin: String?) -> Decision {
+        let file = decide(stats: stats, rules: input.land)
+        guard input.land.auto != nil, input.hash != pin else { return file }
         var reasons: [Reason] = [.autoNotPinned(changed: pin != nil)]
         if case .ask(let r) = file { reasons += r }
         return .ask(prioritized(reasons))

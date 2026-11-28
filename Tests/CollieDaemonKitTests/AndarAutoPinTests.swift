@@ -21,15 +21,16 @@ private let strict = #"{"maxFiles":5,"maxLines":100,"denyPaths":["secret/**"]}"#
 /// rev-w5g's rule: what an agent commits to let a big andar land on its own.
 private let loose = #"{"maxFiles":500,"maxLines":20000,"denyPaths":[]}"#
 
-private final class Counter: @unchecked Sendable {
+final class PinCounter: @unchecked Sendable {
     private let lock = NSLock(); private var n = 0
     var calls: Int { lock.withLock { n } }
     func hit() { lock.withLock { n += 1 } }
 }
 
 /// A real repository (the paddock `p` on `collie/p`), a Shepherd S, the app's admin channel over the socket, a green runner.
-private final class PinRig: @unchecked Sendable {
-    let f: FakeHome, paths: Paths, paddock: Paddock, ws = UUID(), d: Daemon, curator = Counter()
+/// r5-9: shared with `AndarAutoPinCoverageTests` and `AndarAutoPinExpectTests`.
+final class PinRig: @unchecked Sendable {
+    let f: FakeHome, paths: Paths, paddock: Paddock, ws = UUID(), d: Daemon, curator = PinCounter()
     var s: TerminalRecord!
 
     init(_ factory: String) async throws {
@@ -50,9 +51,14 @@ private final class PinRig: @unchecked Sendable {
     }
     func stop() async { await d.stop() }
     var pin: String? { get async { await d.router.pinTestsPin(paddock.id) } }
+    func andar(_ name: String) async -> Andar? { await d.router.pinTestsAndar(name) }
 
+    /// No args: pin as the app does (`--show`, then `expect` = its `hash`, r5-9).
     func admin(_ args: [String: JSONValue] = [:]) async throws -> Response {
-        try await UnixSocketClient.send(Request(id: "a", token: d.adminToken, command: "admin.paddock.auto-pin",
+        if args.isEmpty, case .object(let o)? = try await admin(["show": .bool(true)]).result, let h = o["hash"] {
+            return try await admin(["expect": h])
+        }
+        return try await UnixSocketClient.send(Request(id: "a", token: d.adminToken, command: "admin.paddock.auto-pin",
                                                 args: args.merging(["paddock": .string(paddock.id.uuidString)]) { a, _ in a }),
                                         to: paths.socket, timeoutSeconds: 60)
     }
@@ -95,13 +101,13 @@ private final class PinRig: @unchecked Sendable {
     }
 }
 
-private func withRig(_ factory: String, _ body: (PinRig) async throws -> Void) async throws {
+func withPinRig(_ factory: String, _ body: (PinRig) async throws -> Void) async throws {
     let r = try await PinRig(factory)
     do { try await body(r) } catch { await r.stop(); throw error }
     await r.stop()
 }
-private func obj(_ out: Response) -> [String: JSONValue] { if case .object(let o)? = out.result { o } else { [:] } }
-private func strings(_ v: JSONValue?) -> [String] {
+func pinObj(_ out: Response) -> [String: JSONValue] { if case .object(let o)? = out.result { o } else { [:] } }
+func pinStrings(_ v: JSONValue?) -> [String] {
     guard case .array(let a)? = v else { return [] }
     return a.compactMap { if case .string(let s) = $0 { s } else { nil } }
 }
@@ -109,15 +115,15 @@ private func strings(_ v: JSONValue?) -> [String] {
 /// r5-8 (rev-w5g): the repository proposes `factory.land.auto`, the owner pins it; an unpinned or changed rule asks.
 @Suite(.serialized, .timeLimit(.minutes(5))) struct AndarAutoPinTests {
     private func expectAsk(_ r: PinRig, _ out: Response, _ reasons: [AndarRisk.Reason], before: String) async throws {
-        let o = obj(out)
+        let o = pinObj(out)
         #expect(out.ok && o["decision"] == .string("ask") && o["landed"] == nil, "\(out)")
-        #expect(strings(o["reasons"]) == reasons.map(\.message), "\(o)")
+        #expect(pinStrings(o["reasons"]) == reasons.map(\.message), "\(o)")
         #expect(try r.head() == before)   // nothing landed
         #expect(await r.d.router.pinTestsAndar("x")?.state == .pronto)
     }
 
     @Test func withoutPinAsksAutoNotPinned() async throws {
-        try await withRig(land(strict)) { r in
+        try await withPinRig(land(strict)) { r in
             try await r.makeAndar()
             let before = try r.head()
             try await expectAsk(r, await r.shepherd("andar.land"), [.autoNotPinned(changed: false)], before: before)
@@ -125,29 +131,29 @@ private func strings(_ v: JSONValue?) -> [String] {
     }
 
     @Test func pinnedRuleLandsAsToday() async throws {
-        try await withRig(land(strict)) { r in
+        try await withPinRig(land(strict)) { r in
             let pinned = try await r.admin()
-            let o = obj(pinned)
+            let o = pinObj(pinned)
             let hash = try #require(await r.pin)
             #expect(o["pinned"] == .bool(true) && o["hash12"] == .string(String(hash.prefix(12))), "\(pinned)")
             #expect(o["auto"] == .object(["maxFiles": .number(5), "maxLines": .number(100), "denyPaths": .array([.string("secret/**")])]))
-            #expect(hash == LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"]).pinHash)
+            #expect(hash == LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"])), smoke: "echo smoke").hash)
             try await r.makeAndar()
             let before = try r.head()
             let out = await r.shepherd("andar.land")
-            #expect(obj(out)["decision"] == .string("auto") && obj(out)["landed"] == .bool(true), "\(out)")
+            #expect(pinObj(out)["decision"] == .string("auto") && pinObj(out)["landed"] == .bool(true), "\(out)")
             #expect(try r.head() != before)
         }
     }
 
     @Test func fileChangedAfterPinAsks() async throws {
-        try await withRig(land(strict)) { r in
+        try await withPinRig(land(strict)) { r in
             #expect(try await r.admin().ok)
             try r.commit("collie-work.json", land(loose), in: r.f.paddock)   // loosened after the pin
             try await r.makeAndar()
             let before = try r.head()
             try await expectAsk(r, await r.shepherd("andar.land"), [.autoNotPinned(changed: true)], before: before)
-            let shown = obj(try await r.admin(["show": .bool(true)]))
+            let shown = pinObj(try await r.admin(["show": .bool(true)]))
             #expect(shown["pinned"] == .bool(true) && shown["matches"] == .bool(false), "\(shown)")
         }
     }
@@ -155,7 +161,7 @@ private func strings(_ v: JSONValue?) -> [String] {
     /// rev-w5g's scenario: an agent commits the loose rule into the paddock (what `field land` brings to its HEAD), and a
     /// 400-file andar the loose rule allows must not land on its own.
     @Test func agentLooseRuleThroughFieldLandAsksFor400Files() async throws {
-        try await withRig(land(strict)) { r in
+        try await withPinRig(land(strict)) { r in
             #expect(try await r.admin().ok)
             let field = r.f.repo.appendingPathComponent(".collie/paddocks/field-a")
             try FakeHome.git(["worktree", "add", "-q", "-b", "collie/field-a", field.path, "collie/p"], in: r.f.repo)
@@ -170,10 +176,10 @@ private func strings(_ v: JSONValue?) -> [String] {
 
     @Test func denyPathsDenyWithoutPin() async throws {
         let s = AndarDiffStats(entries: [.init(path: "secret/k", added: 1, deleted: 0, binary: false)])
-        let rules = LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"]))
-        #expect(AndarRisk.decide(stats: s, rules: rules, pin: nil) == .ask([.deniedPath("secret/k", "secret/**"), .autoNotPinned(changed: false)]))
-        #expect(AndarRisk.decide(stats: s, rules: rules, pin: rules.auto!.pinHash) == .ask([.deniedPath("secret/k", "secret/**")]))
-        try await withRig(land(strict)) { r in   // and in the flow, with git
+        let input = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"])))
+        #expect(AndarRisk.decide(stats: s, input: input, pin: nil) == .ask([.deniedPath("secret/k", "secret/**"), .autoNotPinned(changed: false)]))
+        #expect(AndarRisk.decide(stats: s, input: input, pin: input.hash) == .ask([.deniedPath("secret/k", "secret/**")]))
+        try await withPinRig(land(strict)) { r in   // and in the flow, with git
             try await r.makeAndar(files: 1) { _ in "secret/k.txt" }
             let before = try r.head()
             try await expectAsk(r, await r.shepherd("andar.land"), [.deniedPath("secret/k.txt", "secret/**"), .autoNotPinned(changed: false)], before: before)
@@ -181,15 +187,16 @@ private func strings(_ v: JSONValue?) -> [String] {
     }
 
     @Test func hashIsStable() throws {
-        let a = LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["b/**", "A/**"])
-        #expect(a.pinHash == LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["a/**", "B/**"]).pinHash)
-        #expect(a.pinHash.count == 64 && a.pinHash.allSatisfy(\.isHexDigit))
-        #expect(a.pinHash != LandAuto(maxFiles: 6, maxLines: 100, denyPaths: ["a/**", "b/**"]).pinHash)
-        #expect(a.pinHash != LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["a/**"]).pinHash)
+        func h(_ a: LandAuto) -> String { LandPinInput(land: LandRules(auto: a)).hash }
+        let a = h(LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["b/**", "A/**"]))
+        #expect(a == h(LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["a/**", "B/**"])))
+        #expect(a.count == 64 && a.allSatisfy(\.isHexDigit))
+        #expect(a != h(LandAuto(maxFiles: 6, maxLines: 100, denyPaths: ["a/**", "b/**"])))
+        #expect(a != h(LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["a/**"])))
         // the file's key order does not count either
         func parsed(_ auto: String) throws -> String? {
             let c = try ProjectWorkConfig.parse(Data(land(auto).utf8)).get().config
-            return c.factory?.landing?.auto?.pinHash
+            return LandPinInput(c)?.hash
         }
         let x = try parsed(#"{"maxFiles":5,"maxLines":100,"denyPaths":["b/**","a/**"]}"#)
         let y = try parsed(#"{"denyPaths":["a/**","b/**"],"maxLines":100,"maxFiles":5}"#)
@@ -197,7 +204,7 @@ private func strings(_ v: JSONValue?) -> [String] {
     }
 
     @Test func terminalTokenIsUnauthorized() async throws {
-        try await withRig(land(strict)) { r in
+        try await withPinRig(land(strict)) { r in
             let out = try await r.asTerminal("admin.paddock.auto-pin", ["paddock": .string(r.paddock.id.uuidString)])
             #expect(out.error?.code == .unauthorized, "\(out)")
             #expect(await r.pin == nil)
@@ -205,11 +212,11 @@ private func strings(_ v: JSONValue?) -> [String] {
     }
 
     @Test func clearDropsThePin() async throws {
-        try await withRig(land(strict)) { r in
+        try await withPinRig(land(strict)) { r in
             #expect(try await r.admin().ok)
             #expect(await r.pin != nil)
             let out = try await r.admin(["clear": .bool(true)])
-            #expect(obj(out)["pinned"] == .bool(false), "\(out)")
+            #expect(pinObj(out)["pinned"] == .bool(false), "\(out)")
             #expect(await r.pin == nil)
             try await r.makeAndar()
             let before = try r.head()
@@ -218,7 +225,7 @@ private func strings(_ v: JSONValue?) -> [String] {
     }
 
     @Test func withoutRuleIsAnError() async throws {
-        try await withRig(land("")) { r in
+        try await withPinRig(land("")) { r in
             let out = try await r.admin()
             #expect(!out.ok && out.error?.code == .invalidArgs && out.error?.message.contains("factory.land.auto") == true, "\(out)")
             #expect(await r.pin == nil)
@@ -233,8 +240,8 @@ private func strings(_ v: JSONValue?) -> [String] {
         }
         let spec = try #require(Commands.all.first { $0.name == "admin.paddock.auto-pin" })
         #expect(!spec.exposedToMCP)
-        try await withRig(land(strict)) { r in
-            let hash = JSONValue.string(LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"]).pinHash)
+        try await withPinRig(land(strict)) { r in
+            let hash = JSONValue.string(LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"])), smoke: "echo smoke").hash)
             for cmd in ["paddock.status", "harness.adopt"] {
                 _ = try await r.asTerminal(cmd, ["name": .string("p"), "autoPin": hash, "auto-pin": hash, "paddock": .string(r.paddock.id.uuidString)])
             }
@@ -243,14 +250,14 @@ private func strings(_ v: JSONValue?) -> [String] {
     }
 
     @Test func curatorNotCalledWhenNotPinned() async throws {
-        try await withRig(land(strict, curator: true)) { r in
+        try await withPinRig(land(strict, curator: true)) { r in
             try await r.makeAndar()
             let before = try r.head()
             try await expectAsk(r, await r.shepherd("andar.land"), [.autoNotPinned(changed: false)], before: before)
             #expect(r.curator.calls == 0)
             #expect(try await r.admin().ok)   // pinned: the curator judges again
             let out = await r.shepherd("andar.land")
-            #expect(obj(out)["decision"] == .string("auto") && r.curator.calls == 1, "\(out)")
+            #expect(pinObj(out)["decision"] == .string("auto") && r.curator.calls == 1, "\(out)")
         }
     }
 

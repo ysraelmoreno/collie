@@ -9,7 +9,7 @@ private extension CommandRouter {
     func landTestsInsert(_ t: TerminalRecord) { ws.terminals.append(t) }
     func landTestsAndares() -> [Andar] { ws.andares }
     /// r5-8: the owner pins the HEAD's `factory.land.auto` (the real `admin.paddock.auto-pin`), so `auto` lands as before.
-    func landTestsPin(_ id: UUID) async throws { _ = try await autoPinCommand(Request(id: "pin", command: "admin.paddock.auto-pin", args: ["paddock": .string(id.uuidString)])) }
+    func landTestsPin(_ id: UUID) async throws { try await ownerAutoPin(id) }
     func landTestsToken(_ id: UUID) async -> String { await auth.issue(for: id) }
     func landTestsRunner(_ r: any AndarCheckRunner) { andarCheckRunner = r }
     func landTestsCurator(_ c: @escaping @Sendable (Andar, Paddock, AndarPrecheck, AndarDiffStats?) async -> AndarCurator.Verdict) { andarCurator = c }

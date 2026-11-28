@@ -21,7 +21,13 @@ extension CommandRouter {
     func selfBusyOpen(_ id: UUID) -> Int? { openRequests[id] }
     func selfBusyAndar(_ name: String) -> Andar? { ws.andares.first { $0.name == name } }
     /// r5-8: the owner's pin of the HEAD's `factory.land.auto`, as the app sets it.
-    func selfBusyPin(_ id: UUID) async throws { _ = try await autoPinCommand(Request(id: "pin", command: "admin.paddock.auto-pin", args: ["paddock": .string(id.uuidString)])) }
+    func selfBusyPin(_ id: UUID) async throws { try await ownerAutoPin(id) }
+    /// r5-9: as the app pins: `--show`, then the pin with `expect` = the shown `hash`.
+    func ownerAutoPin(_ id: UUID) async throws {
+        let shown = try await autoPinCommand(Request(id: "show", command: "admin.paddock.auto-pin", args: ["paddock": .string(id.uuidString), "show": .bool(true)]))
+        guard case .object(let o) = shown, let hash = o["hash"] else { throw ProtocolError(code: .internal, message: "no hash in \(shown)") }
+        _ = try await autoPinCommand(Request(id: "pin", command: "admin.paddock.auto-pin", args: ["paddock": .string(id.uuidString), "expect": hash]))
+    }
 }
 
 /// The pre-check's runner: `probe` runs inside the land call (the hold up), then the result or the error.

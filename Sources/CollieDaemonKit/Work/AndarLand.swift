@@ -6,9 +6,11 @@ import CollieProtocol
 /// base the owner controls), never the andar's worktree nor its branch: a rule loosened inside an andar only counts once
 /// it has landed (decision c48d2762). `baseCommit` is the sha read, so the pre-check runs against that same commit.
 struct AndarLandConfig: Sendable, Equatable {
-    /// nil: no `collie-work.json` at the base, or one without `factory.land` (validated landing off).
-    var rules: LandRules?
+    /// nil: no `collie-work.json` at the base, or one without `factory.land` (validated landing off). r5-9: everything
+    /// the landing reads from the file, the pin's hash included.
+    var input: LandPinInput?
     var baseCommit: String
+    var rules: LandRules? { input?.land }
 
     static func load(paddock: Paddock) async -> Result<AndarLandConfig, ProtocolError> {
         let dir = URL(fileURLWithPath: paddock.path)
@@ -20,7 +22,7 @@ struct AndarLandConfig: Sendable, Equatable {
         }
         let head = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         switch await WorkConfigFile.config(base: head, dir: dir) {
-        case .success(let c): return .success(AndarLandConfig(rules: c?.factory?.landing, baseCommit: head))
+        case .success(let c): return .success(AndarLandConfig(input: c.flatMap(LandPinInput.init), baseCommit: head))
         case .failure(let e): return .failure(bad(e.message))
         }
     }
@@ -481,7 +483,7 @@ enum AndarLandFlow {
     static let maxRedo = 2
 
     /// One round's pre-check: the rules read again from the base, the gates, the pre-check; green, or how the flow ends.
-    private enum Round { case green(LandRules, AndarPrecheck), end(Outcome) }
+    private enum Round { case green(LandPinInput, AndarPrecheck), end(Outcome) }
 
     private static func round(andar: Andar, paddock: Paddock, daemonRoot: URL, runner: some AndarCheckRunner, host: some LoopHost,
                               date: () -> Date) async -> Round {
@@ -490,11 +492,12 @@ enum AndarLandFlow {
         case .success(let c): config = c
         case .failure(let e): return .end(.failed(e.message))
         }
-        guard let rules = config.rules else { return .end(.failed(tr("a base não tem factory.land", "the base has no factory.land"))) }
+        guard let input = config.input else { return .end(.failed(tr("a base não tem factory.land", "the base has no factory.land"))) }
+        let rules = input.land
         if let b = await AndarLand.gates(andar: andar, paddock: paddock, rules: rules, daemonRoot: daemonRoot) { return .end(.blocked(b)) }
         switch await AndarPrecheckRunner.run(andar: andar, paddock: paddock, rules: rules, baseCommit: config.baseCommit,
                                              runner: runner, host: host, now: date) {
-        case .green(let g, _): return .green(rules, g)
+        case .green(let g, _): return .green(input, g)
         case .blocked(let b): return .end(.blocked(b))
         case let other: return .end(.precheck(other))
         }
@@ -516,7 +519,7 @@ enum AndarLandFlow {
         for _ in 0...maxRedo {
             let rules: LandRules, p: AndarPrecheck
             switch await round(andar: andar, paddock: paddock, daemonRoot: daemonRoot, runner: runner, host: host, date: date) {
-            case .green(let r, let g): rules = r; p = g
+            case .green(let r, let g): rules = r.land; p = g
             case .end(let o): return o
             }
             // r5-5: the owner's "yes" counts for the head it was shown; a newer one is never landed by it
@@ -536,7 +539,8 @@ enum AndarLandFlow {
     /// risk, the curator only when the rule alone says `auto` (it can only raise it), then `.auto` lands (a redo runs the
     /// pre-check and the whole decision again, at most `maxRedo` times, then `base-mudou`) and `.ask` is the owner's card,
     /// nothing touched. `curator`: the judge of a green pair (the router's `AndarCurator.judge`, a test's fake).
-    static func afterGreen(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, integrators: PaddockIntegrators,
+    /// r5-9: `input`, what the round read from the file: its `land` is the rule, its `hash` what the pin must be.
+    static func afterGreen(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, input: LandPinInput, daemonRoot: URL, integrators: PaddockIntegrators,
                            runner: some AndarCheckRunner, host: some LoopHost,
                            curator: @Sendable (AndarPrecheck, AndarDiffStats?) async -> AndarCurator.Verdict,
                            autoPin: @Sendable () async -> String?,
@@ -545,17 +549,18 @@ enum AndarLandFlow {
                            now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                            nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
                            date: () -> Date = { Date() }) async -> Outcome {
-        var rules = rules, p = precheck
+        var input = input, p = precheck
         for i in 0...maxRedo {
             if i > 0 {
                 switch await round(andar: andar, paddock: paddock, daemonRoot: daemonRoot, runner: runner, host: host, date: date) {
-                case .green(let r, let g): rules = r; p = g
+                case .green(let r, let g): input = r; p = g
                 case .end(let o): return o
                 }
             }
             let stats = await AndarDiffStats.read(base: p.baseCommit, tree: p.treeHash, dir: URL(fileURLWithPath: paddock.path), host: host)
             // r5-8: the pin read now (the owner may clear it during the pre-check), each round
-            let risk = AndarRisk.decide(stats: stats, rules: rules, pin: await autoPin())
+            let rules = input.land
+            let risk = AndarRisk.decide(stats: stats, input: input, pin: await autoPin())
             let verdict: AndarCurator.Verdict? = rules.curator && rules.auto != nil && risk == .auto ? await curator(p, stats) : nil
             if case .ask(let reasons) = AndarRisk.combine(risk, verdict) {
                 var notes: [String] = []

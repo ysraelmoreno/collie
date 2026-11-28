@@ -339,8 +339,9 @@ public struct Paddock: Codable, Sendable, Equatable, Identifiable {
     /// "Sempre neste cercado": the owner trusts loops here, so `work.run` starts without its card (every other check of
     /// the run still holds). Only the app sets it (`admin.paddock.trust-loops`); it goes with the paddock.
     public var trustLoops: Bool?
-    /// r5-8: `LandAuto.pinHash` of the `factory.land.auto` the owner pinned: the HEAD's `auto` lets an andar land on its
-    /// own only while its hash is this one (the repository proposes, the owner pins). Only the app sets it
+    /// r5-8/r5-9: `LandPinInput.hash` of what the landing reads from the file the owner pinned (`factory.land` whole, `smoke`,
+    /// `areas`): the HEAD's `auto` lets an andar land on its own only while its hash is this one (the repository proposes,
+    /// the owner pins). A pin of r5-8 (only `auto` hashed) no longer matches: the land asks until the owner pins again. Only the app sets it
     /// (`admin.paddock.auto-pin`); missing or unreadable = no pin.
     public var autoPin: String?
     /// A2 "cercado fábrica": the owner marked it for auto-land (A4 reads it). Only the owner sets it (`paddock.factory`,

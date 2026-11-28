@@ -1048,7 +1048,8 @@ actor NetworkService {
     private func startPolling() {
         guard poller == nil, !stopped else { return }
         let interval = pollInterval
-        poller = Task { while !Task.isCancelled { try? await Task.sleep(for: interval); await self.reconcileSessions() } }
+        // n18: a cancelled poller makes no last pass (it would queue a keychain retry nobody asked for)
+        poller = Task { while (try? await Task.sleep(for: interval)) != nil { await self.reconcileSessions() } }
     }
 
     private func stopPollingIfIdle() {

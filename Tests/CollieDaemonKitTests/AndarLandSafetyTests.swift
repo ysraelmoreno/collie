@@ -520,7 +520,8 @@ private struct Repo {
         let out = await r.repair()
         #expect(out.stuck == [a.id] && out.blocks.first?.message.contains("git status") == true, "\(out)")
         #expect(try await git(r.paddockDir, "rev-parse", "-q", "--verify", "MERGE_HEAD") == side, "the owner's merge is still there")
-        #expect(try await r.onBranch() == "collie/p" && (try await r.head(r.paddockDir)) == base)
+        let (here, at) = (try await r.onBranch(), try await r.head(r.paddockDir))
+        #expect(here == "collie/p" && at == base)
         #expect(r.markers().isEmpty)
     }
 

@@ -85,18 +85,117 @@ public struct FieldRef: Codable, Sendable, Equatable {
 /// Andares: a long work context inside a paddock, its own worktree `<repo>/.collie/paddocks/andar-<name>` on
 /// `collie/andar/<name>`, cut from the commit `base`. Kept in the workspace so it outlives a daemon restart.
 public struct Andar: Codable, Sendable, Equatable {
-    public enum State: String, Codable, Sendable {
+    public enum State: String, Codable, Sendable, CaseIterable {
         case ativo, pronto, verificando, bloqueado, aguardandoPR, aterrissado, descartado
         /// An unknown value (a newer build's state) is `ativo`: the andar stays, the workspace loads.
         public init(from d: Decoder) throws { self = State(rawValue: try d.singleValueContainer().decode(String.self)) ?? .ativo }
+        /// l4-1: the allowed moves; `aterrissado` and `descartado` are final, every live state may be dropped.
+        public func canGo(to next: State) -> Bool {
+            if next == .descartado { return self != .aterrissado && self != .descartado }
+            switch self {
+            case .ativo: return next == .pronto
+            case .pronto: return next == .ativo || next == .verificando
+            case .verificando: return [.pronto, .bloqueado, .aterrissado, .aguardandoPR].contains(next)
+            case .bloqueado: return [.ativo, .pronto, .verificando].contains(next)
+            case .aguardandoPR: return [.aterrissado, .pronto, .bloqueado].contains(next)
+            case .aterrissado, .descartado: return false
+            }
+        }
+        /// The chip's text.
+        public var label: String {
+            switch self {
+            case .ativo: tr("ativo", "active")
+            case .pronto: tr("pronto", "ready")
+            case .verificando: tr("verificando", "checking")
+            case .bloqueado: tr("bloqueado", "blocked")
+            case .aguardandoPR: tr("aguardando PR", "awaiting PR")
+            case .aterrissado: tr("aterrissado", "landed")
+            case .descartado: tr("descartado", "dropped")
+            }
+        }
     }
     public var id: UUID, name: String, paddockId: UUID, branch: String, base: String, path: String, createdAt: Date, state: State
     /// x4: the worktree's own git dir (`<common>/worktrees/andar-<name>`) as git made it; nil on a record older than x4.
     public var gitDir: String? = nil
+    /// l4-1: why it is `bloqueado`; set only with that state (`go`), nil otherwise or on a record from before l4-1.
+    public var blockedReason: AndarBlock? = nil
+    /// l4-1: the last green pre-check; kept across states (only a new pre-check replaces it), nil when none.
+    public var precheck: AndarPrecheck? = nil
     public init(id: UUID = UUID(), name: String, paddockId: UUID, branch: String, base: String, path: String,
                 createdAt: Date, state: State = .ativo, gitDir: String? = nil) {
         self.id = id; self.name = name; self.paddockId = paddockId; self.branch = branch; self.base = base
         self.path = path; self.createdAt = createdAt; self.state = state; self.gitDir = gitDir
+    }
+    private enum CodingKeys: String, CodingKey { case id, name, paddockId, branch, base, path, createdAt, state, gitDir, blockedReason, precheck }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
+        paddockId = try c.decode(UUID.self, forKey: .paddockId); branch = try c.decode(String.self, forKey: .branch)
+        base = try c.decode(String.self, forKey: .base); path = try c.decode(String.self, forKey: .path)
+        createdAt = try c.decode(Date.self, forKey: .createdAt); state = try c.decode(State.self, forKey: .state)
+        gitDir = try c.decodeIfPresent(String.self, forKey: .gitDir)
+        // unreadable: nil, never the andar lost for one field
+        blockedReason = try? c.decodeIfPresent(AndarBlock.self, forKey: .blockedReason)
+        precheck = try? c.decodeIfPresent(AndarPrecheck.self, forKey: .precheck)
+    }
+    /// l4-1: moves to `next` when `canGo` allows it; `bloqueado` needs a `block`. Leaving `bloqueado` clears the reason;
+    /// `precheck` is never touched here. false: refused, nothing changed.
+    public mutating func go(_ next: State, block: AndarBlock? = nil) -> Bool {
+        guard state.canGo(to: next), next != .bloqueado || block != nil else { return false }
+        state = next
+        blockedReason = next == .bloqueado ? block : nil
+        return true
+    }
+}
+
+/// l4-1: why an andar is `bloqueado`. `kind` is written raw; a value this build does not know is `desconhecido`, its
+/// text kept in `detail[0]`, never a decode error.
+public struct AndarBlock: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        /// detail: the conflicting files · the short failure summary · the harness rule
+        case conflito, testes, baseMudou = "base-mudou", integradorOcupado = "integrador-ocupado", baseSuja = "base-suja"
+        case baseProtegida = "base-protegida", harness, desconhecido
+    }
+    public var kind: Kind, detail: [String]
+    public init(_ kind: Kind, detail: [String] = []) { self.kind = kind; self.detail = detail }
+    private enum CodingKeys: String, CodingKey { case kind, detail }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        let raw = try c.decode(String.self, forKey: .kind)
+        let rest = (try? c.decodeIfPresent([String].self, forKey: .detail)) ?? []
+        if let k = Kind(rawValue: raw) { kind = k; detail = rest } else { kind = .desconhecido; detail = [raw] + rest }
+    }
+}
+
+/// l4-1: a green pre-check of the pair (base commit, andar head) under `mode`; a red one is an `AndarBlock`, not this.
+public struct AndarPrecheck: Codable, Sendable, Equatable {
+    public enum Verdict: String, Codable, Sendable { case verde }
+    public var baseCommit: String, andarHead: String
+    /// The tree the simulated merge produced: a sha of 40 or 64 hex (decode refuses anything else).
+    public var treeHash: String
+    public var mode: LandMode
+    /// The effective test command that passed, shown on the card.
+    public var tests: String
+    public var at: Date
+    public var verdict: Verdict = .verde
+    public init(baseCommit: String, andarHead: String, treeHash: String, mode: LandMode, tests: String, at: Date) {
+        self.baseCommit = baseCommit; self.andarHead = andarHead; self.treeHash = treeHash
+        self.mode = mode; self.tests = tests; self.at = at
+    }
+    private enum CodingKeys: String, CodingKey { case baseCommit, andarHead, treeHash, mode, tests, at, verdict }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        baseCommit = try c.decode(String.self, forKey: .baseCommit); andarHead = try c.decode(String.self, forKey: .andarHead)
+        treeHash = try c.decode(String.self, forKey: .treeHash)
+        guard [40, 64].contains(treeHash.count), treeHash.allSatisfy(\.isHexDigit) else {
+            throw DecodingError.dataCorruptedError(forKey: .treeHash, in: c, debugDescription: "not a 40/64 hex sha")
+        }
+        mode = try c.decode(LandMode.self, forKey: .mode); tests = try c.decode(String.self, forKey: .tests)
+        at = try c.decode(Date.self, forKey: .at); verdict = try c.decode(Verdict.self, forKey: .verdict)
+    }
+    /// The green holds only for this exact pair and mode.
+    public func matches(base: String, head: String, mode: LandMode) -> Bool {
+        baseCommit == base && andarHead == head && self.mode == mode
     }
 }
 
@@ -226,6 +325,11 @@ public struct Workspace: Codable, Sendable, Equatable {
             unreadableAndares = entries.indices.filter { entries[$0].value == nil }
                 .map { i in (i < names.count ? names[i].value?.name : nil) ?? "#\(i)" }
         }
+    }
+    /// l4-1: a pre-check does not outlive the daemon: an andar left `verificando` goes back to `pronto` on load,
+    /// everything else (its `precheck` included) untouched.
+    public mutating func recoverAndares() {
+        for i in andares.indices where andares[i].state == .verificando { andares[i].state = .pronto }
     }
     // schemaVersion always writes the current version (a decoded v1 file is re-saved as 3).
     public func encode(to encoder: Encoder) throws {

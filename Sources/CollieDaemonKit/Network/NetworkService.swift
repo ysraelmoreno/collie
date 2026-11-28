@@ -344,7 +344,7 @@ actor NetworkService {
 
     /// n16: an attach that added the host CA's trust and ended neither attached nor cancelled by a detach (which queues
     /// its own removal, or keeps the CA with `--keep-ca`; `stop()` leaves it to the status): the trust goes again.
-    private func trustRolledBack(_ id: UUID, _ error: ProtocolError) {
+    private func trustRolledBack(_ id: UUID, _ error: ProtocolError?) {
         guard hostTrustAddedBy == id else { return }
         hostTrustAddedBy = nil
         guard error != Self.cancelled, !stopped else { return }
@@ -375,7 +375,7 @@ actor NetworkService {
                 let s: Session
                 do { s = try await self.startSession(serial, id: id) } catch {
                     if self.attaching[serial]?.id == id { self.attaching[serial] = nil }
-                    self.trustRolledBack(id, error)
+                    self.trustRolledBack(id, error as? ProtocolError)
                     throw error
                 }
                 guard self.attaching[serial]?.id == id else {   // detached (or stopped) meanwhile: undo what this attach did

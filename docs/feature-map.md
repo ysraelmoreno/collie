@@ -146,8 +146,11 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 
 ### Rede (`NetworkPanel`)
 
-- **Nome na UI:** "Rede". Abas "Fluxos" e "Regras (N)"; ações "Limpar", "URL", "cURL", "Mapear", "Salvar regra".
-- **Para que serve:** inspeciona as requisições de um emulador e responde no lugar do servidor por regra.
+- **Nome na UI:** "Rede". Chips de alvo ("Todos", emuladores, simuladores, terminais, "Este computador"); coluna
+  "Alvo"; banner "Interceptando o Mac inteiro" com "Desligar" e "Desligar e remover CA"; abas "Fluxos" e "Regras (N)";
+  ações "Limpar", "URL", "cURL", "Mapear", "Salvar regra".
+- **Para que serve:** inspeciona as requisições de um emulador, simulador, terminal `--net` ou do Mac (`host`) e
+  responde no lugar do servidor por regra (local, remota ou queda). Guia: `docs/rede-alvos.md`.
 - **Arquivos:** `Sources/ColliePlugins/NetworkPanel.swift`, `Sources/ColliePlugins/NetworkPanelView.swift`,
   `Sources/CollieNetwork/`.
 - **Como verificar:** `collie network --help`; o painel, à mão, com um emulador ligado.

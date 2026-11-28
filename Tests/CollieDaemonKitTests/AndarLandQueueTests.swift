@@ -206,19 +206,21 @@ private struct Repo {
         let clock = FakeClock()
         guard case .blocked(let b) = await r.land(a, p, clock: clock) else { Issue.record("not blocked"); return }
         #expect(b.kind == .baseSuja)
-        #expect(clock.naps == 5)
+        #expect(clock.naps == 0)   // l4-10: at once, no wait for the deadline
         #expect(try String(contentsOf: f, encoding: .utf8) == "owner's edit\n")
         #expect(try await r.head(r.paddockDir) == base)
     }
 
-    @Test func aDirtyTreeCleanedBeforeTheDeadlineLands() async throws {
+    /// l4-10: a dirty tree is not waited on (it used to be, up to the deadline): cleaning it later does not land this one.
+    @Test func aDirtyTreeIsNotWaitedOnEvenIfCleanedBeforeTheDeadline() async throws {
         let r = try await Repo.make(); defer { r.remove() }
         let a = try await r.andar()
         let p = try await r.precheck(a)
         let f = r.paddockDir.appendingPathComponent("f.txt")
         try "owner's edit\n".write(to: f, atomically: true, encoding: .utf8)
         let clock = FakeClock(after: [2: { try "one\n".write(to: f, atomically: true, encoding: .utf8) }])
-        guard case .landed = await r.land(a, p, clock: clock) else { Issue.record("not landed"); return }
+        guard case .blocked(let b) = await r.land(a, p, clock: clock) else { Issue.record("not blocked"); return }
+        #expect(b.kind == .baseSuja && clock.naps == 0)
     }
 
     @Test func aTerminalInATurnIsIntegradorOcupado() async throws {

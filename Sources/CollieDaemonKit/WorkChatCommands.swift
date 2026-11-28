@@ -6,6 +6,9 @@ import CollieProtocol
 /// agent — `@name`, else the work's Shepherd — whose reply comes back later as a chat message. Each message written is a
 /// `work.chat` plugin event to the Work panels; each work store change a `work.changed`.
 extension CommandRouter {
+    /// "@Dev" alone; `WorkPanelModel.isPortuguese` knows its start in both languages (b4: "mandar", never broken by the rename).
+    static func nothingToSend(after name: String) -> String { tr("Nada para mandar depois de @\(name).", "Nothing to send after @\(name).") }
+
     static let chatReplyTimeout: Duration = .seconds(1800)
 
     func chatCommand(_ r: Request) async throws -> JSONValue {
@@ -91,7 +94,7 @@ extension CommandRouter {
             let hits = ws.terminals.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
             guard hits.count <= 1 else { return try await reply(tr("Mais de um terminal se chama \(name).", "More than one terminal is named \(name).")) }
             guard !name.isEmpty, let t = hits.first else { return try await reply(tr("Não conheço \(name).", "I don't know \(name).")) }
-            guard !rest.isEmpty else { throw ProtocolError(code: .invalidArgs, message: tr("Nada para mbay depois de @\(name).", "Nothing to send after @\(name).")) }
+            guard !rest.isEmpty else { throw ProtocolError(code: .invalidArgs, message: Self.nothingToSend(after: name)) }
             (target, prompt) = (t, rest)
         } else if let w {
             guard let own = ws.terminals.first(where: { $0.id == w.terminalId }) else {

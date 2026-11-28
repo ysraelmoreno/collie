@@ -256,7 +256,7 @@ private actor Fake {
                 == "Dev está pedindo aprovação; recolocar no trilho depois de responder")
         #expect(d(e(.unavailable, "Dev não aceita colar texto com segurança; recolocar no trilho só em agentes"), nil)
                 == "Dev não aceita colar texto com segurança; recolocar no trilho só em agentes")
-        #expect(d(e(.invalidArgs, "Nada para mbay depois de @Dev."), nil) == "Nada para mbay depois de @Dev.")
+        #expect(d(e(.invalidArgs, "Nada para mandar depois de @Dev."), nil) == "Nada para mandar depois de @Dev.")
         // only the daemon's known messages pass: anything else, even ending in "." or saying "está", is wrapped
         #expect(d(e(.internal, "Disk full."), nil) == "Algo deu errado: Disk full.")
         #expect(d(e(.internal, "o banco está fora"), nil) == "Algo deu errado: o banco está fora")

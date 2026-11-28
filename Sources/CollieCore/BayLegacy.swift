@@ -1,4 +1,5 @@
 import Foundation
+import CollieProtocol
 
 /// b1 (rename andar → bay, decision a934b0b2, 2026-11-28): the one file of the production code with the old names.
 /// Everything is written with the new name; what was saved with the old one (the owner's live bays: `workspace.json`,
@@ -50,6 +51,25 @@ public enum BayLegacy {
         if let v = (try? c.decodeIfPresent(t, forKey: key)) ?? nil { return v }
         guard let old = legacyKeys[key.stringValue], let l = try? d.container(keyedBy: Key.self) else { return nil }
         return (try? l.decodeIfPresent(t, forKey: Key(old))) ?? nil
+    }
+
+    /// b4: a free dictionary saved before the rename (`Panel.state`, a `[String: JSONValue]` no `CodingKeys` sees):
+    /// `key`'s value, else its old name's (both: the new one wins). Every lookup of a renamed key in such a
+    /// dictionary goes through here (`BayLegacyFreeKeysTests` fails on a lookup by the old name elsewhere).
+    public static func value(in d: [String: JSONValue], _ key: String) -> JSONValue? {
+        d[key] ?? legacyKeys[key].flatMap { d[$0] }
+    }
+    /// The string under `key` (or its old name) in `d`.
+    public static func string(in d: [String: JSONValue], _ key: String) -> String? {
+        if case .string(let s)? = value(in: d, key) { return s }
+        return nil
+    }
+    /// `d` with every old key moved to its new name (the new one, when both are there, wins and the old is dropped):
+    /// a free dictionary decoded from disk is written back with the new names only.
+    public static func migrate(_ d: [String: JSONValue]) -> [String: JSONValue] {
+        var out = d
+        for (new, old) in legacyKeys { if let v = out.removeValue(forKey: old), out[new] == nil { out[new] = v } }
+        return out
     }
 
     /// The event tag `t`, with an old one mapped to the new.

@@ -21,6 +21,7 @@ public struct Panel: Codable, Sendable, Equatable, Identifiable {
         id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
         pluginId = try c.decode(String.self, forKey: .pluginId); placement = try c.decode(PanelPlacement.self, forKey: .placement)
         paddockId = try c.decodeIfPresent(UUID.self, forKey: .paddockId) ?? d.container(keyedBy: Legacy.self).decodeIfPresent(UUID.self, forKey: .floorId)
-        state = try c.decode([String: JSONValue].self, forKey: .state); createdBy = try c.decodeIfPresent(UUID.self, forKey: .createdBy)
+        state = BayLegacy.migrate(try c.decode([String: JSONValue].self, forKey: .state))   // b4: saved before the rename
+        createdBy = try c.decodeIfPresent(UUID.self, forKey: .createdBy)
     }
 }

@@ -319,7 +319,7 @@ public struct WorkListing: Decodable, Identifiable, Equatable, Sendable {
 
     /// The daemon's own Portuguese messages (`work.chat.*`, `work.approve`, `work.rerail`), shown as they are.
     static func isPortuguese(_ m: String) -> Bool {
-        portugueseMessages.contains(m) || englishMessages.contains(m) || m.hasPrefix("Nada para mbay depois de @") || m.hasPrefix("Nothing to send after @")
+        portugueseMessages.contains(m) || englishMessages.contains(m) || m.hasPrefix("Nada para mandar depois de @") || m.hasPrefix("Nothing to send after @")
             || portugueseEndings.contains { m.hasSuffix($0) && m.count > $0.count }
     }
     static let portugueseMessages: Set<String> = ["Mensagem não encontrada.", "Mensagem vazia.", "A mensagem passa de 8 000 caracteres.",

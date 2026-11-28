@@ -12,10 +12,10 @@ actor DeviceLease {
     struct Holder: Sendable, Equatable { let context: UUID; let name: String; let isBay: Bool }
     enum Decision: Sendable, Equatable { case granted, heldBy(Holder) }
 
-    /// The context that holds `panel`'s device: the bay recorded at open (`state["bayId"]`) while it exists, else
+    /// The context that holds `panel`'s device: the bay recorded at open (`state["bayId"]`, or its old name: `BayLegacy.string`) while it exists, else
     /// its paddock (the panel's own, or the one recorded at open: a bay that is gone, a dock panel); nil: neither.
     static func holder(of panel: Panel, bays: [Bay], paddocks: [Paddock]) -> Holder? {
-        if case .string(let s)? = panel.state["bayId"], let id = UUID(uuidString: s), let a = bays.first(where: { $0.id == id }) {
+        if let s = BayLegacy.string(in: panel.state, "bayId"), let id = UUID(uuidString: s), let a = bays.first(where: { $0.id == id }) {
             return Holder(context: a.id, name: a.name, isBay: true)
         }
         var pid = panel.paddockId

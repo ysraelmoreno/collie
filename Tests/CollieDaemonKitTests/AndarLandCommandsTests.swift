@@ -263,7 +263,8 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
             let before = try await r.head(r.f.paddock)
             let out = try await r.admin("admin.andar.land")
             #expect(out.ok && obj(out)["landed"] == .bool(true), "\(out)")
-            #expect(runner.calls == 1 && (try await r.head(r.f.paddock)) != before)
+            let after = try await r.head(r.f.paddock)
+            #expect(runner.calls == 1 && after != before)
             let a = try #require(await r.andar())
             #expect(a.state == .aterrissado && a.blockedReason == nil)
         }
@@ -293,7 +294,8 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
             try await r.makeAndar()
             let out = try await r.admin("admin.andar.land")
             #expect(blockedKind(out) == "base-mudou", "\(out)")
-            #expect(runner.calls == 3 && (await r.andar())?.state == .bloqueado)
+            let state = await r.andar()?.state
+            #expect(runner.calls == 3 && state == .bloqueado)
         }
     }
 

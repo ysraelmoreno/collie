@@ -79,18 +79,51 @@ enum PushOutput {
         return first.map(Rejection.other)
     }
 
-    /// `scheme://user:token@` → `scheme://***@` (the userinfo of any URL in the text).
-    static let credential = try? NSRegularExpression(pattern: "([A-Za-z][A-Za-z0-9+.-]*://)[^/@\\s]+@")
+    /// `scheme://user:token@` → `scheme://***@` (the userinfo of any URL in the text): the same matches as the old
+    /// `([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@`, found by one linear pass (f6-2: that regex was O(n²) on a long line
+    /// without spaces, so a hostile server froze the daemon). Each scalar is walked back at most once (a scheme run
+    /// stops at the `/` of the previous `://`) and forward at most twice.
+    static func redacted(_ text: String) -> String {
+        let u = Array(text.unicodeScalars)
+        func isLetter(_ c: Unicode.Scalar) -> Bool { ("a"..."z").contains(c) || ("A"..."Z").contains(c) }
+        func isScheme(_ c: Unicode.Scalar) -> Bool { isLetter(c) || ("0"..."9").contains(c) || c == "+" || c == "." || c == "-" }
+        var out = String.UnicodeScalarView()
+        var copied = 0, i = 0
+        while i + 2 < u.count {
+            guard u[i] == ":", u[i + 1] == "/", u[i + 2] == "/" else { i += 1; continue }
+            var s = i
+            while s > copied, isScheme(u[s - 1]) { s -= 1 }
+            while s < i, !isLetter(u[s]) { s += 1 }
+            var e = i + 3
+            while e < u.count, u[e] != "/", u[e] != "@", !u[e].properties.isWhitespace { e += 1 }
+            if s < i, e > i + 3, e < u.count, u[e] == "@" {
+                out.append(contentsOf: u[copied..<(i + 3)])
+                out.append(contentsOf: "***@".unicodeScalars)
+                copied = e + 1
+                i = e + 1
+            } else {
+                i += 3
+            }
+        }
+        out.append(contentsOf: u[copied...])
+        return String(out)
+    }
 
     /// What the app shows of a push output: credentials replaced by `***`, control and bidi removed, repeated blank
-    /// lines collapsed, cut at `limit` characters with "…" and "(truncado)".
+    /// lines collapsed, cut at `limit` characters with "…" and "(truncado)". Only the first `limit * 4` characters are
+    /// ever read (f6-2): the rest of a huge output is never processed, and the token the cut splits is dropped whole,
+    /// so a credential cut before its `@` never shows half.
     static func shown(_ output: String, limit: Int = 2000) -> String {
+        var input = Substring(output), cut = false
+        if let end = output.index(output.startIndex, offsetBy: min(limit, Int.max / 4) * 4, limitedBy: output.endIndex),
+           end < output.endIndex {
+            cut = true
+            input = output[..<end]
+            input = input[..<(input.lastIndex(where: { $0.isWhitespace }) ?? input.startIndex)]
+        }
         // Format characters (bidi, zero-width) go first, so none can split a credential away from the redaction.
-        let noFormat = String(String.UnicodeScalarView(output.unicodeScalars.filter { $0.properties.generalCategory != .format }))
-        // Fails closed: without the regex (a constant pattern, exercised by the tests) nothing is shown.
-        guard let credential else { return "" }
-        let redacted = credential.stringByReplacingMatches(
-            in: noFormat, range: NSRange(noFormat.startIndex..., in: noFormat), withTemplate: "$1***@")
+        let noFormat = String(String.UnicodeScalarView(input.unicodeScalars.filter { $0.properties.generalCategory != .format }))
+        let redacted = redacted(noFormat)
         var out: [String] = []
         for raw in lines(redacted) {
             let line = RerailText.plain(String(raw)).trimmingCharacters(in: .whitespaces).isEmpty ? "" : RerailText.plain(String(raw))
@@ -99,7 +132,7 @@ enum PushOutput {
         }
         while out.last?.isEmpty == true { out.removeLast() }
         let text = out.joined(separator: "\n")
-        guard text.count > limit else { return text }
+        guard cut || text.count > limit else { return text }
         return String(text.prefix(limit)) + "…\n" + tr("(truncado)", "(truncated)")
     }
 }

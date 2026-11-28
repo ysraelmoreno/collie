@@ -101,6 +101,11 @@ struct HostNetworkSetup: Sendable {
 extension HostNetworkSetup: NetworkDevice {
     func attach(serial: String, port: Int, caCert: URL) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult {
         try await trust(caCert)
+        return try await attachProxy(port: port, caCert: caCert)
+    }
+    /// n12: the system proxy half of `attach` (the CA trusted already). `NetworkService` runs it inside the system
+    /// proxy's queue and the trust outside it, so a macOS prompt never holds a detach.
+    func attachProxy(port: Int, caCert: URL) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult {
         try await proxy.attach(target: NetTarget.host.id, port: port, caCert: caCert)
         return .init(sdk: 0, hash: "", system: "system-proxy", user: "login-keychain", previousProxy: "")
     }

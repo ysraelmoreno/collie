@@ -97,6 +97,16 @@ actor NetworkService {
     /// n10: the pre-n10 shared CA is still trusted (its removal failed or was refused): status and banner say so.
     private var legacyCATrusted = false
     private var legacyMigrated = false
+    /// n12: the host CA's removal running now (past its check): an `attach-host` waits for it before starting mitmdump
+    /// on the confdir it deletes. Its result: whether the trust went.
+    private var forgetting: Task<Bool, Never>?
+    /// n12: whether the host CA is trusted, as last seen (the trust of an attach, a removal, `hostStatus`'s check).
+    private var hostCATrusted = false
+    /// n12: the system proxy's one queue (FIFO), for the one stage simulators and `host` share: every attach, detach,
+    /// reconcile and retry of their proxy runs alone, and checks sessions/attaching/pendingDetach inside its turn.
+    // ponytail: continuations instead of a chained Task, so each turn keeps its typed error and actor isolation
+    private var systemProxyBusy = false
+    private var systemProxyWaiters: [CheckedContinuation<Void, Never>] = []
     private let emit: @Sendable (String, String, JSONValue) async -> Void
     private let pollInterval: Duration
     private let capacity: Int
@@ -214,11 +224,11 @@ actor NetworkService {
     /// host CA's trust removed and its key and CA deleted (also with no session). B: the proxy first; the keychain is
     /// queued after (`keychain`) and never awaited here: a macOS prompt must not keep the Mac on a dead proxy.
     func detachHost(removeCA: Bool) async throws(ProtocolError) -> JSONValue {
-        guard let h = hostDevice else { throw ProtocolError(code: .unavailable, message: tr("modo host indisponível neste daemon", "host mode is not available in this daemon")) }
+        guard hostDevice != nil else { throw ProtocolError(code: .unavailable, message: tr("modo host indisponível neste daemon", "host mode is not available in this daemon")) }
         defer { if sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil { hostAllow = nil } }
         defer {
             if removeCA, sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil {
-                onKeychain { _ in _ = try? await h.forget() }
+                onKeychain { h in await self.forgetUnlessAttached(h) }
                 migrateLegacyCA()
             }
         }
@@ -232,7 +242,13 @@ actor NetworkService {
     /// While the keychain queue is busy (a prompt open) nothing is asked: `keychain: "pending"`.
     func hostStatus() async -> JSONValue {
         let host = NetTarget.host.id
-        guard sessions[host] == nil, let d = hostDevice, case .object(var o) = status(host) else { return status(host) }
+        guard let d = hostDevice, case .object(var o) = status(host) else { return status(host) }
+        if sessions[host] != nil {   // n12: on, the trust as the keychain says it (not checked while a prompt is open)
+            guard keychain == nil else { return .object(o) }
+            hostCATrusted = await d.caTrusted(d.ca)
+            o["caTrusted"] = .bool(hostCATrusted)
+            return .object(o)
+        }
         if keychain != nil { o["keychain"] = .string("pending"); return .object(o) }
         let trusted = await d.caTrusted(d.ca)
         o["caTrusted"] = .bool(trusted)
@@ -271,15 +287,36 @@ actor NetworkService {
 
     private func legacyChecked(still: Bool) { legacyCATrusted = still; legacyMigrated = !still }
 
+    /// n12: `detach-host`'s CA removal, in the keychain queue: skipped while `host` is on again (a session or an attach
+    /// under way; it would untrust the CA and delete the confdir under a live mitmdump), and the next `detach-host` asks
+    /// again. An attach that starts while it runs waits for it (`forgetting`).
+    private func forgetUnlessAttached(_ h: HostNetworkSetup) async {
+        let host = NetTarget.host.id
+        guard sessions[host] == nil, attaching[host] == nil else {
+            FileHandle.standardError.write(Data("collied: host CA removal skipped: host is on again\n".utf8))
+            return
+        }
+        let t = Task { (try? await h.forget()) != nil }
+        forgetting = t
+        let removed = await t.value
+        if forgetting == t { forgetting = nil }
+        if removed { hostCATrusted = false }
+    }
+
     private func attachAny(_ serial: String) async throws(ProtocolError) -> JSONValue {
         if Self.systemProxy(serial), let other = systemProxyHolder(besides: serial) {
             let off = other == NetTarget.host.id ? "admin.network.detach-host" : "network.detach --target \(other)"
+            // n12: a restore that failed (a detach, or the start's orphan) is retried by the poller; said as such
+            let pending = pendingDetach[other] != nil ? tr(" (restauração pendente)", " (restore pending)") : ""
             throw ProtocolError(code: .invalidArgs, message: tr(
-                "\(other) já usa o proxy do Mac (sessão, ligação em curso, desligamento pendente ou estágio); desligue-o antes (\(off))",
-                "\(other) already uses the Mac's proxy (session, attach under way, pending detach or stage); detach it first (\(off))"))
+                "\(other) já usa o proxy do Mac (sessão, ligação em curso, desligamento pendente ou estágio)\(pending); desligue-o antes (\(off))",
+                "\(other) already uses the Mac's proxy (session, attach under way, pending detach or stage)\(pending); detach it first (\(off))"))
         }
         if let s = sessions[serial] {
-            _ = try await dev(serial).reconcile(serial: serial, activePort: s.proxy.port, caCert: s.proxy.caCert)
+            _ = try await onTarget(serial) { () throws(ProtocolError) -> DeviceNetworkSetup.Reconcile in
+                guard sessions[serial]?.id == s.id else { return DeviceNetworkSetup.Reconcile.none }
+                return try await dev(serial).reconcile(serial: serial, activePort: s.proxy.port, caCert: s.proxy.caCert)
+            }
             return status(serial)
         }
         let t: Task<Void, Error>
@@ -288,13 +325,13 @@ actor NetworkService {
             // the task itself installs the session (or undoes itself), so every caller sees the same outcome when it returns
             t = Task {
                 let s: Session
-                do { s = try await self.startSession(serial) } catch {
+                do { s = try await self.startSession(serial, id: id) } catch {
                     if self.attaching[serial]?.id == id { self.attaching[serial] = nil }
                     throw error
                 }
                 guard self.attaching[serial]?.id == id else {   // detached (or stopped) meanwhile: undo what this attach did
                     s.reader.cancel(); s.proxy.stop()
-                    _ = try? await self.dev(serial).detach(serial: serial, port: s.proxy.port)
+                    _ = try? await self.devDetach(serial, port: s.proxy.port, purge: false)
                     throw Self.cancelled
                 }
                 self.attaching[serial] = nil
@@ -313,9 +350,12 @@ actor NetworkService {
 
     /// The proxy, then the device. A device attach that fails is rolled back (it may have mounted the CA or set the
     /// proxy before failing) and the proxy stopped.
-    private func startSession(_ serial: String) async throws(ProtocolError) -> Session {
-        let proxy: any NetworkProxy
-        if serial == NetTarget.host.id {   // n5: only with its allowlist, never a plain mitmdump on the whole Mac
+    /// n12: the system proxy's part runs in its queue, and only if this attach (`id`) is still the one under way;
+    /// `host`'s CA is trusted before, outside the queue, after any CA removal under way has finished.
+    private func startSession(_ serial: String, id: UUID) async throws(ProtocolError) -> Session {
+        let proxy: any NetworkProxy, host = serial == NetTarget.host.id
+        if host, let f = forgetting { _ = await f.value }   // n12: never mitmdump on a confdir being deleted
+        if host {   // n5: only with its allowlist, never a plain mitmdump on the whole Mac
             guard let start = startHostProxy, let allow = hostAllow else {
                 throw ProtocolError(code: .invalidArgs, message: tr("host precisa de --only", "host needs --only"))
             }
@@ -324,10 +364,19 @@ actor NetworkService {
         let d: any NetworkDevice
         do { d = try await dev(serial) } catch { proxy.stop(); throw error }
         do {
-            let r = try await d.attach(serial: serial, port: proxy.port, caCert: proxy.caCert)
+            if host, let h = hostDevice { try await h.trust(proxy.caCert); hostCATrusted = true }
+            let r = try await onTarget(serial) { () throws(ProtocolError) -> DeviceNetworkSetup.AttachResult in
+                guard !Self.systemProxy(serial) || attaching[serial]?.id == id else { throw Self.cancelled }
+                do throws(ProtocolError) {
+                    if host, let h = hostDevice { return try await h.attachProxy(port: proxy.port, caCert: proxy.caCert) }
+                    return try await d.attach(serial: serial, port: proxy.port, caCert: proxy.caCert)
+                } catch {
+                    _ = try? await d.detach(serial: serial, port: proxy.port)
+                    throw error
+                }
+            }
             return Session(proxy: proxy, store: FlowStore(capacity: capacity, serial: serial, target: serial), reader: read(serial, proxy), attach: r)
         } catch {
-            _ = try? await d.detach(serial: serial, port: proxy.port)
             proxy.stop()
             throw error
         }
@@ -347,7 +396,7 @@ actor NetworkService {
         s?.reader.cancel(); s?.proxy.stop()
         let port = s?.proxy.port ?? pendingDetach[serial] ?? nil
         do {
-            let log = try await dev(serial).detach(serial: serial, port: port, purge: purge)
+            let log = try await devDetach(serial, port: port, purge: purge)
             if sessions[serial] == nil { pendingDetach[serial] = nil }
             stopPollingIfIdle()
             return .object(["serial": .string(serial), "target": .string(serial), "attached": .bool(false), "steps": .array(log.map { .string($0) })])
@@ -379,7 +428,7 @@ actor NetworkService {
         }
         if serial == NetTarget.host.id {   // n5: the Mac's proxy, and only the allowed hosts are opened and kept
             o["coverage"] = .string("system-proxy, allowlist"); o["sdk"] = nil; o["ca"] = nil
-            o["hosts"] = .array((hostAllow?.globs ?? []).map { .string($0) }); o["caTrusted"] = .bool(true)   // attach trusted it
+            o["hosts"] = .array((hostAllow?.globs ?? []).map { .string($0) }); o["caTrusted"] = .bool(hostCATrusted)   // n12: as last seen
             if legacyCATrusted { o["caWarnings"] = .array(Self.warnings(legacy: true)) }
         }
         return .object(o)
@@ -674,9 +723,13 @@ actor NetworkService {
             guard let s = sessions[serial] else { continue }
             var proxy = s.proxy
             if proxy.exited != nil {
-                let host = serial == NetTarget.host.id
-                if host {   // n5 watchdog: the Mac's proxy off before the restart (the restart's reconcile turns it back on)
-                    _ = try? await dev(serial).detach(serial: serial, port: proxy.port)
+                // n5 watchdog, n12 for simulators too: the Mac's proxy off before the restart (its reconcile turns it back on)
+                let host = Self.systemProxy(serial), dead = proxy.port
+                if host {
+                    _ = try? await onSystemProxy { () throws(ProtocolError) -> [String] in
+                        guard sessions[serial]?.id == s.id else { return [] }
+                        return try await dev(serial).detach(serial: serial, port: dead)
+                    }
                     guard sessions[serial]?.id == s.id else { continue }
                 }
                 if let fresh = try? await proxy.restart() {
@@ -688,11 +741,18 @@ actor NetworkService {
                 } else if host { continue }   // still dead: the Mac stays off our proxy until a restart works
             }
             guard sessions[serial]?.id == s.id else { continue }
-            _ = try? await dev(serial).reconcile(serial: serial, activePort: proxy.port, caCert: proxy.caCert)
+            let live = proxy
+            _ = try? await onTarget(serial) { () throws(ProtocolError) -> DeviceNetworkSetup.Reconcile in
+                guard sessions[serial]?.id == s.id else { return DeviceNetworkSetup.Reconcile.none }
+                return try await dev(serial).reconcile(serial: serial, activePort: live.port, caCert: live.caCert)
+            }
         }
         for serial in Array(pendingDetach.keys) where sessions[serial] == nil && attaching[serial] == nil {
-            if (try? await dev(serial).reconcile(serial: serial, activePort: nil, caCert: nil)) != nil,
-               sessions[serial] == nil { pendingDetach[serial] = nil }
+            _ = try? await onTarget(serial) { () throws(ProtocolError) in   // n12: checked again inside the turn
+                guard sessions[serial] == nil, attaching[serial] == nil, pendingDetach[serial] != nil else { return }
+                _ = try await dev(serial).reconcile(serial: serial, activePort: nil, caCert: nil)
+                pendingDetach[serial] = nil
+            }
         }
         await reconcileOrphanSystemProxy()
         stopPollingIfIdle()
@@ -767,11 +827,51 @@ actor NetworkService {
     /// The Mac's proxy left on by a simulator or `host` session that is gone (a crashed daemon, a failed detach):
     /// restored from the one stage (n10), only while no simulator nor `host` holds it. Reads only the stage file when
     /// there is nothing to undo. The keychain is never touched here.
+    /// n12: in the system proxy's queue; a restore that fails becomes the stage owner's `pendingDetach` (`host` or
+    /// `sim:*`), retried by the poller until it works (meanwhile the other kind's attach is refused).
     private func reconcileOrphanSystemProxy() async {
-        guard !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.systemProxy) else { return }
-        if let s = simulatorDevice { _ = try? await s.reconcile(serial: "sim:*", activePort: nil, caCert: nil) }
-        guard !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.systemProxy) else { return }
-        if let h = hostDevice { _ = try? await h.reconcile(serial: NetTarget.host.id, activePort: nil, caCert: nil) }
+        let host = NetTarget.host.id, sims = NetTarget.allSims.id
+        _ = try? await onSystemProxy { () throws(ProtocolError) in
+            guard !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.systemProxy) else { return }
+            let owners: [String]
+            if let setup = hostDevice?.proxy ?? simulatorDevice as? SimulatorNetworkSetup {
+                guard let st = setup.readStage() else { return }   // nothing to undo
+                // either side restores the one stage: the owner's when wired
+                owners = [st.owner == SimulatorNetworkSetup.Stage.hostOwner ? (hostDevice != nil ? host : sims) : (simulatorDevice != nil ? sims : host)]
+            } else { owners = simulatorDevice != nil ? [sims] : [] }   // a simulator side that keeps its own state (tests)
+            for owner in owners {
+                do { _ = try await dev(owner).reconcile(serial: owner, activePort: nil, caCert: nil) } catch {
+                    pendingDetach.updateValue(nil, forKey: owner)
+                    startPolling()
+                }
+            }
+        }
+    }
+
+    /// n12: one turn of the system proxy's queue (FIFO); the next starts when this one returns or throws.
+    private func onSystemProxy<T>(_ op: () async throws(ProtocolError) -> T) async throws(ProtocolError) -> T {
+        if systemProxyBusy { await withCheckedContinuation { systemProxyWaiters.append($0) } } else { systemProxyBusy = true }
+        defer { if systemProxyWaiters.isEmpty { systemProxyBusy = false } else { systemProxyWaiters.removeFirst().resume() } }
+        return try await op()
+    }
+
+    /// The system proxy's targets in its queue; every other target as before, at once.
+    private func onTarget<T>(_ serial: String, _ op: () async throws(ProtocolError) -> T) async throws(ProtocolError) -> T {
+        Self.systemProxy(serial) ? try await onSystemProxy(op) : try await op()
+    }
+
+    /// Turns waiting in the system proxy's queue (tests: an operation is parked behind another).
+    var systemProxyQueued: Int { systemProxyWaiters.count }
+    /// The poller is running (tests).
+    var polling: Bool { poller != nil }
+
+    /// A detach's device side. n12: the system proxy's in its queue, and only while nothing re-attached the target (a
+    /// session or an attach under way owns the stage then: undoing it would leave a live session with no stage).
+    private func devDetach(_ serial: String, port: Int?, purge: Bool) async throws(ProtocolError) -> [String] {
+        try await onTarget(serial) { () throws(ProtocolError) -> [String] in
+            if Self.systemProxy(serial), sessions[serial] != nil || attaching[serial] != nil { return ["skipped: \(serial) is attached again"] }
+            return try await dev(serial).detach(serial: serial, port: port, purge: purge)
+        }
     }
 
     private func startPolling() {

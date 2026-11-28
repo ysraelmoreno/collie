@@ -114,7 +114,8 @@ struct SimulatorNetworkSetup: Sendable {
         return log
     }
 
-    /// Puts back each proxy that is still ours (one someone changed since is left alone), then removes the stage.
+    /// Puts back each proxy that is still ours (on, at one of the stage's ports; one someone changed since is left
+    /// alone), then removes the stage (only once both are back: a restore that fails keeps it for the retry).
     /// `purge`: also `simctl keychain <udid> reset` on every simulator given the CA.
     @discardableResult
     func detach(purge: Bool) async throws(ProtocolError) -> [String] {
@@ -122,7 +123,10 @@ struct SimulatorNetworkSetup: Sendable {
         var log: [String] = []
         for k in Kind.allCases {
             var prev = k == .web ? st.web : st.secure
-            guard try await get(k, st.service) == Self.ours(st.port) else { log.append("\(k.rawValue): left (not ours)"); continue }
+            // n12: ours is any port of the stage (`ports`), not only the latest: a partial attach or a merged stage leaves
+            // the Mac on an older one, which is still ours to put back
+            let cur = try await get(k, st.service)
+            guard cur.enabled, st.isOurs(cur) else { log.append("\(k.rawValue): left (not ours)"); continue }
             if st.isOurs(prev) {   // n10: a dead proxy of ours recorded as "before" (an older build): off, and said
                 log.append(tr("\(k.rawValue): o anterior era um proxy nosso (127.0.0.1:\(prev.port)), desligado",
                               "\(k.rawValue): the previous one was a proxy of ours (127.0.0.1:\(prev.port)), turned off"))

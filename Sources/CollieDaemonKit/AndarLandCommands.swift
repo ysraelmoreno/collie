@@ -77,8 +77,9 @@ extension CommandRouter {
     /// l4-12: the markers go only after the states are on disk (`AndarLandMarker.repair`'s `persist`); an andar already
     /// `bloqueado(land-interrompido)` keeps its marker and is not repaired again until the owner resolves it.
     /// l4-13: an andar `aterrissado` has its marker removed without a repair (`settled`): its `made` is in the landed history.
-    /// l4-14: only `aterrissado`. A `descartado` one (a land cut off whose undo and settle failed, then dropped) still runs
-    /// the repair: its unproven `made` undone, a rebase or merge aborted; a block it cannot take goes as an orphan.
+    /// l4-14: only `aterrissado`. A dropped andar (`andar drop` removed its record; a `descartado` record is only old data,
+    /// read, never written) still runs the repair: its unproven `made` undone, a rebase or merge aborted.
+    /// l4-18: its outcome reaches the owner as an `AndarOrphanWarning`, never as an andar.
     func resetAndaresLeftChecking() async {
         let run = andarRun, flowing = Set(andarLandTasks.keys)
         let held = Set(ws.andares.filter { $0.state == .bloqueado && $0.blockedReason?.kind == .landInterrompido }.map(\.id))
@@ -93,15 +94,28 @@ extension CommandRouter {
     /// The start's states from the repair's results, then `verificando` back to `pronto`, persisted. false: not on disk.
     private func settleRepairs(_ found: [(andar: UUID, result: AndarLandMarker.Repaired)]) async -> Bool {
         var changed = false, orphans: [UUID] = [], warned: [Andar] = []   // l4-13: also an andar whose state refuses the block (final)
+        var notices: [AndarOrphanWarning] = [], cleared: [UUID] = []
+        let root = config.paths.root
         for (id, r) in found {
-            guard andarLandTasks[id] == nil, let i = ws.andares.firstIndex(where: { $0.id == id }) else {
-                // ponytail: an andar gone has no card for the warning; a `retry` keeps its marker for the next start
-                if andarLandTasks[id] == nil, !Self.retrying(r) { orphans.append(id) }
+            guard andarLandTasks[id] == nil else { continue }
+            // l4-18: an andar gone (`andar drop` removes the record; a `descartado` record is old data) has no card: its
+            // warning goes on its own channel, one per marker, written before the marker goes; a `retry` keeps the marker
+            guard let i = ws.andares.firstIndex(where: { $0.id == id }), ws.andares[i].state != .descartado else {
+                let w = Self.orphanWarning(id, r, marker: AndarLandMarker.load(id, daemonRoot: root), daemonRoot: root)
+                if let w {
+                    if AndarOrphanWarning.load(id, daemonRoot: root) != w {
+                        guard w.save(daemonRoot: root) else { return false }   // unsaved: the marker stays, the next start tells it
+                        notices.append(w)
+                    }
+                } else if AndarOrphanWarning.load(id, daemonRoot: root) != nil {
+                    AndarOrphanWarning.remove(id, daemonRoot: root); cleared.append(id)
+                }
+                if !Self.retrying(r) { orphans.append(id) }
                 continue
             }
             if ws.andares[i].state == .pronto { _ = ws.andares[i].go(.verificando) }   // `recoverAndares` moved it from there
             switch r {
-            case .back, .landed:
+            case .back, .undone, .landed:
                 if case .landed = r { changed = ws.andares[i].go(.aterrissado) || changed }
                 // l4-15: a final andar's warning from an earlier start goes once its undo ran (or `made` was proven)
                 if ws.andares[i].state != .bloqueado, ws.andares[i].blockedReason != nil {
@@ -121,11 +135,40 @@ extension CommandRouter {
         if changed { do { try await persist() } catch { return false } }
         let hub = hub
         for a in warned { Task { await hub.emit(.andar(a)) } }
+        for w in notices { Task { await hub.emit(.andarWarning(w)) } }
+        for id in cleared { Task { await hub.emit(.andarWarningRemoved(id)) } }
         for id in orphans { AndarLandMarker.remove(id, daemonRoot: config.paths.root) }
         return true
     }
 
     private static func retrying(_ r: AndarLandMarker.Repaired) -> Bool { if case .retry = r { true } else { false } }
+
+    /// l4-18: the owner's warning of the repair `r` of a gone andar's marker `m`; nil: nothing to tell (nothing undone, or
+    /// `made` proven and kept). The motivo is the block's code (`AndarLandMarker.interrupted`'s first word).
+    static func orphanWarning(_ id: UUID, _ r: AndarLandMarker.Repaired, marker m: AndarLandMarker?, daemonRoot: URL) -> AndarOrphanWarning? {
+        let who = tr("andar descartado \(id.uuidString.prefix(8))", "dropped andar \(id.uuidString.prefix(8))")
+        let base = m?.baseCommit ?? "", branch = m?.branch ?? "?", path = m?.paddockPath ?? ""
+        func code(_ b: AndarBlock) -> String {
+            b.detail.first.flatMap { $0.split(separator: ":").first.map(String.init) }.flatMap { $0.contains(" ") ? nil : $0 } ?? b.kind.rawValue
+        }
+        let dismiss = tr("apague \(AndarOrphanWarning.file(id, daemonRoot: daemonRoot).lastPathComponent) em andar-warnings/ para dispensar",
+                         "delete \(AndarOrphanWarning.file(id, daemonRoot: daemonRoot).lastPathComponent) in andar-warnings/ to dismiss")
+        switch r {
+        case .back, .landed: return nil
+        case .undone:
+            return AndarOrphanWarning(andarId: id, paddockPath: path, motivo: "base-desfeita", baseCommit: base, markerKept: false,
+                                      message: tr("\(who): o landing interrompido foi desfeito, base \(branch) desfeita para \(base.prefix(12)); \(dismiss)",
+                                                  "\(who): the cut-off landing was undone, base \(branch) reset to \(base.prefix(12)); \(dismiss)"))
+        case .blocked(let b):
+            return AndarOrphanWarning(andarId: id, paddockPath: path, motivo: code(b), baseCommit: base, markerKept: false,
+                                      message: tr("\(who), landing interrompido (\(code(b))): o Collie não mexeu na base nem guarda o marcador; veja `git log` no cercado; \(dismiss). \(b.detail.first ?? "")",
+                                                  "\(who), landing cut off (\(code(b))): Collie left the base and keeps no marker; see `git log` in the paddock; \(dismiss). \(b.detail.first ?? "")"))
+        case .retry(let b):
+            return AndarOrphanWarning(andarId: id, paddockPath: path, motivo: code(b), baseCommit: base, markerKept: true,
+                                      message: tr("\(who), landing interrompido (\(code(b))): o marcador fica e o próximo start desfaz quando o cercado deixar; para encerrar sem desfazer, apague andar-landing/\(id.uuidString).json. \(b.detail.first ?? "")",
+                                                  "\(who), landing cut off (\(code(b))): the marker stays and the next start undoes it once the paddock allows; to end it without undoing, delete andar-landing/\(id.uuidString).json. \(b.detail.first ?? "")"))
+        }
+    }
 
     /// The andar `id` moved to `next` (`go`'s rules; already there is fine), with `precheck` when given, and its event.
     @discardableResult

@@ -231,7 +231,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             var m = try JSONDecoder().decode(AndarLandMarker.self, from: Data(contentsOf: r.markerFile))
             m.tree = String(repeating: "0", count: 40)
             #expect(m.save(daemonRoot: r.paths.root))
-            #expect(await r.repair().map(\.result) == [.back])
+            #expect(await r.repair().map(\.result) == [.undone], "l4-18: an undo that ran is told apart")
             #expect(try r.tip() == base && base != made)
             #expect(!r.hasMarker)
         }

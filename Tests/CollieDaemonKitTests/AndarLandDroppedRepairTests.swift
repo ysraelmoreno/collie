@@ -7,6 +7,8 @@ import CollieProtocol
 private extension CommandRouter {
     func droppedAdd(_ p: Paddock, _ a: Andar) async throws { ws.paddocks.append(p); ws.andares.append(a); try await persist() }
     func droppedAndar(_ id: UUID) -> Andar? { ws.andares.first { $0.id == id } }
+    /// l4-18: as `andar drop` leaves it: the record gone, on disk.
+    func droppedRemove(_ id: UUID) async throws { ws.andares.removeAll { $0.id == id }; try await persist() }
     /// The andar's state written to disk as `f` leaves it.
     func droppedEdit(_ id: UUID, _ f: @Sendable (inout Andar) -> Void) async throws {
         guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { return }
@@ -82,7 +84,8 @@ private final class Rig: @unchecked Sendable {
     var markerFile: URL { AndarLandMarker.file(andar.id, daemonRoot: paths.root) }
     var hasMarker: Bool { FileManager.default.fileExists(atPath: markerFile.path) }
     func state() async -> Andar? { await d.router.droppedAndar(andar.id) }
-    func drop() async throws { try await d.router.droppedEdit(andar.id) { $0.state = .descartado } }
+    func drop() async throws { try await d.router.droppedRemove(andar.id) }
+    var orphanWarning: AndarOrphanWarning? { AndarOrphanWarning.load(andar.id, daemonRoot: paths.root) }
 
     /// The owner's land cut off after its apply: the merge commit `made` is the branch's tip, the marker holds it (no
     /// `tree`: unproven, as when the tree guard never ran), the land's own undo failed (nothing undone) and settle's
@@ -105,18 +108,18 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     await r.stop()
 }
 
-/// l4-14: a `descartado` andar's landing marker runs the repair; only `aterrissado` skips git.
+/// l4-14: a dropped andar's landing marker runs the repair; only `aterrissado` skips git. l4-18: dropped = its record gone.
 @Suite struct AndarLandDroppedRepairTests {
     @Test func aCutOffLandThenDropIsUndoneAtRestart() async throws {
         try await withRig { r in
             let (base, made) = try await r.cutOff()
             #expect(try r.tip() == made)
-            try await r.drop()   // the land already ended: no flow to cancel, `descartado` written
+            try await r.drop()   // the land already ended: no flow to cancel, the record removed
             try await r.restart()
             #expect(try r.tip() == base, "the unproven `made` undone on the base")
             #expect(try r.headBranch() == "collie/p" && r.clean())
             #expect(!r.hasMarker)
-            #expect(await r.state()?.state == .descartado)
+            #expect(await r.state() == nil && r.orphanWarning?.motivo == "base-desfeita")
         }
     }
 
@@ -138,9 +141,9 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.restart()
             #expect(try r.tip() == owner, "a base built on `made` is never touched")
             #expect(!r.hasMarker, "the block the andar cannot take goes as an orphan")
-            let a = await r.state()
-            // l4-15: the warning stays on the andar (its state kept), no longer only a stderr line
-            #expect(a?.state == .descartado && a?.blockedReason?.kind == .landInterrompido, "\(String(describing: a))")
+            let a = await r.state(), w = r.orphanWarning
+            // l4-18: the warning stays on its own channel (the andar is gone), no longer only a stderr line
+            #expect(a == nil && w?.motivo == "base-andou" && w?.markerKept == false, "\(String(describing: w))")
         }
     }
 
@@ -156,7 +159,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             #expect(try !r.merging() && r.clean())
             #expect(try r.tip() == base && r.headBranch() == "collie/p")
             #expect(!r.hasMarker)
-            #expect(await r.state()?.state == .descartado)
+            #expect(await r.state() == nil && r.orphanWarning == nil, "nothing undone: nothing to tell")
         }
     }
 
@@ -183,7 +186,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.restart()
             #expect(!r.hasMarker)
             #expect(try r.head() == base && r.headBranch() == nil, "no repair ran: the owner's detached HEAD stays")
-            #expect(await r.state()?.state == .descartado)
+            #expect(await r.state() == nil && r.orphanWarning?.motivo == "base-desfeita", "the first start's warning stays")
         }
     }
 
@@ -194,7 +197,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.restart()
             #expect(try r.tip() == made, "`.landed`: the tree guard's proof holds, nothing undone")
             #expect(!r.hasMarker)
-            #expect(await r.state()?.state == .descartado)
+            #expect(await r.state() == nil && r.orphanWarning == nil)
         }
     }
 }

@@ -253,8 +253,10 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
 
     /// l4-12: what the start repair did with a marker.
     enum Repaired: Sendable, Equatable {
-        /// The paddock back on its branch (at `baseCommit` if `made` was its tip and not proven).
+        /// The paddock back on its branch, nothing undone.
         case back
+        /// l4-18: `made` was the branch's unproven tip and the repair reset the branch to `baseCommit` (the owner is told).
+        case undone
         /// `made` is the branch's tip and its tree the pre-check's: the landing happened, the andar is `aterrissado`.
         case landed(String)
         /// Final (l4-15): the repair will never be able to undo it (`base-andou`, an alien operation, a stuck tree).
@@ -275,6 +277,11 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     }
 
     static func remove(_ andar: UUID, daemonRoot: URL) { try? FileManager.default.removeItem(at: file(andar, daemonRoot: daemonRoot)) }
+
+    /// l4-18: the marker of `andar`, nil when there is none or it does not decode.
+    static func load(_ andar: UUID, daemonRoot: URL) -> AndarLandMarker? {
+        (try? Data(contentsOf: file(andar, daemonRoot: daemonRoot))).flatMap { try? JSONDecoder().decode(AndarLandMarker.self, from: $0) }
+    }
 
     /// A rebase stopped in the worktree whose git dir is `gitDir`.
     static func inProgress(gitDir: String) -> Bool {
@@ -308,6 +315,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     /// l4-15: `dropped`, an andar `descartado` (or gone): the land ended before the drop, so a detached HEAD is the owner's
     /// and is checked out only when there is an undo to run; a `made` proven by its tree is kept with no checkout either.
     /// l4-16: an alien operation, or a paddock whose git does not answer, with the tip at `made` is a `retry` (marker kept).
+    /// l4-18: an undo that ran is `.undone` (the router warns of it); a dropped andar's paddock gone for good is final.
     @discardableResult
     static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false }, settled: (AndarLandMarker) -> Bool = { _ in false },
                        dropped: (AndarLandMarker) -> Bool = { _ in false },
@@ -327,6 +335,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
             found.append((m.andar, r))
             switch r {
             case .back: log("andar \(m.andar.uuidString): landing cut off; paddock back on \(m.branch)"); done.append(f)
+            case .undone: log("andar \(m.andar.uuidString): landing cut off; \(m.branch) reset to \(m.baseCommit.prefix(12))"); done.append(f)
             case .landed(let sha): log("andar \(m.andar.uuidString): landing cut off after it landed at \(sha.prefix(12)); kept"); done.append(f)
             case .blocked(let b):
                 log("andar \(m.andar.uuidString): landing cut off; paddock left as is: \(b.message) (see git status in \(m.paddockPath))")
@@ -344,7 +353,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         found.compactMap { f -> (andar: UUID, block: AndarBlock)? in
             switch f.result {
             case .blocked(let b), .retry(let b): return (f.andar, b)
-            case .back, .landed: return nil
+            case .back, .undone, .landed: return nil
             }
         }
     }
@@ -369,6 +378,10 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
             return dropped ? .back : .blocked(final)
         }
         guard let g = await out(["rev-parse", "--absolute-git-dir"]) else {
+            // l4-18: a dropped andar's paddock removed for good: no start will ever undo it, so the marker goes (with a warning)
+            if dropped, let made, made != baseCommit, !FileManager.default.fileExists(atPath: paddockPath) {
+                return .blocked(interrupted("cercado-removido: " + tr("o cercado não existe mais", "the paddock no longer exists")))
+            }
             return await halted("cercado-indisponivel", tr("o git do cercado não respondeu", "the paddock's git did not answer"), else: Self.stuck)
         }
         func read(_ name: String) -> String? {
@@ -388,7 +401,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         let onBase: Bool
         if let made, made != baseCommit, let tip {
             if tip != made, await git(["merge-base", "--is-ancestor", made, tip], d)?.status == 0 {
-                return .blocked(interrupted(tr("a base andou depois dele", "the base moved on after it")))   // someone built on it: never reset
+                return .blocked(interrupted("base-andou: " + tr("a base andou depois dele", "the base moved on after it")))   // someone built on it: never reset
             }
             onBase = tip == made
         } else { onBase = false }
@@ -397,11 +410,11 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         if dropped, onBase, let made, let tree, await out(["rev-parse", "--verify", "\(made)^{tree}"]) == tree { return .landed(made) }
         guard await out(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"]) == "",
               let h = await out(["rev-parse", "HEAD"]), ([baseCommit, andarHead] + (made.map { [$0] } ?? [])).contains(h) else {
-            return onBase ? .retry(interrupted(tr("a árvore do cercado não está limpa", "the paddock's tree is not clean"))) : .blocked(Self.stuck)
+            return onBase ? .retry(interrupted("arvore-suja: " + tr("a árvore do cercado não está limpa", "the paddock's tree is not clean"))) : .blocked(Self.stuck)
         }
         if await out(["symbolic-ref", "-q", "--short", "HEAD"]) != branch {
             guard await git(["checkout", "-q", branch], d)?.status == 0 else {
-                return onBase ? .retry(interrupted(tr("o checkout da branch falhou", "the branch's checkout failed"))) : .blocked(Self.stuck)
+                return onBase ? .retry(interrupted("checkout-falhou: " + tr("o checkout da branch falhou", "the branch's checkout failed"))) : .blocked(Self.stuck)
             }
         }
         guard onBase, let made else { return .back }
@@ -413,14 +426,39 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         // only while HEAD and the branch are still `made` (the checkout above put HEAD on the branch)
         guard await out(["rev-parse", "HEAD"]) == made, await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch,
               await git(["reset", "-q", "--hard", baseCommit], d)?.status == 0, await out(["rev-parse", "HEAD"]) == baseCommit else {
-            return .retry(interrupted(tr("o reset para a base falhou", "the reset to the base failed")))
+            return .retry(interrupted("reset-falhou: " + tr("o reset para a base falhou", "the reset to the base failed")))
         }
-        return .back
+        return .undone
     }
 
     /// l4-11: the block when `made` is on the base and the repair did not undo it.
     private func interrupted(_ why: String) -> AndarBlock {
         AndarBlock(.landInterrompido, detail: ["\(why) (\(made.map { String($0.prefix(12)) } ?? "?"))"])
+    }
+}
+
+/// l4-18: the warnings of landing markers whose andar is gone, `<daemon root>/andar-warnings/<andar id>.json` (0600): one
+/// file per andar, so a warning is replaced, never repeated. Written before the marker goes; it stays (in the snapshot's
+/// `andarWarnings`) until its repair ends without one, or the owner deletes the file.
+extension AndarOrphanWarning {
+    static func dir(daemonRoot: URL) -> URL { daemonRoot.appendingPathComponent("andar-warnings") }
+    static func file(_ andar: UUID, daemonRoot: URL) -> URL { dir(daemonRoot: daemonRoot).appendingPathComponent("\(andar.uuidString).json") }
+
+    func save(daemonRoot: URL) -> Bool {
+        let fm = FileManager.default, d = Self.dir(daemonRoot: daemonRoot)
+        guard (try? fm.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
+              let data = try? JSONEncoder().encode(self) else { return false }
+        return fm.createFile(atPath: Self.file(andarId, daemonRoot: daemonRoot).path, contents: data, attributes: [.posixPermissions: 0o600])
+    }
+    static func load(_ andar: UUID, daemonRoot: URL) -> AndarOrphanWarning? {
+        (try? Data(contentsOf: file(andar, daemonRoot: daemonRoot))).flatMap { try? JSONDecoder().decode(AndarOrphanWarning.self, from: $0) }
+    }
+    static func remove(_ andar: UUID, daemonRoot: URL) { try? FileManager.default.removeItem(at: file(andar, daemonRoot: daemonRoot)) }
+    /// Every readable warning, by andar id.
+    static func all(daemonRoot: URL) -> [AndarOrphanWarning] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir(daemonRoot: daemonRoot), includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
+            .compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(AndarOrphanWarning.self, from: $0) } }
     }
 }
 

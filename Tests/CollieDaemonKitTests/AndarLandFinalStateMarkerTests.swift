@@ -168,7 +168,7 @@ private final class Calls: @unchecked Sendable {
         }
     }
 
-    /// l4-14: a `descartado` andar's marker still runs the repair (only `aterrissado` skips git): its unproven `made` is undone.
+    /// l4-14: a `descartado` record's (old data) marker still runs the repair (only `aterrissado` skips git): its unproven `made` is undone.
     @Test func aDiscardedAndarsMarkerGoes() async throws {
         try await withRig { r in
             let (base, _) = try await r.crash()
@@ -176,7 +176,10 @@ private final class Calls: @unchecked Sendable {
             try r.git(r.f.paddock, "checkout", "-q", "--detach", base)
             try await r.restart()
             #expect(!r.hasMarker)
-            #expect(await r.state()?.state == .descartado)
+            // l4-18: a `descartado` record is old data: read as gone, never written to; the warning on its own channel
+            let a = await r.state()
+            #expect(a?.state == .descartado && a?.blockedReason == nil)
+            #expect(AndarOrphanWarning.load(r.andar.id, daemonRoot: r.paths.root)?.motivo == "base-desfeita")
             #expect(try r.tip() == base && r.headBranch() == "collie/p", "the unproven `made` undone")
         }
     }

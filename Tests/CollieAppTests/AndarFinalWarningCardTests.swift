@@ -33,6 +33,22 @@ import CollieCore
         #expect(Andar.State.bloqueado.card(blocked: nil) == AndarCard(chip: .danger, needsOwner: true, warning: nil))
     }
 
+    /// l4-18: a gone andar's warning has a style of its own, never a `descartado` card.
+    private func orphan(kept: Bool) -> AndarOrphanWarning {
+        AndarOrphanWarning(andarId: UUID(), paddockPath: "/r/p", motivo: kept ? "operacao-alheia" : "base-desfeita", baseCommit: "abc",
+                           markerKept: kept, message: kept ? "o marcador fica" : "base desfeita para abc")
+    }
+
+    @Test func aKeptMarkersWarningIsADangerWaitingForItsOwner() {
+        let w = orphan(kept: true)
+        #expect(w.card == AndarCard(chip: .danger, needsOwner: true, warning: "o marcador fica"))
+    }
+
+    @Test func anEndedRepairsWarningIsAWarnWaitingForItsOwner() {
+        let w = orphan(kept: false)
+        #expect(w.card == AndarCard(chip: .warn, needsOwner: true, warning: "base desfeita para abc"))
+    }
+
     @Test func theBarAndTheDotCarryTheWarning() {
         let a = andar(.descartado, warn)
         let bar = AndarBar.model(andar: a, info: nil, terminals: [], badges: [:], pending: [:])

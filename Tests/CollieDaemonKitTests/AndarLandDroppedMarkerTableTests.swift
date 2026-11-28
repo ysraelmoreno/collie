@@ -7,6 +7,8 @@ import CollieProtocol
 private extension CommandRouter {
     func tableAdd(_ p: Paddock, _ a: Andar) async throws { ws.paddocks.append(p); ws.andares.append(a); try await persist() }
     func tableAndar(_ id: UUID) -> Andar? { ws.andares.first { $0.id == id } }
+    /// l4-18: as `andar drop` leaves it: the record gone, on disk.
+    func tableRemove(_ id: UUID) async throws { ws.andares.removeAll { $0.id == id }; try await persist() }
     /// The andar's state written to disk as `f` leaves it.
     func tableEdit(_ id: UUID, _ f: @Sendable (inout Andar) -> Void) async throws {
         guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { return }
@@ -75,7 +77,8 @@ private final class Rig: @unchecked Sendable {
     var markerFile: URL { AndarLandMarker.file(andar.id, daemonRoot: paths.root) }
     var hasMarker: Bool { FileManager.default.fileExists(atPath: markerFile.path) }
     func state() async -> Andar? { await d.router.tableAndar(andar.id) }
-    func drop() async throws { try await d.router.tableEdit(andar.id) { $0.state = .descartado } }
+    func drop() async throws { try await d.router.tableRemove(andar.id) }
+    var orphanWarning: AndarOrphanWarning? { AndarOrphanWarning.load(andar.id, daemonRoot: paths.root) }
 
     /// The owner's land cut off after its apply: the merge commit `made` is the branch's tip, the marker holds it (no
     /// `tree`: unproven, as when the tree guard never ran), the land's own undo failed (nothing undone) and settle's
@@ -100,7 +103,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
 
 /// l4-15: the repair of a dropped andar's landing marker, one test per row of the spec's table, plus the owner's detached HEAD.
 @Suite struct AndarLandDroppedMarkerTableTests {
-    private func warning(_ r: Rig) async -> AndarBlock? { await r.state()?.blockedReason }
+    /// l4-18: a dropped andar's warning is on its own channel, not on a record.
+    private func warning(_ r: Rig) async -> AndarOrphanWarning? { r.orphanWarning }
 
     /// The branch moved back to `base` after the apply (the land's own reset ran) while the marker still holds `made`.
     private func tipOffMade(_ r: Rig) async throws -> (base: String, made: String) {
@@ -124,8 +128,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.restart()
             #expect(try r.tip() == made && r.headBranch() == "collie/p")
             #expect(!r.hasMarker)
-            let a = await r.state()
-            #expect(a?.state == .descartado && a?.blockedReason == nil)
+            let a = await r.state(), w = await self.warning(r)
+            #expect(a == nil && w == nil)
         }
     }
 
@@ -158,7 +162,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             try await r.restart()
             #expect(try r.tip() == base && r.headBranch() == "collie/p" && r.clean())
             let w = await self.warning(r)
-            #expect(!r.hasMarker && w == nil)
+            #expect(!r.hasMarker && w?.motivo == "base-desfeita", "l4-18: the undo is told")
         }
     }
 
@@ -171,17 +175,17 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             #expect(try r.tip() == made, "nothing undone on a dirty tree")
             #expect(r.hasMarker, "a passing failure keeps the marker")
             let w = await self.warning(r)
-            #expect(await r.state()?.state == .descartado)
-            #expect(w?.kind == .landInterrompido && (w?.message.contains("não está limpa") == true || w?.message.contains("not clean") == true), "\(String(describing: w))")
+            #expect(await r.state() == nil)
+            #expect(w?.motivo == "arvore-suja" && w?.markerKept == true && (w?.message.contains("não está limpa") == true || w?.message.contains("not clean") == true), "\(String(describing: w))")
             try await r.restart()   // still dirty: the warning is on disk, the marker still there
             let still = await self.warning(r)
-            #expect(r.hasMarker && still?.kind == .landInterrompido)
+            #expect(r.hasMarker && still == w)
             try r.git(r.f.paddock, "checkout", "-q", "--", "x.txt")
             try await r.restart()
             #expect(try r.tip() == base && r.clean())
             #expect(!r.hasMarker)
-            let a = await r.state()
-            #expect(a?.state == .descartado && a?.blockedReason == nil, "the warning goes with the undo")
+            let a = await r.state(), done = await self.warning(r)
+            #expect(a == nil && done?.motivo == "base-desfeita" && done?.markerKept == false, "the undo replaces the warning")
         }
     }
 
@@ -208,8 +212,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             #expect(try r.tip() == owner)
             #expect(!r.hasMarker)
             let w = await self.warning(r)
-            #expect(await r.state()?.state == .descartado)
-            #expect(w?.kind == .landInterrompido && (w?.message.contains("a base andou") == true || w?.message.contains("moved on") == true), "\(String(describing: w))")
+            #expect(await r.state() == nil)
+            #expect(w?.motivo == "base-andou" && w?.markerKept == false && (w?.message.contains("a base andou") == true || w?.message.contains("moved on") == true), "\(String(describing: w))")
         }
     }
 

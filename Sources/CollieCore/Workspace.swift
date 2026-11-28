@@ -227,6 +227,27 @@ extension AndarBlock {
     }
 }
 
+/// l4-18: the owner's warning about a landing marker whose andar is gone (`andar drop` removes the record). It is not
+/// an `Andar`: it never goes into `Workspace.andares` nor the snapshot's andares, only into its own field and event.
+/// One per marker (`andarId`): each start replaces it, it never adds a second one.
+public struct AndarOrphanWarning: Codable, Sendable, Equatable, Identifiable {
+    public var andarId: UUID
+    public var paddockPath: String
+    /// `operacao-alheia`, `cercado-indisponivel`, `arvore-suja`, `checkout-falhou`, `reset-falhou` (marker kept, the
+    /// next start tries again), `base-andou`, `cercado-removido`, `base-desfeita` (marker gone).
+    public var motivo: String
+    public var baseCommit: String
+    /// The landing marker is still on disk: the next start runs the repair again.
+    public var markerKept: Bool
+    /// The line the owner reads: what happened and what to do (one line, at most `AndarBlock.maxMessage`).
+    public var message: String
+    public var id: UUID { andarId }
+    public init(andarId: UUID, paddockPath: String, motivo: String, baseCommit: String, markerKept: Bool, message: String) {
+        self.andarId = andarId; self.paddockPath = paddockPath; self.motivo = motivo; self.baseCommit = baseCommit
+        self.markerKept = markerKept; self.message = AndarBlock.plain(message, max: AndarBlock.maxMessage)
+    }
+}
+
 /// l4-1: a green pre-check of the pair (base commit, andar head) under `mode`; a red one is an `AndarBlock`, not this.
 public struct AndarPrecheck: Codable, Sendable, Equatable {
     public enum Verdict: String, Codable, Sendable { case verde }

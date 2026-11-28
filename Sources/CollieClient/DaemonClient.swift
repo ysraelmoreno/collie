@@ -23,6 +23,8 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     public private(set) var leashRequests: [LeashRequest] = []
     /// Apps do cercado waiting for the user: approvals and confirm calls (oldest first).
     public private(set) var appCards: [AppCard] = []
+    /// l4-18: warnings of landing markers whose andar is gone (one per andar id); never andares.
+    public private(set) var andarWarnings: [AndarOrphanWarning] = []
     /// A phone waits for the Mac's click (remote API pairing): the confirmation dialog; nil when none.
     public private(set) var remotePairing: RemotePairingRequest?
     /// The user's sandbox grants (per terminal and per lot).
@@ -198,6 +200,7 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         panels = snap.panels
         lots = snap.lots
         andares = snap.andares
+        andarWarnings = snap.andarWarnings
         daemonBuild = snap.build
         setPlugins(snap.plugins)
         if let c = currentPaddock, !paddocks.contains(where: { $0.id == c }) { currentPaddock = nil }   // deleted while away
@@ -248,6 +251,9 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         case .andar(let a):
             if let i = andares.firstIndex(where: { $0.id == a.id }) { andares[i] = a } else { andares.append(a) }
         case .andarRemoved(let id): andares.removeAll { $0.id == id }
+        case .andarWarning(let w):
+            if let i = andarWarnings.firstIndex(where: { $0.id == w.id }) { andarWarnings[i] = w } else { andarWarnings.append(w) }
+        case .andarWarningRemoved(let id): andarWarnings.removeAll { $0.id == id }
         }
     }
     private func setPlugins(_ ms: [PluginManifest]) { guard ms != plugins else { return }; plugins = ms; PluginManifest.register(ms) }   // unchanged: the registry stays

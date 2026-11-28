@@ -7,6 +7,8 @@ import CollieProtocol
 private extension CommandRouter {
     func alienAdd(_ p: Paddock, _ a: Andar) async throws { ws.paddocks.append(p); ws.andares.append(a); try await persist() }
     func alienAndar(_ id: UUID) -> Andar? { ws.andares.first { $0.id == id } }
+    /// l4-18: as `andar drop` leaves it: the record gone, on disk.
+    func alienRemove(_ id: UUID) async throws { ws.andares.removeAll { $0.id == id }; try await persist() }
     /// The andar's state written to disk as `f` leaves it.
     func alienEdit(_ id: UUID, _ f: @Sendable (inout Andar) -> Void) async throws {
         guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { return }
@@ -75,7 +77,8 @@ private final class Rig: @unchecked Sendable {
     var markerFile: URL { AndarLandMarker.file(andar.id, daemonRoot: paths.root) }
     var hasMarker: Bool { FileManager.default.fileExists(atPath: markerFile.path) }
     func state() async -> Andar? { await d.router.alienAndar(andar.id) }
-    func drop() async throws { try await d.router.alienEdit(andar.id) { $0.state = .descartado } }
+    func drop() async throws { try await d.router.alienRemove(andar.id) }
+    var orphanWarning: AndarOrphanWarning? { AndarOrphanWarning.load(andar.id, daemonRoot: paths.root) }
 
     /// The owner's land cut off after its apply: the merge commit `made` is the branch's tip, the marker holds it (no
     /// `tree`: unproven, as when the tree guard never ran), the land's own undo failed (nothing undone) and settle's
@@ -101,7 +104,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
 /// l4-16: an alien git operation, or a paddock git cannot read, with the base's tip at `made`: the repair puts the undo
 /// off (`.retry`), the marker stays and the owner is warned; with nothing to undo the marker goes, no git.
 @Suite struct AndarLandAlienOpRetryTests {
-    private func warning(_ r: Rig) async -> AndarBlock? { await r.state()?.blockedReason }
+    /// l4-18: a dropped andar's warning is on its own channel, not on a record.
+    private func warning(_ r: Rig) async -> AndarOrphanWarning? { r.orphanWarning }
 
     /// The owner's own rebase in the paddock, stopped on a conflict: its branch `own` from `base`, rebased onto `made`.
     private func ownersRebase(_ r: Rig, base: String, onto made: String) throws {
@@ -119,6 +123,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
         return AndarLandMarker.inProgress(gitDir: g.path)
     }
     private func says(_ b: AndarBlock?, _ code: String) -> Bool { b?.kind == .landInterrompido && b?.message.contains(code) == true }
+    private func says(_ w: AndarOrphanWarning?, _ code: String) -> Bool { w?.motivo == code && w?.markerKept == true && w?.message.contains(code) == true }
     /// Each git call goes to the real git, except `rev-parse --absolute-git-dir` while `down`.
     private func flaky(down: Bool) -> @Sendable ([String], URL) async -> ProcessResult? {
         { args, d in
@@ -136,13 +141,13 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             #expect(try r.tip() == made && self.rebasing(r), "nothing touched")
             #expect(r.hasMarker, "the undo can still run: the marker stays")
             let w = await self.warning(r)
-            #expect(await r.state()?.state == .descartado && self.says(w, "operacao-alheia"), "\(String(describing: w))")
+            #expect(await r.state() == nil && self.says(w, "operacao-alheia"), "\(String(describing: w))")
             try self.ownerDone(r)
             try await r.restart()
             #expect(try r.tip() == base && r.headBranch() == "collie/p" && r.clean())
             #expect(!r.hasMarker)
-            let a = await r.state()
-            #expect(a?.state == .descartado && a?.blockedReason == nil, "the warning goes with the undo")
+            let a = await r.state(), w2 = await self.warning(r)
+            #expect(a == nil && w2?.motivo == "base-desfeita" && w2?.markerKept == false, "the undo is told: \(String(describing: w2))")
         }
     }
 
@@ -215,13 +220,12 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let (base, made) = try await r.cutOff()
             try await r.drop()
             try self.ownersRebase(r, base: base, onto: made)
-            var seen: [AndarBlock?] = []
+            var seen: [AndarOrphanWarning?] = []
             for _ in 0..<3 {
                 try await r.restart()
                 #expect(try r.hasMarker && r.tip() == made && self.rebasing(r))
-                let a = await r.state()
-                #expect(a?.state == .descartado)
-                seen.append(a?.blockedReason)
+                #expect(await r.state() == nil)
+                seen.append(await self.warning(r))
             }
             #expect(self.says(seen[0], "operacao-alheia") && Set(seen.map { $0?.message }).count == 1, "the same warning each start")
         }

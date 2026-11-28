@@ -425,7 +425,8 @@ actor CommandRouter {
             badges[t.id.uuidString] = running ? live[t.id] : .stopped
         }
         let snap = WorkspaceSnapshot(terminals: ws.terminals, connections: ws.connections, badges: badges, paddocks: ws.paddocks, panels: ws.panels, lots: ws.lots, build: config.build,
-                                     plugins: await pluginManifests(), andares: ws.andares)
+                                     plugins: await pluginManifests(), andares: ws.andares,
+                                     andarWarnings: AndarOrphanWarning.all(daemonRoot: config.paths.root))
         return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(snap))
     }
 

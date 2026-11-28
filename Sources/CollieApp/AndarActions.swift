@@ -37,6 +37,13 @@ extension Andar {
     var card: AndarCard { state.card(blocked: blockedReason) }
 }
 
+/// l4-18: the look of a gone andar's landing warning (not an andar, no state): it always waits for its owner; a kept
+/// marker (the next start may still reset the base) is a danger, a repair already ended (undone, left) a warn.
+extension AndarOrphanWarning {
+    // ponytail: the style only; a Quadro row and a dismiss button when the app lists these (today: snapshot + event)
+    var card: AndarCard { AndarCard(chip: markerKept ? .danger : .warn, needsOwner: true, warning: message) }
+}
+
 extension ChipKind {
     var color: Color {
         switch self {

@@ -612,7 +612,7 @@ public struct Work: Codable, Sendable, Equatable {
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? nil
         prd = (try? c.decodeIfPresent([WorkPrd].self, forKey: .prd)) ?? nil   // F5: tolerant, like the newer ones
         plan = (try? c.decodeIfPresent(WorkPlan.self, forKey: .plan)) ?? nil
-        bayId = (try? c.decodeIfPresent(UUID.self, forKey: .bayId)) ?? nil   // w3-1: unreadable = the paddock's
+        bayId = BayLegacy.decode(UUID.self, c, .bayId, d)   // w3-1: unreadable = the paddock's; b1: or the old key
     }
 }
 

@@ -125,7 +125,7 @@ enum SandboxProfile {
         let strict = i.mode == .strict || i.lanePaddock != nil
         // F4: a field is lane-shaped; it is closed to the other fields too (and a lane to the fields); a2: bays the same
         let laneClosed = i.lanePaddock.map { p in
-            [sub(real(p))] + [LaneWorktree.dirPrefix, LaneWorktree.fieldDirPrefix, LaneWorktree.bayDirPrefix].map {
+            [sub(real(p))] + ([LaneWorktree.dirPrefix, LaneWorktree.fieldDirPrefix] + LaneWorktree.bayPrefixes.map(\.dir)).map {
                 rx("^" + re(URL(fileURLWithPath: project).deletingLastPathComponent().path + "/" + $0) + "[^/]*(/|$)")
             }
         } ?? []
@@ -189,8 +189,8 @@ enum SandboxProfile {
                     writes += [sub(common + "/objects"), sub(worktree)]
                     // F4: a field the same, with its own branch (`field-<name>` → `collie/field/<name>`); a bay too (a2)
                     let folder = URL(fileURLWithPath: project).lastPathComponent
-                    for (dir, branch) in [(LaneWorktree.dirPrefix, LaneWorktree.branchPrefix), (LaneWorktree.fieldDirPrefix, LaneWorktree.fieldBranchPrefix),
-                                         (LaneWorktree.bayDirPrefix, LaneWorktree.bayBranchPrefix)]
+                    for (dir, branch) in [(LaneWorktree.dirPrefix, LaneWorktree.branchPrefix), (LaneWorktree.fieldDirPrefix, LaneWorktree.fieldBranchPrefix)]
+                                         + LaneWorktree.bayPrefixes   // b1: a bay from before the rename too
                     where folder.hasPrefix(dir) && folder.count > dir.count {
                         let ref = "/refs/heads/" + branch + folder.dropFirst(dir.count)
                         writes += [lit(common + ref), lit(common + ref + ".lock"), lit(common + "/logs" + ref)]

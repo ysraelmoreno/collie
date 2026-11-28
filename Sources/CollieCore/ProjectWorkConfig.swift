@@ -158,7 +158,12 @@ public struct ProjectWorkConfig: Sendable, Equatable {
                 c.fields = fc
                 warnings += f.keys.filter { $0 != "default" && $0 != "max" }.sorted().map { tr("chave desconhecida ignorada: fields.\($0)", "unknown key ignored: fields.\($0)") }
             }
-            if let v = o["bays"] {
+            // b1: the old key is an alias of `bays`; both there: `bays` holds and the old one is ignored (a warning)
+            let old = BayLegacy.legacyConfigKey
+            if o["bays"] != nil, o[old] != nil {
+                warnings.append(tr("'\(old)' ignorada: 'bays' vale (\(old) é o nome antigo)", "'\(old)' ignored: 'bays' holds (\(old) is the old name)"))
+            }
+            if let v = o["bays"] ?? o[old] {
                 guard let a = v as? [String: Any] else { throw ConfigError.wrongType(key: "bays", expected: tr("objeto", "an object")) }
                 if let k = a.keys.sorted().first(where: { $0 != "maxChecks" }) { throw ConfigError.unknownBaysKey(k) }
                 var ac = BaysConfig()
@@ -179,7 +184,7 @@ public struct ProjectWorkConfig: Sendable, Equatable {
             }
         } catch let e as ConfigError { return .failure(e) }
         catch { return .failure(.notJSON) }
-        let known = Set(commandKeys + ["version", "areas", "factory", "fields", "harness", "bays"])
+        let known = Set(commandKeys + ["version", "areas", "factory", "fields", "harness", "bays", BayLegacy.legacyConfigKey])
         warnings = o.keys.filter { !known.contains($0) }.sorted().map { tr("chave desconhecida ignorada: \($0)", "unknown key ignored: \($0)") } + warnings
         return .success((c, warnings))
     }

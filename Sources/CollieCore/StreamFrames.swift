@@ -132,8 +132,8 @@ public struct WorkspaceSnapshot: Codable, Sendable, Equatable {
         lots = ((try? c.decodeIfPresent([Lossy<Lot>].self, forKey: .lots)) ?? []).compactMap(\.value)
         build = try c.decodeIfPresent(String.self, forKey: .build)
         plugins = ((try? c.decodeIfPresent([Lossy<PluginSpecDTO>].self, forKey: .plugins)) ?? []).compactMap(\.value)
-        bays = ((try? c.decodeIfPresent([Lossy<Bay>].self, forKey: .bays)) ?? []).compactMap(\.value)
-        bayWarnings = ((try? c.decodeIfPresent([Lossy<BayOrphanWarning>].self, forKey: .bayWarnings)) ?? []).compactMap(\.value)
+        bays = (BayLegacy.decode([Lossy<Bay>].self, c, .bays, decoder) ?? []).compactMap(\.value)   // b1: or the old keys
+        bayWarnings = (BayLegacy.decode([Lossy<BayOrphanWarning>].self, c, .bayWarnings, decoder) ?? []).compactMap(\.value)
     }
 }
 
@@ -179,7 +179,7 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         func id() throws -> UUID { try c.decode(UUID.self, forKey: .id) }
-        switch try c.decode(String.self, forKey: .t) {
+        switch BayLegacy.frame(try c.decode(String.self, forKey: .t)) {   // b1: an old bay tag is the new one
         case "spawned": self = .spawned(try c.decode(TerminalRecord.self, forKey: .r))
         case "exited": self = .exited(try id(), try c.decode(Int32.self, forKey: .code))
         case "removed": self = .removed(try id())

@@ -253,6 +253,7 @@ struct BayLandMarker: Codable, Sendable, Equatable {
     var daemon: UUID? = nil
     /// l4-12: the tree the pre-check tested (`BayPrecheck.treeHash`): the repair keeps a `made` whose tree is this one.
     var tree: String? = nil
+    fileprivate enum CodingKeys: String, CodingKey { case bay, paddockPath, branch, baseCommit, bayHead, made, daemon, tree }
 
     /// l4-12: what the start repair did with a marker.
     enum Repaired: Sendable, Equatable {
@@ -271,6 +272,8 @@ struct BayLandMarker: Codable, Sendable, Equatable {
 
     static func dir(daemonRoot: URL) -> URL { daemonRoot.appendingPathComponent("bay-landing") }
     static func file(_ bay: UUID, daemonRoot: URL) -> URL { dir(daemonRoot: daemonRoot).appendingPathComponent("\(bay.uuidString).json") }
+    /// b1: the folders read, `dir` first, then the one from before the rename (`BayLegacy.legacyDirs`); written: `dir` only.
+    static func dirs(daemonRoot: URL) -> [URL] { BayLegacy.dirs(daemonRoot, dir(daemonRoot: daemonRoot).lastPathComponent) }
 
     func save(daemonRoot: URL) -> Bool {
         let fm = FileManager.default, d = Self.dir(daemonRoot: daemonRoot), f = Self.file(bay, daemonRoot: daemonRoot)
@@ -279,11 +282,16 @@ struct BayLandMarker: Codable, Sendable, Equatable {
         return fm.createFile(atPath: f.path, contents: data, attributes: [.posixPermissions: 0o600])
     }
 
-    static func remove(_ bay: UUID, daemonRoot: URL) { try? FileManager.default.removeItem(at: file(bay, daemonRoot: daemonRoot)) }
+    /// b1: from both folders.
+    static func remove(_ bay: UUID, daemonRoot: URL) {
+        for d in dirs(daemonRoot: daemonRoot) { try? FileManager.default.removeItem(at: d.appendingPathComponent("\(bay.uuidString).json")) }
+    }
 
-    /// l4-18: the marker of `bay`, nil when there is none or it does not decode.
+    /// l4-18: the marker of `bay`, nil when there is none or it does not decode. b1: the new folder first, then the old one.
     static func load(_ bay: UUID, daemonRoot: URL) -> BayLandMarker? {
-        (try? Data(contentsOf: file(bay, daemonRoot: daemonRoot))).flatMap { try? JSONDecoder().decode(BayLandMarker.self, from: $0) }
+        dirs(daemonRoot: daemonRoot).lazy.compactMap { d in
+            (try? Data(contentsOf: d.appendingPathComponent("\(bay.uuidString).json"))).flatMap { try? JSONDecoder().decode(BayLandMarker.self, from: $0) }
+        }.first
     }
 
     /// A rebase stopped in the worktree whose git dir is `gitDir`.
@@ -325,9 +333,12 @@ struct BayLandMarker: Codable, Sendable, Equatable {
                        log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
                        git: @Sendable ([String], URL) async -> ProcessResult? = { try? await RouterLoopHost.loopGit($0, in: $1, profile: nil) },
                        persist: @Sendable ([(bay: UUID, result: Repaired)]) async -> Bool = { _ in true }) async -> [(bay: UUID, block: BayBlock)] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir(daemonRoot: daemonRoot), includingPropertiesForKeys: nil)) ?? []
+        // b1: a marker left in the old folder is repaired the same, and removed from there
+        let files = dirs(daemonRoot: daemonRoot).flatMap { d in
+            ((try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? []).sorted { $0.path < $1.path }
+        }
         var found: [(bay: UUID, result: Repaired)] = [], done: [URL] = []
-        for f in files.sorted(by: { $0.path < $1.path }) where f.pathExtension == "json" {
+        for f in files where f.pathExtension == "json" {
             guard let m = (try? Data(contentsOf: f)).flatMap({ try? JSONDecoder().decode(BayLandMarker.self, from: $0) }) else {
                 try? FileManager.default.removeItem(at: f)
                 log("bay landing marker \(f.lastPathComponent) unreadable: removed"); continue
@@ -440,12 +451,27 @@ struct BayLandMarker: Codable, Sendable, Equatable {
     }
 }
 
+/// b1: a marker written before the rename (the old keys, `BayLegacy.legacyKeys`) still decodes; it is written with the new keys.
+extension BayLandMarker {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        bay = try BayLegacy.decode(UUID.self, c, .bay, d) ?? c.decode(UUID.self, forKey: .bay)
+        paddockPath = try c.decode(String.self, forKey: .paddockPath); branch = try c.decode(String.self, forKey: .branch)
+        baseCommit = try c.decode(String.self, forKey: .baseCommit)
+        bayHead = try BayLegacy.decode(String.self, c, .bayHead, d) ?? c.decode(String.self, forKey: .bayHead)
+        made = try c.decodeIfPresent(String.self, forKey: .made); daemon = try c.decodeIfPresent(UUID.self, forKey: .daemon)
+        tree = try c.decodeIfPresent(String.self, forKey: .tree)
+    }
+}
+
 /// l4-18: the warnings of landing markers whose bay is gone, `<daemon root>/bay-warnings/<bay id>.json` (0600): one
 /// file per bay, so a warning is replaced, never repeated. Written before the marker goes; it stays (in the snapshot's
 /// `bayWarnings`) until its repair ends without one, or the owner deletes the file.
 extension BayOrphanWarning {
     static func dir(daemonRoot: URL) -> URL { daemonRoot.appendingPathComponent("bay-warnings") }
     static func file(_ bay: UUID, daemonRoot: URL) -> URL { dir(daemonRoot: daemonRoot).appendingPathComponent("\(bay.uuidString).json") }
+    /// b1: the folders read, `dir` first, then the one from before the rename; written: `dir` only.
+    static func dirs(daemonRoot: URL) -> [URL] { BayLegacy.dirs(daemonRoot, dir(daemonRoot: daemonRoot).lastPathComponent) }
 
     func save(daemonRoot: URL) -> Bool {
         let fm = FileManager.default, d = Self.dir(daemonRoot: daemonRoot)
@@ -454,14 +480,21 @@ extension BayOrphanWarning {
         return fm.createFile(atPath: Self.file(bayId, daemonRoot: daemonRoot).path, contents: data, attributes: [.posixPermissions: 0o600])
     }
     static func load(_ bay: UUID, daemonRoot: URL) -> BayOrphanWarning? {
-        (try? Data(contentsOf: file(bay, daemonRoot: daemonRoot))).flatMap { try? JSONDecoder().decode(BayOrphanWarning.self, from: $0) }
+        dirs(daemonRoot: daemonRoot).lazy.compactMap { d in
+            (try? Data(contentsOf: d.appendingPathComponent("\(bay.uuidString).json"))).flatMap { try? JSONDecoder().decode(BayOrphanWarning.self, from: $0) }
+        }.first
     }
-    static func remove(_ bay: UUID, daemonRoot: URL) { try? FileManager.default.removeItem(at: file(bay, daemonRoot: daemonRoot)) }
-    /// Every readable warning, by bay id.
+    /// b1: from both folders.
+    static func remove(_ bay: UUID, daemonRoot: URL) {
+        for d in dirs(daemonRoot: daemonRoot) { try? FileManager.default.removeItem(at: d.appendingPathComponent("\(bay.uuidString).json")) }
+    }
+    /// Every readable warning, by bay id. b1: both folders; one bay in both is the new folder's.
     static func all(daemonRoot: URL) -> [BayOrphanWarning] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir(daemonRoot: daemonRoot), includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
-            .compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(BayOrphanWarning.self, from: $0) } }
+        var seen = Set<UUID>()
+        return dirs(daemonRoot: daemonRoot).flatMap { d in
+            ((try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
+                .compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(BayOrphanWarning.self, from: $0) } }
+        }.filter { seen.insert($0.bayId).inserted }
     }
 }
 

@@ -28,9 +28,9 @@ struct Lane: Codable, Sendable, Equatable {
     var isField: Bool {
         path.lastPathComponent.hasPrefix(LaneWorktree.fieldDirPrefix) && branch.hasPrefix(LaneWorktree.fieldBranchPrefix)
     }
-    /// Bays: an `bay-…` folder on a `collie/bay/…` branch, both (as `isField`).
+    /// Bays: a `bay-…` folder on a `collie/bay/…` branch, both (as `isField`); b1: or the pair from before the rename.
     var isBay: Bool {
-        path.lastPathComponent.hasPrefix(LaneWorktree.bayDirPrefix) && branch.hasPrefix(LaneWorktree.bayBranchPrefix)
+        LaneWorktree.bayPrefixes.contains { path.lastPathComponent.hasPrefix($0.dir) && branch.hasPrefix($0.branch) }
     }
     /// l4-3: a bay's pre-check, a `precheck-…` folder with no branch (detached), both (as `isField`).
     var isPrecheck: Bool { path.lastPathComponent.hasPrefix(LaneWorktree.precheckDirPrefix) && branch.isEmpty }
@@ -96,13 +96,20 @@ enum LaneWorktree {
     /// leaves only by `bay drop`.
     static let bayBranchPrefix = "collie/bay/"
     static let bayDirPrefix = "bay-"
+    /// b1: every (folder, branch) prefix pair a bay may have: the new one (the only one a new bay gets), then the one of a
+    /// bay made before the rename (`BayLegacy`), which keeps its recorded `branch` and `path`.
+    static let bayPrefixes: [(dir: String, branch: String)] = [(bayDirPrefix, bayBranchPrefix), (BayLegacy.legacyDirPrefix, BayLegacy.legacyBranchPrefix)]
+    /// b1: `name` starts with a bay's folder prefix, new or old.
+    static func hasBayDirPrefix(_ name: String) -> Bool { bayPrefixes.contains { name.hasPrefix($0.dir) } }
+    /// b1: `branch` starts with a bay's branch prefix, new or old.
+    static func hasBayBranchPrefix(_ branch: String) -> Bool { bayPrefixes.contains { branch.hasPrefix($0.branch) } }
     /// l4-3: a bay's pre-check, a detached worktree of the daemon (`precheck-<bayId8>`, no branch), gone once
     /// the pre-check ends; one left by a crash goes in the start sweep (`prechecks`).
     static let precheckDirPrefix = "precheck-"
 
     /// A folder name with a lane's, a field's or a bay's prefix.
     private static func hasWorktreePrefix(_ name: String) -> Bool {
-        name.hasPrefix(dirPrefix) || name.hasPrefix(fieldDirPrefix) || name.hasPrefix(bayDirPrefix) || name.hasPrefix(precheckDirPrefix)
+        name.hasPrefix(dirPrefix) || name.hasPrefix(fieldDirPrefix) || hasBayDirPrefix(name) || name.hasPrefix(precheckDirPrefix)
     }
 
     /// M3.3: `path` has a lane's (or, F2, a field's; or a bay's) shape: a `lane-*`/`field-*`/`bay-*` folder of a `paddocks` folder. By name
@@ -146,8 +153,10 @@ enum LaneWorktree {
     static func bayIntact(_ a: Bay, head: Bool = false) -> Bool {
         let u = URL(fileURLWithPath: a.path)
         let type = (try? FileManager.default.attributesOfItem(atPath: a.path))?[.type] as? FileAttributeType
-        return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path && u.lastPathComponent == bayDirPrefix + a.name
-            && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: head ? bayBranchPrefix + a.name : nil, recorded: a.gitDir))
+        // b1: folder and branch as recorded (a bay from before the rename keeps the old pair), never recomputed from the name
+        return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path
+            && bayPrefixes.contains { u.lastPathComponent == $0.dir + a.name && a.branch == $0.branch + a.name }
+            && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: head ? a.branch : nil, recorded: a.gitDir))
     }
 
     /// x4: the git identity of the worktree `path`: its `.git` points at a git dir of the repository's `worktrees` named
@@ -397,7 +406,8 @@ enum LaneWorktree {
             try await git(["worktree", "remove", "--force", wt.path], in: root, host)
         }
         // what is left on disk: only a `lane-…` (a field's: `field-…`) folder of the paddocks folder that no worktree owns
-        let ours = lane.path.lastPathComponent.hasPrefix(field ? fieldDirPrefix : bay ? bayDirPrefix : precheck ? precheckDirPrefix : dirPrefix)
+        let leaf = lane.path.lastPathComponent
+        let ours = (bay ? hasBayDirPrefix(leaf) : leaf.hasPrefix(field ? fieldDirPrefix : precheck ? precheckDirPrefix : dirPrefix))
             && lane.path.deletingLastPathComponent().standardizedFileURL.path == paddocksDir(root).standardizedFileURL.path
         if ours, FileManager.default.fileExists(atPath: lane.path.path),
            !(try await worktrees(root, host)).contains(where: { SignedAppCheck.realPath(URL(fileURLWithPath: $0.path)) == real }) {
@@ -448,7 +458,7 @@ enum LaneWorktree {
         for lane in lanes {
             // F2: a field leaves only by `field drop` or its agent's dismissal, never by a sweep
             if lane.isField || lane.branch.hasPrefix(fieldBranchPrefix) || lane.path.lastPathComponent.hasPrefix(fieldDirPrefix)
-                || lane.branch.hasPrefix(bayBranchPrefix) || lane.path.lastPathComponent.hasPrefix(bayDirPrefix) {
+                || hasBayBranchPrefix(lane.branch) || hasBayDirPrefix(lane.path.lastPathComponent) {
                 out.spared.append(lane); continue
             }
             // M3c.3: a folder that is not the lane's own (a symlink: its mark would be read through the link) is refused first

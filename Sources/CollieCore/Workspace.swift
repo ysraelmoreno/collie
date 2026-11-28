@@ -71,7 +71,7 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
         model = try? c.decodeIfPresent(String.self, forKey: .model)
         summonedBy = try? c.decodeIfPresent(UUID.self, forKey: .summonedBy)
         field = try? c.decodeIfPresent(FieldRef.self, forKey: .field)
-        bayId = try? c.decodeIfPresent(UUID.self, forKey: .bayId)
+        bayId = BayLegacy.decode(UUID.self, c, .bayId, d)   // b1: or the old key
         net = try? c.decodeIfPresent(Bool.self, forKey: .net)
     }
 }
@@ -180,6 +180,15 @@ public struct BayDecision: Codable, Sendable, Equatable {
         self.id = id; self.bayHead = bayHead; self.baseCommit = baseCommit; self.treeHash = treeHash
         self.reasons = reasons.count > Self.maxReasons ? Array(reasons.prefix(Self.maxReasons - 1)) + [Self.more(reasons.count - Self.maxReasons + 1)] : reasons; self.stats = stats; self.curator = curator; self.createdAt = createdAt
     }
+    private enum CodingKeys: String, CodingKey { case id, bayHead, baseCommit, treeHash, reasons, stats, curator, createdAt }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        bayHead = try BayLegacy.decode(String.self, c, .bayHead, d) ?? c.decode(String.self, forKey: .bayHead)   // b1: or the old key
+        baseCommit = try c.decode(String.self, forKey: .baseCommit); treeHash = try c.decode(String.self, forKey: .treeHash)
+        reasons = try c.decode([String].self, forKey: .reasons); stats = try c.decodeIfPresent(Stats.self, forKey: .stats)
+        curator = try c.decode([String].self, forKey: .curator); createdAt = try c.decode(Date.self, forKey: .createdAt)
+    }
     /// Still the bay's card for its branch's head now: the bay `pronto` with this card, and no commit since.
     public func isCurrent(for bay: Bay, headNow: String) -> Bool {
         bay.state == .pronto && bay.decision == self && headNow == bayHead
@@ -279,6 +288,14 @@ public struct BayOrphanWarning: Codable, Sendable, Equatable, Identifiable {
         self.bayId = bayId; self.paddockPath = paddockPath; self.motivo = motivo; self.baseCommit = baseCommit
         self.markerKept = markerKept; self.message = BayBlock.plain(message, max: BayBlock.maxMessage)
     }
+    private enum CodingKeys: String, CodingKey { case bayId, paddockPath, motivo, baseCommit, markerKept, message }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        bayId = try BayLegacy.decode(UUID.self, c, .bayId, d) ?? c.decode(UUID.self, forKey: .bayId)   // b1: or the old key
+        paddockPath = try c.decode(String.self, forKey: .paddockPath); motivo = try c.decode(String.self, forKey: .motivo)
+        baseCommit = try c.decode(String.self, forKey: .baseCommit); markerKept = try c.decode(Bool.self, forKey: .markerKept)
+        message = try c.decode(String.self, forKey: .message)
+    }
 }
 
 /// l4-1: a green pre-check of the pair (base commit, bay head) under `mode`; a red one is an `BayBlock`, not this.
@@ -299,7 +316,8 @@ public struct BayPrecheck: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey { case baseCommit, bayHead, treeHash, mode, tests, at, verdict }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
-        baseCommit = try c.decode(String.self, forKey: .baseCommit); bayHead = try c.decode(String.self, forKey: .bayHead)
+        baseCommit = try c.decode(String.self, forKey: .baseCommit)
+        bayHead = try BayLegacy.decode(String.self, c, .bayHead, d) ?? c.decode(String.self, forKey: .bayHead)   // b1: or the old key
         treeHash = try c.decode(String.self, forKey: .treeHash)
         guard [40, 64].contains(treeHash.count), treeHash.allSatisfy(\.isHexDigit) else {
             throw DecodingError.dataCorruptedError(forKey: .treeHash, in: c, debugDescription: "not a 40/64 hex sha")
@@ -438,10 +456,12 @@ public struct Workspace: Codable, Sendable, Equatable {
             ? (try? c.decodeIfPresent(SandboxMode.self, forKey: .terminalSandbox)) ?? .strict : nil
         lots = ((try? c.decodeIfPresent([Lossy<Lot>].self, forKey: .lots)) ?? []).compactMap(\.value)   // a bad entry is dropped, never the workspace
         // x3: a bad entry is dropped alone, named in `unreadableBays`; the key unreadable as a whole: none, never the workspace
-        let entries = (try? c.decodeIfPresent([Lossy<Bay>].self, forKey: .bays)) ?? []
+        // b1: the old key when the new one is absent (both: the new one)
+        let bk = BayLegacy.present(K.bays, in: decoder), b = try decoder.container(keyedBy: BayLegacy.Key.self)
+        let entries = (try? b.decodeIfPresent([Lossy<Bay>].self, forKey: bk)) ?? []
         bays = entries.compactMap(\.value)
         if entries.contains(where: { $0.value == nil }) {
-            let names = (try? c.decodeIfPresent([Lossy<BayName>].self, forKey: .bays)) ?? []
+            let names = (try? b.decodeIfPresent([Lossy<BayName>].self, forKey: bk)) ?? []
             unreadableBays = entries.indices.filter { entries[$0].value == nil }
                 .map { i in (i < names.count ? names[i].value?.name : nil) ?? "#\(i)" }
         }

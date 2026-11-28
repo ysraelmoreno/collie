@@ -17,7 +17,7 @@ enum PaddockManager {
             throw ProtocolError(code: .invalidArgs, message: "invalid paddock name '\(name)' (use a-z, 0-9, '-', max 40)")
         }
         // x2: `bay` would block the `collie/bay/<x>` refs, `bay-foo` would look like a bay's worktree (`isLane`)
-        for w in ["bay", "field", "lane"] where name == w || name.hasPrefix(w + "-") {
+        for w in ["bay", BayLegacy.legacyReservedName, "field", "lane"] where name == w || name.hasPrefix(w + "-") {   // b1: the old word too
             throw ProtocolError(code: .invalidArgs, message: "paddock name '\(name)' is reserved ('\(w)' and '\(w)-*' name the bays, fields and lanes)")
         }
     }

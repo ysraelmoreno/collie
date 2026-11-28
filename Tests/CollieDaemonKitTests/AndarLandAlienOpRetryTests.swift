@@ -171,7 +171,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let out = await AndarLandMarker.repair(daemonRoot: r.paths.root, dropped: { _ in true }, log: { _ in }, git: self.flaky(down: true))
             guard case .landInterrompido? = out.first?.block.kind else { Issue.record("\(out)"); return }
             #expect(out.first?.block.message.contains("cercado-indisponivel") == true)
-            #expect(r.hasMarker && (try r.tip()) == made)
+            #expect(try r.hasMarker && r.tip() == made)
             let again = await AndarLandMarker.repair(daemonRoot: r.paths.root, dropped: { _ in true }, log: { _ in }, git: self.flaky(down: false))
             #expect(again.isEmpty)
             #expect(try r.tip() == base && !r.hasMarker)
@@ -183,7 +183,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let (_, made) = try await r.cutOff()
             let out = await AndarLandMarker.repair(daemonRoot: r.paths.root, dropped: { _ in true }, log: { _ in }, git: { _, _ in nil })
             #expect(out.first?.block.message.contains("cercado-indisponivel") == true, "\(out)")
-            #expect(r.hasMarker && (try r.tip()) == made)
+            #expect(try r.hasMarker && r.tip() == made)
         }
     }
 
@@ -206,7 +206,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let (base, _) = try await r.cutOff()
             try r.git(r.f.paddock, "reset", "-q", "--hard", base)
             let out = await AndarLandMarker.repair(daemonRoot: r.paths.root, dropped: { _ in true }, log: { _ in }, git: self.flaky(down: true))
-            #expect(out.isEmpty && !r.hasMarker && (try r.tip()) == base)
+            #expect(try out.isEmpty && !r.hasMarker && r.tip() == base)
         }
     }
 
@@ -218,7 +218,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             var seen: [AndarBlock?] = []
             for _ in 0..<3 {
                 try await r.restart()
-                #expect(r.hasMarker && (try r.tip()) == made && (try self.rebasing(r)))
+                #expect(try r.hasMarker && r.tip() == made && self.rebasing(r))
                 let a = await r.state()
                 #expect(a?.state == .descartado)
                 seen.append(a?.blockedReason)
@@ -232,7 +232,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let (base, made) = try await r.cutOff()
             try self.ownersRebase(r, base: base, onto: made)
             try await r.restart()
-            #expect(r.hasMarker && (try r.tip()) == made)
+            #expect(try r.hasMarker && r.tip() == made)
             let a = await r.state()
             #expect(a?.state == .bloqueado && self.says(a?.blockedReason, "operacao-alheia"), "\(String(describing: a))")
         }

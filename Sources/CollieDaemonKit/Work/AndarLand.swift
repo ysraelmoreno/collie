@@ -40,11 +40,48 @@ enum AndarLand {
         case failed(String)
     }
 
-    static func land(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, integrators: PaddockIntegrators,
+    /// l4-5/l4-7: the gates in front of a pre-check and of the queue, in this order: `harness` (the paddock's effective
+    /// harness, its pin, never the andar's, refuses the synthetic `collie andar land <name>` in `block` or `ask`: the land
+    /// cannot ask) and `base-protegida`. `daemonRoot` is where the pins live (`config.paths.root`). nil: free.
+    static func gates(andar: Andar, paddock: Paddock, rules: LandRules, daemonRoot: URL) async -> AndarBlock? {
+        if let h = await paddockHarness(paddock, daemonRoot: daemonRoot) {
+            // ponytail: an advisory verdict lets the land through with no note in the reply; add one when the card shows it
+            switch HarnessMatcher.evaluate(command: "collie andar land \(andar.name)", config: h, root: paddock.path, cwd: paddock.path,
+                                           checkPassed: { _ in false }) {
+            case .block(let m, _), .ask(let m, _): return AndarBlock(.harness, detail: [HarnessHook.clean(m, 300)])
+            case .advisory, .allow: break
+            }
+        }
+        if rules.base == .protected { return AndarBlock(.baseProtegida, detail: [tr("esta base exige PR", "this base requires a PR")]) }
+        return nil
+    }
+
+    /// l4-5: `a` becomes `bloqueado` by `b` (also from `bloqueado`: the new reason replaces the old one); its last green
+    /// pre-check kept. false: the state does not allow it, nothing changed.
+    @discardableResult
+    static func block(_ b: AndarBlock, on a: inout Andar) -> Bool {
+        guard a.state == .bloqueado || a.state.canGo(to: .bloqueado) else { return false }
+        a.state = .bloqueado
+        a.blockedReason = b
+        return true
+    }
+
+    /// The harness the paddock's terminals apply (`harnessLoaded`, `harness explain`): HEAD's read against the paddock's
+    /// pin (else the repository's), read only: the gate never moves a base.
+    static func paddockHarness(_ p: Paddock, daemonRoot: URL) async -> HarnessConfig? {
+        let dir = URL(fileURLWithPath: p.path)
+        let head = await CommandRouter.harnessHead(root: dir)
+        var pin = HarnessPin.load(HarnessPin.file(p.id.uuidString, daemonRoot: daemonRoot))
+        if pin == nil, let repo = await HarnessPin.repoFile(root: dir, daemonRoot: daemonRoot) { pin = HarnessPin.load(repo) }
+        return HarnessPin.effective(head.loaded, sha: head.sha, data: head.data, pin: pin).loaded.config?.harness
+    }
+
+    static func land(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, integrators: PaddockIntegrators,
                      host: some LoopHost, wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                      now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                      nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) }) async -> Outcome {
         guard rules.mode != .pr, precheck.mode != .pr else { return .failed("internal: mode pr does not land here") }
+        if let b = await gates(andar: andar, paddock: paddock, rules: rules, daemonRoot: daemonRoot) { return .blocked(b) }
         let deadline = now() + wait
         // ponytail: polled, not a strict FIFO (two contenders behave the same); a queue of tickets if many ever wait
         while !(await integrators.beginAndarLanding(paddock: paddock.id)) {
@@ -140,7 +177,7 @@ enum AndarLandFlow {
 
     static let maxRedo = 2
 
-    static func run(andar: Andar, paddock: Paddock, integrators: PaddockIntegrators, runner: some AndarCheckRunner, host: some LoopHost,
+    static func run(andar: Andar, paddock: Paddock, daemonRoot: URL, integrators: PaddockIntegrators, runner: some AndarCheckRunner, host: some LoopHost,
                     wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                     nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
@@ -152,6 +189,7 @@ enum AndarLandFlow {
             case .failure(let e): return .failed(e.message)
             }
             guard let rules = config.rules else { return .failed(tr("a base não tem factory.land", "the base has no factory.land")) }
+            if let b = await AndarLand.gates(andar: andar, paddock: paddock, rules: rules, daemonRoot: daemonRoot) { return .blocked(b) }
             let p: AndarPrecheck
             switch await AndarPrecheckRunner.run(andar: andar, paddock: paddock, rules: rules, baseCommit: config.baseCommit,
                                                  runner: runner, host: host, now: date) {
@@ -159,7 +197,7 @@ enum AndarLandFlow {
             case .blocked(let b): return .blocked(b)
             case let other: return .precheck(other)
             }
-            switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, integrators: integrators,
+            switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, daemonRoot: daemonRoot, integrators: integrators,
                                         host: host, wait: wait, poll: poll, now: now, nap: nap) {
             case .landed(let sha): return .landed(sha: sha, precheck: p)
             case .redo: continue

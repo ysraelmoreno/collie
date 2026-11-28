@@ -167,6 +167,56 @@ public struct AndarBlock: Codable, Sendable, Equatable {
     }
 }
 
+/// l4-5: the line the owner reads on the chip: what happened and what to do. Values from the repository (file names,
+/// the test summary, the harness rule) come out on one line, with no control or format (bidi, zero-width) characters.
+extension AndarBlock {
+    public static let maxMessage = 300
+
+    public var message: String {
+        let d = detail.map { Self.plain($0, max: 80) }
+        let first = d.first ?? ""
+        let s: String
+        switch kind {
+        case .conflito:
+            let shown = d.prefix(3).joined(separator: ", "), more = d.count - min(d.count, 3)
+            let rest = more > 0 ? tr(" (e mais \(more))", " (and \(more) more)") : ""
+            s = tr("conflito em \(d.count) arquivo(s): \(shown)\(rest). Refaça o merge da base no andar e peça de novo; o Collie não resolve conflito.",
+                   "conflict in \(d.count) file(s): \(shown)\(rest). Merge the base into the andar again and ask again; Collie does not resolve conflicts.")
+        case .testes:
+            s = tr("os testes do landing falharam: \(first). Corrija no andar e peça de novo.",
+                   "the landing's tests failed: \(first). Fix it in the andar and ask again.")
+        case .baseMudou:
+            s = tr("a base mudou várias vezes durante o landing; peça de novo.", "the base changed several times during the landing; ask again.")
+        case .integradorOcupado:
+            s = tr("\(first.isEmpty ? "o cercado está ocupado" : first); o landing esperou e foi adiado. Peça de novo quando acabar.",
+                   "\(first.isEmpty ? "the paddock is busy" : first); the landing waited and was put off. Ask again when it is done.")
+        case .baseSuja:
+            s = tr("a árvore do cercado tem mudança não commitada; o Collie não mexe nela. Commite ou descarte e peça de novo.",
+                   "the paddock's tree has uncommitted changes; Collie does not touch them. Commit or discard them and ask again.")
+        case .baseProtegida:
+            s = tr("esta base exige PR: use Abrir PR (onda 6).", "this base requires a PR: use Open PR (wave 6).")
+        case .harness:
+            s = tr("a harness do cercado recusa o land: \(first)", "the paddock's harness refuses the land: \(first)")
+        case .desconhecido:
+            s = tr("bloqueado por um motivo que esta versão não conhece: \(first)", "blocked for a reason this version does not know: \(first)")
+        }
+        return Self.plain(s, max: Self.maxMessage)
+    }
+
+    /// One line: control, format and line/paragraph separator scalars become a space; at most `max` characters.
+    static func plain(_ s: String, max: Int) -> String {
+        var u = String.UnicodeScalarView()
+        for c in s.unicodeScalars {
+            switch c.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: u.append(" ")
+            default: u.append(c)
+            }
+        }
+        let t = String(u)
+        return t.count > max ? String(t.prefix(max - 1)) + "…" : t
+    }
+}
+
 /// l4-1: a green pre-check of the pair (base commit, andar head) under `mode`; a red one is an `AndarBlock`, not this.
 public struct AndarPrecheck: Codable, Sendable, Equatable {
     public enum Verdict: String, Codable, Sendable { case verde }

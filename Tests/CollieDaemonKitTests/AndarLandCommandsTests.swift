@@ -380,4 +380,85 @@ private let somePrecheck = AndarPrecheck(baseCommit: "b", andarHead: "h", treeHa
             #expect(r.prechecks().isEmpty)
         }
     }
+
+    // MARK: l4-7: the gates on the real land path
+
+    /// The paddock's pin (its harness base, `harness explain`'s) with a `deny "collie andar land*"`, HEAD's file without it.
+    private func pinDeny(_ r: Rig, mode: String = "block") async throws {
+        let text = #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge"}},"harness":{"guardrails":{"deny":[{"match":"collie andar land*","mode":"\#(mode)","message":"landing só depois da revisão"}]}}}"#
+        HarnessPin.save(HarnessPin.Pin(head: try await r.head(r.f.paddock), data: Data(text.utf8)),
+                        to: HarnessPin.file(r.paddock.id.uuidString, daemonRoot: r.paths.root))
+    }
+
+    @Test func thePaddocksHarnessBlocksTheOwnersLandWithNoPrecheck() async throws {
+        try await withRig { r in
+            let runner = FakeRunner(); await r.use(runner)
+            try await r.makeAndar()
+            try await r.edit { $0.precheck = somePrecheck }
+            try await pinDeny(r)
+            let before = try await r.head(r.f.paddock)
+            for out in [try await r.admin("admin.andar.land"), await r.shepherd("andar.land")] {
+                #expect(out.ok && blockedKind(out) == "harness", "\(out)")
+                #expect("\(obj(out)["blocked"] ?? .null)".contains("landing só depois da revisão"))
+            }
+            #expect(runner.calls == 0 && r.prechecks().isEmpty && (try await r.head(r.f.paddock)) == before)
+            let a = try #require(await r.andar())
+            #expect(a.state == .bloqueado && a.blockedReason?.kind == .harness && a.precheck == somePrecheck)
+        }
+    }
+
+    @Test func anAdvisoryHarnessLetsTheLandThrough() async throws {
+        try await withRig { r in
+            let runner = FakeRunner(); await r.use(runner)
+            try await r.makeAndar()
+            try await pinDeny(r, mode: "advisory")
+            let out = try await r.admin("admin.andar.land")
+            #expect(out.ok && obj(out)["landed"] == .bool(true), "\(out)")
+        }
+    }
+
+    @Test func aRuleOnlyInTheAndarDoesNotBlock() async throws {
+        try await withRig { r in
+            let runner = FakeRunner(); await r.use(runner)
+            try await r.makeAndar()
+            try r.commit("collie-work.json", #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge"}},"harness":{"guardrails":{"deny":[{"match":"collie andar land*","mode":"block"}]}}}"#,
+                         in: r.andarDir())
+            let out = await r.shepherd("andar.land")
+            #expect(out.ok && obj(out)["verdict"] == .string("verde"), "\(out)")
+            #expect(runner.calls == 1)
+        }
+    }
+
+    @Test func aProtectedBaseBlocksBothLandsWithNoPrecheck() async throws {
+        try await withRig(factory: false) { r in
+            let runner = FakeRunner(); await r.use(runner)
+            try r.commit("collie-work.json", #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge","base":"protected"}}}"#, in: r.f.paddock)
+            try await r.makeAndar()
+            let before = try await r.head(r.f.paddock)
+            for out in [await r.shepherd("andar.land"), try await r.admin("admin.andar.land")] {
+                #expect(out.ok && blockedKind(out) == "base-protegida", "\(out)")
+            }
+            #expect(runner.calls == 0 && r.prechecks().isEmpty && (try await r.head(r.f.paddock)) == before)
+            #expect(await r.andar()?.state == .bloqueado)
+        }
+    }
+
+    @Test func getAndListShowTheBlockAndThePrecheck() async throws {
+        try await withRig { r in
+            try await r.makeAndar()
+            let plain = obj(await r.shepherd("andar.get"))
+            guard case .object(let row0)? = plain["andar"] else { Issue.record("no row: \(plain)"); return }
+            #expect(row0["blocked"] == nil && row0["precheck"] == nil)   // a1's reply unchanged
+            try await r.edit { $0.state = .bloqueado; $0.blockedReason = AndarBlock(.testes, detail: ["FAIL: t"]); $0.precheck = somePrecheck }
+            let get = obj(await r.shepherd("andar.get")), list = obj(await r.shepherd("andar.list"))
+            guard case .object(let row)? = get["andar"], case .array(let rows)? = list["andares"], case .object(let lrow)? = rows.first else {
+                Issue.record("no rows: \(get) \(list)"); return
+            }
+            for o in [row, lrow] {
+                guard case .object(let b)? = o["blocked"], case .object(let p)? = o["precheck"] else { Issue.record("no fields: \(o)"); continue }
+                #expect(b["kind"] == .string("testes") && b["message"].map { "\($0)".contains("FAIL: t") } == true)
+                #expect(p["treeHash"] == .string(String(repeating: "a", count: 12)) && p["mode"] == .string("merge") && p["at"] != nil)
+            }
+        }
+    }
 }

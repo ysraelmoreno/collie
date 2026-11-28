@@ -65,7 +65,8 @@ extension CommandRouter {
     private func moveAndar(_ id: UUID, _ next: Andar.State, block: AndarBlock? = nil, precheck: AndarPrecheck? = nil) -> Bool {
         guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { return false }
         if let precheck { ws.andares[i].precheck = precheck }
-        let ok = ws.andares[i].state == next && next != .bloqueado ? true : ws.andares[i].go(next, block: block)
+        let ok = if next == .bloqueado, let block { AndarLand.block(block, on: &ws.andares[i]) }
+                 else { ws.andares[i].state == next || ws.andares[i].go(next) }
         let a = ws.andares[i], hub = hub
         Task { await hub.emit(.andar(a)) }
         return ok
@@ -86,10 +87,8 @@ extension CommandRouter {
         if a.state == .ativo { moveAndar(id, .pronto) }   // design: `ativo → pronto` implicit when the owner asks to land
         moveAndar(id, .verificando)
         try await persist()
-        // ponytail: l4-5's `AndarLand.gates` (harness, base-protegida) is not in this tree yet; base-protegida inline
-        // here so no merge lands on a protected base. l4-5 puts the gates in front of this.
-        if rules.base == .protected {
-            return try await settle(id, .blocked(AndarBlock(.baseProtegida, detail: [tr("esta base exige PR", "this base requires a PR")])))
+        if let b = await AndarLand.gates(andar: a, paddock: p, rules: rules, daemonRoot: config.paths.root) {
+            return try await settle(id, .blocked(b))   // no pre-check spent; the last one kept
         }
         let shepherdId = shepherd ?? ws.terminals.first(where: { $0.isShepherd && $0.paddockId == p.id && sandboxed($0) })?.id
         let host = RouterLoopHost(router: self, starter: shepherdId ?? UUID(), root: config.paths.root, work: UUID(), paddock: p.id,
@@ -113,14 +112,15 @@ extension CommandRouter {
         let head = (try? await host.laneGit(["rev-parse", "--verify", "\(a.branch)^{commit}"], in: URL(fileURLWithPath: p.repoRoot)))
             .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
         if let pc = a.precheck, let head, pc.matches(base: land.baseCommit, head: head, mode: rules.mode) {
-            switch await AndarLand.land(andar: a, paddock: p, precheck: pc, rules: rules, integrators: integrators, host: host) {
+            switch await AndarLand.land(andar: a, paddock: p, precheck: pc, rules: rules, daemonRoot: config.paths.root,
+                                        integrators: integrators, host: host) {
             case .landed(let sha): out = .landed(sha: sha, precheck: pc)
             case .redo: out = nil
             case .blocked(let b): out = .blocked(b)
             case .failed(let m): out = .failed(m)
             }
         }
-        if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, integrators: integrators, runner: runner, host: host) }
+        if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, daemonRoot: config.paths.root, integrators: integrators, runner: runner, host: host) }
         return try await settle(id, out ?? .failed("internal"))
     }
 
@@ -134,7 +134,7 @@ extension CommandRouter {
             reply = landReply(id, verdict: "verde", message: tr("andar aterrissado em \(sha.prefix(12))", "andar landed at \(sha.prefix(12))"), landed: sha)
         case .blocked(let b):
             moveAndar(id, .bloqueado, block: b)
-            reply = landReply(id, verdict: "bloqueado", message: tr("andar bloqueado: \(b.kind.rawValue)", "andar blocked: \(b.kind.rawValue)"))
+            reply = landReply(id, verdict: "bloqueado", message: tr("andar bloqueado (\(b.kind.rawValue)): ", "andar blocked (\(b.kind.rawValue)): ") + b.message)
         case .precheck(.empty):
             moveAndar(id, .pronto)
             reply = landReply(id, verdict: "nada", message: tr("nenhum commit do andar sobre a base: nada a aterrissar", "no commit of the andar over the base: nothing to land"))
@@ -159,7 +159,7 @@ extension CommandRouter {
         if let verdict { o["verdict"] = .string(verdict); o["needsOwner"] = .bool(sha == nil) }
         if let p = a.precheck, let v = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(p)) { o["precheck"] = v }
         if a.state == .bloqueado, let b = a.blockedReason {
-            o["blocked"] = .object(["kind": .string(b.kind.rawValue), "detail": .array(b.detail.map { .string($0) })])
+            o["blocked"] = Self.blockedJSON(b)
         }
         if let sha { o["landed"] = .bool(true); o["sha"] = .string(sha) }
         return .object(o)

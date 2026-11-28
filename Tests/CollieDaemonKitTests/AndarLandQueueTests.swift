@@ -76,6 +76,8 @@ private struct Repo {
     func head(_ dir: URL) async throws -> String { try await git(dir, "rev-parse", "HEAD") }
     func branchHead(_ a: Andar) async throws -> String { try await git(root, "rev-parse", a.branch) }
     func remove() { try? FileManager.default.removeItem(at: root) }
+    /// The daemon root of the gates (its pins): none here, so the gates are free.
+    var daemonRoot: URL { root.appendingPathComponent(".daemon") }
 
     func precheck(_ a: Andar, _ mode: LandMode = .merge, runner: FakeRunner = FakeRunner()) async throws -> AndarPrecheck {
         let o = await AndarPrecheckRunner.run(andar: a, paddock: paddock, rules: LandRules(mode: mode), baseCommit: try await head(paddockDir),
@@ -84,11 +86,11 @@ private struct Repo {
         return p
     }
     func land(_ a: Andar, _ p: AndarPrecheck, mode: LandMode? = nil, clock: FakeClock = FakeClock(), wait: Duration = .seconds(10)) async -> AndarLand.Outcome {
-        await AndarLand.land(andar: a, paddock: paddock, precheck: p, rules: LandRules(mode: mode ?? p.mode), integrators: integrators,
+        await AndarLand.land(andar: a, paddock: paddock, precheck: p, rules: LandRules(mode: mode ?? p.mode), daemonRoot: daemonRoot, integrators: integrators,
                              host: host, wait: wait, poll: .seconds(2), now: { clock.now() }, nap: { await clock.nap($0) })
     }
     func flow(_ a: Andar, runner: FakeRunner, clock: FakeClock = FakeClock()) async -> AndarLandFlow.Outcome {
-        await AndarLandFlow.run(andar: a, paddock: paddock, integrators: integrators, runner: runner, host: host, wait: .seconds(10),
+        await AndarLandFlow.run(andar: a, paddock: paddock, daemonRoot: daemonRoot, integrators: integrators, runner: runner, host: host, wait: .seconds(10),
                                 poll: .seconds(2), now: { clock.now() }, nap: { await clock.nap($0) }, date: { Date(timeIntervalSince1970: 1_000) })
     }
 

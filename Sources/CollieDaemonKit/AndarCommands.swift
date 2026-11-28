@@ -27,6 +27,11 @@ extension CommandRouter {
         }
     }
 
+    /// l4-5: a block reason as the app and the CLI show it.
+    static func blockedJSON(_ b: AndarBlock) -> JSONValue {
+        .object(["kind": .string(b.kind.rawValue), "detail": .array(b.detail.map { .string($0) }), "message": .string(b.message)])
+    }
+
     /// The reply row of `a`: commits past its base, open terminals, and `missing` when its worktree is gone from disk.
     private func andarRow(_ a: Andar, git: FieldLandHost) async -> JSONValue {
         let range = a.base.isEmpty ? "HEAD..\(a.branch)" : "\(a.base)..\(a.branch)"
@@ -36,6 +41,12 @@ extension CommandRouter {
             "state": .string(a.state.rawValue), "commits": n.map { .number(Double($0)) } ?? .null,
             "terminals": .array(andarTerminals(a).map { .string($0.name) }),
         ]
+        if a.state == .bloqueado, let b = a.blockedReason { o["blocked"] = Self.blockedJSON(b) }
+        if let p = a.precheck {
+            o["precheck"] = .object(["baseCommit": .string(String(p.baseCommit.prefix(12))), "andarHead": .string(String(p.andarHead.prefix(12))),
+                                     "treeHash": .string(String(p.treeHash.prefix(12))), "mode": .string(p.mode.rawValue),
+                                     "at": .string(ISO8601DateFormatter().string(from: p.at))])
+        }
         if !FileManager.default.fileExists(atPath: a.path) { o["missing"] = .bool(true) }
         else if !LaneWorktree.andarIntact(a) { o["invalid"] = .bool(true) }   // x2: swapped (a symlink, renamed)
         return .object(o)

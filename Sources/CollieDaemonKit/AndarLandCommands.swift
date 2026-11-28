@@ -76,16 +76,19 @@ extension CommandRouter {
     /// or its marker by `andarRun`) is no crash: neither repaired nor put back to `pronto`.
     /// l4-12: the markers go only after the states are on disk (`AndarLandMarker.repair`'s `persist`); an andar already
     /// `bloqueado(land-interrompido)` keeps its marker and is not repaired again until the owner resolves it.
+    /// l4-13: an andar already final (`aterrissado`, `descartado`) has its marker removed without a repair (`settled`).
     func resetAndaresLeftChecking() async {
         let run = andarRun, flowing = Set(andarLandTasks.keys)
         let held = Set(ws.andares.filter { $0.state == .bloqueado && $0.blockedReason?.kind == .landInterrompido }.map(\.id))
+        let final = Set(ws.andares.filter { $0.state == .aterrissado || $0.state == .descartado }.map(\.id))
         await AndarLandMarker.repair(daemonRoot: config.paths.root, live: { $0.daemon == run || flowing.contains($0.andar) || held.contains($0.andar) },
+                                     settled: { final.contains($0.andar) && !flowing.contains($0.andar) },
                                      persist: { [self] found in await self.settleRepairs(found) })
     }
 
     /// The start's states from the repair's results, then `verificando` back to `pronto`, persisted. false: not on disk.
     private func settleRepairs(_ found: [(andar: UUID, result: AndarLandMarker.Repaired)]) async -> Bool {
-        var changed = false, orphans: [UUID] = []
+        var changed = false, orphans: [UUID] = []   // l4-13: also an andar whose state refuses the block (final): nothing to undo
         for (id, r) in found {
             guard andarLandTasks[id] == nil, let i = ws.andares.firstIndex(where: { $0.id == id }) else {
                 if andarLandTasks[id] == nil { orphans.append(id) }   // ponytail: an andar gone keeps no marker, its block has no one to show
@@ -95,7 +98,7 @@ extension CommandRouter {
             switch r {
             case .back: break
             case .landed: changed = ws.andares[i].go(.aterrissado) || changed
-            case .blocked(let b): changed = AndarLand.block(b, on: &ws.andares[i]) || changed
+            case .blocked(let b): if AndarLand.block(b, on: &ws.andares[i]) { changed = true } else { orphans.append(id) }
             }
         }
         for i in ws.andares.indices where ws.andares[i].state == .verificando && andarLandTasks[ws.andares[i].id] == nil {

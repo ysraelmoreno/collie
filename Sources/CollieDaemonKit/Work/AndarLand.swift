@@ -298,8 +298,10 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     /// (an empty list too) and writes the andares' states; only once it returns true are the markers removed, and never a
     /// `land-interrompido` one (it stays until the owner resolves it). An unreadable marker is removed; each is told in
     /// `log`; a live one (`live`: this daemon's own landing, or an andar already blocked by it) is left as it is.
+    /// l4-13: one whose andar is already final (`settled`: `aterrissado`, `descartado`) has nothing to undo: removed once
+    /// `persist` returns true, the paddock's tree and HEAD untouched (no git at all).
     @discardableResult
-    static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false },
+    static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false }, settled: (AndarLandMarker) -> Bool = { _ in false },
                        log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
                        git: @Sendable ([String], URL) async -> ProcessResult? = { try? await RouterLoopHost.loopGit($0, in: $1, profile: nil) },
                        persist: @Sendable ([(andar: UUID, result: Repaired)]) async -> Bool = { _ in true }) async -> [(andar: UUID, block: AndarBlock)] {
@@ -311,6 +313,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
                 log("andar landing marker \(f.lastPathComponent) unreadable: removed"); continue
             }
             if live(m) { continue }
+            if settled(m) { log("andar \(m.andar.uuidString): landing marker of a final andar; removed, paddock untouched"); done.append(f); continue }
             let r = await m.repaired(git: git)
             found.append((m.andar, r))
             switch r {

@@ -59,8 +59,8 @@ private extension CommandRouter {
                                                        paddockId: nil, projectRoot: repo.path))
             await d.router.noteLoopTerminal(t)
             let project = try #require(await d.router.memory.repo(for: repo.path).root?.path)
-            d.router.memory.events.emit(MemoryEvent(type: .searched, terminal: t, agent: "claude", project: project, hits: 1))
-            d.router.memory.events.emit(MemoryEvent(type: .searched, terminal: t, agent: "claude", project: project, hits: 2))
+            d.router.memory.events.emit(MemoryEvent(type: .searched, terminal: t, project: project, agent: "claude", hits: 1))
+            d.router.memory.events.emit(MemoryEvent(type: .searched, terminal: t, project: project, agent: "claude", hits: 2))
             d.router.memory.events.flush()
             let r = try await send(p, Request(id: "s", token: d.adminToken, command: "memory.stats",
                                               args: ["project": .string(project), "since": .string("1d")]), timeoutSeconds: 60)

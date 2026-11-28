@@ -184,7 +184,7 @@ private func activeRules(_ data: Data) -> [String] {
         mac.set { $0.failSets = false }
         #expect(await refused { () throws(ProtocolError) in try await s.attachHost(only: ["api.x.com"]) })
         #expect(!mac.log.contains { $0.hasPrefix("security add-trusted-cert") })
-        #expect(mac.sim.readStage()?.web == charles && mac.sim.readStage()?.owner == "sim:SIM-A")
+        #expect(mac.sim.readStage()?.web == charles && mac.sim.readStage()?.owner == "sim")
         _ = try await s.detach("sim:SIM-A")
         #expect(mac.proxy(false) == charles)
     }
@@ -204,10 +204,10 @@ private func activeRules(_ data: Data) -> [String] {
 
     @Test func anotherTargetsStageOnDiskRefusesTheAttach() async throws {
         let mac = FakeMac(), s = service(mac)
-        var st = SimulatorNetworkSetup.Stage(service: "Wi-Fi", port: 40600, web: charles, secure: squid, owner: "host")
+        var st = SimulatorNetworkSetup.Stage(service: "Wi-Fi", port: 40600, web: charles, secure: squid)   // host's: no simulator
         try mac.sim.writeStage(st)
         #expect(await refused { () throws(ProtocolError) in try await s.attach("sim:SIM-A") })
-        st.owner = "sim:SIM-A"; try mac.sim.writeStage(st)
+        st.sims = ["SIM-A"]; try mac.sim.writeStage(st)
         #expect(await refused { () throws(ProtocolError) in try await s.attachHost(only: ["api.x.com"]) })
         #expect(!mac.log.contains { $0.hasPrefix("ns -set") })
     }
@@ -244,10 +244,10 @@ private func activeRules(_ data: Data) -> [String] {
         let legacy = mac.root.appendingPathComponent("network/host-stage.json")
         let old = SimulatorNetworkSetup(networksetup: { _ in "" }, simctl: { _ in "" }, stage: legacy)
         try old.writeStage(.init(service: "Wi-Fi", port: 40600, web: SimulatorNetworkSetup.ours(42001), secure: SimulatorNetworkSetup.ours(42001)))
-        try mac.sim.writeStage(.init(service: "Wi-Fi", port: 42001, web: charles, secure: squid, owner: "sim:SIM-A"))
+        try mac.sim.writeStage(.init(service: "Wi-Fi", port: 42001, web: charles, secure: squid, sims: ["SIM-A"]))
         SimulatorNetworkSetup.mergeLegacy(legacy, into: mac.stage)
         let st = try #require(mac.sim.readStage())
-        #expect(st.web == charles && st.secure == squid && Set(st.ports) == [40600, 42001] && st.owner == nil)
+        #expect(st.web == charles && st.secure == squid && Set(st.ports) == [40600, 42001] && st.sims == ["SIM-A"])
         #expect(!FileManager.default.fileExists(atPath: legacy.path))
         mac.set { $0.web["Wi-Fi"] = SimulatorNetworkSetup.ours(42001); $0.secure["Wi-Fi"] = SimulatorNetworkSetup.ours(42001) }
         await service(mac).reconcileAtStart()

@@ -718,12 +718,12 @@ actor NetworkService {
     // MARK: internals
 
     /// n10: who else holds the Mac's one system proxy: a session, an attach under way, a pending detach, or the stage on
-    /// disk (whatever wrote it; an older build's, with no owner, counts too until it is restored).
+    /// disk of the other kind (a simulator's while `host` attaches, and the reverse).
     private func systemProxyHolder(besides serial: String) -> String? {
         let busy = Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)
         if let other = busy.first(where: { Self.systemProxy($0) && $0 != serial }) { return other }
-        guard let st = hostDevice?.proxy.readStage(), st.owner != serial else { return nil }
-        return st.owner ?? tr("um estágio antigo do proxy do Mac", "an old stage of the Mac's proxy")
+        guard let st = hostDevice?.proxy.readStage(), st.owner != SimulatorNetworkSetup.Stage.owner(of: serial) else { return nil }
+        return st.owner == SimulatorNetworkSetup.Stage.hostOwner ? NetTarget.host.id : tr("um simulador", "a simulator")
     }
 
     static func isSim(_ id: String) -> Bool { NetTarget(id: id)?.kind == "simulator" }

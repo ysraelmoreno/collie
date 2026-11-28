@@ -41,10 +41,11 @@ struct HostNetworkSetup: Sendable {
     }
 
     /// `detach-host` (by default): the host CA's trust removed, then its key and CA deleted (the confdir goes: the next
-    /// `attach-host` makes a new CA). A CA file already gone: nothing to untrust. The trust removal failing keeps the files.
+    /// `attach-host` makes a new CA). A CA file already gone: its removal may fail, nothing is left to untrust by path.
+    /// The trust removal failing otherwise keeps the files.
     func forget() async throws(ProtocolError) -> [String] {
         var log: [String] = []
-        if FileManager.default.fileExists(atPath: ca.path) { log.append(try await removeCA(ca)) }
+        do { log.append(try await removeCA(ca)) } catch where !FileManager.default.fileExists(atPath: ca.path) { log.append("ca: file gone") }
         if let confdir { try? FileManager.default.removeItem(at: confdir); log.append("confdir: removed") }
         return log
     }

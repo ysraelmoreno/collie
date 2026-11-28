@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the andares wave 5 (docs/superpowers/specs/andares-5/r5-*.md): scripts/check-andares-5.sh r5-1|r5-2|r5-3|r5-4|r5-5|r5-6|r5-7|r5-8|r5-9
+# Checks of the andares wave 5 (docs/superpowers/specs/andares-5/r5-*.md): scripts/check-andares-5.sh r5-1|r5-2|r5-3|r5-4|r5-5|r5-6|r5-7|r5-8|r5-9|r5-10
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?r5-1|r5-2|r5-3|r5-4|r5-5|r5-6|r5-7|r5-8|r5-9}"
+ID="${1:?r5-1|r5-2|r5-3|r5-4|r5-5|r5-6|r5-7|r5-8|r5-9|r5-10}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -41,5 +41,8 @@ case "$ID" in
   r5-9) suite AndarAutoPinCoverageTests; suite AndarAutoPinExpectTests
         need "LandPinInput" Sources/CollieCore/FactoryProfile.swift; need '"expect"' Sources/CollieProtocol/Commands.swift
         swift_min 18 --filter AndarAutoPinCoverageTests --filter AndarAutoPinExpectTests --filter AndarAutoPinTests --filter AndarSubmoduleIgnoreTests --filter AndarCardReasonsTests --filter AndarRiskTests --filter AndarDecisionFlowTests --filter AndarCardCommandsTests --filter AndarAutoConfigTests $OLD ;;
+  r5-10) suite AndarAllowPathsTests
+        need "allowPaths" Sources/CollieCore/FactoryProfile.swift; need "notAllowed" Sources/CollieDaemonKit/Work/AndarRisk.swift
+        swift_min 18 --filter AndarAllowPathsTests --filter AndarAutoPinCoverageTests --filter AndarAutoPinExpectTests --filter AndarAutoPinTests --filter AndarSubmoduleIgnoreTests --filter AndarCardReasonsTests --filter AndarRiskTests --filter AndarRiskPathEdgeTests --filter AndarDecisionFlowTests --filter AndarCardCommandsTests --filter AndarAutoConfigTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

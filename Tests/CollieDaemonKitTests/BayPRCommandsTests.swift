@@ -207,7 +207,8 @@ private func obj(_ out: Response) -> [String: JSONValue] {
             #expect(o["url"] == nil && o["remotePage"] == .string("https://git.mycorp.com/t/a"))
             guard case .string(let shown)? = o["output"] else { Issue.record("no output"); return }
             #expect(shown.contains("collie/bay/x"))
-            #expect(await r.bay()?.pr?.url == nil && r.bay()?.state == .aguardandoPR)
+            let a = await r.bay()
+            #expect(a?.pr?.url == nil && a?.state == .aguardandoPR)
         }
     }
 
@@ -276,7 +277,8 @@ private func obj(_ out: Response) -> [String: JSONValue] {
             let out = try await r.admin()
             let m = out.error?.message ?? ""
             #expect(!out.ok && m.contains("alpha") && m.contains("beta"), "\(out)")
-            #expect(await r.bay() == before && r.refs().isEmpty)
+            #expect(await r.bay() == before)
+            #expect(try await r.refs().isEmpty)
         }
     }
 
@@ -385,7 +387,8 @@ private func obj(_ out: Response) -> [String: JSONValue] {
             }
             #expect(!Commands.all.contains { !$0.name.hasPrefix("admin.") && $0.name.hasPrefix("bay.") && ($0.name.contains("push") || $0.name.hasSuffix(".pr")) })
             #expect(Commands.spec("admin.bay.pr")?.exposedToMCP == false)
-            #expect(try await r.refs().isEmpty && r.bay()?.state == .pronto)
+            #expect(try await r.refs().isEmpty)
+            #expect(await r.bay()?.state == .pronto)
         }
     }
 
@@ -419,7 +422,8 @@ private func obj(_ out: Response) -> [String: JSONValue] {
             // bay.drop
             try await r.makeBay("z")
             let (drop, n4) = await run { await r.shepherd("bay.drop", "z") }
-            #expect(drop.ok && (await r.bay("z")) == nil, "\(drop)")
+            #expect(drop.ok, "\(drop)")
+            #expect(await r.bay("z") == nil)
             #expect(n1 > 0 && n2 > 0 && n3 > 0 && n4 > 0, "\([n1, n2, n3, n4])")
             #expect(Rig.pushes(fake.log).isEmpty, "\(Rig.pushes(fake.log))")
             #expect(try await r.refs().isEmpty)
@@ -440,7 +444,8 @@ private func obj(_ out: Response) -> [String: JSONValue] {
             let again = await r.d.router.prTestsAdmin(r.request("admin.bay.pr", "x"))
             #expect(again.error?.code == .conflict, "\(again)")
             await r.d.router.prTestsPushing(a.id, false)
-            #expect(await r.bay() == a && r.refs().isEmpty)
+            #expect(await r.bay() == a)
+            #expect(try await r.refs().isEmpty)
         }
     }
 }

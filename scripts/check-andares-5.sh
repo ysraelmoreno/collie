@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the andares wave 5 (docs/superpowers/specs/andares-5/r5-*.md): scripts/check-andares-5.sh r5-1|r5-2|r5-3|r5-4|r5-5
+# Checks of the andares wave 5 (docs/superpowers/specs/andares-5/r5-*.md): scripts/check-andares-5.sh r5-1|r5-2|r5-3|r5-4|r5-5|r5-6
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?r5-1|r5-2|r5-3|r5-4|r5-5}"
+ID="${1:?r5-1|r5-2|r5-3|r5-4|r5-5|r5-6}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -29,5 +29,8 @@ case "$ID" in
   r5-5) suite AndarCardCommandsTests
         need '"admin.andar.answer"' Sources/CollieProtocol/Commands.swift; need '"admin.andar.cards"' Sources/CollieProtocol/Commands.swift
         swift_min 12 --filter AndarCardCommandsTests --filter AndarDecisionFlowTests --filter AdminPeerCheckTests $OLD ;;
+  r5-6) suite AndarShepherdSelfBusyTests; suite AndarRiskPathEdgeTests
+        need "symlink" Sources/CollieDaemonKit/Work/AndarRisk.swift; need "fieldLandHolds" Sources/CollieDaemonKit/AndarLandCommands.swift
+        swift_min 10 --filter AndarShepherdSelfBusyTests --filter AndarRiskPathEdgeTests --filter AndarRiskTests --filter AndarDecisionFlowTests --filter AndarCardCommandsTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

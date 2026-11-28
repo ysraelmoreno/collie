@@ -99,7 +99,8 @@ private func response(_ id: String, secret: String) -> String {
             proxies[Self.emu]?.send(request("fe1")); proxies[Self.emu]?.send(response("fe1", secret: "emu"))
             proxies[a.term]?.send(request("fa1")); proxies[a.term]?.send(response("fa1", secret: "own"))
             #expect(await settle("both flows stored") {
-                (try? await d.router.network.get(Self.emu, id: "fe1")) != nil && (try? await d.router.network.get(a.term, id: "fa1")) != nil
+                let e = try? await d.router.network.get(Self.emu, id: "fe1"), o = try? await d.router.network.get(a.term, id: "fa1")
+                return e != nil && o != nil
             })
             try await body(d, p, a)
         }
@@ -128,7 +129,7 @@ private func response(_ id: String, secret: String) -> String {
 
     @Test func anAgentCopyingTheEmulatorsFlowStoresNoSecretInTheClear() async throws {
         try await withRig { d, p, a in
-            let r = try await call(p, a, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu)])
+            let r = try await call(p, a, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu), "disabled": true])
             guard let id = added(r) else { Issue.record("\(r)"); return }
             let rule = try await d.router.network.rules.rule(id)
             let all = text(rule)
@@ -146,7 +147,7 @@ private func response(_ id: String, secret: String) -> String {
 
     @Test func onceEnabledItStaysOutOfTheCreatorsTermFileButAppliesOnTheEmulator() async throws {
         try await withRig { d, p, a in
-            guard let id = added(try await call(p, a, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu)])) else { Issue.record("not added"); return }
+            guard let id = added(try await call(p, a, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu), "disabled": true])) else { Issue.record("not added"); return }
             #expect(try await admin(d, p, "network.rule-enable", ["id": .string(id)]).error == nil)
             let rules = await d.router.network.rules.all()
             #expect(rules.first { $0.id == id }?.enabled == true)
@@ -170,7 +171,7 @@ private func response(_ id: String, secret: String) -> String {
 
     @Test func theOwnerCopyingAnotherTargetIsUnmasked() async throws {
         try await withRig { d, p, _ in
-            let r = try await admin(d, p, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu)])
+            let r = try await admin(d, p, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu), "disabled": true])
             guard let id = added(r) else { Issue.record("\(r)"); return }
             let rule = try await d.router.network.rules.rule(id)
             #expect(rule.copiedFrom == nil && text(rule).contains("emu-cookie") && text(rule).contains("emu-pw"))
@@ -179,10 +180,10 @@ private func response(_ id: String, secret: String) -> String {
 
     @Test func theCardNamesTheOriginAndTheMask() async throws {
         try await withRig { d, p, a in
-            guard let id = added(try await call(p, a, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu)])) else { Issue.record("not added"); return }
+            guard let id = added(try await call(p, a, "network.rule-add", ["from": "fe1", "serial": .string(Self.emu), "disabled": true])) else { Issue.record("not added"); return }
             let card = CommandRouter.cardText(try await d.router.network.rules.rule(id))
-            #expect(card.contains(Self.emu) && (card.contains("mascarad") || card.contains("masked")), card)
-            #expect(card.contains("copiada de") || card.contains("copied from"), card)
+            #expect(card.contains(Self.emu) && (card.contains("mascarad") || card.contains("masked")), "\(card)")
+            #expect(card.contains("copiada de") || card.contains("copied from"), "\(card)")
         }
     }
 
@@ -200,7 +201,8 @@ private func response(_ id: String, secret: String) -> String {
         let r = try JSONDecoder().decode(MapRule.self, from: Data(old.utf8))
         #expect(r.copiedFrom == nil && r.id == "ab12cd" && r.creator != nil && r.action == .drop)
         let again = try JSONDecoder().decode(MapRule.self, from: try JSONEncoder().encode(r))
-        #expect(again == r && !String(decoding: try JSONEncoder().encode(r), as: UTF8.self).contains("copiedFrom"))
+        let encoded = String(decoding: try JSONEncoder().encode(r), as: UTF8.self)
+        #expect(again == r && !encoded.contains("copiedFrom"))
         let term = "term:" + r.creator!.uuidString
         #expect(ids(MapRule.activeFile([r], target: term)) == ["ab12cd"])   // an untargeted rule by an agent: in its term: as before
     }
@@ -208,7 +210,7 @@ private func response(_ id: String, secret: String) -> String {
     @Test func textBodiesAndBinaryBodiesAreMaskedOrDropped() {
         let form = NetworkService.hideBodySecrets(Data("a=1&session_id=s3cr3t&jwt=eyJhbGciOi.eyJzdWIi.sig&x=2".utf8))
         let s = String(decoding: form ?? Data(), as: UTF8.self)
-        #expect(s.hasPrefix("a=1&session_id=") && !s.contains("s3cr3t") && !s.contains("eyJ") && s.hasSuffix("&x=2"), s)
+        #expect(s.hasPrefix("a=1&session_id=") && !s.contains("s3cr3t") && !s.contains("eyJ") && s.hasSuffix("&x=2"), "\(s)")
         #expect(NetworkService.hideBodySecrets(Data([0xff, 0xfe, 0x00, 0x81])) == nil)
         #expect(NetworkService.isSecretHeader("X-Api-Key") && NetworkService.isSecretHeader("x-auth-token") && !NetworkService.isSecretHeader("Content-Type"))
     }

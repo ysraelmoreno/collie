@@ -107,7 +107,7 @@ enum TrScan {
         guard has(#"\bbaias?\b"#, t, caseless: true) else { return false }
         let adj = "(pronto|criado|descartado|aterrissado|bloqueado|selecionado|vivo|ativo|inválido|desfeito|sozinho)s?"
         return has(#"\b(o|os|um|do|dos|no|nos|pelo|pelos|ao|aos|este|esse|neste|nesse|deste|desse|nenhum|outro|novo)\s+baias?\b"#, t, caseless: true)
-            || has(#"\bbaias?\s+"# + adj + #"\b"#, t, caseless: true)
+            || has(#"(?<!\bde )\bbaias?\s+"# + adj + #"\b"#, t, caseless: true)   // "nome de baia inválido": the name is
             || has(#"\bbaias?\b[^.;:]*?\b(está|foi|é|fica|ficam|estão)\s+(sendo\s+)?"# + adj + #"\b"#, t, caseless: true)
             || has(#"\bbaias?\b[^.;:]*?\b(dele|nele)\b"#, t, caseless: true)
     }
@@ -235,7 +235,7 @@ private func both<T>(_ f: () -> T) -> (pt: T, en: T) {
         #expect(TrScan.problems(p[0]).isEmpty && TrScan.problems(p[1]).isEmpty)
         #expect(TrScan.problems(p[2]) == ["pt diz bay", "en diz baia"])
         #expect(TrScan.masculine("a baia está sendo descartado") && TrScan.masculine("nenhuma baia criado") && TrScan.masculine("o baia"))
-        #expect(!TrScan.masculine("a baia está sendo descartada") && !TrScan.masculine("o cercado está pronto"))
+        #expect(!TrScan.masculine("a baia está sendo descartada") && !TrScan.masculine("o cercado está pronto") && !TrScan.masculine("Nome de baia inválido."))
     }
 
     @Test func noTrInSourcesSaysBayInPortugueseNorBaiaInEnglish() {

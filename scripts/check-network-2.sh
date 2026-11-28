@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14
+# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14|n15|n16
 # Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14}"
+ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12|n13|n14|n15|n16}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -rq "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -46,5 +46,9 @@ case "$ID" in
   n14) suite NetworkSystemProxyStageTests; suite NetworkProxyNeverDeadTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
       if grep -nE 'try\? *d\.detach|try\? *await *d\.detach' Sources/CollieDaemonKit/Network/NetworkService.swift >&2; then echo "rollback nao pode engolir o erro do detach (spec n14)" >&2; exit 1; fi
       swift_min 70 --filter NetworkProxyNeverDeadTests --filter NetworkSystemProxyStageTests --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkSimulatorTests --filter NetworkHostTests $OLD ;;
+  n15) suite NetworkFromFlowSecretsTests; suite NetworkRuleCreatorVisibilityTests
+      swift_min 64 --filter NetworkFromFlowSecretsTests --filter NetworkRuleCreatorVisibilityTests --filter NetworkHostRuleVisibilityTests --filter NetworkReviewFixTests --filter NetworkTerminalTests --filter NetworkHostTests --filter NetworkHostMigrationTests $OLD ;;
+  n16) suite NetworkHostTrustRollbackTests; suite NetworkProxyNeverDeadTests
+      swift_min 76 --filter NetworkHostTrustRollbackTests --filter NetworkProxyNeverDeadTests --filter NetworkSystemProxyStageTests --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkSimulatorTests --filter NetworkHostTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

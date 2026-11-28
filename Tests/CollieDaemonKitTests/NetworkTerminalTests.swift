@@ -230,9 +230,12 @@ private func settle(_ cond: () async -> Bool) async -> Bool {
     @Test func agentCommandWithoutNetIsAClearError() async throws {
         try await rig { d, p, _ in
             let a = try await agent(d, "plain", net: false)
-            let r = try await call(p, a, "network.list")
-            #expect(r.error?.code == .unavailable && (r.error?.message.contains("--net") ?? false), "\(r)")
-            #expect(try await call(p, a, "network.status").result.flatMap { if case .object(let o) = $0 { o["attached"] } else { nil } } == .bool(false))
+            let r = try await call(p, a, "network.list")   // no panel, no --net: today's leash, and it names --net
+            #expect(r.error?.code == .notFound && (r.error?.message.contains("--net") ?? false), "\(r)")
+            let own = try await call(p, a, "network.list", ["target": .string("term:" + a.id.uuidString)])
+            #expect(own.error?.code == .unavailable && (own.error?.message.contains("--net") ?? false), "\(own)")
+            let st = try await call(p, a, "network.status", ["target": .string("term:" + a.id.uuidString)])
+            #expect(st.result.flatMap { if case .object(let o) = $0 { o["attached"] } else { nil } } == .bool(false), "\(st)")
         }
     }
 

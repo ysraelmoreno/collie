@@ -20,9 +20,14 @@ extension CommandRouter {
             throw ProtocolError(code: .unauthorized, message: tr("um terminal só usa a própria sessão de rede (\(own ?? ""))",
                                                                  "a terminal uses only its own network session (\(own ?? ""))"))
         }
-        let ownScope = caller != nil && r.command != Commands.networkTargets && (given == own || (given == nil && !panel))
+        // the default only for a `--net` terminal (its session up, or marked to start with it): any other keeps today's leash
+        let netOn: Bool
+        if let me = caller, let own { netOn = me.net == true || (await network.isAttached(own)) } else { netOn = false }
+        let ownScope = caller != nil && r.command != Commands.networkTargets && (given == own || (given == nil && !panel && netOn))
         if !panel && !ownScope {
-            throw ProtocolError(code: .notFound, message: "No network panel reachable. Open one with `panel open network`.")
+            throw ProtocolError(code: .notFound, message: tr(
+                "Nenhum painel de rede alcançável. Abra um com `panel open network` (ou, para o próprio tráfego, summon --net).",
+                "No network panel reachable. Open one with `panel open network` (or, for your own traffic, summon --net)."))
         }
         if r.command.hasPrefix("network.rule-") { return try await networkRuleCommand(r, caller: caller, own: ownScope ? own : nil) }
         if let own, ownScope { return try await ownNetworkCommand(r, caller!, target: own) }

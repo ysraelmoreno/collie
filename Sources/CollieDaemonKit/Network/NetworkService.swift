@@ -85,6 +85,11 @@ actor NetworkService {
     private let simulators: SimulatorLister
     /// The iOS simulator side (`SimulatorNetworkSetup`): nil, simulators do not attach (`targets` says unavailable).
     private let simulatorDevice: (any NetworkDevice)?
+    /// n5: the whole Mac (`host`): its device side and its proxy (`startHostProxy(allowHostsRegex)`); nil: not offered.
+    private let hostDevice: HostNetworkSetup?
+    private let startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
+    /// The `host` session's allowlist (`--only`), set by `attachHost`, cleared by `detachHost`.
+    private var hostAllow: (globs: [String], regex: String)?
     private let emit: @Sendable (String, String, JSONValue) async -> Void
     private let pollInterval: Duration
     private let capacity: Int
@@ -102,10 +107,12 @@ actor NetworkService {
          onlineEmulators: @escaping @Sendable () async -> [String],
          simulators: @escaping SimulatorLister = { [] },
          simulatorDevice: (any NetworkDevice)? = nil,
+         hostDevice: HostNetworkSetup? = nil,
+         startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)? = nil,
          emit: @escaping @Sendable (String, String, JSONValue) async -> Void) {
         self.capacity = capacity; self.pollInterval = pollInterval; self.stopBudget = stopBudget; self.rules = rules
         self.startProxy = startProxy; self.device = device; self.onlineEmulators = onlineEmulators; self.simulators = simulators
-        self.simulatorDevice = simulatorDevice; self.emit = emit
+        self.simulatorDevice = simulatorDevice; self.hostDevice = hostDevice; self.startHostProxy = startHostProxy; self.emit = emit
     }
 
     /// The daemon's: mitmdump from `mitmdump()` (looked up per use: it may be installed while the daemon runs), its CA in
@@ -134,6 +141,22 @@ actor NetworkService {
                 networksetup: { a throws(ProtocolError) in try await SimulatorNetworkSetup.system(a) },
                 simctl: { a throws(ProtocolError) in try await devices.sim.simctl(a, timeout: .seconds(60), cap: 8 << 20).stdout },
                 stage: root.appendingPathComponent("network/sim-stage.json")),
+            hostDevice: HostNetworkSetup(
+                proxy: SimulatorNetworkSetup(
+                    networksetup: { a throws(ProtocolError) in try await SimulatorNetworkSetup.system(a) },
+                    simctl: { _ throws(ProtocolError) in throw ProtocolError(code: .internal, message: "host uses no simulator") },
+                    stage: root.appendingPathComponent("network/host-stage.json")),
+                security: { a throws(ProtocolError) in try await HostNetworkSetup.system(a) },
+                keychain: HostNetworkSetup.loginKeychain(), ca: MitmProcess.caCert(in: confdir)),
+            startHostProxy: proxy ?? { allow throws(ProtocolError) in
+                guard let u = mitmdump() else { throw MitmTool.missing }
+                let target = NetTarget.host.id
+                return try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: confdir, runDir: runDir,
+                                                   rules: await rules.active(for: target), target: target, allowHosts: allow, upstreamCA: {
+                    UpstreamTrust.resolve(confdir: confdir, out: bundle, snapshot: UpstreamTrust.systemSnapshot,
+                                          log: { FileHandle.standardError.write(Data(("collied: " + $0 + "\n").utf8)) })
+                })
+            },
             emit: emit)
     }
 
@@ -144,7 +167,51 @@ actor NetworkService {
     /// Starts capturing `serial` (idempotent: an attached serial is re-checked, its device repaired if needed).
     func attach(_ serial: String) async throws(ProtocolError) -> JSONValue {
         try guardTarget(serial)
-        if Self.isSim(serial), let other = (Array(sessions.keys) + Array(attaching.keys)).first(where: { Self.isSim($0) && $0 != serial }) {
+        return try await attachAny(serial)
+    }
+
+    /// n5: the whole Mac, the owner's alone (`admin.network.attach-host`; `attach` refuses `host`). `only`: the
+    /// allowlist, required; mitmdump opens TLS only for it (`allow_hosts`) and no other host's flow is kept. Attached
+    /// already: the same list is a re-check, another one is refused (detach first).
+    func attachHost(only: [String]) async throws(ProtocolError) -> JSONValue {
+        guard hostDevice != nil, startHostProxy != nil else {
+            throw ProtocolError(code: .unavailable, message: tr("modo host indisponível neste daemon", "host mode is not available in this daemon"))
+        }
+        let globs: [String], regex: String
+        do throws(HostAllowlist.Invalid) { globs = try HostAllowlist.normalize(only); regex = try HostAllowlist.regex(globs) } catch {
+            throw ProtocolError(code: .invalidArgs, message: tr("--only é obrigatório no modo host (hosts permitidos, glob: api.x.com,*.dev): ",
+                                                                "--only is required in host mode (allowed hosts, glob: api.x.com,*.dev): ") + error.message)
+        }
+        let host = NetTarget.host.id
+        if let cur = hostAllow, sessions[host] != nil || attaching[host] != nil, cur.globs != globs {
+            throw ProtocolError(code: .invalidArgs, message: tr(
+                "host já está ligado com outra lista (\(cur.globs.joined(separator: ","))); desligue antes (admin.network.detach-host)",
+                "host is already on with another list (\(cur.globs.joined(separator: ","))); turn it off first (admin.network.detach-host)"))
+        }
+        hostAllow = (globs, regex)
+        do { return try await attachAny(host) } catch {
+            if sessions[host] == nil, attaching[host] == nil { hostAllow = nil }
+            throw error
+        }
+    }
+
+    /// `admin.network.detach-host`: the Mac's proxy restored; `removeCA`: the CA's trust removed too (also with no session).
+    func detachHost(removeCA: Bool) async throws(ProtocolError) -> JSONValue {
+        guard hostDevice != nil else { throw ProtocolError(code: .unavailable, message: tr("modo host indisponível neste daemon", "host mode is not available in this daemon")) }
+        defer { if sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil { hostAllow = nil } }
+        return try await detachAny(NetTarget.host.id, purge: removeCA)
+    }
+
+    /// `network.status --target host`: the live status, or (off) whether the CA is still trusted.
+    func hostStatus() async -> JSONValue {
+        let host = NetTarget.host.id
+        guard sessions[host] == nil, let d = hostDevice, case .object(var o) = status(host) else { return status(host) }
+        o["caTrusted"] = .bool(await d.caTrusted(d.ca))
+        return .object(o)
+    }
+
+    private func attachAny(_ serial: String) async throws(ProtocolError) -> JSONValue {
+        if Self.systemProxy(serial), let other = (Array(sessions.keys) + Array(attaching.keys)).first(where: { Self.systemProxy($0) && $0 != serial }) {
             throw ProtocolError(code: .invalidArgs, message: tr(
                 "\(other) já usa o proxy do Mac; desligue-o antes (network.detach --target \(other))",
                 "\(other) already uses the Mac's proxy; detach it first (network.detach --target \(other))"))
@@ -185,7 +252,13 @@ actor NetworkService {
     /// The proxy, then the device. A device attach that fails is rolled back (it may have mounted the CA or set the
     /// proxy before failing) and the proxy stopped.
     private func startSession(_ serial: String) async throws(ProtocolError) -> Session {
-        let proxy = try await startProxy(serial)
+        let proxy: any NetworkProxy
+        if serial == NetTarget.host.id {   // n5: only with its allowlist, never a plain mitmdump on the whole Mac
+            guard let start = startHostProxy, let allow = hostAllow else {
+                throw ProtocolError(code: .invalidArgs, message: tr("host precisa de --only", "host needs --only"))
+            }
+            proxy = try await start(allow.regex)
+        } else { proxy = try await startProxy(serial) }
         let d: any NetworkDevice
         do { d = try await dev(serial) } catch { proxy.stop(); throw error }
         do {
@@ -203,6 +276,10 @@ actor NetworkService {
     /// detach stays pending: the poller retries it.
     func detach(_ serial: String, purge: Bool = false) async throws(ProtocolError) -> JSONValue {
         try guardTarget(serial)
+        return try await detachAny(serial, purge: purge)
+    }
+
+    private func detachAny(_ serial: String, purge: Bool) async throws(ProtocolError) -> JSONValue {
         attaching.removeValue(forKey: serial)?.task.cancel()
         let s = sessions.removeValue(forKey: serial)
         s?.reader.cancel(); s?.proxy.stop()
@@ -237,6 +314,10 @@ actor NetworkService {
         }
         if Self.isSim(serial) {   // the Mac's proxy: only traffic that honours it is seen; no Android sdk or CA hash
             o["coverage"] = .string("system-proxy"); o["sdk"] = nil; o["ca"] = nil
+        }
+        if serial == NetTarget.host.id {   // n5: the Mac's proxy, and only the allowed hosts are opened and kept
+            o["coverage"] = .string("system-proxy, allowlist"); o["sdk"] = nil; o["ca"] = nil
+            o["hosts"] = .array((hostAllow?.globs ?? []).map { .string($0) }); o["caTrusted"] = .bool(true)   // attach trusted it
         }
         return .object(o)
     }
@@ -419,7 +500,7 @@ actor NetworkService {
     /// `network.targets`: what could be captured now, each `{id, kind, label, state, reason?}`; lists, attaches nothing.
     /// Emulators online (and any attached one gone offline), booted simulators, the given live terminals, and `host`.
     /// Only emulators attach today: the rest is `unavailable` with the reason.
-    func targets(terminals: [(id: UUID, name: String)]) async -> JSONValue {
+    func targets(terminals: [(id: UUID, name: String)], owner: Bool = false) async -> JSONValue {
         func row(_ t: NetTarget, _ label: String, reason: String?) -> JSONValue {
             var o: [String: JSONValue] = ["id": .string(t.id), "kind": .string(t.kind), "label": .string(label)]
             if sessions[t.id] != nil || attaching[t.id] != nil { o["state"] = .string("attached") }
@@ -437,7 +518,8 @@ actor NetworkService {
         let restart = tr("reinicie o terminal com --net (summon --net)", "restart the terminal with --net (summon --net)")
         for t in terminals { out.append(row(.terminal(t.id), t.name, reason: restart)) }
         out.append(row(.host, tr("Este computador", "This computer"),
-                       reason: tr("só o dono, pelo app; ainda não disponível", "owner only, from the app; not available yet")))
+                       reason: hostDevice == nil ? tr("só o dono, pelo app; ainda não disponível", "owner only, from the app; not available yet")
+                           : owner ? nil : tr("só o dono, pelo app (admin.network.attach-host)", "owner only, from the app (admin.network.attach-host)")))
         return .array(out)
     }
 
@@ -490,6 +572,7 @@ actor NetworkService {
     /// serial is checked again right before its reconcile: an attach may have started meanwhile.
     func reconcileAtStart() async {
         await reconcileOrphanSim()
+        await reconcileOrphanHost()
         guard let d = try? await device() else { return }   // no adb: nothing to undo
         for serial in await onlineEmulators() {
             guard sessions[serial] == nil, attaching[serial] == nil else { continue }
@@ -503,12 +586,19 @@ actor NetworkService {
         for serial in Array(sessions.keys) {
             guard let s = sessions[serial] else { continue }
             var proxy = s.proxy
-            if proxy.exited != nil, let fresh = try? await proxy.restart() {
-                guard var now = sessions[serial], now.id == s.id else { fresh.stop(); continue }   // detached/replaced meanwhile
-                now.reader.cancel()
-                now.proxy = fresh; now.reader = read(serial, fresh)
-                sessions[serial] = now
-                proxy = fresh
+            if proxy.exited != nil {
+                let host = serial == NetTarget.host.id
+                if host {   // n5 watchdog: the Mac's proxy off before the restart (the restart's reconcile turns it back on)
+                    _ = try? await dev(serial).detach(serial: serial, port: proxy.port)
+                    guard sessions[serial]?.id == s.id else { continue }
+                }
+                if let fresh = try? await proxy.restart() {
+                    guard var now = sessions[serial], now.id == s.id else { fresh.stop(); continue }   // detached/replaced meanwhile
+                    now.reader.cancel()
+                    now.proxy = fresh; now.reader = read(serial, fresh)
+                    sessions[serial] = now
+                    proxy = fresh
+                } else if host { continue }   // still dead: the Mac stays off our proxy until a restart works
             }
             guard sessions[serial]?.id == s.id else { continue }
             _ = try? await dev(serial).reconcile(serial: serial, activePort: proxy.port, caCert: proxy.caCert)
@@ -518,6 +608,7 @@ actor NetworkService {
                sessions[serial] == nil { pendingDetach[serial] = nil }
         }
         await reconcileOrphanSim()
+        await reconcileOrphanHost()
         stopPollingIfIdle()
     }
 
@@ -532,11 +623,12 @@ actor NetworkService {
         for (serial, s) in all { s.reader.cancel(); s.proxy.stop(); targets[serial] = s.proxy.port }
         targets = targets.filter { NetTarget(id: $0.key)?.kind != "terminal" }   // nothing on a device to undo
         guard !targets.isEmpty else { return }
-        let emulator = targets.keys.contains { !Self.isSim($0) } ? try? await device() : nil
+        let host = NetTarget.host.id
+        let emulator = targets.keys.contains { !Self.isSim($0) && $0 != host } ? try? await device() : nil
         // unstructured: a task group would wait for its children, and an adb call does not stop when cancelled
         let (done, cont) = AsyncStream.makeStream(of: Void.self)
         for (serial, port) in targets {
-            let d = Self.isSim(serial) ? simulatorDevice : emulator
+            let d: (any NetworkDevice)? = Self.isSim(serial) ? simulatorDevice : serial == host ? hostDevice : emulator
             Task { _ = try? await d?.detach(serial: serial, port: port); cont.yield() }
         }
         let budget = stopBudget, timer = Task { try? await Task.sleep(for: budget); cont.finish() }
@@ -548,9 +640,16 @@ actor NetworkService {
     // MARK: internals
 
     static func isSim(_ id: String) -> Bool { NetTarget(id: id)?.kind == "simulator" }
+    /// Simulators and `host`: the Mac has one system proxy, so one of them at a time.
+    static func systemProxy(_ id: String) -> Bool { isSim(id) || id == NetTarget.host.id }
 
     /// Emulators, terminals, and simulators when the simulator side is wired.
     private func guardTarget(_ serial: String) throws(ProtocolError) {
+        if serial == NetTarget.host.id {   // n5: never network.attach/detach, from anyone: the owner's admin commands only
+            throw ProtocolError(code: .unauthorized, message: tr(
+                "o modo host (o Mac inteiro) só liga e desliga pelo app do dono (admin.network.attach-host/detach-host)",
+                "host mode (the whole Mac) is turned on and off only from the owner's app (admin.network.attach-host/detach-host)"))
+        }
         if Self.isSim(serial), simulatorDevice != nil { return }
         if NetTarget(id: serial)?.kind == "terminal" { return }
         try DeviceNetworkSetup.guardEmulator(serial)
@@ -559,6 +658,10 @@ actor NetworkService {
     /// The device side of `serial`'s target.
     private func dev(_ serial: String) async throws(ProtocolError) -> any NetworkDevice {
         if NetTarget(id: serial)?.kind == "terminal" { return TerminalNetworkSide() }
+        if serial == NetTarget.host.id {
+            guard let h = hostDevice else { throw ProtocolError(code: .unavailable, message: "host mode is not available") }
+            return h
+        }
         if Self.isSim(serial) {
             guard let s = simulatorDevice else { throw ProtocolError(code: .invalidArgs, message: "Network capture works on emulators only (got \(serial))") }
             return s
@@ -572,6 +675,13 @@ actor NetworkService {
         guard let s = simulatorDevice,
               !(Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)).contains(where: Self.isSim) else { return }
         _ = try? await s.reconcile(serial: "sim:*", activePort: nil, caCert: nil)
+    }
+
+    /// The Mac's proxy left on by a `host` session that is gone: restored from its stage (the CA stays trusted).
+    private func reconcileOrphanHost() async {
+        let host = NetTarget.host.id
+        guard let h = hostDevice, sessions[host] == nil, attaching[host] == nil, pendingDetach[host] == nil else { return }
+        _ = try? await h.reconcile(serial: host, activePort: nil, caCert: nil)
     }
 
     private func startPolling() {
@@ -597,10 +707,18 @@ actor NetworkService {
     }
 
     private func ingest(_ serial: String, _ event: FlowEvent) async {
+        // n5: a host off the allowlist is never kept, even if mitmdump handed it over (its responses then find no flow)
+        if serial == NetTarget.host.id, case .request(let r) = event, !Self.allowed(r.url, regex: hostAllow?.regex) { return }
         guard let summary = sessions[serial]?.store.apply(event), case .object(var o) = Self.json(summary) else { return }
         if case .emulator? = NetTarget(id: serial) { o["serial"] = .string(serial) }
         o["target"] = .string(serial)
         await emit(serial, "network.flow", .object(o))
+    }
+
+    /// The request's host is on the allowlist `regex`; no regex: nothing is.
+    static func allowed(_ url: String, regex: String?) -> Bool {
+        guard let regex, let host = URLComponents(string: url)?.host, !host.isEmpty else { return false }
+        return HostAllowlist.matches(host, regex: regex)
     }
 
     @discardableResult

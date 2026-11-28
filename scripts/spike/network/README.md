@@ -88,3 +88,26 @@ Expected after undo: `networksetup -getwebproxy "$SVC"` shows the values of step
 before stays `127.0.0.1` with `Enabled: No` (networksetup cannot set an empty server); it is harmless while off.
 Only traffic that honours the system proxy is seen (`network.status` says `"coverage":"system-proxy"`); every other Mac
 app that honours it goes through the proxy too while a simulator session is on.
+
+## Whole Mac (`host`) — manual check on a real Mac (n5), before the merge
+
+`HostNetworkSetup` reuses the simulator's proxy steps (rows 2–5 above) on its own stage,
+`~/Library/Application Support/Collie/network/host-stage.json` (0600). Its tests use fakes and **never run
+`networksetup`, `security` or `mitmdump`**. Only the owner turns it on, from outside any Collie terminal:
+`collie admin network attach-host --only 'api.example.com,*.example.dev'` (or the app). `CA` is
+`~/Library/Application Support/Collie/network/mitm/mitmproxy-ca-cert.pem`.
+
+| # | Step | Command | Expected |
+|---|---|---|---|
+| 1 | Allowlist required | `collie admin network attach-host` | refused: `--only` is required; nothing changes |
+| 2 | Agent refused | from a Collie terminal: `collie network attach --target host`, `collie network list --target host` | `unauthorized` |
+| 3 | CA prompt | attach-host with `--only` | macOS asks for your password to change trust settings (login keychain, SSL only). Deny it: `unavailable` with the manual step, and `networksetup -getwebproxy "$SVC"` is unchanged |
+| 4 | CA trusted | attach again, allow the prompt; `security verify-cert -c "$CA" -p ssl -L` | `...certificate verification successful.` Keychain Access → login → the mitmproxy cert, Trust: SSL "Always Trust"; System keychain untouched |
+| 5 | Allowed host | `curl -sI https://api.example.com` (curl honours no system proxy: use Safari) | the flow appears in the panel; the banner counts it |
+| 6 | Other host | open `https://example.org` in Safari | the page loads (TCP tunnel, Collie's CA not used: the certificate is the site's own); no flow listed |
+| 7 | Watchdog | `pkill -f 'mitmdump.*allow_hosts'` | within a poll (5 s) `networksetup -getwebproxy "$SVC"` shows the previous values, then 127.0.0.1 again once mitmdump is back |
+| 8 | Turn off | banner Desligar (or `collie admin network detach-host --remove-ca`) | step-3 values back; with `--remove-ca`, `security verify-cert` fails again |
+
+Undo by hand if anything is left: the simulator's undo block above (with `host-stage.json`), plus
+`security remove-trusted-cert "$CA"`. Known limit: mitmproxy's `allow_hosts` decides per connection; a plain-HTTP request
+to another host may still reach the addon, and the daemon drops it (no flow kept).

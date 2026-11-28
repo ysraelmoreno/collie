@@ -13,6 +13,7 @@ struct NetworkView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let h = model.host { hostBanner(h) }
             bar
             if let e = model.error ?? model.pollError { notice(e, tone: .collieDanger, icon: "exclamationmark.triangle") }
             if !model.restartSuggested.isEmpty {
@@ -30,6 +31,29 @@ struct NetworkView: View {
         }
         .background(Color.collieSurface)
         .task { await model.loadRules(); await model.pollLoop() }   // on screen only: cancelled when the view leaves its window
+        .task { await model.hostLoop() }
+    }
+
+    /// n5: while the whole Mac goes through Collie's proxy: what is opened, how much was kept, and the way out.
+    private func hostBanner(_ h: NetworkPanelModel.HostBanner) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.shield").foregroundStyle(Color.collieAttention)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Interceptando o Mac inteiro", "Intercepting the whole Mac")).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText)
+                Text(tr("Hosts permitidos: ", "Allowed hosts: ") + (h.hosts ?? []).joined(separator: ", ")
+                     + " · " + tr("\(h.flows ?? 0) fluxos", "\(h.flows ?? 0) flows")
+                     + " · " + tr("CA do Collie confiada: ", "Collie's CA trusted: ") + ((h.caTrusted ?? false) ? tr("sim", "yes") : tr("não", "no")))
+                    .font(.collieUI(12)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button(tr("Desligar", "Turn off")) { Task { await model.detachHost() } }.buttonStyle(CollieButtonStyle(.primary))
+            Button(tr("Desligar e remover CA", "Turn off and remove CA")) { Task { await model.detachHost(removeCA: true) } }
+                .buttonStyle(CollieButtonStyle(.quiet))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.collieAttention.opacity(0.12))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(tr("Modo host ligado: o Mac inteiro passa pelo proxy do Collie", "Host mode on: the whole Mac goes through Collie's proxy"))
     }
 
     private var bar: some View {

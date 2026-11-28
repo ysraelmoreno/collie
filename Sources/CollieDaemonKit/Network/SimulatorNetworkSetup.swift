@@ -126,7 +126,9 @@ struct SimulatorNetworkSetup: Sendable {
     // MARK: steps
 
     /// The UDIDs a target covers: `sim:<udid>` only when it is the one booted, `sim:*` every booted one.
+    /// n5: `host` covers none (only the Mac's proxy; `HostNetworkSetup`), and lists nothing.
     func sims(for target: String) async throws(ProtocolError) -> [String] {
+        if target == NetTarget.host.id { return [] }
         let booted = SimCtl.devices(Data(try await simctl(["list", "devices", "booted", "-j"]).utf8)).filter { $0.state == "booted" }
         switch NetTarget(id: target) {
         case .allSims?:

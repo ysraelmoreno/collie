@@ -16,6 +16,13 @@ extension CommandRouter {
         let own = caller.map { NetTarget.terminal($0.id).id }
         let panel = caller.map { me in ConnectionGraph.reachablePanels(from: me.id, in: ws).contains { $0.pluginId == "network" } } ?? true
         let given = try Self.targetArg(serial: str(r, "serial"), target: str(r, "target"))
+        // n5: the whole Mac carries every app's secrets: a terminal (CLI or MCP) never reads, mocks or switches `host`
+        // (access grants have no network kind yet: refused until the owner can grant it per terminal)
+        if caller != nil, given == NetTarget.host.id {
+            throw ProtocolError(code: .unauthorized, message: tr(
+                "o tráfego do modo host (o Mac inteiro) é só do dono; peça acesso ao dono (access.request) em vez de ler por aqui",
+                "host mode traffic (the whole Mac) is the owner's alone; ask the owner (access.request) instead of reading it here"))
+        }
         if caller != nil, let g = given, NetTarget(id: g)?.kind == "terminal", g != own {
             throw ProtocolError(code: .unauthorized, message: tr("um terminal só usa a própria sessão de rede (\(own ?? ""))",
                                                                  "a terminal uses only its own network session (\(own ?? ""))"))
@@ -34,9 +41,9 @@ extension CommandRouter {
         if let g = given, NetTarget(id: g)?.kind == "terminal", r.command == "network.attach" {   // the app on a terminal
             return try await attachTerminal(g)
         }
-        if r.command == Commands.networkTargets { return await network.targets(terminals: await networkTerminals(caller)) }
-        if r.command == "network.status", try Self.targetArg(serial: str(r, "serial"), target: str(r, "target")) == nil,
-           await network.attached.isEmpty {
+        if r.command == Commands.networkTargets { return await network.targets(terminals: await networkTerminals(caller), owner: caller == nil) }
+        if r.command == "network.status", given == NetTarget.host.id { return await network.hostStatus() }
+        if r.command == "network.status", given == nil, await Self.defaultable(network.attached).isEmpty {
             return .object(["attached": .bool(false)])
         }
         let serial = try await networkSerial(r)
@@ -273,7 +280,7 @@ extension CommandRouter {
         if let s = given { return s }
         let candidates = r.command == "network.attach"
             ? try await devices.devices().filter { $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial)
-            : await network.attached
+            : Self.defaultable(await network.attached)
         switch candidates.count {
         case 1: return candidates[0]
         case 0: throw ProtocolError(code: .invalidArgs, message: r.command == "network.attach" ? "No emulator online" : "No emulator is being captured")
@@ -281,9 +288,14 @@ extension CommandRouter {
         }
     }
 
+    /// The sessions a command without `--target` may fall to: never `host` (named only, by the owner).
+    static func defaultable(_ attached: [String]) -> [String] { attached.filter { $0 != NetTarget.host.id } }
+
     /// A network event for `serial`, to every network panel (panels are not bound to a serial: the payload names it).
     func networkEmitted(serial: String, name: String, payload: JSONValue) async {
         for p in ws.panels where p.pluginId == "network" {
+            // n5: a host flow goes to the app only, never into the panel's event ring a leashed agent reads (`events`)
+            if serial == NetTarget.host.id { await hub.emit(.pluginEvent(panel: p.id, name: name, payload: payload)); continue }
             await pluginEmitted(panel: p.id, name: name, payload: payload)
         }
     }

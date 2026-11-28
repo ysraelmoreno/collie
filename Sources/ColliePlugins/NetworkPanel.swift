@@ -155,6 +155,11 @@ public struct BodyPreview: Equatable, Sendable {
     @Published public private(set) var detail: FlowDetail?
     /// `network.rule-list`, in order.
     @Published public private(set) var rules: [RuleRow] = []
+    /// n5: the whole Mac is being captured (`network.status --target host`): the banner's allowed hosts and flow count.
+    @Published public private(set) var host: HostBanner?
+    public struct HostBanner: Decodable, Equatable, Sendable {
+        public var attached: Bool; public var hosts: [String]?; public var flows: Int?; public var caTrusted: Bool?
+    }
 
     // ponytail: same cap as the daemon's store; older rows go first
     static let maxRows = 2000
@@ -205,6 +210,29 @@ public struct BodyPreview: Equatable, Sendable {
 
     /// The panel closed.
     public func stop() { stopped = true }
+
+    /// n5: the `host` banner's own poll (beside `pollLoop`): on while the whole Mac is captured. A failure hides nothing
+    /// it knew: the banner stays until a status says off.
+    public func hostLoop() async {
+        while !Task.isCancelled, !stopped {
+            await loadHost()
+            try? await Task.sleep(for: pollInterval)
+        }
+    }
+
+    public func loadHost() async {
+        guard let s = try? await fetch(HostBanner.self, "network.status", ["target": .string("host")]) else { return }
+        host = s.attached ? s : nil
+    }
+
+    /// The banner's Desligar: the Mac's proxy restored; `removeCA`: the CA's trust removed from the login keychain too.
+    public func detachHost(removeCA: Bool = false) async {
+        do throws(ProtocolError) {
+            _ = try await call("admin.network.detach-host", removeCA ? ["remove-ca": .bool(true)] : [:])
+            host = nil
+        } catch { self.error = Self.describe(error) }
+        await loadHost()
+    }
 
     /// One pass: status always; the emulators only while idle (the picker is locked during a capture, and `device.list`
     /// runs adb and simctl).

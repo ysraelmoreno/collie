@@ -791,6 +791,13 @@ public enum Commands {
                     params: [ParamSpec("paddock", .string, required: true, help: "Paddock id"),
                              ParamSpec("name", .string, positional: true, required: true, help: "Andar name")],
                     timeoutSeconds: 120, exposedToMCP: false),
+        // Network n5: the whole Mac through the proxy, the owner's alone (never a terminal, never MCP)
+        CommandSpec(name: "admin.network.attach-host", summary: "Capture the whole Mac's HTTP(S) through the system proxy, only for the allowed hosts; trusts Collie's CA in your login keychain (macOS asks) (app only)",
+                    params: [ParamSpec("only", .string, required: true, help: "Allowed hosts, comma-separated globs (api.example.com,*.example.dev); every other host is a tunnel, never opened nor kept")],
+                    timeoutSeconds: 240, shepherdOnly: true, exposedToMCP: false),
+        CommandSpec(name: "admin.network.detach-host", summary: "Stop capturing the whole Mac: its proxy settings restored (app only)",
+                    params: [ParamSpec("remove-ca", .flag, help: "Also remove the trust of Collie's CA from your login keychain")],
+                    timeoutSeconds: 120, shepherdOnly: true, exposedToMCP: false),
         CommandSpec(name: "admin.leash", summary: "Leash two agents",
                     params: [ParamSpec("a", .string, positional: true, required: true),
                              ParamSpec("b", .string, positional: true, required: true)],

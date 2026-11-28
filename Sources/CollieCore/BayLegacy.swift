@@ -29,7 +29,8 @@ public enum BayLegacy {
 
     /// Any key by its string (the old names are not in the types' `CodingKeys`).
     public struct Key: CodingKey {
-        public var stringValue: String, intValue: Int? { nil }
+        public var stringValue: String
+        public var intValue: Int? { nil }
         public init(_ s: String) { stringValue = s }
         public init?(stringValue: String) { self.stringValue = stringValue }
         public init?(intValue: Int) { nil }

@@ -610,6 +610,8 @@ private extension CommandRouter {
             try await addTask(d, p, x.s, "B", check: "false")
             #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(3)]).ok)
             #expect(await waitFor(20) { (try? await d.router.work.get(x.work))?.loop?.state == .running })
+            // past the pre-check, in the first attempt: a stop during the pre-check leaves `used` 0
+            #expect(await waitFor(60) { (try? await d.router.work.get(x.work))?.loop?.events?.contains { $0.kind == .agentSummoned } ?? false })
             let s = try await work(d, p, x.s, "work.stop")
             guard case .object(let o)? = s.result else { Issue.record("\(s)"); return }
             #expect(o["state"] == .string("stopped"))

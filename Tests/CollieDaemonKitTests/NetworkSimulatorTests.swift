@@ -4,6 +4,7 @@ import os
 import CollieProtocol
 import CollieNetwork
 import CollieCore
+import CollieDevice
 @testable import CollieDaemonKit
 
 /// A fake Mac for `SimulatorNetworkSetup`: its network services and their proxies, the booted simulators, every call.
@@ -31,8 +32,15 @@ private final class FakeMac: @unchecked Sendable {
                               simctl: { a throws(ProtocolError) in try self.fakeSimctl(a) }, stage: stage)
     }
 
+    private func locked(_ f: (inout State) throws(ProtocolError) -> String) throws(ProtocolError) -> String {
+        let r = state.withLockUnchecked { s -> Result<String, ProtocolError> in
+            do throws(ProtocolError) { return .success(try f(&s)) } catch { return .failure(error) }
+        }
+        return try r.get()
+    }
+
     private func fakeNetworksetup(_ a: [String]) throws(ProtocolError) -> String {
-        try state.withLock { (s: inout State) throws(ProtocolError) -> String in
+        try locked { (s: inout State) throws(ProtocolError) -> String in
             s.calls.append("ns " + a.joined(separator: " "))
             func show(_ p: SimulatorNetworkSetup.Proxy?) -> String {
                 let p = p ?? .init(enabled: false, host: "", port: 0)
@@ -57,7 +65,7 @@ private final class FakeMac: @unchecked Sendable {
     }
 
     private func fakeSimctl(_ a: [String]) throws(ProtocolError) -> String {
-        try state.withLock { (s: inout State) throws(ProtocolError) -> String in
+        try locked { (s: inout State) throws(ProtocolError) -> String in
             s.calls.append("simctl " + a.joined(separator: " "))
             if a.starts(with: ["list", "devices", "booted", "-j"]) {
                 let devs = s.booted.map { #"{"udid":"\#($0)","name":"iPhone \#($0)","state":"Booted","isAvailable":true}"# }

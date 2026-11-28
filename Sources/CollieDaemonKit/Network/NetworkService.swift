@@ -354,12 +354,10 @@ actor NetworkService {
             "--remote takes scheme://host[:port][/prefix] or host[:port], not '\(text)'"))
         guard let c = URLComponents(string: text.contains("://") ? text : "//" + text), c.query == nil, c.fragment == nil,
               c.user == nil, c.password == nil, let host = c.host, !host.isEmpty else { throw bad }
-        let action = MapRule.Action.remote(scheme: c.scheme?.lowercased(), host: host, port: c.port,
-                                           pathPrefix: c.path.isEmpty || c.path == "/" ? nil : c.path)
-        guard case .remote(let sc, let h, let p, let pre) = action else { throw bad }
-        do throws(MapRuleError) { try MapRule.validateRemote(scheme: sc, host: h, port: p, pathPrefix: pre) }
+        let scheme = c.scheme?.lowercased(), prefix = c.path.isEmpty || c.path == "/" ? nil : c.path
+        do throws(MapRuleError) { try MapRule.validateRemote(scheme: scheme, host: host, port: c.port, pathPrefix: prefix) }
         catch { throw ProtocolError(code: .invalidArgs, message: error.message) }
-        return action
+        return .remote(scheme: scheme, host: host, port: c.port, pathPrefix: prefix)
     }
 
     /// Every rule, in order, without bodies (`bodySize` instead).

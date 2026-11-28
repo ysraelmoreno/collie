@@ -137,7 +137,7 @@ public struct MapRule: Codable, Equatable, Sendable {
 
     /// At least one field; `http`/`https`; a bare host (no scheme, path, port or space); a port 1-65535; a prefix that
     /// starts with `/` and has no query or fragment.
-    static func validateRemote(scheme: String?, host: String?, port: Int?, pathPrefix: String?) throws(MapRuleError) {
+    public static func validateRemote(scheme: String?, host: String?, port: Int?, pathPrefix: String?) throws(MapRuleError) {
         guard scheme != nil || host != nil || port != nil || pathPrefix != nil else { throw .remote("give at least one of scheme, host, port, path prefix") }
         if let scheme, !["http", "https"].contains(scheme) { throw .remote("scheme must be http or https (got '\(scheme)')") }
         if let host, !(1...253).contains(host.count) || host.contains(where: { " /:?#@\\".contains($0) || $0.isWhitespace || !$0.isASCII }) {

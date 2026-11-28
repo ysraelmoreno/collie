@@ -175,7 +175,8 @@ extension CommandRouter {
         switch r.action {
         case .drop: return target + tr("\nqueda (corta a conexão)", "\ndrop (cuts the connection)") + delay
         case .remote(let scheme, let host, let port, let prefix):
-            let dest = (scheme.map { $0 + "://" } ?? "") + (host ?? "*") + (port.map { ":\($0)" } ?? "") + (prefix ?? "")
+            let head: String = scheme.map { $0 + "://" } ?? "", tail: String = port.map { ":\($0)" } ?? ""
+            let dest: String = head + (host ?? "*") + tail + (prefix ?? "")
             return target + tr("\nredireciona para ", "\nsends to ") + dest + delay
         case .unknown(let k): return target + tr("\nação desconhecida (\(k)): inerte", "\nunknown action (\(k)): inert") + delay
         case .local(let status, _, _):

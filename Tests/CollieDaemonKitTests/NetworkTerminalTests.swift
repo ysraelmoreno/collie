@@ -250,8 +250,13 @@ private func settle(_ cond: () async -> Bool) async -> Bool {
 
     @Test func emulatorRuleFromATerminalIsStillBornOff() async throws {
         try await rig { d, p, _ in
-            let a = try await agent(d, "dev", net: true)
-            #expect(try await call(p, a, "panel.open", ["plugin": "network"]).ok)
+            // a live Shepherd (as NetworkRuleApprovalTests) with a network panel leashed to it
+            let r0 = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
+                args: ["name": "M", "preset": "shell", "cwd": "/tmp", "shepherd": true]), timeoutSeconds: 60)
+            guard case .object(let o)? = r0.result, case .string(let id)? = o["id"] else { Issue.record("\(r0)"); return }
+            let a = (id: try terminalUUID(id), token: try await tokenOf(d, id))
+            let opened = try await call(p, a, "panel.open", ["plugin": "network"])
+            #expect(opened.ok, "\(opened)")
             // with a panel and no target: today's rule, born off and refused without the user's card (cardWait 1 s)
             let r = try await call(p, a, "network.rule-add", ["host": "api.example.com", "status": 500])
             #expect(r.error?.code == .unauthorized, "\(r)")

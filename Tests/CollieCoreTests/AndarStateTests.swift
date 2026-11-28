@@ -92,20 +92,24 @@ import Foundation
     @Test func finalStatesNeverLeave() {
         for to in Andar.State.allCases { #expect(!Andar.State.aterrissado.canGo(to: to) && !Andar.State.descartado.canGo(to: to)) }
         var a = andar(.aterrissado)
-        #expect(!a.go(.ativo) && a.state == .aterrissado)
+        let moved = a.go(.ativo)
+        #expect(!moved && a.state == .aterrissado)
     }
 
     @Test func blockNeedsReason() {
         var a = andar(.verificando)
-        #expect(!a.go(.bloqueado) && a.state == .verificando)
-        #expect(a.go(.bloqueado, block: AndarBlock(.testes, detail: ["X falhou"])) && a.blockedReason?.kind == .testes)
+        let bare = a.go(.bloqueado)
+        #expect(!bare && a.state == .verificando)
+        let withReason = a.go(.bloqueado, block: AndarBlock(.testes, detail: ["X falhou"]))
+        #expect(withReason && a.blockedReason?.kind == .testes)
     }
 
     @Test func leavingBlockedClearsReasonKeepsPrecheck() {
         var a = andar(.bloqueado); a.blockedReason = AndarBlock(.baseMudou); a.precheck = precheck()
-        #expect(a.go(.pronto))
-        #expect(a.state == .pronto && a.blockedReason == nil && a.precheck == precheck())
-        #expect(a.go(.verificando) && a.precheck == precheck())
+        let toPronto = a.go(.pronto)
+        #expect(toPronto && a.state == .pronto && a.blockedReason == nil && a.precheck == precheck())
+        let toCheck = a.go(.verificando)
+        #expect(toCheck && a.precheck == precheck())
     }
 
     @Test func recoverVerificandoToPronto() {

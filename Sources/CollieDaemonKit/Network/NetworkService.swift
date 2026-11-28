@@ -347,7 +347,7 @@ actor NetworkService {
             }
             forgetting = true
             var failure: ProtocolError?
-            do { _ = try await h.forget() } catch { failure = error }
+            do throws(ProtocolError) { _ = try await h.forget() } catch { failure = error }
             forgetting = false
             forgetWaiters.forEach { $0.resume() }; forgetWaiters = []
             guard let failure else { hostCATrusted = false; pendingForget = false; forgetAttempts = 0; return }

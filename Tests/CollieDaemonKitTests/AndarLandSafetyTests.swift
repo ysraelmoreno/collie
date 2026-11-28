@@ -225,10 +225,10 @@ private struct Repo {
         let r = try await Repo.make(); defer { r.remove() }
         let a = try await r.andar(), p = try await r.precheck(a), host = r.host, dir = r.paddockDir
         await host.setBusy("S")
-        let during = Flag()
+        let during = Flag(), before = await host.gits.count   // the pre-check's own merges ran in its worktree
         let clock = FakeClock(after: [2: {
             during.add(try await git(dir, "rev-parse", "HEAD"))
-            if !(await host.gits.contains { $0.contains("merge") }) { during.add("no merge") }
+            if !(await host.gits.dropFirst(before).contains { $0.contains("merge") }) { during.add("no merge") }
             await host.setBusy(nil)
         }])
         guard case .landed(let sha) = await r.land(a, p, clock: clock) else { Issue.record("not landed"); return }

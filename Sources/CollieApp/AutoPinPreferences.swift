@@ -88,7 +88,7 @@ struct AutoPinPreferences: View {
 
     private func send(_ id: UUID, _ extra: [String: JSONValue]) {
         Task {
-            do {
+            do throws(ProtocolError) {
                 _ = try await client.adminCall("admin.paddock.auto-pin", extra.merging(["paddock": .string(id.uuidString)]) { a, _ in a })
                 error = nil
             } catch { self.error = error.message }

@@ -297,6 +297,7 @@ enum CLI {
 
     static func render(_ command: String, _ result: JSONValue, json: Bool) -> String {
         if json { return jsonString(result) + "\n" }
+        if command == "memory.stats", let s = MemoryStatsText.text(result) { return s }
         func str(_ v: JSONValue?) -> String { if case .string(let s)? = v { return s }; return "" }
         switch (command, result) {
         case ("list", .array(let rows)):

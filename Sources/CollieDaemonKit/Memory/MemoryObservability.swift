@@ -46,6 +46,9 @@ enum MemoryObservability {
         var precision = Precision()
         /// Item 2 phase 1, beside `precision`: how many of its candidates also had evidence.
         var evidence = Evidence()
+        /// mb2: `evidence.evidenced` ÷ `precision.injected` (0 without an injection), beside the loose `precision.rate`.
+        /// Optional: a report from before mb2 decodes.
+        var evidenceRate: Double? = nil
     }
     /// Leva 1 precision (spec 2026-11-17 memory measurement baseline). Per memory id, not per prompt: `addUse` counts ids.
     /// `injected`: ids injected by prompt relevance (`injected` at `prompt`; pulls, start, rules not). `candidates`: those of
@@ -111,6 +114,24 @@ enum MemoryObservability {
         /// Counted from the period's events.
         var promotions = 0, demotions = 0, provisionalArchived = 0
         var flags = Flags(), verify = Verify()
+        /// mb2 (optional: a report from before it decodes). `earnedBy`: the effective earned tiers by what gave them
+        /// (`LifecycleEntry.earnedBy`; nil or `implicit`: implicit, another value: unknown). `byCohort`: each tier by when
+        /// it began (`tierSince`; no entry: `createdAt`) against `LifecycleRules.evidenceRuleSince` (that instant: after).
+        /// `provisionalExpiring`: `LifecycleRules.expiringSoon`.
+        var earnedBy: EarnedBy? = nil
+        var byCohort: Cohorts? = nil
+        var provisionalExpiring: Int? = nil
+        struct EarnedBy: Codable, Sendable, Equatable {
+            var evidence = 0, implicit = 0, unknown = 0
+            mutating func add(_ by: String?) {
+                switch by { case "evidence": evidence += 1; case nil, "implicit": implicit += 1; default: unknown += 1 }
+            }
+        }
+        struct Cohort: Codable, Sendable, Equatable {
+            var before = 0, after = 0
+            mutating func add(_ since: Date) { if since >= LifecycleRules.evidenceRuleSince { after += 1 } else { before += 1 } }
+        }
+        struct Cohorts: Codable, Sendable, Equatable { var provisional = Cohort(), earned = Cohort(), longTerm = Cohort() }
         struct Flags: Codable, Sendable, Equatable { var useful = 0, wrong = 0, outdated = 0 }
         struct Verify: Codable, Sendable, Equatable { var valid = 0, invalid = 0, deferred = 0 }
     }
@@ -195,6 +216,7 @@ enum MemoryObservability {
         let cands = records.filter { $0.isEnforceCandidate(verified: verified($0)) }.sorted { ($0.hits ?? 0, $0.updatedAt) > ($1.hits ?? 0, $1.updatedAt) }
         r.candidates = Candidates(count: cands.count, top: cands.prefix(candidatesTop).map { MemoryRef(id: $0.id, title: $0.title, count: $0.hits ?? 0) })
         r.usage.evidence = evidence(inPeriod)
+        r.usage.evidenceRate = rate(r.usage.evidence.evidenced, of: r.usage.precision.injected)
 
         // maintenance
         var m = Maintenance()
@@ -226,12 +248,19 @@ enum MemoryObservability {
         r.maintenance = m
 
         // lifecycle
-        var lc = Lifecycle()
+        var lc = Lifecycle(), by = Lifecycle.EarnedBy(), co = Lifecycle.Cohorts(), expiring = 0
         for r in records where LifecycleRules.eligible(r) {
-            guard let e = lifecycle[r.id] else { lc.provisional += 1; continue }   // no entry yet: provisional
-            switch LifecycleRules.tier(for: e, now: now) { case .provisional: lc.provisional += 1; case .earned: lc.earned += 1; case .longTerm: lc.longTerm += 1 }
+            guard let e = lifecycle[r.id] else { lc.provisional += 1; co.provisional.add(r.createdAt); continue }   // no entry yet: provisional
+            switch LifecycleRules.tier(for: e, now: now) {
+            case .provisional:
+                lc.provisional += 1; co.provisional.add(e.tierSince)
+                if LifecycleRules.expiringSoon(r, e, now: now) { expiring += 1 }
+            case .earned: lc.earned += 1; co.earned.add(e.tierSince); by.add(e.earnedBy)
+            case .longTerm: lc.longTerm += 1; co.longTerm.add(e.tierSince)
+            }
             if e.contestedNow { lc.contestedOpen += 1 }
         }
+        lc.earnedBy = by; lc.byCohort = co; lc.provisionalExpiring = expiring
         for e in inPeriod {
             switch e.type {
             case .promoted: lc.promotions += 1
@@ -330,6 +359,9 @@ enum MemoryObservability {
         return p
     }
 
+    /// `n` ÷ `of`; 0 when `of` is 0.
+    static func rate(_ n: Int, of: Int) -> Double { of == 0 ? 0 : Double(n) / Double(of) }
+
     static func evidence(_ es: [MemoryEvent]) -> Evidence {
         var e = Evidence(candidates: precision(es).candidates)
         for x in es where x.type == .used {
@@ -398,5 +430,40 @@ enum MemoryObservability {
             d = next
         }
         return out
+    }
+}
+
+/// mb2: `collie memory stats` without `--json`: usage, the loose and the strict rate, tiers, earned by and the ma3 cohorts.
+/// The JSON keeps its names; only this text labels `precision.rate` loose.
+public enum MemoryStatsText {
+    /// The report `memory.stats` returned as lines; nil when it is not one (the CLI then prints the JSON).
+    public static func text(_ v: JSONValue) -> String? {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        guard let data = try? JSONEncoder().encode(v), let r = try? d.decode(MemoryObservability.Report.self, from: data) else { return nil }
+        return text(r)
+    }
+
+    static func text(_ r: MemoryObservability.Report) -> String {
+        func pct(_ x: Double?) -> String { x.map { String(format: "%.1f%%", $0 * 100) } ?? "–" }
+        let u = r.usage, p = u.precision, lc = r.lifecycle, by = lc.earnedBy ?? .init(), co = lc.byCohort ?? .init()
+        let since = LifecycleRules.dayFormatter.string(from: LifecycleRules.evidenceRuleSince)
+        func cohort(_ c: MemoryObservability.Lifecycle.Cohort) -> String { "\(c.before)/\(c.after)" }
+        return [
+            tr("Cobertura: \(pct(u.coverage)) dos prompts com memória (\(u.promptsWithMemory) de \(u.prompts))",
+               "Coverage: \(pct(u.coverage)) of prompts with memory (\(u.promptsWithMemory) of \(u.prompts))"),
+            tr("Precisão (frouxo): \(pct(p.rate)) das injetadas contadas como usadas (\(p.used) de \(p.candidates))",
+               "Precision (loose): \(pct(p.rate)) of injected counted as used (\(p.used) of \(p.candidates))"),
+            tr("Uso com evidência: \(pct(u.evidenceRate ?? 0)) das injeções (\(u.evidence.evidenced) de \(p.injected))",
+               "Use with evidence: \(pct(u.evidenceRate ?? 0)) of injections (\(u.evidence.evidenced) of \(p.injected))"),
+            tr("Níveis: provisória \(lc.provisional) · earned \(lc.earned) · longTerm \(lc.longTerm) · contestadas \(lc.contestedOpen)",
+               "Tiers: provisional \(lc.provisional) · earned \(lc.earned) · longTerm \(lc.longTerm) · contested \(lc.contestedOpen)"),
+            tr("earned por: evidência \(by.evidence) · implícito \(by.implicit) · desconhecido \(by.unknown)",
+               "earned by: evidence \(by.evidence) · implicit \(by.implicit) · unknown \(by.unknown)"),
+            tr("Coorte antes/depois de \(since): provisória \(cohort(co.provisional)) · earned \(cohort(co.earned)) · longTerm \(cohort(co.longTerm))",
+               "Cohort before/after \(since): provisional \(cohort(co.provisional)) · earned \(cohort(co.earned)) · longTerm \(cohort(co.longTerm))"),
+            tr("Provisórias vencendo em 7 dias sem evidência: \(lc.provisionalExpiring ?? 0)",
+               "Provisional expiring within 7 days with no evidence: \(lc.provisionalExpiring ?? 0)"),
+            r.caveat,
+        ].joined(separator: "\n") + "\n"
     }
 }

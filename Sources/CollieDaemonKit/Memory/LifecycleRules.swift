@@ -85,6 +85,19 @@ enum LifecycleRules {
         }
     }
 
+    /// mb2: the day the ma3 rule (earned needs evidence) took effect; `memory stats` splits tiers given before and after it.
+    static let evidenceRuleSince = Date(timeIntervalSince1970: 1_795_651_200)   // 2026-11-26T00:00:00Z
+    static let expiringWithin: TimeInterval = 7 * 86_400
+
+    /// mb2, a measure only (no rule reads it): a provisional memory whose TTL ends within 7 days, on `unusedPlan`'s clock,
+    /// with no use with evidence. Already past its TTL: not counted (the next pass archives it).
+    static func expiringSoon(_ r: MemoryRecord, _ e: LifecycleEntry, now: Date) -> Bool {
+        guard r.enforcedBy == nil, let ttl = ttl(r.kind), (e.evidencedUses ?? []).isEmpty else { return false }
+        let last = max(e.tierSince, e.usefulUses.compactMap { date($0.day) }.max() ?? .distantPast)
+        let left = ttl - now.timeIntervalSince(last)
+        return left > 0 && left <= expiringWithin
+    }
+
     /// Blocks earning: a live contest or an open wrong/outdated flag. A past contest (`lastContestedAt`) only gates promotion.
     private static func contested(_ e: LifecycleEntry) -> Bool {
         e.contestedNow || e.flags.contains { $0.verdict != .useful }

@@ -151,6 +151,12 @@ enum MemoryObservability {
         /// Its prompts' precision (a hookless agent has none: `candidates` 0, `rate` nil).
         var precision = Precision()
         var evidence = Evidence()
+        /// mb1 (optional: a report from before it decodes; `compute` always sets them). `taskPulls`: its active searches
+        /// (`searched`, a `memory_task` pull) from a loop task's terminal (`loopTask`), after the loop summoned it.
+        /// `tasksWithPull`: of its loop tasks, the share with ≥ 1 such search (0 without one). ponytail: the window is the
+        /// attempt's terminal, not "before the first commit" (the memory log sees no commit); a search after it counts too.
+        var taskPulls: Int? = nil
+        var tasksWithPull: Double? = nil
     }
     struct Report: Codable, Sendable, Equatable {
         var since: Date, until: Date
@@ -318,6 +324,8 @@ enum MemoryObservability {
 
     private static func agents(_ es: [MemoryEvent], now: Date) -> [String: AgentUsage] {
         var out: [String: AgentUsage] = [:]
+        var loopAt: [UUID: Date] = [:]   // mb1: each loop task's terminal, from its first summon
+        for e in es where e.type == .loopTask { if let t = e.terminal, loopAt[t].map({ e.at < $0 }) ?? true { loopAt[t] = e.at } }
         for (agent, xs) in Dictionary(grouping: es.filter { $0.agent != nil }, by: { $0.agent! }) {
             func key(_ e: MemoryEvent) -> String? { e.session ?? e.terminal?.uuidString }
             var u = AgentUsage()
@@ -338,6 +346,13 @@ enum MemoryObservability {
             u.useful = xs.filter { $0.type == .flagged && $0.verdict == "useful" }.count
             u.precision = precision(xs)
             u.evidence = evidence(xs)
+            let tasks = Set(xs.compactMap(\.terminal)).filter { loopAt[$0] != nil }
+            let taskPulls = xs.filter { e in
+                guard let t = e.terminal, let at = loopAt[t], e.at >= at else { return false }
+                return e.type == .searched || ([.injected, .noHit].contains(e.type) && e.where == "pull")
+            }
+            u.taskPulls = taskPulls.count
+            u.tasksWithPull = rate(Set(taskPulls.compactMap(\.terminal)).count, of: tasks.count)
             out[agent] = u
         }
         return out

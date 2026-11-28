@@ -215,6 +215,7 @@ actor MemoryService {
     func noteLoopTerminal(_ terminal: UUID) {
         loopTerminals.removeAll { $0 == terminal }; loopTerminals.append(terminal)
         if loopTerminals.count > Self.parkedCap { loopTerminals.removeFirst(loopTerminals.count - Self.parkedCap) }
+        events.emit(MemoryEvent(type: .loopTask, terminal: terminal))   // mb1: its searches count as a loop task's
     }
     /// mg1: terminals whose session got a prompt of the user's own (`InputProvenance.submit`, as `resolvePending(user:)`),
     /// and how many `flag --useful` each counted. In memory only; `endSession` clears both.

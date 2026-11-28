@@ -1504,6 +1504,9 @@ actor WorkLoop {
         ]
         if let gate { lines += [tr("e depois este portão:", "and then this gate:"), gate] }
         if let map { lines.append(tr("O mapa de funcionalidades do projeto está em \(map): use os nomes dele.", "The project's feature map is at \(map): use its names.")) }
+        // mb1: what to search the memory for, by the task's subject (no memory text: only the command and the terms)
+        let header = spec?.split(separator: "\n", maxSplits: 1).first.flatMap { $0.hasPrefix("#") ? String($0) : nil }
+        if let m = TaskMemoryTerms.line(TaskMemoryTerms.terms(title: task.title, specPath: task.spec, scope: task.scope, header: header)) { lines.append(m) }
         if !notes.isEmpty { lines.append(tr("O que falhou nas tentativas anteriores:", "What failed in the previous attempts:")); lines += promptNotes(notes) }
         lines.append("")
         lines.append(spec ?? task.title)

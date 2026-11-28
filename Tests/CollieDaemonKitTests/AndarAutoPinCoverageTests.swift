@@ -75,7 +75,7 @@ private let areasTop = #""smoke":"echo smoke","areas":{"core":"echo core","ui":"
             let reordered = """
             {
               "gate": "echo gate",
-              "factory": { "land": { "auto": { "denyPaths": [], "maxLines": 500, "maxFiles": 20 }, "curator": true, "mode": "merge" }, "version": 1 },
+              "factory": { "land": { "auto": { "denyPaths": [], "maxLines": 500, "allowPaths": \(andarTestAllowJSON), "maxFiles": 20 }, "curator": true, "mode": "merge" }, "version": 1 },
               "smoke": "echo smoke"
             }
             """
@@ -88,14 +88,14 @@ private let areasTop = #""smoke":"echo smoke","areas":{"core":"echo core","ui":"
             #expect(r.curator.calls == 1)   // pinned with `curator: true`: it judges
         }
         let a = try ProjectWorkConfig.parse(Data(file().utf8)).get().config
-        let b = try ProjectWorkConfig.parse(Data(#"{"smoke" : "echo smoke", "full": "x", "factory":{"land":{"curator":true,"auto":{"allowPaths":"# + andarTestAllowJSON + #","maxLines":500,"denyPaths":[],"maxFiles":20},"mode":"merge"},"version":1}}"#.utf8)).get().config
+        let b = try ProjectWorkConfig.parse(Data((#"{"smoke" : "echo smoke", "full": "x", "factory":{"land":{"curator":true,"auto":{"allowPaths":"# + andarTestAllowJSON + #","maxLines":500,"denyPaths":[],"maxFiles":20},"mode":"merge"},"version":1}}"#).utf8)).get().config
         #expect(LandPinInput(a)?.hash != nil && LandPinInput(a)?.hash == LandPinInput(b)?.hash)
     }
 
     /// The same input, the same hash, in every run (a literal: no per-process salt, no dictionary order).
     @Test func hashIsStableAcrossRuns() {
         let i = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 20, maxLines: 500, denyPaths: ["B/**", "a/**"]), curator: true), smoke: "echo smoke")
-        #expect(i.hash == "2e53a0f75aefab8dd2f0142989f27fe1d8961869e2ff5db103ec28aa9d959175")
+        #expect(i.hash == "3b992ac45d45f43b28324e03e1be699386f9df74c633198edece9133d9a307fb")
         #expect(LandPinInput(land: i.land, smoke: i.smoke, areas: ["x": "1", "a": "2"]).hash
                 == LandPinInput(land: i.land, smoke: i.smoke, areas: ["a": "2", "x": "1"]).hash)
     }

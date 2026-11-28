@@ -87,7 +87,7 @@ public struct FactoryProfile: Sendable, Equatable {
             case .badText(let p): tr("'\(p)' precisa ser texto não vazio de até \(maxDestructiveText) caracteres, sem controle", "'\(p)' must be non-empty text of up to \(maxDestructiveText) characters, no control characters")
             case .badTrap(let p, let v): tr("id de armadilha inválido '\(v)' em '\(p)': use 8 caracteres hexadecimais minúsculos", "invalid pitfall id '\(v)' in '\(p)': use 8 lowercase hexadecimal characters")
             case .badGlob(let p, let v): tr("glob inválido '\(v)' em '\(p)': precisa ser texto não vazio de até \(maxGlob) caracteres, relativo ao repositório (sem '/', '~' ou '$' inicial, sem componente '..', sem '\\', sem controle)", "invalid glob '\(v)' in '\(p)': must be non-empty text of up to \(maxGlob) characters, relative to the repository (no leading '/', '~' or '$', no '..' component, no '\\', no control characters)")
-            case .badAllow(let p, let v): tr("'\(v)' em '\(p)' não pode valer como allowPaths: a primeira parte precisa ser um nome sem '*' ou '?' (nunca '**', '*', a raiz inteira, '.collie', '.git' ou 'collie-work.json')", "'\(v)' in '\(p)' cannot be an allowPaths entry: its first part must be a name without '*' or '?' (never '**', '*', the whole root, '.collie', '.git' or 'collie-work.json')")
+            case .badAllow(let p, let v): tr("'\(v)' em '\(p)' não pode valer como allowPaths: a primeira parte precisa de um caractere literal e não pode ter '**' (nunca '**', '*', '*/**', a raiz inteira, '.collie', '.git' ou 'collie-work.json')", "'\(v)' in '\(p)' cannot be an allowPaths entry: its first part needs a literal character and no '**' (never '**', '*', '*/**', the whole root, '.collie', '.git' or 'collie-work.json')")
             }
         }
     }
@@ -380,11 +380,12 @@ public struct LandAuto: Sendable, Equatable, Codable {
     }
 
     /// r5-10: an `allowPaths` glob that cannot reach the whole root nor Collie's files: a `confinedGlob` whose first part
-    /// is a plain name (no `*` or `?`: never `**`, `*`, `*/**`, `*.md`), not `.collie`, `.git` nor `collie-work.json`.
+    /// has a literal character and no `**` (that crosses '/'): never `**`, `*`, `*/**`, `**.swift`; `*.md` and `docs/**` are
+    /// fine. The first part is never `.collie`, `.git` nor `collie-work.json` (`AndarRisk.builtIn` still wins on top).
     public static func allowable(_ s: String) -> Bool {
         guard FactoryProfile.confinedGlob(s), let first = s.split(separator: "/", omittingEmptySubsequences: false).first else { return false }
         let f = first.lowercased()
-        return !f.isEmpty && !f.contains("*") && !f.contains("?") && ![".collie", ".git", "collie-work.json"].contains(f)
+        return f.contains { $0 != "*" && $0 != "?" } && !f.contains("**") && ![".collie", ".git", "collie-work.json"].contains(f)
     }
 }
 

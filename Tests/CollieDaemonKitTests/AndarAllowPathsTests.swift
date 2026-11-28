@@ -13,7 +13,7 @@ let andarTestAllowJSON: String = {
 /// The pure `decide` suites' paths, on top.
 let andarTestAllow = andarFlowAllow + ["a", "b", "c", "l", "z", "x", "sub", "bin", "link", "secrets", "secretsx", "a/**", "vendor/**",
     ".github/**", ".gitmodules", ".collie2", "scripts/**", "f.txt", "g.txt", "own.txt", "shared.txt", "with space.txt", "a.swift",
-    "img.png", "blob.bin", "left.sh", "outside.sh"] + "abcdefghijklm".map { "\($0).png" }
+    "img.png", "blob.bin", "left.sh", "outside.sh", "??.bin", "acentuação.txt", "new?line.txt"] + "abcdefghijklm".map { "\($0).png" }
 
 private func factory(allow: String?, deny: String = "", curator: Bool = true) -> String {
     let a = allow.map { #","allowPaths":[\#($0)]"# } ?? ""
@@ -129,14 +129,14 @@ private func parseRefusal(_ allow: String) -> Bool {
 
     /// A glob that reaches the whole root or Collie's files fails the whole `auto` (the file does not parse: no auto, ask).
     @Test func rootOrCollieAllowIsRefused() {
-        for bad in [#""**""#, #""*""#, #"".collie/**""#, #""collie-work.json""#, #""../x/**""#, #""/abs/**""#, #""*/**""#, #""*.md""#,
+        for bad in [#""**""#, #""*""#, #"".collie/**""#, #""collie-work.json""#, #""../x/**""#, #""/abs/**""#, #""*/**""#, #""**.swift""#, #""?/**""#,
                     #"".COLLIE/x""#, #"".git/**""#, #""docs/**","**""#] {
             #expect(parseRefusal(bad), "\(bad)")
         }
         if case .failure(let e) = ProjectWorkConfig.parse(Data(factory(allow: #""**""#).utf8)) {
             #expect("\(e)".contains("allowPaths"))
         } else { Issue.record("** parsed") }
-        #expect(!parseRefusal(#""docs/**","README.md","Sources/Feature/**""#))
+        #expect(!parseRefusal(#""docs/**","README.md","Sources/Feature/**","*.md""#))
         // a hand-built rule with only refused entries is no allow list
         #expect(AndarRisk.decide(stats: AndarDiffStats(entries: [entry("a")]), rules: rules(allow: ["**", "*"])) == .ask([.noAllowList]))
     }

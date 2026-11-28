@@ -184,7 +184,7 @@ private let targets: JSONValue = .array([
         ]))
         await m.loadRules()
         #expect(m.rules.map(\.id) == ["r1"] && m.rules[0].actionText == "ação desconhecida" && m.error == nil)
-        #expect(m.ruleMeta(m.rules[0]).hasPrefix("alvo: robot:1 ·"))
+        #expect(m.ruleMeta(m.rules[0]).hasPrefix("alvo: R2 ·"))   // the chip's label, even for an unknown kind
         m.apply(event: "network.flow", payload: flow("x", target: "robot:1"))   // kept, filed under its target
         await m.select(serial: "robot:1")
         #expect(m.visible.map(\.id) == ["x"])

@@ -8,12 +8,27 @@ extension CommandRouter {
     /// network panel (captured traffic carries tokens and cookies); the app (admin) needs none. The commands are
     /// panel-free otherwise (panels are not bound to a serial): `--serial`, else the only emulator online (attach) or the
     /// only one being captured (the rest).
+    /// n3: a terminal's own session (`term:<its id>`, `summon --net`) needs no panel: there it captures and mocks its own
+    /// calls (memory 76CF74D6: the panel leash stays for every other target). With no panel reachable, its own session
+    /// is the default target. Another terminal's `term:` is never reachable from a terminal.
     func networkCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)   // nil = admin
-        if let me = caller, !ConnectionGraph.reachablePanels(from: me.id, in: ws).contains(where: { $0.pluginId == "network" }) {
+        let own = caller.map { NetTarget.terminal($0.id).id }
+        let panel = caller.map { me in ConnectionGraph.reachablePanels(from: me.id, in: ws).contains { $0.pluginId == "network" } } ?? true
+        let given = try Self.targetArg(serial: str(r, "serial"), target: str(r, "target"))
+        if caller != nil, let g = given, NetTarget(id: g)?.kind == "terminal", g != own {
+            throw ProtocolError(code: .unauthorized, message: tr("um terminal só usa a própria sessão de rede (\(own ?? ""))",
+                                                                 "a terminal uses only its own network session (\(own ?? ""))"))
+        }
+        let ownScope = caller != nil && r.command != Commands.networkTargets && (given == own || (given == nil && !panel))
+        if !panel && !ownScope {
             throw ProtocolError(code: .notFound, message: "No network panel reachable. Open one with `panel open network`.")
         }
-        if r.command.hasPrefix("network.rule-") { return try await networkRuleCommand(r, caller: caller) }
+        if r.command.hasPrefix("network.rule-") { return try await networkRuleCommand(r, caller: caller, own: ownScope ? own : nil) }
+        if let own, ownScope { return try await ownNetworkCommand(r, caller!, target: own) }
+        if let g = given, NetTarget(id: g)?.kind == "terminal", r.command == "network.attach" {   // the app on a terminal
+            return try await attachTerminal(g)
+        }
         if r.command == Commands.networkTargets { return await network.targets(terminals: await networkTerminals(caller)) }
         if r.command == "network.status", try Self.targetArg(serial: str(r, "serial"), target: str(r, "target")) == nil,
            await network.attached.isEmpty {
@@ -26,36 +41,103 @@ extension CommandRouter {
         case "network.status": return await network.status(serial)
         case "network.list":
             return try await network.list(serial, limit: try DeviceService.int(r.args, "limit", 1...10_000) ?? 100, host: str(r, "host"))
-        case "network.get": return try await network.get(serial, id: try flowId(r))
-        case "network.curl": return try await network.curl(serial, id: try flowId(r))
+        case "network.get": return try await network.get(serial, id: try flowId(r), mask: caller != nil)
+        case "network.curl": return try await network.curl(serial, id: try flowId(r), mask: caller != nil)
         case "network.clear": return try await network.clear(serial)
         default: throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
         }
     }
 
+    /// n3: `network.*` of a terminal on its own `term:` session. Captured only when it was launched with it (`--net`):
+    /// a running terminal never gets the proxy afterwards (its environment is fixed), and is never restarted for it.
+    private func ownNetworkCommand(_ r: Request, _ me: TerminalRecord, target: String) async throws -> JSONValue {
+        let live = await network.isAttached(target)
+        switch r.command {
+        case "network.attach":
+            if live { return await network.status(target) }
+            return try await attachTerminal(target)
+        case "network.detach":
+            if let i = ws.terminals.firstIndex(where: { $0.id == me.id }), ws.terminals[i].net != nil { ws.terminals[i].net = nil; try await persist() }
+            return try await network.detach(target)
+        case "network.status": return await network.status(target)
+        default: break
+        }
+        guard live else { throw Self.noNet(target) }
+        switch r.command {
+        case "network.list":
+            return try await network.list(target, limit: try DeviceService.int(r.args, "limit", 1...10_000) ?? 100, host: str(r, "host"))
+        case "network.get": return try await network.get(target, id: try flowId(r), mask: r.args["reveal"] != .bool(true))
+        case "network.curl": return try await network.curl(target, id: try flowId(r), mask: r.args["reveal"] != .bool(true))
+        case "network.clear": return try await network.clear(target)
+        default: throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
+        }
+    }
+
+    static func noNet(_ target: String) -> ProtocolError {
+        ProtocolError(code: .unavailable, message: tr(
+            "\(target) não é capturado: este terminal não foi iniciado com --net (summon --net, ou network.attach --target \(target) antes de ele iniciar)",
+            "\(target) is not captured: this terminal was not started with --net (summon --net, or network.attach --target \(target) before it starts)"))
+    }
+
+    /// `network.attach --target term:<id>`: a terminal not running yet is marked to start with the proxy (`net`); a
+    /// running one is refused, never restarted.
+    func attachTerminal(_ target: String) async throws -> JSONValue {
+        guard case .terminal(let id)? = NetTarget(id: target), let i = ws.terminals.firstIndex(where: { $0.id == id }) else {
+            throw ProtocolError(code: .notFound, message: "No terminal for \(target)")
+        }
+        if await network.isAttached(target) { return await network.status(target) }
+        if await registry.process(id)?.isRunning ?? false {
+            throw ProtocolError(code: .unavailable, message: tr(
+                "o terminal já está rodando e seu ambiente não muda: reinicie o terminal com --net",
+                "the terminal is already running and its environment cannot change: restart the terminal with --net"))
+        }
+        ws.terminals[i].net = true
+        try await persist()
+        return .object(["target": .string(target), "attached": .bool(false), "pending": .bool(true)])
+    }
+
     /// `network.rule-*`: the map rules, global (no serial, except `rule-add --from`, whose flow is on one).
-    private func networkRuleCommand(_ r: Request, caller: TerminalRecord?) async throws -> JSONValue {
+    /// n3: `own` (a terminal on its own `term:`): only the rules it owns, and a new one is its own, targeted at that
+    /// session and born as asked (it affects only its own process: no card). Any terminal sees and touches only the
+    /// rules nobody owns (as before) and its own: another agent's are never reachable.
+    private func networkRuleCommand(_ r: Request, caller: TerminalRecord?, own: String?) async throws -> JSONValue {
         let rules = network.rules
+        func visible(_ rule: MapRule) -> Bool {
+            guard let me = caller else { return true }
+            return rule.owner == me.id || (own == nil && rule.owner == nil)
+        }
+        func seen(_ id: String) async throws -> MapRule {
+            let rule = try await rules.rule(id)
+            guard visible(rule) else { throw ProtocolError(code: .notFound, message: "No rule '\(id)'") }
+            return rule
+        }
         switch r.command {
         case "network.rule-add":
             var body: Data?
             if let path = str(r, "body-file") { body = try await ruleBodyFile(path, r, caller: caller) }
-            let serial = str(r, "from") != nil ? try await networkSerial(r) : nil
+            if let own, str(r, "from") != nil, !(await network.isAttached(own)) { throw Self.noNet(own) }
+            let serial = str(r, "from") != nil ? (own ?? (try await networkSerial(r))) : nil
             var rule = try await network.makeRule(r.args, bodyFile: body, serial: serial)
+            if let own, let me = caller {   // its own session: owned, scoped, born as asked
+                rule.owner = me.id; rule.target = own
+                return NetworkService.ruleJSON(try await rules.add(rule))
+            }
             let wanted = rule.enabled
             if caller != nil { rule.enabled = false }   // a terminal's rule is born off; only the card turns it on
             rule = try await rules.add(rule)
             if let me = caller, wanted { try await approveRule(rule, by: me) }
             return NetworkService.ruleJSON(try await rules.rule(rule.id))
-        case "network.rule-list": return await network.ruleList()
-        case "network.rule-remove": try await rules.remove(try need(r, "id")); return .object([:])
+        case "network.rule-list": return .array(await rules.all().filter(visible).map(NetworkService.ruleJSON))
+        case "network.rule-remove": try await rules.remove(try await seen(try need(r, "id")).id); return .object([:])
         case "network.rule-enable", "network.rule-disable":
-            let id = try need(r, "id")
+            let rule = try await seen(try need(r, "id"))
             let on = r.command == "network.rule-enable"
-            if on, let me = caller, !(try await rules.rule(id).enabled) { try await approveRule(try await rules.rule(id), by: me) }
-            try await rules.setEnabled(id, on)
-            return NetworkService.ruleJSON(try await rules.rule(id))
-        case "network.rule-clear": await rules.clear(); return .object([:])
+            if on, let me = caller, rule.owner != me.id, !rule.enabled { try await approveRule(rule, by: me) }
+            try await rules.setEnabled(rule.id, on)
+            return NetworkService.ruleJSON(try await rules.rule(rule.id))
+        case "network.rule-clear":
+            if caller == nil { await rules.clear() } else { await rules.remove(ids: Set(await rules.all().filter(visible).map(\.id))) }
+            return .object([:])
         default: throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
         }
     }

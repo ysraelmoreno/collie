@@ -266,6 +266,7 @@ actor CommandRouter {
         let mitmdumpPath = config.mitmdumpPath
         self.network = NetworkService(root: config.paths.root, runDir: config.paths.runDir, devices: devices,
             mitmdump: { mitmdumpPath ?? MitmTool.locate(env: ProcessInfo.processInfo.environment) },
+            proxy: config.networkProxy,
             emit: { s, n, pl in await me.router?.networkEmitted(serial: s, name: n, payload: pl) })
         FigcraftEngine.cleanStaging(root: config.paths.root)   // an install a daemon death left behind (the throwaway side)
         let pin = config.figcraftPinFile.flatMap(FigcraftPin.load)
@@ -1098,6 +1099,7 @@ actor CommandRouter {
         // branch kept. Read from the record on file (a failed summon clears it first: `unfield`)
         let field = ws.terminals.first { $0.id == t.id }?.field
         await cursorTerminalEnded(t.id)   // before the record goes: the capture needs it
+        await network.terminalGone(t.id)   // n3
         await discard(t.id)
         await inbox.drop(terminal: t.id)
         SandboxLaunch.remove(t.id, root: config.paths.root)
@@ -1142,10 +1144,16 @@ actor CommandRouter {
         await memory.endSession(rec.id)   // a new process is a new session: memories may be injected again
         // after endSession: what it delivers counts for the new session
         let pluginDirs = [await skillsDir(rec, user: user), await loopCommandDir(rec, user: user)].compactMap { $0 }
+        // n3: its capture session first (a new `--net` terminal that cannot have one is not launched without it)
+        var net: [String: String] = [:]
+        if rec.net == true {
+            let ca = sandboxed(rec) ? SandboxLaunch.filesDir(rec.id, root: config.paths.root).appendingPathComponent("collie-network-ca.pem") : nil
+            if existed { net = (try? await network.terminalEnv(rec.id, ca: ca)) ?? [:] } else { net = try await network.terminalEnv(rec.id, ca: ca) }
+        }
         let token = await auth.issue(for: rec.id)
         let p: PTYProcess, sb: ScrollbackBuffer?
         do {
-            let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs, pretool: await harnessPretoolPolicy(rec))
+            let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs, pretool: await harnessPretoolPolicy(rec), net: net)
             p = try await registry.spawn(rec, launch: spec, sandbox: sandboxed(rec) ? try prepareSandbox(rec) : nil)
             sb = await registry.scrollback(rec.id)
             if let sb { await asks.attach(rec, process: p, scrollback: sb) }
@@ -1155,6 +1163,7 @@ actor CommandRouter {
         } catch {
             await auth.revoke(rec.id)
             AgentLaunch.removeHooks(for: rec.id, in: hooksDir)
+            if !existed, rec.net == true { await network.terminalGone(rec.id) }
             if let e = error as? ProtocolError { throw e }
             throw ProtocolError(code: .invalidArgs, message: "Failed to spawn '\(rec.name)': \(error)")
         }
@@ -1179,6 +1188,7 @@ actor CommandRouter {
         if await registry.process(id).map(ObjectIdentifier.init) == process {
             pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
             await memory.endSession(id); await jobsGone(terminal: id); await closeHeadless(of: id)
+            await network.terminalGone(id)   // n3: its capture session and its rules close with it
             await cursorTerminalEnded(id)   // Cursor has no session-end hook: the rest of its conversation now
             // the session's end for agents without a SessionEnd hook (Codex): its learnings become proposals
             if let w = try? await work.active(terminal: id) { Task { await captureProposals(w.id) } }
@@ -1246,7 +1256,7 @@ actor CommandRouter {
 
     /// `user` (from `agentEnv`) under Collie's keys.
     func launchSpec(_ rec: TerminalRecord, token: String, user: [String: String], resume: Bool = false, pluginDirs: [URL] = [],
-                    pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy()) throws -> LaunchSpec {
+                    pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), net: [String: String] = [:]) throws -> LaunchSpec {
         let env = ProcessInfo.processInfo.environment
         var e: [String: String] = [
             "COLLIE_SOCKET": config.paths.socket.path, "COLLIE_TERMINAL_ID": rec.id.uuidString, "COLLIE_TOKEN": token,
@@ -1279,6 +1289,8 @@ actor CommandRouter {
            let d = try? HarnessGitHooks.materialize(HarnessGitHooks.dir(rec.id, root: config.paths.root), collie: config.collieExecutable) {
             e = HarnessGitHooks.environment(e, hooks: d)
         }
+        // n3: `summon --net`: the capture proxy and its CA, in this terminal's environment only (empty: unchanged)
+        e.merge(net) { _, new in new }
         return try AgentLaunch.launchSpec(for: rec, env: e, hooksDir: hooksDir, collie: config.collieExecutable,
                                           shell: config.shell, codexMCP: env["COLLIE_CODEX_MCP"] == "1", innerSandboxOff: sandboxed(rec),
                                           resume: resume, filesDir: sandboxed(rec) ? SandboxLaunch.filesDir(rec.id, root: config.paths.root) : nil,

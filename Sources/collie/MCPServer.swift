@@ -49,9 +49,11 @@ enum MCPServer {
     private static func ensurePlugins() async { if lock.withLock({ lastSpecs == nil }) { _ = await refreshPlugins() } }
 
     /// Plug-in ids of the panels this terminal reaches (the daemon applies the leashes); an error reaches none.
+    /// n3: a `summon --net` terminal (`COLLIE_NET`) gets the network tools for its own session, panel or not.
     private static func reach() async -> Set<String> {
-        guard case .array(let ps)? = try? await Client.call("panel.list", [:]) else { return [] }
-        return Set(ps.compactMap { if case .object(let o) = $0, case .string(let id)? = o["pluginId"] { id } else { nil } })
+        let net: Set<String> = ProcessInfo.processInfo.environment["COLLIE_NET"] == "1" ? ["network"] : []
+        guard case .array(let ps)? = try? await Client.call("panel.list", [:]) else { return net }
+        return net.union(ps.compactMap { if case .object(let o) = $0, case .string(let id)? = o["pluginId"] { id } else { nil } })
     }
     /// Sends `notifications/tools/list_changed` when the reached plug-ins change after `initialize`.
     // ponytail: poll 10 s; trocar por stream de eventos se custar

@@ -246,6 +246,7 @@ extension PluginRegistry {
     private static let flowId = ParamSpec("id", .string, positional: true, required: true, help: "Flow id (from network.list)")
     private static let serial = ParamSpec("serial", .string, help: "Emulator serial (default: the attached one)")
     private static let tgt = ParamSpec("target", .string, help: "Target id (network.targets): emulator-5554, sim:<UDID>, sim:*, term:<id>, host; same as --serial for an emulator")
+    private static let reveal = ParamSpec("reveal", .flag, help: "Show Authorization/Cookie values (only on your own term:)")
     private static let ruleId = ParamSpec("id", .string, positional: true, required: true, help: "Rule id (from network.rule-list)")
 
     /// HTTP(S) interceptor for an Android emulator: collied runs mitmdump and points the emulator at it.
@@ -264,13 +265,13 @@ extension PluginRegistry {
             ncmd("list", "Captured flows, oldest first [{id,method,host,path,status,size,durationMs,state}]",
                  [ParamSpec("limit", .int, help: "Newest N flows (default 100)"), ParamSpec("host", .string, help: "Keep flows whose host contains this text"),
                   serial, tgt]),
-            ncmd("get", "One flow with headers and bodies (decoded when possible)", [flowId, serial, tgt]),
-            ncmd("curl", "The flow's request as a cURL command", [flowId, serial, tgt]),
+            ncmd("get", "One flow with headers and bodies (decoded when possible); Authorization/Cookie masked for an agent", [flowId, serial, tgt, reveal]),
+            ncmd("curl", "The flow's request as a cURL command; Authorization/Cookie masked for an agent", [flowId, serial, tgt, reveal]),
             ncmd("clear", "Forget the captured flows", [serial, tgt]),
             CommandSpec(name: Commands.networkTargets, summary: "What can be captured now [{id,kind,label,state: available|attached|unavailable,reason?}]; attaches nothing",
                         timeoutSeconds: 30),
             ncmd("rule-add", "Map local: answer matching requests with a made-up response (or --drop the connection) instead of the server. "
-                 + "First enabled rule wins. A terminal's rule waits for the user's OK on a card",
+                 + "First enabled rule wins. A terminal's rule waits for the user's OK on a card, except on its own term: (summon --net), born on",
                  [ParamSpec("name", .string, help: "Label"), ParamSpec("method", .string, help: "GET, POST… (any case)"),
                   ParamSpec("host", .string, help: "Host glob (fnmatch: *.example.com)"), ParamSpec("path", .string, help: "Path glob, no query (/v1/pdp*)"),
                   ParamSpec("query", .string, help: "k=v the query must hold (repeatable)", repeatable: true),
@@ -281,6 +282,7 @@ extension PluginRegistry {
                   ParamSpec("drop", .flag, help: "Cut the connection instead of answering"),
                   ParamSpec("from", .string, help: "Start from this captured flow's response (status, headers, decoded body); flags override"),
                   ParamSpec("serial", .string, help: "Emulator of the --from flow (default: the attached one)"),
+                  ParamSpec("target", .string, help: "Session the rule applies to; your own term:<id> (default for a --net agent with no network panel)"),
                   ParamSpec("disabled", .flag, help: "Create it off")], timeout: 150),
             ncmd("rule-list", "Map rules in order [{id,name,enabled,match,action,status,bodySize,delayMs}]"),
             ncmd("rule-remove", "Delete a map rule", [ruleId]),

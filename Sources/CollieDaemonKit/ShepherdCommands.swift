@@ -227,6 +227,7 @@ extension CommandRouter {
         rec.model = model
         rec.isShepherd = asShepherd   // before the launch: COLLIE_SHEPHERD and the Shepherd orientation come with the first session
         rec.summonedBy = me.id
+        if flag(r, "net") { rec.net = true }   // n3: launched with the capture proxy and CA in its environment (term:<id>)
         // F2 X4: a reviewer is marked before it exists, so no other loop of the paddock ever counts it as working;
         // unmarked again if the summon fails
         var born = false

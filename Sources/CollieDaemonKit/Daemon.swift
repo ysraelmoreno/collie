@@ -39,6 +39,8 @@ public struct DaemonConfig: Sendable {
     public var emulatorPath: URL?
     /// mitmproxy's `mitmdump`; nil = `MitmTool.locate` (COLLIE_MITMDUMP, then Homebrew).
     public var mitmdumpPath: URL?
+    /// Tests: a fake capture proxy per session (nil: mitmdump).
+    var networkProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
     /// How long a terminal's map rule waits for the user's card (seconds; tests shorten it).
     public var ruleCardWait: Double = PluginManifest.confirmWait
     /// How long `collie work run` waits for the owner's approval card (seconds; tests shorten it).

@@ -47,13 +47,16 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
     public var field: FieldRef?
     /// Andares (a2): the andar it works in (`summon --andar`); nil: none, or a record from before andares.
     public var andarId: UUID?
+    /// n3 (network): `summon --net` (or `network.attach --target term:<id>` before it starts): it is launched with the
+    /// capture proxy and CA in its environment (session `term:<id>`). nil: no, or a record from before this field.
+    public var net: Bool?
     public init(id: UUID, name: String, preset: Preset, command: String?, cwd: String, isShepherd: Bool, paddockId: UUID? = nil,
                 sandbox: TerminalSandbox = .sandboxed, projectRoot: String? = nil) {
         self.id = id; self.name = name; self.preset = preset; self.command = command
         self.cwd = cwd; self.isShepherd = isShepherd; self.paddockId = paddockId
         self.sandbox = sandbox; self.projectRoot = projectRoot
     }
-    private enum CodingKeys: String, CodingKey { case id, name, preset, command, cwd, isShepherd, paddockId, sandbox, projectRoot, startMode, model, summonedBy, field, andarId }
+    private enum CodingKeys: String, CodingKey { case id, name, preset, command, cwd, isShepherd, paddockId, sandbox, projectRoot, startMode, model, summonedBy, field, andarId, net }
     private enum Legacy: String, CodingKey { case isMaestro, floorId }   // before the herding vocabulary
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self), l = try d.container(keyedBy: Legacy.self)
@@ -69,6 +72,7 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
         summonedBy = try? c.decodeIfPresent(UUID.self, forKey: .summonedBy)
         field = try? c.decodeIfPresent(FieldRef.self, forKey: .field)
         andarId = try? c.decodeIfPresent(UUID.self, forKey: .andarId)
+        net = try? c.decodeIfPresent(Bool.self, forKey: .net)
     }
 }
 

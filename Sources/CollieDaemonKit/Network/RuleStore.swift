@@ -1,14 +1,19 @@
 import Foundation
 import CollieNetwork
 import CollieProtocol
+import CollieCore
 
 /// The map rules (`network.rule-*`), global to the Mac: `file` (`<root>/network/rules.json`) keeps them all; `active`
 /// (`<runDir>/network/rules.json`) is what every mitmdump's addon reads: the enabled ones, in order (`MapRule.activeFile`).
 /// Both are rewritten on every change, atomically (rename) and 0600. A daemon start loads them all **disabled**: a mock
-/// never stays on by surprise.
+/// never stays on by surprise, and a terminal's rules (`owner`) are gone: they die with their terminal.
+/// n3: a session with rules of its own (`target`, a `term:` agent's) reads `active(for:)`, `rules-<target>.json` next to
+/// `active`: its rules plus the untargeted ones; the shared file never holds a targeted rule.
 actor RuleStore {
     let file: URL, active: URL
     private var rules: [MapRule]
+    /// The targets whose own active file exists: rewritten on every change.
+    private var targets: Set<String> = []
 
     init(file: URL, active: URL) {
         self.file = file; self.active = active
@@ -19,20 +24,48 @@ actor RuleStore {
                 try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("bad-\(Int(Date().timeIntervalSince1970))"))
             }
         }
-        rules = saved.map { var r = $0; r.enabled = false; return r }
+        rules = saved.filter { $0.owner == nil }.map { var r = $0; r.enabled = false; return r }
         try? Self.write(MapRule.activeFile([]), to: active)
         try? Self.write((try? JSONEncoder().encode(rules)) ?? Data("[]".utf8), to: file)
     }
 
     func all() -> [MapRule] { rules }
 
-    /// Appended (last in order); a clashing id gets a new one. Returns the rule as stored.
+    /// The addon's file for `target`'s session: the shared one, unless `target` may have rules of its own (`term:`).
+    func active(for target: String) -> URL {
+        guard NetTarget(id: target)?.kind == "terminal" else { return active }
+        let url = Self.activeURL(active, target)
+        if targets.insert(target).inserted { try? Self.write(MapRule.activeFile(rules, target: target), to: url) }
+        return url
+    }
+
+    static func activeURL(_ active: URL, _ target: String) -> URL {
+        active.deletingLastPathComponent().appendingPathComponent("rules-" + target.replacingOccurrences(of: ":", with: "-") + ".json")
+    }
+
+    /// Appended (last in order); a clashing id gets a new one. Returns the rule as stored. An owned rule counts against
+    /// its terminal's `maxRulesPerTerminal`.
     func add(_ r: MapRule) throws(ProtocolError) -> MapRule {
         var r = r
+        if let o = r.owner, rules.filter({ $0.owner == o }).count >= MapRule.maxRulesPerTerminal {
+            throw ProtocolError(code: .invalidArgs, message: tr(
+                "no máximo \(MapRule.maxRulesPerTerminal) regras por terminal; remova uma (network.rule-remove)",
+                "at most \(MapRule.maxRulesPerTerminal) rules per terminal; remove one (network.rule-remove)"))
+        }
         while rules.contains(where: { $0.id == r.id }) { r.id = MapRule.makeID() }
         try save(rules + [r])
         return r
     }
+
+    /// Every rule `owner` made (its terminal closed); its own active file goes too.
+    func removeOwned(by owner: UUID) {
+        let t = "term:" + owner.uuidString
+        if rules.contains(where: { $0.owner == owner }) { try? save(rules.filter { $0.owner != owner }) }
+        if targets.remove(t) != nil { try? FileManager.default.removeItem(at: Self.activeURL(active, t)) }
+    }
+
+    /// Only these ids (a terminal's `rule-clear`: the rules it sees).
+    func remove(ids: Set<String>) { try? save(rules.filter { !ids.contains($0.id) }) }
 
     func remove(_ id: String) throws(ProtocolError) {
         let i = try index(id)
@@ -61,6 +94,7 @@ actor RuleStore {
         do {
             try Self.write(try JSONEncoder().encode(next), to: file)
             try Self.write(MapRule.activeFile(next), to: active)
+            for t in targets { try Self.write(MapRule.activeFile(next, target: t), to: Self.activeURL(active, t)) }
         } catch { throw ProtocolError(code: .internal, message: "cannot save the rules: \(error.localizedDescription)") }
         rules = next
     }

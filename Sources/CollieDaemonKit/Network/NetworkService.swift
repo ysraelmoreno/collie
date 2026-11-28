@@ -37,6 +37,16 @@ extension NetworkDevice {
 }
 extension DeviceNetworkSetup: NetworkDevice {}
 
+/// n3: a Collie terminal's side: nothing to set on a device (the proxy and CA go into its environment at launch,
+/// `NetworkService.terminalEnv`), nothing to undo when it goes.
+struct TerminalNetworkSide: NetworkDevice {
+    func attach(serial: String, port: Int, caCert: URL) async throws(ProtocolError) -> DeviceNetworkSetup.AttachResult {
+        .init(sdk: 0, hash: "", system: "", user: "", previousProxy: "", restartSuggested: [])
+    }
+    func detach(serial: String, port: Int?) async throws(ProtocolError) -> [String] { [] }
+    func reconcile(serial: String, activePort: Int?, caCert: URL?) async throws(ProtocolError) -> DeviceNetworkSetup.Reconcile { .none }
+}
+
 /// The booted iOS simulators (`simctl list devices -j`, booted only) for `network.targets`; a fake in tests.
 typealias SimulatorLister = @Sendable () async -> [SimDevice]
 
@@ -100,17 +110,19 @@ actor NetworkService {
 
     /// The daemon's: mitmdump from `mitmdump()` (looked up per use: it may be installed while the daemon runs), its CA in
     /// `<root>/network/mitm`, adb through `devices`.
+    /// `proxy`: tests' fake mitmdump (nil: the real one).
     init(root: URL, runDir: URL, devices: DeviceService, mitmdump: @escaping @Sendable () -> URL?,
+         proxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)? = nil,
          emit: @escaping @Sendable (String, String, JSONValue) async -> Void) {
         let confdir = root.appendingPathComponent("network/mitm")
         let rules = RuleStore(file: root.appendingPathComponent("network/rules.json"), active: runDir.appendingPathComponent("network/rules.json"))
         let bundle = root.appendingPathComponent("network/upstream-ca.pem")
         self.init(
             rules: rules,
-            startProxy: { _ throws(ProtocolError) in
+            startProxy: proxy ?? { target throws(ProtocolError) in
                 guard let u = mitmdump() else { throw MitmTool.missing }
                 return try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: confdir, runDir: runDir,
-                                                   rules: rules.active, upstreamCA: {
+                                                   rules: await rules.active(for: target), upstreamCA: {
                     UpstreamTrust.resolve(confdir: confdir, out: bundle, snapshot: UpstreamTrust.systemSnapshot,
                                           log: { FileHandle.standardError.write(Data(("collied: " + $0 + "\n").utf8)) })
                 })
@@ -220,6 +232,9 @@ actor NetworkService {
             "upstreamCA": .string(up.mode.rawValue),
         ]
         if let n = up.certs { o["certs"] = .number(Double(n)) }
+        if NetTarget(id: serial)?.kind == "terminal" {   // its environment: only what honours the proxy variables
+            o["coverage"] = .string("environment"); o["sdk"] = nil; o["ca"] = nil
+        }
         if Self.isSim(serial) {   // the Mac's proxy: only traffic that honours it is seen; no Android sdk or CA hash
             o["coverage"] = .string("system-proxy"); o["sdk"] = nil; o["ca"] = nil
         }
@@ -235,8 +250,9 @@ actor NetworkService {
 
     /// The whole flow, dates in epoch seconds. Bodies as captured (`data`: base64, still content-encoded) plus, when the
     /// encoding can be undone and the result is UTF-8, `reqBodyText`/`resBodyText` (JSON pretty-printed).
-    func get(_ serial: String, id: String) throws(ProtocolError) -> JSONValue {
-        let f = try flow(serial, id)
+    /// `mask`: an agent's answer, `Authorization`/`Cookie` values hidden (`masked`).
+    func get(_ serial: String, id: String, mask: Bool = false) throws(ProtocolError) -> JSONValue {
+        let f = mask ? Self.masked(try flow(serial, id)) : try flow(serial, id)
         guard case .object(var o) = Self.json(f) else { return .null }
         for (key, body) in [("reqBodyText", f.reqBody), ("resBodyText", f.resBody)] {
             if let body, let data = BodyDecoder.decode(body), let text = BodyDecoder.prettyJSON(data) ?? String(data: data, encoding: .utf8) {
@@ -246,8 +262,20 @@ actor NetworkService {
         return .object(o)
     }
 
-    func curl(_ serial: String, id: String) throws(ProtocolError) -> JSONValue {
-        .object(["curl": .string(Curl.render(try flow(serial, id)))])
+    func curl(_ serial: String, id: String, mask: Bool = false) throws(ProtocolError) -> JSONValue {
+        let f = try flow(serial, id)
+        return .object(["curl": .string(Curl.render(mask ? Self.masked(f) : f))])
+    }
+
+    /// Headers that carry credentials; an agent sees `masked` in their place unless it reveals its own terminal's.
+    static let secretHeaders: Set<String> = ["authorization", "proxy-authorization", "cookie", "set-cookie"]
+    static let maskedValue = "••• (masked; --reveal on your own term:)"
+
+    static func masked(_ f: Flow) -> Flow {
+        var f = f
+        func hide(_ hs: [Header]) -> [Header] { hs.map { secretHeaders.contains($0.name.lowercased()) ? Header(name: $0.name, value: maskedValue) : $0 } }
+        f.reqHeaders = hide(f.reqHeaders); f.resHeaders = hide(f.resHeaders)
+        return f
     }
 
     func clear(_ serial: String) throws(ProtocolError) -> JSONValue {
@@ -317,6 +345,8 @@ actor NetworkService {
         var o: [String: JSONValue] = ["id": .string(r.id), "enabled": .bool(r.enabled), "delayMs": .number(Double(r.delayMs)),
                                       "match": json(r.match), "empty": .bool(r.match.isEmpty)]
         if let n = r.name { o["name"] = .string(n) }
+        if let t = r.target { o["target"] = .string(t) }
+        if let w = r.owner { o["owner"] = .string(w.uuidString) }
         switch r.action {
         case .drop: o["action"] = .string("drop")
         case .local(let status, let headers, _):
@@ -374,11 +404,55 @@ actor NetworkService {
         for d in await simulators() where NetTarget(id: "sim:" + d.udid) != nil {
             out.append(row(.simulator(d.udid), "\(d.name) (\(d.runtime))", reason: simulatorDevice == nil ? later : nil))
         }
-        for t in terminals { out.append(row(.terminal(t.id), t.name, reason: later)) }
+        let restart = tr("reinicie o terminal com --net (summon --net)", "restart the terminal with --net (summon --net)")
+        for t in terminals { out.append(row(.terminal(t.id), t.name, reason: restart)) }
         out.append(row(.host, tr("Este computador", "This computer"),
                        reason: tr("só o dono, pelo app; ainda não disponível", "owner only, from the app; not available yet")))
         return .array(out)
     }
+
+    // MARK: terminals (n3)
+
+    /// The session `term:<id>` (started if needed, idempotent) and the variables its terminal is launched with: the
+    /// proxy and the CA. `ca`: where the terminal can read the CA (a sandboxed terminal's `files/`); the proxy's own
+    /// file is copied there. nil: the proxy's file as is.
+    func terminalEnv(_ id: UUID, ca: URL?) async throws(ProtocolError) -> [String: String] {
+        let target = NetTarget.terminal(id).id
+        _ = try await attach(target)
+        guard let s = sessions[target] else { throw ProtocolError(code: .unavailable, message: "\(target): no capture session") }
+        var cert = s.proxy.caCert
+        if let ca {
+            do {
+                try FileManager.default.createDirectory(at: ca.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                try? FileManager.default.removeItem(at: ca)
+                try FileManager.default.copyItem(at: cert, to: ca)
+                cert = ca
+            } catch { throw ProtocolError(code: .unavailable, message: "cannot hand the CA to the terminal: \(error.localizedDescription)") }
+        }
+        return Self.proxyEnv(port: s.proxy.port, ca: cert)
+    }
+
+    /// What `summon --net` adds to a terminal's environment: every common spelling of the proxy (localhost direct) and
+    /// of the CA bundle (OpenSSL, Node, Python requests, curl, git).
+    static func proxyEnv(port: Int, ca: URL) -> [String: String] {
+        let proxy = "http://127.0.0.1:\(port)", none = "localhost,127.0.0.1,::1"
+        var e: [String: String] = [:]
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] { e[k] = proxy; e[k.lowercased()] = proxy }
+        e["NO_PROXY"] = none; e["no_proxy"] = none
+        for k in ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"] { e[k] = ca.path }
+        e["COLLIE_NET"] = "1"   // `collie mcp` lists the network tools (the daemon still checks every call)
+        return e
+    }
+
+    /// The terminal closed: its session goes (no device to restore) and so do its rules.
+    func terminalGone(_ id: UUID) async {
+        let target = NetTarget.terminal(id).id
+        if sessions[target] != nil || attaching[target] != nil { _ = try? await detach(target) }
+        await rules.removeOwned(by: id)
+    }
+
+    func isAttached(_ target: String) -> Bool { sessions[target] != nil }
 
     // MARK: lifecycle
 
@@ -426,6 +500,7 @@ actor NetworkService {
         let pending = pendingDetach; pendingDetach = [:]
         var targets = pending
         for (serial, s) in all { s.reader.cancel(); s.proxy.stop(); targets[serial] = s.proxy.port }
+        targets = targets.filter { NetTarget(id: $0.key)?.kind != "terminal" }   // nothing on a device to undo
         guard !targets.isEmpty else { return }
         let emulator = targets.keys.contains { !Self.isSim($0) } ? try? await device() : nil
         // unstructured: a task group would wait for its children, and an adb call does not stop when cancelled
@@ -444,14 +519,16 @@ actor NetworkService {
 
     static func isSim(_ id: String) -> Bool { NetTarget(id: id)?.kind == "simulator" }
 
-    /// Emulators, and simulators when the simulator side is wired.
+    /// Emulators, terminals, and simulators when the simulator side is wired.
     private func guardTarget(_ serial: String) throws(ProtocolError) {
         if Self.isSim(serial), simulatorDevice != nil { return }
+        if NetTarget(id: serial)?.kind == "terminal" { return }
         try DeviceNetworkSetup.guardEmulator(serial)
     }
 
     /// The device side of `serial`'s target.
     private func dev(_ serial: String) async throws(ProtocolError) -> any NetworkDevice {
+        if NetTarget(id: serial)?.kind == "terminal" { return TerminalNetworkSide() }
         if Self.isSim(serial) {
             guard let s = simulatorDevice else { throw ProtocolError(code: .invalidArgs, message: "Network capture works on emulators only (got \(serial))") }
             return s

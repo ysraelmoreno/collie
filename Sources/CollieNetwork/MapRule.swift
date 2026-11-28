@@ -11,6 +11,11 @@ public struct MapRule: Codable, Equatable, Sendable {
     public var action: Action
     /// Applied before the action (with `drop`, a timeout).
     public var delayMs: Int
+    /// n3: the terminal whose agent made it (`network.rule-*` from that terminal); it alone lists, changes and removes
+    /// it, and it goes when that terminal closes. nil: the app's, or a rule from before owners.
+    public var owner: UUID?
+    /// n3/n4: the session it applies to (a `NetTarget` id); nil: every session.
+    public var target: String?
 
     /// Empty fields match anything; an empty `Match` matches every request.
     public struct Match: Codable, Equatable, Sendable {
@@ -43,19 +48,35 @@ public struct MapRule: Codable, Equatable, Sendable {
         case drop
     }
 
-    public init(id: String, name: String?, enabled: Bool, match: Match, action: Action, delayMs: Int = 0) {
+    public init(id: String, name: String?, enabled: Bool, match: Match, action: Action, delayMs: Int = 0,
+                owner: UUID? = nil, target: String? = nil) {
         self.id = id; self.name = name; self.enabled = enabled; self.match = match; self.action = action; self.delayMs = delayMs
+        self.owner = owner; self.target = target
+    }
+
+    /// The new fields are lenient: an unreadable owner or target (another build's) is nil, never the rule file lost.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id); name = try c.decodeIfPresent(String.self, forKey: .name)
+        enabled = try c.decode(Bool.self, forKey: .enabled); match = try c.decode(Match.self, forKey: .match)
+        action = try c.decode(Action.self, forKey: .action); delayMs = try c.decode(Int.self, forKey: .delayMs)
+        owner = try? c.decodeIfPresent(UUID.self, forKey: .owner)
+        target = try? c.decodeIfPresent(String.self, forKey: .target)
     }
 
     public static let maxRules = 100
+    /// n3: the rules one terminal's agent may keep.
+    public static let maxRulesPerTerminal = 20
     public static let maxBody = 5 << 20
     public static let maxFile = 20 << 20
     public static let maxDelayMs = 60_000
 
-    /// The addon's rules file: `{"v":1,"rules":[…]}`, the enabled rules only, in order.
-    public static func activeFile(_ rules: [MapRule]) -> Data {
+    /// The addon's rules file: `{"v":1,"rules":[…]}`, the enabled rules only, in order. `target`: the file of that
+    /// session (its own rules and the untargeted ones); nil: the shared file (untargeted rules only).
+    public static func activeFile(_ rules: [MapRule], target: String? = nil) -> Data {
         struct File: Encodable { var v = 1; var rules: [MapRule] }
-        return (try? JSONEncoder().encode(File(rules: rules.filter(\.enabled)))) ?? Data(#"{"v":1,"rules":[]}"#.utf8)
+        let on = rules.filter { $0.enabled && ($0.target == nil || $0.target == target) }
+        return (try? JSONEncoder().encode(File(rules: on))) ?? Data(#"{"v":1,"rules":[]}"#.utf8)
     }
 
     /// 6 characters of `a-z0-9`.

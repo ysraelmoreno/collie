@@ -26,6 +26,8 @@ enum CollieOrientation {
     static let deviceLoop = "collie device screen (grouped; ui = raw tree), then tap --text|--ref … --then screen; wait --text X, not sleep; screenshot only if screen and ui lack it. Reads slow (~2 s)? collie device helper status says why. No tree match: find and tap --text read the screen by OCR (via ocr, no click proof: --then screen)."
     static let deviceShort = "collie device screen; tap --text … --then screen."
     static let loopNotify = "Notices off by default; no reply; bg: work wait --timeout 540."
+    /// n3: a `summon --net` terminal (only it): its HTTP(S) is captured, and it may mock its own calls.
+    static let netLine = "- Network (--net): collie network rule-add to mock a call of your server/app; network list|get."
     /// F4: a Shepherd learns fields only where the text has room for it (never at the cost of another line's form).
     static let fieldsHint = "- Fields (own worktree): summon <n> --field; field list|land|drop <n>."
     /// F4: an agent in a field: every form carries it (where it works and how its work goes back).
@@ -59,7 +61,7 @@ enum CollieOrientation {
                      paddockPanels: [(name: String, pluginId: String)] = [], designFirst: DesignFirst = .artifact,
                      lot: (name: String, goal: String)? = nil, morePanels: Bool = false, agent: String = "claude",
                      sharedFolder: [String] = [], figcraftAvailable: Bool = true, memoryTask: Bool = false,
-                     candidates: Int = 0, parent: String? = nil, field: String? = nil, andar: String? = nil) -> String {
+                     candidates: Int = 0, parent: String? = nil, field: String? = nil, andar: String? = nil, net: Bool = false) -> String {
         // no engine (absent or out of date): the FigCraft and ask preferences fall back to a page, with a note
         let note = !figcraftAvailable && designFirst != .artifact
         let designFirst = figcraftAvailable ? designFirst : .artifact
@@ -79,14 +81,14 @@ enum CollieOrientation {
         for cands in candidates > 0 && isShepherd ? [candidates, 0] : [0] {
             for (n, claude, compact) in [(3, true, false), (3, false, false), (1, false, false), (1, false, true), (0, false, true), (-1, false, true)] {
                 for (lc, wait) in loopLines {
-                    func form(_ hint: Bool) -> String { build(terminal: terminal, isShepherd: isShepherd, paddock: paddock, peers: peers, panels: panels, paddockPanels: paddockPanels, designFirst: designFirst, lot: lot, morePanels: morePanels, agent: agent, sharedFolder: sharedFolder, n, claude: claude, compact: compact, figcraftNote: note, memoryTask: memoryTask, loopCommand: lc, loopWait: wait, candidates: cands, parent: parent, field: field, andar: andar, fieldsHint: hint) }
+                    func form(_ hint: Bool) -> String { build(terminal: terminal, isShepherd: isShepherd, paddock: paddock, peers: peers, panels: panels, paddockPanels: paddockPanels, designFirst: designFirst, lot: lot, morePanels: morePanels, agent: agent, sharedFolder: sharedFolder, n, claude: claude, compact: compact, figcraftNote: note, memoryTask: memoryTask, loopCommand: lc, loopWait: wait, candidates: cands, parent: parent, field: field, andar: andar, fieldsHint: hint, net: net) }
                     let t = form(false)
                     // F4: the fields hint last of all: only on the form chosen without it, and only if it still fits
                     if t.count <= limit { let h = isShepherd && n >= 0 ? form(true) : t; return h.count <= limit ? h : t }
                 }
             }
         }
-        func last(_ parent: String?) -> String { build(terminal: terminal, isShepherd: isShepherd, paddock: paddock, peers: peers, panels: panels, paddockPanels: paddockPanels, designFirst: designFirst, lot: lot, morePanels: morePanels, agent: agent, sharedFolder: sharedFolder, -1, compact: true, figcraftNote: note, memoryTask: memoryTask, parent: parent, field: field, andar: andar) }
+        func last(_ parent: String?) -> String { build(terminal: terminal, isShepherd: isShepherd, paddock: paddock, peers: peers, panels: panels, paddockPanels: paddockPanels, designFirst: designFirst, lot: lot, morePanels: morePanels, agent: agent, sharedFolder: sharedFolder, -1, compact: true, figcraftNote: note, memoryTask: memoryTask, parent: parent, field: field, andar: andar, net: net) }
         // ponytail: the cap outranks the line: where not even the tight form has room for it, a sub-Shepherd loses it
         let withParent = last(parent)
         return withParent.count <= limit ? withParent : last(nil)
@@ -98,7 +100,7 @@ enum CollieOrientation {
                               lot: (name: String, goal: String)?, morePanels: Bool, agent: String, sharedFolder: [String] = [],
                               _ k: Int, claude: Bool = false, compact: Bool = false, figcraftNote: Bool = false, memoryTask: Bool = false,
                               loopCommand: Bool = false, loopWait: String = "", candidates: Int = 0, parent: String? = nil,
-                              field: String? = nil, andar: String? = nil, fieldsHint: Bool = false) -> String {
+                              field: String? = nil, andar: String? = nil, fieldsHint: Bool = false, net: Bool = false) -> String {
         func names(_ xs: [String]) -> String { Self.names(xs, max(k, 0)) }
         let tight = k < 0
         func of(_ ps: [(name: String, pluginId: String)], _ id: String) -> [String] { ps.filter { $0.pluginId == id }.map(\.name) }
@@ -117,6 +119,7 @@ enum CollieOrientation {
         // ponytail: no warning line for a Shepherd: at the 1500 cap already, its ask line teaches --no-wait
         if !peers.isEmpty && !isShepherd && !tight { lines[1] += " Don't block-ask one who may wait on you: --no-wait or lot post." }
         if let field { lines.insert(fieldLine(field), at: 1) }
+        if net { lines.append(netLine) }
         if let andar { lines.insert(andarLine(andar), at: 1) }
         if agent == "cursor" {
             // A6: Cursor's MCP client drops a blocking call near 60 s, so the detached form comes first

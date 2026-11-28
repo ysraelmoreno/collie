@@ -80,13 +80,15 @@ enum PushOutput {
     }
 
     /// `scheme://user:token@` → `scheme://***@` (the userinfo of any URL in the text).
-    static let credential = try! NSRegularExpression(pattern: "([A-Za-z][A-Za-z0-9+.-]*://)[^/@\\s]+@")
+    static let credential = try? NSRegularExpression(pattern: "([A-Za-z][A-Za-z0-9+.-]*://)[^/@\\s]+@")
 
     /// What the app shows of a push output: credentials replaced by `***`, control and bidi removed, repeated blank
     /// lines collapsed, cut at `limit` characters with "…" and "(truncado)".
     static func shown(_ output: String, limit: Int = 2000) -> String {
         // Format characters (bidi, zero-width) go first, so none can split a credential away from the redaction.
         let noFormat = String(String.UnicodeScalarView(output.unicodeScalars.filter { $0.properties.generalCategory != .format }))
+        // Fails closed: without the regex (a constant pattern, exercised by the tests) nothing is shown.
+        guard let credential else { return "" }
         let redacted = credential.stringByReplacingMatches(
             in: noFormat, range: NSRange(noFormat.startIndex..., in: noFormat), withTemplate: "$1***@")
         var out: [String] = []

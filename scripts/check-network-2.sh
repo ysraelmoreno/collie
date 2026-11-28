@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6
+# Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ID="${1:?n1|n2|n3|n4|n5|n6}"
+suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
+need() { grep -rq "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
+swift_min() {
+  local min=$1; shift
+  local out; out=$(swift test --disable-sandbox --skip MemoryEventEmissionTests "$@" 2>&1) || { echo "$out" | tail -40 >&2; exit 1; }
+  local n; n=$(echo "$out" | sed -nE 's/.*Test run with ([0-9]+) tests.*passed.*/\1/p' | tail -1)
+  [ "${n:-0}" -ge "$min" ] || { echo "${n:-0} testes, a spec pede pelo menos $min" >&2; exit 1; }
+}
+OLD="--filter NetworkServiceTests --filter NetworkSetupTests --filter NetworkMitmTests --filter RuleStoreTests --filter NetworkRuleApprovalTests --filter MapRuleTests --filter FlowStoreTests --filter AddonProtocolTests"
+case "$ID" in
+  n1) suite NetworkTargetTests; need "enum NetTarget" Sources/CollieNetwork/NetTarget.swift; need '"network.targets"' Sources/CollieProtocol/Commands.swift
+      swift_min 20 --filter NetworkTargetTests $OLD ;;
+  n2) suite NetworkSimulatorTests; need "SimulatorNetworkSetup" Sources/CollieDaemonKit/Network/SimulatorNetworkSetup.swift
+      if grep -rn 'networksetup' Tests/CollieDaemonKitTests/NetworkSimulatorTests.swift | grep -vE 'fake|Fake|stub|Stub|//' >&2; then echo "teste nao pode chamar networksetup real (spec n2)" >&2; exit 1; fi
+      swift_min 22 --filter NetworkSimulatorTests --filter NetworkTargetTests $OLD ;;
+  n3) suite NetworkTerminalTests; need "HTTPS_PROXY" Sources/CollieDaemonKit; need "NODE_EXTRA_CA_CERTS" Sources/CollieDaemonKit
+      swift_min 26 --filter NetworkTerminalTests --filter NetworkTargetTests $OLD ;;
+  n4) suite NetworkRemoteRuleTests; need "remote" Sources/CollieNetwork/MapRule.swift; need "collie_target" Sources/CollieNetwork/AddonScript.swift
+      swift_min 24 --filter NetworkRemoteRuleTests --filter NetworkTerminalTests $OLD ;;
+  n5) suite NetworkHostTests; need '"admin.network.attach-host"' Sources/CollieProtocol/Commands.swift; need "allow_hosts" Sources/CollieDaemonKit/Network
+      swift_min 30 --filter NetworkHostTests --filter NetworkSimulatorTests --filter NetworkTerminalTests $OLD ;;
+  n6) suite NetworkPanelTargetTests
+      swift_min 12 --filter NetworkPanelTargetTests --filter NetworkPanelTests --filter NetworkTargetTests ;;
+  *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
+esac

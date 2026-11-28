@@ -65,13 +65,13 @@ enum AndarRisk {
             case .noAutoRule: tr("sem factory.land.auto: o dono decide", "no factory.land.auto: the owner decides")
             case .tooManyFiles(let n, let m): tr("\(n) arquivos, o limite é \(m)", "\(n) files, the limit is \(m)")
             case .tooManyLines(let n, let m): tr("\(n) linhas, o limite é \(m)", "\(n) lines, the limit is \(m)")
-            case .deniedPath(let p, let g): tr("\(safe(p)) casa \(safe(g)) (denyPaths)", "\(safe(p)) matches \(safe(g)) (denyPaths)")
-            case .builtInPath(let p): tr("\(safe(p)) é do Collie: sempre pergunta", "\(safe(p)) belongs to Collie: always asks")
-            case .binaryFile(let p): tr("\(safe(p)) é binário", "\(safe(p)) is binary")
+            case .deniedPath(let p, let g): tr("\(Self.safe(p)) casa \(Self.safe(g)) (denyPaths)", "\(Self.safe(p)) matches \(Self.safe(g)) (denyPaths)")
+            case .builtInPath(let p): tr("\(Self.safe(p)) é do Collie: sempre pergunta", "\(Self.safe(p)) belongs to Collie: always asks")
+            case .binaryFile(let p): tr("\(Self.safe(p)) é binário", "\(Self.safe(p)) is binary")
             case .statsUnavailable: tr("o diff do resultado não pôde ser lido", "the result's diff could not be read")
             case .moreFiles(let n): tr("e mais \(n)", "and \(n) more")
             case .curator(let s):
-                s.isEmpty ? tr("o curador pediu o dono", "the curator asked the owner") : tr("curador: \(safe(s))", "curator: \(safe(s))")
+                s.isEmpty ? tr("o curador pediu o dono", "the curator asked the owner") : tr("curador: \(Self.safe(s))", "curator: \(Self.safe(s))")
             }
         }
 

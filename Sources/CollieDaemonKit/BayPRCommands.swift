@@ -35,6 +35,12 @@ extension CommandRouter {
         case .aterrissado: throw refuse("a baia '\(a.name)' já aterrissou na base: nada para publicar", "the bay '\(a.name)' already landed on the base: nothing to publish")
         case .descartado: throw refuse("a baia '\(a.name)' foi descartada", "the bay '\(a.name)' was dropped")
         }
+        // f6-3: a `land-interrompido` keeps its marker for the owner's `bay.ready`; a push would leave that marker behind
+        // a bay the start repair no longer holds. Decision: refused on the reason alone, whatever the state.
+        guard a.blockedReason?.kind != .landInterrompido else {
+            throw ProtocolError(code: .conflict, message: tr("a baia '\(a.name)' tem um landing interrompido: resolva o landing interrompido antes: marque a baia pronta",
+                                                             "the bay '\(a.name)' has an interrupted landing: resolve the interrupted landing first: mark the bay ready"))
+        }
         guard bayLandTasks[a.id] == nil, !bayDropping.contains(a.id) else {
             throw ProtocolError(code: .conflict, message: tr("a baia '\(a.name)' já está em andamento", "the bay '\(a.name)' is already in progress"))
         }

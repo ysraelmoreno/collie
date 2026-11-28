@@ -152,7 +152,8 @@ extension CommandRouter {
     /// l4-18: its outcome reaches the owner as an `BayOrphanWarning`, never as a bay.
     func resetBaysLeftChecking() async {
         let run = bayRun, flowing = Set(bayLandTasks.keys)
-        let held = Set(ws.bays.filter { $0.state == .bloqueado && $0.blockedReason?.kind == .landInterrompido }.map(\.id))
+        // f6-3: a bay `aguardandoPR` is held too: its marker is skipped (kept, never run), the bay stays as the push left it
+        let held = Set(ws.bays.filter { ($0.state == .bloqueado && $0.blockedReason?.kind == .landInterrompido) || $0.state == .aguardandoPR }.map(\.id))
         let final = Set(ws.bays.filter { $0.state == .aterrissado }.map(\.id))
         let known = Set(ws.bays.filter { $0.state != .descartado }.map(\.id))
         await BayLandMarker.repair(daemonRoot: config.paths.root, live: { $0.daemon == run || flowing.contains($0.bay) || held.contains($0.bay) },

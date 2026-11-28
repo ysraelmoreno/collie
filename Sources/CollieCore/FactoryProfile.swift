@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// U1: the factory profile, the `factory` key of `collie-work.json` (spec 2026-11-23-fabrica-para-usuarios-design.md).
 /// Pure and strict, stricter than `ProjectWorkConfig`: an unknown field at any level of `factory` is an error with its path,
@@ -346,4 +347,12 @@ public struct LandRules: Sendable, Equatable {
 public struct LandAuto: Sendable, Equatable {
     public var maxFiles: Int, maxLines: Int, denyPaths: [String]
     public init(maxFiles: Int, maxLines: Int, denyPaths: [String] = []) { self.maxFiles = maxFiles; self.maxLines = maxLines; self.denyPaths = denyPaths }
+
+    /// r5-8: what `Paddock.autoPin` holds: SHA-256 hex of the canonical form (sorted keys, `denyPaths` lowercased and
+    /// sorted: `AndarRisk` matches them lowercased, so order and case do not change what the rule allows).
+    public var pinHash: String {
+        let canon: [String: Any] = ["maxFiles": maxFiles, "maxLines": maxLines, "denyPaths": denyPaths.map { $0.lowercased() }.sorted()]
+        let data = (try? JSONSerialization.data(withJSONObject: canon, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 }

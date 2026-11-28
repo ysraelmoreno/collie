@@ -1325,7 +1325,10 @@ struct RouterLoopHost: LoopHost {
                     off += [("filter.\(n).clean", ""), ("filter.\(n).smudge", ""), ("filter.\(n).process", ""), ("filter.\(n).required", "false")]
                 }
                 var a = args
-                if a.first == "diff" { a.insert(contentsOf: ["--no-ext-diff", "--no-textconv"], at: 1) }
+                // r5-8: past leading `-c k=v` pairs (`AndarDiffStats.read`'s), the subcommand is still hardened
+                var sub = 0
+                while sub + 1 < a.count, a[sub] == "-c" { sub += 2 }
+                if sub < a.count, a[sub] == "diff" { a.insert(contentsOf: ["--no-ext-diff", "--no-textconv"], at: sub + 1) }
                 // by env, not `-c`: a driver name may hold `=`
                 // T2 f2fix8: 1 MiB, as GitRunner's; only the reviewer's copy asks more (`reviewSnapshotCap`)
                 return try await GitRunner.run(a, in: dir, timeout: timeout, config: off, cap: cap, stdin: stdin)

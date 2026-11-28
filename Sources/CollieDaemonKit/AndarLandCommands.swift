@@ -304,6 +304,7 @@ extension CommandRouter {
                 let after = await AndarLandFlow.afterGreen(andar: a, paddock: p, precheck: g, rules: rules, daemonRoot: config.paths.root,
                                                            integrators: integrators, runner: runner, host: host,
                                                            curator: { pc, stats in await judge(a, p, pc, stats) },
+                                                           autoPin: { [self] in await self.paddockAutoPin(pid) },
                                                            paddockHost: paddockHost, busy: busy, run: run, keepMarker: true)
                 let reply = try await settle(id, after, marker: true)
                 guard case .landed = after, case .object(var o) = reply else { return reply }
@@ -398,5 +399,50 @@ extension CommandRouter {
             }
             return try await RouterLoopHost.runCheck(c, in: d, profile: profile, env: env, timeout: t)
         }
+    }
+    /// r5-8: the pin the landing checks, read when it decides.
+    func paddockAutoPin(_ id: UUID) -> String? { ws.paddocks.first { $0.id == id }?.autoPin }
+
+    /// r5-8: `admin.paddock.auto-pin` (app only: no terminal command writes `autoPin`). Pins the `factory.land.auto` at the
+    /// paddock's HEAD now; `--clear` drops the pin; `--show` only reads (the pin, the HEAD's rule, whether they match).
+    func autoPinCommand(_ r: Request) async throws -> JSONValue {
+        guard let i = ws.paddocks.firstIndex(where: { $0.id.uuidString.caseInsensitiveCompare(str(r, "paddock") ?? "") == .orderedSame }) else {
+            throw ProtocolError(code: .notFound, message: "Paddock '\(str(r, "paddock") ?? "")' not found")
+        }
+        let id = ws.paddocks[i].id
+        func reply(_ auto: LandAuto?) -> JSONValue {
+            let f = ws.paddocks.first { $0.id == id }!
+            var o: [String: JSONValue] = ["paddock": .string(f.id.uuidString), "name": .string(f.name), "pinned": .bool(f.autoPin != nil)]
+            if let pin = f.autoPin { o["hash12"] = .string(String(pin.prefix(12))); o["matches"] = .bool(auto?.pinHash == pin) }
+            if let auto {
+                o["auto"] = .object(["maxFiles": .number(Double(auto.maxFiles)), "maxLines": .number(Double(auto.maxLines)),
+                                     "denyPaths": .array(auto.denyPaths.map(JSONValue.string))])
+            }
+            return .object(o)
+        }
+        func headAuto() async throws -> LandAuto? {
+            switch await AndarLandConfig.load(paddock: ws.paddocks[i]) {
+            case .success(let c): return c.rules?.auto
+            case .failure(let e): throw e
+            }
+        }
+        if flag(r, "clear") {
+            ws.paddocks[i].autoPin = nil
+        } else if flag(r, "show") {
+            return reply((try? await headAuto()) ?? nil)
+        } else {
+            guard let auto = try await headAuto() else {
+                throw landError(tr("o collie-work.json do HEAD do cercado não tem factory.land.auto: nada a fixar",
+                                   "the collie-work.json at the paddock's HEAD has no factory.land.auto: nothing to pin"))
+            }
+            guard let j = ws.paddocks.firstIndex(where: { $0.id == id }) else { throw ProtocolError(code: .notFound, message: "Paddock gone") }
+            ws.paddocks[j].autoPin = auto.pinHash
+            try await persist()
+            if let f = ws.paddocks.first(where: { $0.id == id }) { await hub.emit(.paddock(f)) }
+            return reply(auto)
+        }
+        try await persist()
+        if let f = ws.paddocks.first(where: { $0.id == id }) { await hub.emit(.paddock(f)) }
+        return reply(nil)
     }
 }

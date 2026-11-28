@@ -8,6 +8,8 @@ private extension CommandRouter {
     func landTestsAdd(_ p: Paddock) { ws.paddocks.append(p) }
     func landTestsInsert(_ t: TerminalRecord) { ws.terminals.append(t) }
     func landTestsAndares() -> [Andar] { ws.andares }
+    /// r5-8: the owner pins the HEAD's `factory.land.auto` (the real `admin.paddock.auto-pin`), so `auto` lands as before.
+    func landTestsPin(_ id: UUID) async throws { _ = try await autoPinCommand(Request(id: "pin", command: "admin.paddock.auto-pin", args: ["paddock": .string(id.uuidString)])) }
     func landTestsToken(_ id: UUID) async -> String { await auth.issue(for: id) }
     func landTestsRunner(_ r: any AndarCheckRunner) { andarCheckRunner = r }
     func landTestsCurator(_ c: @escaping @Sendable (Andar, Paddock, AndarPrecheck, AndarDiffStats?) async -> AndarCurator.Verdict) { andarCurator = c }
@@ -95,6 +97,7 @@ private final class Rig: @unchecked Sendable {
         s = TerminalRecord(id: UUID(), name: "S", preset: .shell, command: nil, cwd: path, isShepherd: true, paddockId: paddock.id, projectRoot: path)
         await d.router.landTestsInsert(s)
         if let factory { try commit("collie-work.json", factory, in: f.paddock) }
+        if factory?.contains(#""auto":"#) == true { try await d.router.landTestsPin(paddock.id) }   // r5-8: the owner's pin
     }
     func stop() async { await d.stop() }
     func restart(afterAuth: (@Sendable () async -> Void)? = nil) async throws {

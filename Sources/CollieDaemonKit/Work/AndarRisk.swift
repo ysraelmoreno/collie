@@ -21,9 +21,11 @@ struct AndarDiffStats: Sendable, Equatable {
 
     /// nil (the caller asks the owner): git failed, its output was cut, or a line could not be read (numstat or raw).
     static func read(base: String, tree: String, dir: URL, host: some LoopHost) async -> AndarDiffStats? {
-        guard let r = try? await host.laneGit(["diff", "--numstat", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
+        // r5-8: a `submodule.<n>.ignore = all` (`.gitmodules`) or `diff.ignoreSubmodules=all` (config) would hide the gitlink
+        let diff = ["-c", "diff.ignoreSubmodules=none", "diff", "--ignore-submodules=none"]
+        guard let r = try? await host.laneGit(diff + ["--numstat", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
               var stats = parse(r),
-              let raw = try? await host.laneGit(["diff", "--raw", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
+              let raw = try? await host.laneGit(diff + ["--raw", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
               let modes = parseRaw(raw) else { return nil }
         stats.symlinks = modes.symlinks
         stats.submodules = modes.submodules
@@ -88,6 +90,8 @@ enum AndarRisk {
         /// r5-7: a submodule moved (mode `160000`) or `.gitmodules` changed: another repository's code comes in.
         case submodule(String)
         case statsUnavailable
+        /// r5-8: the HEAD's `factory.land.auto` is not the one the owner pinned (`changed`: a pin exists, the file moved since).
+        case autoNotPinned(changed: Bool)
         /// The card's last line when reasons past `AndarDecision.maxReasons` were left out: how many.
         case moreFiles(Int)
         /// One line of the curator's `ask`.
@@ -105,6 +109,9 @@ enum AndarRisk {
             case .symlink(let p): tr("\(Self.safe(p)) é um symlink: sempre pergunta", "\(Self.safe(p)) is a symlink: always asks")
             case .submodule(let p): tr("\(Self.safe(p)) é um submódulo: sempre pergunta", "\(Self.safe(p)) is a submodule: always asks")
             case .statsUnavailable: tr("o diff do resultado não pôde ser lido", "the result's diff could not be read")
+            case .autoNotPinned(let changed):
+                changed ? tr("a regra auto do collie-work.json mudou depois de fixada pelo dono", "the collie-work.json auto rule changed after the owner pinned it")
+                        : tr("a regra auto do collie-work.json não foi fixada pelo dono", "the collie-work.json auto rule was not pinned by the owner")
             case .moreFiles(let n): AndarDecision.more(n)
             case .curator(let s):
                 s.isEmpty ? tr("o curador pediu o dono", "the curator asked the owner") : tr("curador: \(Self.safe(s))", "curator: \(Self.safe(s))")
@@ -123,7 +130,7 @@ enum AndarRisk {
             case .submodule: 1
             case .builtInPath: 2
             case .deniedPath: 3
-            case .noAutoRule, .statsUnavailable: 4
+            case .noAutoRule, .statsUnavailable, .autoNotPinned: 4
             case .tooManyFiles, .tooManyLines: 5
             case .binaryFile: 6
             case .curator: 7
@@ -180,6 +187,17 @@ enum AndarRisk {
         paths += stats.submodules.filter { !listed.contains($0) }.map(Reason.submodule)
         reasons += paths
         return reasons.isEmpty ? .auto : .ask(prioritized(reasons))
+    }
+
+    /// r5-8: the landing's one decision: the file's rule (`decide(stats:rules:)`), and its `auto` only counts when its
+    /// `pinHash` is the owner's `pin` (`Paddock.autoPin`). Unpinned or changed: `.ask` with `autoNotPinned` plus the file's
+    /// own reasons (its `denyPaths` still deny: the file can only restrict), so the curator is never called.
+    static func decide(stats: AndarDiffStats?, rules: LandRules, pin: String?) -> Decision {
+        let file = decide(stats: stats, rules: rules)
+        guard let auto = rules.auto, auto.pinHash != pin else { return file }
+        var reasons: [Reason] = [.autoNotPinned(changed: pin != nil)]
+        if case .ask(let r) = file { reasons += r }
+        return .ask(prioritized(reasons))
     }
 
     /// `.ask` absorbs: no curator turns the rule's `.ask` into `.auto`. Reasons in the order rule, then curator.

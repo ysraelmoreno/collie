@@ -1029,6 +1029,7 @@ actor CommandRouter {
         case "admin.sandbox": return try await setSandboxMode(str(r, "mode"))
         case "admin.fonts": return try setGoogleFonts(str(r, "download"))
         case "admin.paddock.trust-loops": return try await trustLoops(r)
+        case "admin.paddock.auto-pin": return try await autoPinCommand(r)
         case "admin.andar.cards": return await andarCards()
         case "admin.andar.list", "admin.andar.new", "admin.andar.drop", "admin.andar.ready", "admin.andar.land", "admin.andar.cancel", "admin.andar.answer":
             return try await adminAndarCommand(r)

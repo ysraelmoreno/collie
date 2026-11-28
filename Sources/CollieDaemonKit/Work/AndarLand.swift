@@ -539,6 +539,7 @@ enum AndarLandFlow {
     static func afterGreen(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, integrators: PaddockIntegrators,
                            runner: some AndarCheckRunner, host: some LoopHost,
                            curator: @Sendable (AndarPrecheck, AndarDiffStats?) async -> AndarCurator.Verdict,
+                           autoPin: @Sendable () async -> String?,
                            paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil, keepMarker: Bool = false,
                            wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                            now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -553,7 +554,8 @@ enum AndarLandFlow {
                 }
             }
             let stats = await AndarDiffStats.read(base: p.baseCommit, tree: p.treeHash, dir: URL(fileURLWithPath: paddock.path), host: host)
-            let risk = AndarRisk.decide(stats: stats, rules: rules)
+            // r5-8: the pin read now (the owner may clear it during the pre-check), each round
+            let risk = AndarRisk.decide(stats: stats, rules: rules, pin: await autoPin())
             let verdict: AndarCurator.Verdict? = rules.curator && rules.auto != nil && risk == .auto ? await curator(p, stats) : nil
             if case .ask(let reasons) = AndarRisk.combine(risk, verdict) {
                 var notes: [String] = []

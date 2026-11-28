@@ -20,6 +20,8 @@ extension CommandRouter {
     func selfBusyCancelLand(_ name: String) { ws.andares.first { $0.name == name }.flatMap { andarLandTasks[$0.id] }?.cancel() }
     func selfBusyOpen(_ id: UUID) -> Int? { openRequests[id] }
     func selfBusyAndar(_ name: String) -> Andar? { ws.andares.first { $0.name == name } }
+    /// r5-8: the owner's pin of the HEAD's `factory.land.auto`, as the app sets it.
+    func selfBusyPin(_ id: UUID) async throws { _ = try await autoPinCommand(Request(id: "pin", command: "admin.paddock.auto-pin", args: ["paddock": .string(id.uuidString)])) }
 }
 
 /// The pre-check's runner: `probe` runs inside the land call (the hold up), then the result or the error.
@@ -54,6 +56,7 @@ final class ShepherdLandRig: @unchecked Sendable {
         try commit("collie-work.json",
                    #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge","auto":{"maxFiles":5,"maxLines":100,"denyPaths":[]},"curator":false}}}"#,
                    in: f.paddock)
+        try await d.router.selfBusyPin(paddock.id)
     }
     func stop() async { await d.stop() }
     var dir: URL { URL(fileURLWithPath: paddock.path) }

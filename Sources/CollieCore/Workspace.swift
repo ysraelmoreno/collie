@@ -339,6 +339,10 @@ public struct Paddock: Codable, Sendable, Equatable, Identifiable {
     /// "Sempre neste cercado": the owner trusts loops here, so `work.run` starts without its card (every other check of
     /// the run still holds). Only the app sets it (`admin.paddock.trust-loops`); it goes with the paddock.
     public var trustLoops: Bool?
+    /// r5-8: `LandAuto.pinHash` of the `factory.land.auto` the owner pinned: the HEAD's `auto` lets an andar land on its
+    /// own only while its hash is this one (the repository proposes, the owner pins). Only the app sets it
+    /// (`admin.paddock.auto-pin`); missing or unreadable = no pin.
+    public var autoPin: String?
     /// A2 "cercado fábrica": the owner marked it for auto-land (A4 reads it). Only the owner sets it (`paddock.factory`,
     /// `paddock.create --factory`: the app or the owner's CLI, never an agent nor MCP); missing = false, nothing migrates.
     public var factory: Bool = false
@@ -372,6 +376,7 @@ public struct Paddock: Codable, Sendable, Equatable, Identifiable {
         landedAt = try c.decodeIfPresent(Date.self, forKey: .landedAt); designSystem = try c.decodeIfPresent(UUID.self, forKey: .designSystem)
         apps = try? c.decodeIfPresent([String: String].self, forKey: .apps)   // unreadable: none approved, never the workspace lost
         trustLoops = try? c.decodeIfPresent(Bool.self, forKey: .trustLoops)   // missing or unreadable: not trusted, the card shows
+        autoPin = (try? c.decodeIfPresent(String.self, forKey: .autoPin)) ?? nil   // missing or unreadable: no pin, the land asks
         factory = (try? c.decodeIfPresent(Bool.self, forKey: .factory)) ?? false   // missing or unreadable: not a factory
         autoLands = (try? c.decodeIfPresent([Date].self, forKey: .autoLands)) ?? nil
     }

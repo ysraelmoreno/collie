@@ -159,6 +159,8 @@ public struct AndarBlock: Codable, Sendable, Equatable {
         /// detail: the conflicting files · the short failure summary · the harness rule
         case conflito, testes, baseMudou = "base-mudou", integradorOcupado = "integrador-ocupado", baseSuja = "base-suja"
         case baseProtegida = "base-protegida", harness, desconhecido
+        /// l4-11: a landing cut off with its commit already on the base, which the start repair could not undo.
+        case landInterrompido = "land-interrompido"
     }
     public var kind: Kind, detail: [String]
     public init(_ kind: Kind, detail: [String] = []) { self.kind = kind; self.detail = detail }
@@ -201,6 +203,9 @@ extension AndarBlock {
             s = tr("esta base exige PR: use Abrir PR (onda 6).", "this base requires a PR: use Open PR (wave 6).")
         case .harness:
             s = tr("a harness do cercado recusa o land: \(first)", "the paddock's harness refuses the land: \(first)")
+        case .landInterrompido:
+            s = tr("um landing foi interrompido com o commit dele já na base e o Collie não pôde desfazê-lo: \(first). Veja `git log` no cercado, desfaça ou mantenha o commit e peça de novo.",
+                   "a landing was cut off with its commit already on the base and Collie could not undo it: \(first). See `git log` in the paddock, undo or keep the commit and ask again.")
         case .desconhecido:
             s = tr("bloqueado por um motivo que esta versão não conhece: \(first)", "blocked for a reason this version does not know: \(first)")
         }

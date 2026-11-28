@@ -276,7 +276,8 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     /// At the daemon's start, each marker: a rebase or merge in progress aborted only when it is this landing's (l4-9: a
     /// rebase onto `baseCommit` from `andarHead` or `baseCommit`, a merge of `andarHead`; any other is `alien`, nothing
     /// touched); then `checkout <branch>` only on a clean tree whose HEAD is one of the marker's commits; else nothing
-    /// touched and its andar returned with its block. Every marker is removed (an unreadable one too) and told in `log`,
+    /// touched and its andar returned with its block. l4-11: a branch whose tip is `made` (the tree guard may not have run)
+    /// is then reset to `baseCommit`; one built on `made`, or an undo that cannot run, is `land-interrompido`, untouched. Every marker is removed (an unreadable one too) and told in `log`,
     /// but a live one (`live`: this daemon's own landing), left as it is. No marker: nothing done.
     static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false },
                        log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
@@ -297,7 +298,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         return stuck
     }
 
-    /// nil: the paddock back on its branch; else the andar's block, the tree left as it is.
+    /// nil: the paddock back on its branch (at `baseCommit` if `made` was its tip); else the andar's block, the tree left as it is.
     private func repaired(git: @Sendable ([String], URL) async -> ProcessResult?) async -> AndarBlock? {
         let d = URL(fileURLWithPath: paddockPath)
         func out(_ args: [String]) async -> String? {
@@ -315,10 +316,36 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         if let mergeHead, mergeHead != andarHead { return Self.alien }
         if rebase != nil { _ = await git(["rebase", "--abort"], d) }
         if mergeHead != nil { _ = await git(["merge", "--abort"], d) }
+        // l4-11: `made` on the branch is a commit the tree guard may never have checked: undone as `AndarLand.undo`, or blocked
+        let tip = await out(["rev-parse", "-q", "--verify", "refs/heads/\(branch)^{commit}"])
+        let onBase: Bool
+        if let made, made != baseCommit, let tip {
+            if tip != made, await git(["merge-base", "--is-ancestor", made, tip], d)?.status == 0 {
+                return interrupted(tr("a base andou depois dele", "the base moved on after it"))   // someone built on it: never reset
+            }
+            onBase = tip == made
+        } else { onBase = false }
         guard await out(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"]) == "",
-              let h = await out(["rev-parse", "HEAD"]), ([baseCommit, andarHead] + (made.map { [$0] } ?? [])).contains(h) else { return Self.stuck }
-        if await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch { return nil }
-        return await git(["checkout", "-q", branch], d)?.status == 0 ? nil : Self.stuck
+              let h = await out(["rev-parse", "HEAD"]), ([baseCommit, andarHead] + (made.map { [$0] } ?? [])).contains(h) else {
+            return onBase ? interrupted(tr("a árvore do cercado não está limpa", "the paddock's tree is not clean")) : Self.stuck
+        }
+        if await out(["symbolic-ref", "-q", "--short", "HEAD"]) != branch {
+            guard await git(["checkout", "-q", branch], d)?.status == 0 else {
+                return onBase ? interrupted(tr("o checkout da branch falhou", "the branch's checkout failed")) : Self.stuck
+            }
+        }
+        guard onBase, let made else { return nil }
+        // only while HEAD and the branch are still `made` (the checkout above put HEAD on the branch)
+        guard await out(["rev-parse", "HEAD"]) == made, await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch,
+              await git(["reset", "-q", "--hard", baseCommit], d)?.status == 0, await out(["rev-parse", "HEAD"]) == baseCommit else {
+            return interrupted(tr("o reset para a base falhou", "the reset to the base failed"))
+        }
+        return nil
+    }
+
+    /// l4-11: the block when `made` is on the base and the repair did not undo it.
+    private func interrupted(_ why: String) -> AndarBlock {
+        AndarBlock(.landInterrompido, detail: ["\(why) (\(made.map { String($0.prefix(12)) } ?? "?"))"])
     }
 }
 

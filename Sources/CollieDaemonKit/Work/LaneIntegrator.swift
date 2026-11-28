@@ -120,6 +120,14 @@ actor LaneIntegrator {
         return await run(lane, title: title, attempt: attempt, tries: tries, gate: gate, gateTimeout: gateTimeout, merging: tip ?? lane.branch)
     }
 
+    /// l4-8: `body` in this integrator's FIFO turn, as one integration: no field, lane or other landing merges in `dir`
+    /// while it runs (an andar's landing to the base: its checks and its apply in one turn).
+    func exclusive<T: Sendable>(_ body: @Sendable () async -> T) async -> T {
+        if busy { await withCheckedContinuation { queued($0) } } else { busy = true }
+        defer { if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() } }
+        return await body()
+    }
+
     private func run(_ lane: Lane, title: String, attempt: Int, tries: Int, gate: String?, gateTimeout: Duration, merging target: String) async -> Result {
         var f = LaneIntegration.Facts(mergeResult: .noop, gateAfterMerge: .notRun, treeClean: false, othersWorking: nil, attempt: attempt, tries: tries)
         var kept: [String] = [], left: [String] = [], blockedBy: String?, undo: String?, swept = Swept()

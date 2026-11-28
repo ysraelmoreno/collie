@@ -52,10 +52,21 @@ extension CommandRouter {
         _ = try? await t.value
     }
 
+    /// l4-8: the land flow host's starter (who `othersWorking` leaves out). The owner's land touches the paddock's tree,
+    /// so no one of the paddock is its starter (a fresh id): the paddock's Shepherd in a turn is seen and the land waits
+    /// for its end. The Shepherd's own `andar.land` only verifies, in a worktree of its own: the Shepherd is its starter.
+    static func andarLandStarter(shepherd: UUID?, owner: Bool) -> UUID { owner ? UUID() : shepherd ?? UUID() }
+
     /// At the daemon's start: no flow outlives its daemon, so an andar left `verificando` is `pronto` again (its
-    /// `precheck-*` worktree goes with the start sweep, `sweepOrphanLanes`).
+    /// `precheck-*` worktree goes with the start sweep, `sweepOrphanLanes`). l4-8: first, a landing cut off in a paddock's
+    /// tree (`AndarLandMarker`) is repaired, or its andar `bloqueado` with the tree left as it is.
     func resetAndaresLeftChecking() async {
         var changed = false
+        for id in await AndarLandMarker.repair(daemonRoot: config.paths.root) {
+            guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { continue }
+            if ws.andares[i].state == .pronto { _ = ws.andares[i].go(.verificando) }   // `recoverAndares` moved it from there
+            changed = AndarLand.block(AndarLandMarker.stuck, on: &ws.andares[i]) || changed
+        }
         for i in ws.andares.indices where ws.andares[i].state == .verificando { changed = ws.andares[i].go(.pronto) || changed }
         if changed { try? await persist() }
     }
@@ -91,7 +102,7 @@ extension CommandRouter {
             return try await settle(id, .blocked(b))   // no pre-check spent; the last one kept
         }
         let shepherdId = shepherd ?? ws.terminals.first(where: { $0.isShepherd && $0.paddockId == p.id && sandboxed($0) })?.id
-        let host = RouterLoopHost(router: self, starter: shepherdId ?? UUID(), root: config.paths.root, work: UUID(), paddock: p.id,
+        let host = RouterLoopHost(router: self, starter: Self.andarLandStarter(shepherd: shepherdId, owner: owner), root: config.paths.root, work: UUID(), paddock: p.id,
                                   dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
         let runner = await andarRunner(shepherd: shepherdId)
         guard owner else {

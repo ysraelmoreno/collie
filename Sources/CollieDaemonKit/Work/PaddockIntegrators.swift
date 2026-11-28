@@ -36,6 +36,7 @@ actor PaddockIntegrators {
     func isLanding(_ branch: String) -> Bool { landing.contains(branch) }
 
     /// l4-4: one andar's landing per paddock at a time (any branch); false: another andar of the paddock is landing.
+    /// l4-8: only the marker: the exclusion from the fields and the loop is the paddock's integrator (`AndarLand.land`).
     func beginAndarLanding(paddock: UUID) -> Bool { andarLanding.insert(paddock).inserted }
     func endAndarLanding(paddock: UUID) { andarLanding.remove(paddock) }
     private var andarLanding: Set<UUID> = []

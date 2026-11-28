@@ -422,7 +422,8 @@ extension CommandRouter {
                 if let v = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(input)) { o["rule"] = v }
                 if let auto = input.land.auto {
                     o["auto"] = .object(["maxFiles": .number(Double(auto.maxFiles)), "maxLines": .number(Double(auto.maxLines)),
-                                         "denyPaths": .array(auto.denyPaths.map(JSONValue.string))])
+                                         "denyPaths": .array(auto.denyPaths.map(JSONValue.string)),
+                                         "allowPaths": .array(auto.allowPaths.map(JSONValue.string))])
                 }
             }
             return .object(o)

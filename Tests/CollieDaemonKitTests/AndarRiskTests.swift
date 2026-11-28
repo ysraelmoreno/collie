@@ -16,7 +16,7 @@ private func entry(_ path: String, _ added: Int = 1, _ deleted: Int = 0, binary:
 }
 private func stats(_ e: AndarDiffStats.Entry...) -> AndarDiffStats { AndarDiffStats(entries: e) }
 private func rules(_ files: Int = 10, _ lines: Int = 100, deny: [String] = ["scripts/ci/**", ".github/**"]) -> LandRules {
-    LandRules(auto: LandAuto(maxFiles: files, maxLines: lines, denyPaths: deny))
+    LandRules(auto: LandAuto(maxFiles: files, maxLines: lines, denyPaths: deny, allowPaths: andarTestAllow))
 }
 private func reasons(_ d: AndarRisk.Decision) -> [AndarRisk.Reason] {
     if case .ask(let r) = d { return r }

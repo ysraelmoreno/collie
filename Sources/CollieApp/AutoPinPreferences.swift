@@ -22,9 +22,14 @@ struct AutoPinStatus: Equatable {
         if case .string(let h)? = o["hash12"] { s.hash12 = h }
         if case .string(let h)? = o["hash"] { s.hash = h }
         if case .object(let a)? = o["auto"], case .number(let f)? = a["maxFiles"], case .number(let l)? = a["maxLines"] {
-            var deny: [String] = []
-            if case .array(let d)? = a["denyPaths"] { deny = d.compactMap { if case .string(let x) = $0 { x } else { nil } } }
+            func strings(_ k: String) -> [String] {
+                if case .array(let d)? = a[k] { d.compactMap { if case .string(let x) = $0 { x } else { nil } } } else { [] }
+            }
+            let deny = strings("denyPaths"), allow = strings("allowPaths")
+            // r5-10: where auto counts, before the pin button; none listed: every andar asks
             s.rule = tr("até \(Int(f)) arquivos e \(Int(l)) linhas", "up to \(Int(f)) files and \(Int(l)) lines")
+                + (allow.isEmpty ? tr(", sem allowPaths: todo andar pede você", ", no allowPaths: every andar asks you")
+                                 : tr(", só em ", ", only in ") + allow.joined(separator: " "))
                 + (deny.isEmpty ? "" : tr(", nunca ", ", never ") + deny.joined(separator: " "))
         }
         if case .object(let r)? = o["rule"] { s.details = details(r) }

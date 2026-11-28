@@ -17,9 +17,9 @@ private extension CommandRouter {
 private func land(_ auto: String, curator: Bool = false) -> String {
     #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge""# + (auto.isEmpty ? "" : #","auto":"# + auto) + #","curator":\#(curator)}}}"#
 }
-private let strict = #"{"maxFiles":5,"maxLines":100,"denyPaths":["secret/**"]}"#
+private let strict = #"{"maxFiles":5,"maxLines":100,"denyPaths":["secret/**"],"allowPaths":"# + andarTestAllowJSON + "}"
 /// rev-w5g's rule: what an agent commits to let a big andar land on its own.
-private let loose = #"{"maxFiles":500,"maxLines":20000,"denyPaths":[]}"#
+private let loose = #"{"maxFiles":500,"maxLines":20000,"denyPaths":[],"allowPaths":"# + andarTestAllowJSON + "}"
 
 final class PinCounter: @unchecked Sendable {
     private let lock = NSLock(); private var n = 0
@@ -75,7 +75,7 @@ final class PinRig: @unchecked Sendable {
         catch { return Response(id: "m", ok: false, error: ProtocolError(code: .internal, message: "\(error)")) }
     }
     /// The andar `x` with `files` new files over the base.
-    func makeAndar(files: Int = 1, name: (Int) -> String = { "x\($0).txt" }) async throws {
+    func makeAndar(files: Int = 1, name: (Int) -> String = { "src/x\($0).txt" }) async throws {
         let out = await shepherd("andar.new")
         #expect(out.ok, "\(out)")
         let dir = f.repo.appendingPathComponent(".collie/paddocks/andar-x")
@@ -136,8 +136,9 @@ func pinStrings(_ v: JSONValue?) -> [String] {
             let o = pinObj(pinned)
             let hash = try #require(await r.pin)
             #expect(o["pinned"] == .bool(true) && o["hash12"] == .string(String(hash.prefix(12))), "\(pinned)")
-            #expect(o["auto"] == .object(["maxFiles": .number(5), "maxLines": .number(100), "denyPaths": .array([.string("secret/**")])]))
-            #expect(hash == LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"])), smoke: "echo smoke").hash)
+            #expect(o["auto"] == .object(["maxFiles": .number(5), "maxLines": .number(100), "denyPaths": .array([.string("secret/**")]),
+                                     "allowPaths": .array(andarFlowAllow.map(JSONValue.string))]))
+            #expect(hash == LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"], allowPaths: andarFlowAllow)), smoke: "echo smoke").hash)
             try await r.makeAndar()
             let before = try r.head()
             let out = await r.shepherd("andar.land")
@@ -176,7 +177,7 @@ func pinStrings(_ v: JSONValue?) -> [String] {
 
     @Test func denyPathsDenyWithoutPin() async throws {
         let s = AndarDiffStats(entries: [.init(path: "secret/k", added: 1, deleted: 0, binary: false)])
-        let input = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"])))
+        let input = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"], allowPaths: andarFlowAllow)))
         #expect(AndarRisk.decide(stats: s, input: input, pin: nil) == .ask([.deniedPath("secret/k", "secret/**"), .autoNotPinned(changed: false)]))
         #expect(AndarRisk.decide(stats: s, input: input, pin: input.hash) == .ask([.deniedPath("secret/k", "secret/**")]))
         try await withPinRig(land(strict)) { r in   // and in the flow, with git
@@ -241,7 +242,7 @@ func pinStrings(_ v: JSONValue?) -> [String] {
         let spec = try #require(Commands.all.first { $0.name == "admin.paddock.auto-pin" })
         #expect(!spec.exposedToMCP)
         try await withPinRig(land(strict)) { r in
-            let hash = JSONValue.string(LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"])), smoke: "echo smoke").hash)
+            let hash = JSONValue.string(LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"], allowPaths: andarFlowAllow)), smoke: "echo smoke").hash)
             for cmd in ["paddock.status", "harness.adopt"] {
                 _ = try await r.asTerminal(cmd, ["name": .string("p"), "autoPin": hash, "auto-pin": hash, "paddock": .string(r.paddock.id.uuidString)])
             }

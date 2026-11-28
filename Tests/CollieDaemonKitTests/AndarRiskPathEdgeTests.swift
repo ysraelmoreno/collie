@@ -12,7 +12,7 @@ private func git(_ dir: URL, _ args: String...) async throws -> String {
 }
 
 private func stats(_ paths: String...) -> AndarDiffStats { AndarDiffStats(entries: paths.map { .init(path: $0, added: 1, deleted: 0, binary: false) }) }
-private func rules(deny: [String] = []) -> LandRules { LandRules(auto: LandAuto(maxFiles: 10, maxLines: 100, denyPaths: deny)) }
+private func rules(deny: [String] = []) -> LandRules { LandRules(auto: LandAuto(maxFiles: 10, maxLines: 100, denyPaths: deny, allowPaths: andarTestAllow)) }
 
 /// A real repository with one commit; `read` is the stats of HEAD against `base`.
 private struct Repo {

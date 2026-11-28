@@ -12,7 +12,7 @@ private func git(_ dir: URL, _ args: String...) async throws -> String {
 }
 
 private let shaA = "1111111111111111111111111111111111111111", shaB = "2222222222222222222222222222222222222222"
-private func rules() -> LandRules { LandRules(auto: LandAuto(maxFiles: 10, maxLines: 100)) }
+private func rules() -> LandRules { LandRules(auto: LandAuto(maxFiles: 10, maxLines: 100, allowPaths: andarTestAllow)) }
 
 /// A real repository; `gitlink`: a `sub` gitlink at `shaA` (and a `.gitmodules` with `ignore`, when given) in the base.
 private struct Repo {

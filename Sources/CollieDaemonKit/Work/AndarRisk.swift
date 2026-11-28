@@ -81,6 +81,10 @@ enum AndarRisk {
         case tooManyFiles(Int, Int)
         case tooManyLines(Int, Int)
         case deniedPath(String, String)
+        /// r5-10: a path the diff brings in that matches no `allowPaths` of the owner.
+        case notAllowed(String)
+        /// r5-10: `auto` without `allowPaths`: the owner has not listed where it counts.
+        case noAllowList
         /// `collie-work.json` at the root or anything under `.collie/`: always asks, without any `denyPaths`.
         case builtInPath(String)
         /// Counts as going past `maxLines`: its size is unknown.
@@ -104,6 +108,8 @@ enum AndarRisk {
             case .tooManyFiles(let n, let m): tr("\(n) arquivos, o limite é \(m)", "\(n) files, the limit is \(m)")
             case .tooManyLines(let n, let m): tr("\(n) linhas, o limite é \(m)", "\(n) lines, the limit is \(m)")
             case .deniedPath(let p, let g): tr("\(Self.safe(p)) casa \(Self.safe(g)) (denyPaths)", "\(Self.safe(p)) matches \(Self.safe(g)) (denyPaths)")
+            case .notAllowed(let p): tr("\(Self.safe(p)) está fora de allowPaths", "\(Self.safe(p)) is outside allowPaths")
+            case .noAllowList: tr("a regra auto não lista allowPaths: o dono precisa listar onde o auto vale", "the auto rule lists no allowPaths: the owner must list where auto counts")
             case .builtInPath(let p): tr("\(Self.safe(p)) é do Collie: sempre pergunta", "\(Self.safe(p)) belongs to Collie: always asks")
             case .binaryFile(let p): tr("\(Self.safe(p)) é binário", "\(Self.safe(p)) is binary")
             case .symlink(let p): tr("\(Self.safe(p)) é um symlink: sempre pergunta", "\(Self.safe(p)) is a symlink: always asks")
@@ -129,8 +135,8 @@ enum AndarRisk {
             case .symlink: 0
             case .submodule: 1
             case .builtInPath: 2
-            case .deniedPath: 3
-            case .noAutoRule, .statsUnavailable, .autoNotPinned: 4
+            case .deniedPath, .notAllowed: 3
+            case .noAutoRule, .statsUnavailable, .autoNotPinned, .noAllowList: 4
             case .tooManyFiles, .tooManyLines: 5
             case .binaryFile: 6
             case .curator: 7
@@ -139,7 +145,7 @@ enum AndarRisk {
         }
         var path: String {
             switch self {
-            case .symlink(let p), .submodule(let p), .builtInPath(let p), .deniedPath(let p, _), .binaryFile(let p): p
+            case .symlink(let p), .submodule(let p), .builtInPath(let p), .deniedPath(let p, _), .notAllowed(let p), .binaryFile(let p): p
             default: ""
             }
         }
@@ -164,8 +170,14 @@ enum AndarRisk {
     }
 
     /// Every reason that applies, strongest first (`prioritized`); the card's one cut is `AndarDecision.init`'s.
+    /// r5-10: `auto` only counts on the owner's `allowPaths` (an allow list: a list of what to block never closes): every
+    /// path the diff brings in (removals and both sides of a rename are entries: `--no-renames`) must match one; the
+    /// built-in paths, `denyPaths`, symlinks, submodules and binaries still ask on top. An entry that is not `allowable`
+    /// (the parser already refuses it) is ignored: the list can only shrink.
     static func decide(stats: AndarDiffStats?, rules: LandRules) -> Decision {
         guard let auto = rules.auto else { return .ask([.noAutoRule]) }
+        let allow = auto.allowPaths.filter(LandAuto.allowable).map { $0.lowercased() }
+        guard !allow.isEmpty else { return .ask([.noAllowList]) }
         guard let stats else { return .ask([.statsUnavailable]) }
         var reasons: [Reason] = []
         if stats.files > auto.maxFiles { reasons.append(.tooManyFiles(stats.files, auto.maxFiles)) }
@@ -177,6 +189,7 @@ enum AndarRisk {
             let lower = e.path.lowercased()
             if builtIn(e.path) { paths.append(.builtInPath(e.path)) }
             else if let g = globs.first(where: { denied(glob: $0.1, path: lower) }) { paths.append(.deniedPath(e.path, g.0)) }
+            else if !allow.contains(where: { denied(glob: $0, path: lower) }) { paths.append(.notAllowed(e.path)) }
             if e.binary { paths.append(.binaryFile(e.path)) }
             if links.contains(e.path) { paths.append(.symlink(e.path)) }
             if subs.contains(e.path) || lower == ".gitmodules" { paths.append(.submodule(e.path)) }
@@ -185,6 +198,8 @@ enum AndarRisk {
         let listed = Set(stats.entries.map(\.path))
         paths += stats.symlinks.filter { !listed.contains($0) }.map(Reason.symlink)
         paths += stats.submodules.filter { !listed.contains($0) }.map(Reason.submodule)
+        paths += Set(stats.symlinks + stats.submodules).subtracting(listed).sorted()
+            .filter { p in !allow.contains { denied(glob: $0, path: p.lowercased()) } }.map(Reason.notAllowed)
         reasons += paths
         return reasons.isEmpty ? .auto : .ask(prioritized(reasons))
     }

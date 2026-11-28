@@ -60,7 +60,7 @@ final class ShepherdLandRig: @unchecked Sendable {
         s = TerminalRecord(id: UUID(), name: "S", preset: .shell, command: nil, cwd: path, isShepherd: true, paddockId: paddock.id, projectRoot: path)
         await d.router.selfBusyInsert(s)
         try commit("collie-work.json",
-                   #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge","auto":{"maxFiles":5,"maxLines":100,"denyPaths":[]},"curator":false}}}"#,
+                   #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge","auto":{"maxFiles":5,"maxLines":100,"denyPaths":[],"allowPaths":"# + andarTestAllowJSON + #"},"curator":false}}}"#,
                    in: f.paddock)
         try await d.router.selfBusyPin(paddock.id)
     }

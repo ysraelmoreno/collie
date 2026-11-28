@@ -7,7 +7,7 @@ import CollieProtocol
 /// A `collie-work.json` with the pinned-by-default `auto {20, 500}`: `land` the other `factory.land` fields, `top` the
 /// top-level ones.
 private func file(land: String = #""mode":"merge","curator":true"#, top: String = #""smoke":"echo smoke""#) -> String {
-    #"{"# + top + #","factory":{"version":1,"land":{"# + land + #","auto":{"maxFiles":20,"maxLines":500,"denyPaths":[]}}}}"#
+    #"{"# + top + #","factory":{"version":1,"land":{"# + land + #","auto":{"maxFiles":20,"maxLines":500,"denyPaths":[],"allowPaths":"# + andarTestAllowJSON + "}}}}"
 }
 private let areasTop = #""smoke":"echo smoke","areas":{"core":"echo core","ui":"echo ui"}"#
 
@@ -88,7 +88,7 @@ private let areasTop = #""smoke":"echo smoke","areas":{"core":"echo core","ui":"
             #expect(r.curator.calls == 1)   // pinned with `curator: true`: it judges
         }
         let a = try ProjectWorkConfig.parse(Data(file().utf8)).get().config
-        let b = try ProjectWorkConfig.parse(Data(#"{"smoke" : "echo smoke", "full": "x", "factory":{"land":{"curator":true,"auto":{"maxLines":500,"denyPaths":[],"maxFiles":20},"mode":"merge"},"version":1}}"#.utf8)).get().config
+        let b = try ProjectWorkConfig.parse(Data(#"{"smoke" : "echo smoke", "full": "x", "factory":{"land":{"curator":true,"auto":{"allowPaths":"# + andarTestAllowJSON + #","maxLines":500,"denyPaths":[],"maxFiles":20},"mode":"merge"},"version":1}}"#.utf8)).get().config
         #expect(LandPinInput(a)?.hash != nil && LandPinInput(a)?.hash == LandPinInput(b)?.hash)
     }
 
@@ -103,13 +103,14 @@ private let areasTop = #""smoke":"echo smoke","areas":{"core":"echo core","ui":"
     /// Every field of `LandRules`, `LandAuto` and `LandPinInput` is in the hash: a closed list of one change per field,
     /// and a new field without its line here fails.
     @Test func everyFieldIsInTheHash() {
-        let base = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 20, maxLines: 500)), smoke: "echo smoke", areas: ["core": "echo core"])
+        let base = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 20, maxLines: 500, allowPaths: ["src/**"])), smoke: "echo smoke", areas: ["core": "echo core"])
         let land: [String: (inout LandPinInput) -> Void] = [
             "tests": { $0.land.tests = .command("true") }, "mode": { $0.land.mode = .squash }, "base": { $0.land.base = .protected },
             "areas": { $0.land.areas = ["core"] }, "auto": { $0.land.auto = nil }, "curator": { $0.land.curator = true },
         ]
         let auto: [String: (inout LandPinInput) -> Void] = [
             "maxFiles": { $0.land.auto?.maxFiles = 21 }, "maxLines": { $0.land.auto?.maxLines = 501 }, "denyPaths": { $0.land.auto?.denyPaths = ["x/**"] },
+            "allowPaths": { $0.land.auto?.allowPaths = ["docs/**"] },
         ]
         let top: [String: (inout LandPinInput) -> Void] = [
             "land": { $0.land.mode = .rebase }, "smoke": { $0.smoke = "true" }, "areas": { $0.areas["core"] = "true" },
@@ -128,7 +129,7 @@ private let areasTop = #""smoke":"echo smoke","areas":{"core":"echo core","ui":"
     /// `decide` uses the same input as the hash: every covered change after the pin is `autoNotPinned(changed: true)`.
     @Test func decideAsksOnAnyCoveredChange() {
         let s = AndarDiffStats(entries: [.init(path: "a.txt", added: 1, deleted: 0, binary: false)])
-        let pinned = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 20, maxLines: 500), curator: true), smoke: "echo smoke")
+        let pinned = LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 20, maxLines: 500, allowPaths: andarFlowAllow), curator: true), smoke: "echo smoke")
         #expect(AndarRisk.decide(stats: s, input: pinned, pin: pinned.hash) == .auto)
         var off = pinned; off.land.curator = false
         var smoke = pinned; smoke.smoke = "true"

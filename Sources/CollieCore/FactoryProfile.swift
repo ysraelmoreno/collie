@@ -65,6 +65,8 @@ public struct FactoryProfile: Sendable, Equatable {
         case badTrap(path: String, value: String)
         /// r5-1: a `factory.land.auto.denyPaths` glob outside the rule of `confinedGlob`.
         case badGlob(path: String, value: String)
+        /// r5-10: a `factory.land.auto.allowPaths` glob that is not a confined allow (`LandAuto.allowable`).
+        case badAllow(path: String, value: String)
 
         /// One line, in Portuguese, with the path. Values come from the file: the renderer cleans them.
         public var message: String {
@@ -85,6 +87,7 @@ public struct FactoryProfile: Sendable, Equatable {
             case .badText(let p): tr("'\(p)' precisa ser texto não vazio de até \(maxDestructiveText) caracteres, sem controle", "'\(p)' must be non-empty text of up to \(maxDestructiveText) characters, no control characters")
             case .badTrap(let p, let v): tr("id de armadilha inválido '\(v)' em '\(p)': use 8 caracteres hexadecimais minúsculos", "invalid pitfall id '\(v)' in '\(p)': use 8 lowercase hexadecimal characters")
             case .badGlob(let p, let v): tr("glob inválido '\(v)' em '\(p)': precisa ser texto não vazio de até \(maxGlob) caracteres, relativo ao repositório (sem '/', '~' ou '$' inicial, sem componente '..', sem '\\', sem controle)", "invalid glob '\(v)' in '\(p)': must be non-empty text of up to \(maxGlob) characters, relative to the repository (no leading '/', '~' or '$', no '..' component, no '\\', no control characters)")
+            case .badAllow(let p, let v): tr("'\(v)' em '\(p)' não pode valer como allowPaths: a primeira parte precisa ser um nome sem '*' ou '?' (nunca '**', '*', a raiz inteira, '.collie', '.git' ou 'collie-work.json')", "'\(v)' in '\(p)' cannot be an allowPaths entry: its first part must be a name without '*' or '?' (never '**', '*', the whole root, '.collie', '.git' or 'collie-work.json')")
             }
         }
     }
@@ -234,21 +237,24 @@ public struct FactoryProfile: Sendable, Equatable {
 
     /// r5-1: `factory.land.auto`. `maxFiles` and `maxLines` are required: an `auto: {}` must never mean an unlimited auto-land.
     private static func landAuto(_ v: Any, _ path: String) throws -> LandAuto {
-        let o = try object(v, path, known: ["maxFiles", "maxLines", "denyPaths"])
+        let o = try object(v, path, known: ["maxFiles", "maxLines", "denyPaths", "allowPaths"])
         let files = try integer(try required(o, "maxFiles", path), "\(path).maxFiles", autoMaxFilesRange)
         let lines = try integer(try required(o, "maxLines", path), "\(path).maxLines", autoMaxLinesRange)
-        var deny: [String] = []
-        if let d = o["denyPaths"] {
-            let dp = "\(path).denyPaths"
+        func globs(_ key: String, allow: Bool) throws -> [String] {
+            guard let d = o[key] else { return [] }
+            let dp = "\(path).\(key)"
+            var out: [String] = []
             for (i, x) in try list(d, dp, limit: maxDenyPaths).enumerated() {
                 let ip = "\(dp)[\(i)]"
                 guard let s = x as? String else { throw ProfileError.wrongType(path: ip, expected: tr("texto", "text")) }
                 guard confinedGlob(s) else { throw ProfileError.badGlob(path: ip, value: s) }
-                guard !deny.contains(s) else { throw ProfileError.duplicate(path: ip, value: s) }
-                deny.append(s)
+                guard !allow || LandAuto.allowable(s) else { throw ProfileError.badAllow(path: ip, value: s) }
+                guard !out.contains(s) else { throw ProfileError.duplicate(path: ip, value: s) }
+                out.append(s)
             }
+            return out
         }
-        return LandAuto(maxFiles: files, maxLines: lines, denyPaths: deny)
+        return LandAuto(maxFiles: files, maxLines: lines, denyPaths: try globs("denyPaths", allow: false), allowPaths: try globs("allowPaths", allow: true))
     }
 
     /// r5-1: a `denyPaths` glob, matched with `PersonaRouter.matches(glob:path:)` (`**` crosses '/', `*` and `?` do not): not empty,
@@ -363,9 +369,23 @@ public struct LandRules: Sendable, Equatable, Codable {
 }
 
 /// r5-1: `factory.land.auto`, the owner's limits for an automatic landing. No field has an "unlimited" default.
+/// r5-10: `allowPaths`, the owner's allow list: an andar lands on its own only when every path its diff brings in matches
+/// one (`AndarRisk.decide`); empty, it always asks. The pre-check runs the andar's own files (scripts, `Package.swift`,
+/// tests), so list only paths that are NOT tests, scripts, build or configuration (`docs/**`, `Sources/Feature/**` of
+/// content): listing `Package.swift`, `Tests/**` or `scripts/**` accepts that an andar rewrites its own check.
 public struct LandAuto: Sendable, Equatable, Codable {
-    public var maxFiles: Int, maxLines: Int, denyPaths: [String]
-    public init(maxFiles: Int, maxLines: Int, denyPaths: [String] = []) { self.maxFiles = maxFiles; self.maxLines = maxLines; self.denyPaths = denyPaths }
+    public var maxFiles: Int, maxLines: Int, denyPaths: [String], allowPaths: [String]
+    public init(maxFiles: Int, maxLines: Int, denyPaths: [String] = [], allowPaths: [String] = []) {
+        self.maxFiles = maxFiles; self.maxLines = maxLines; self.denyPaths = denyPaths; self.allowPaths = allowPaths
+    }
+
+    /// r5-10: an `allowPaths` glob that cannot reach the whole root nor Collie's files: a `confinedGlob` whose first part
+    /// is a plain name (no `*` or `?`: never `**`, `*`, `*/**`, `*.md`), not `.collie`, `.git` nor `collie-work.json`.
+    public static func allowable(_ s: String) -> Bool {
+        guard FactoryProfile.confinedGlob(s), let first = s.split(separator: "/", omittingEmptySubsequences: false).first else { return false }
+        let f = first.lowercased()
+        return !f.isEmpty && !f.contains("*") && !f.contains("?") && ![".collie", ".git", "collie-work.json"].contains(f)
+    }
 }
 
 /// r5-9: everything the landing reads from the `collie-work.json` at the paddock's HEAD to decide an automatic landing
@@ -392,12 +412,13 @@ public struct LandPinInput: Sendable, Equatable, Codable {
         self.init(land: l, smoke: c.smoke, areas: c.areas)
     }
 
-    /// SHA-256 hex of the canonical form: JSON with sorted keys, `auto.denyPaths` lowercased and sorted (`AndarRisk`
+    /// SHA-256 hex of the canonical form: JSON with sorted keys, `auto.denyPaths` and `auto.allowPaths` lowercased and sorted (`AndarRisk`
     /// matches them lowercased, so order and case do not change what the rule allows). Key order, spaces and fields the
     /// landing does not read never change it.
     public var hash: String {
         var c = self
         c.land.auto?.denyPaths = (land.auto?.denyPaths ?? []).map { $0.lowercased() }.sorted()
+        c.land.auto?.allowPaths = (land.auto?.allowPaths ?? []).map { $0.lowercased() }.sorted()
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = (try? enc.encode(c)) ?? Data()

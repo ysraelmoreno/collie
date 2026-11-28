@@ -22,7 +22,7 @@ private extension CommandRouter {
 private func land(_ extra: String) -> String { #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge"\#(extra)}}}"# }
 private let landNoAuto = land(#","curator":true"#)
 private func landAuto(files: Int = 5, lines: Int = 100, deny: String = #""secret/**""#, curator: Bool = false) -> String {
-    land(#","auto":{"maxFiles":\#(files),"maxLines":\#(lines),"denyPaths":[\#(deny)]},"curator":\#(curator)"#)
+    land(#","auto":{"maxFiles":\#(files),"maxLines":\#(lines),"denyPaths":[\#(deny)],"allowPaths":\#(andarTestAllowJSON)},"curator":\#(curator)"#)
 }
 
 /// The curator's fake: its calls counted, its answer mapped by the real `AndarCurator.verdict` (or a fixed verdict:

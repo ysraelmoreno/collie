@@ -6,7 +6,7 @@ import CollieProtocol
 
 private func entry(_ p: String, binary: Bool = false) -> AndarDiffStats.Entry { .init(path: p, added: binary ? 0 : 1, deleted: 0, binary: binary) }
 private func rules(_ files: Int = 100, _ lines: Int = 1000, deny: [String] = []) -> LandRules {
-    LandRules(auto: LandAuto(maxFiles: files, maxLines: lines, denyPaths: deny))
+    LandRules(auto: LandAuto(maxFiles: files, maxLines: lines, denyPaths: deny, allowPaths: andarTestAllow))
 }
 private func reasons(_ d: AndarRisk.Decision) -> [AndarRisk.Reason] { if case .ask(let r) = d { r } else { [] } }
 private func card(_ rs: [AndarRisk.Reason]) -> [String] {

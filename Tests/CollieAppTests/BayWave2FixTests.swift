@@ -110,7 +110,7 @@ private func defaults() -> UserDefaults { UserDefaults(suiteName: "BayWave2FixTe
         return c
     }
 
-    @Test func panelOfAnBayAgentFromTheBaseTabRevealsTheBay() {
+    @Test func panelOfABayAgentFromTheBaseTabRevealsTheBay() {
         let x = bay("x"), w = term("w", bay: x.id)
         let panel = Panel(id: UUID(), name: "doc", pluginId: "web", placement: .canvas, paddockId: p.id, createdBy: w.id)
         let c = client(x, [term("Main"), w], [panel])

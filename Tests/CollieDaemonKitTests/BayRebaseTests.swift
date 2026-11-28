@@ -169,7 +169,7 @@ private struct BaitRig {
             #expect(await r.row("x")?["invalid"] == nil, "list does not change")
             #expect(try await r.mapped(a) == SignedAppCheck.realPath(r.f.paddock), "nor the memory")
             let out = await r.summon("w1", bay: "x")
-            #expect(!out.ok && out.error?.message.contains("inválido") == true, "\(out)")
+            #expect(!out.ok && out.error?.message.contains("inválida") == true, "\(out)")
         }
     }
 
@@ -182,7 +182,7 @@ private struct BaitRig {
             #expect(await r.row("x")?["invalid"] == .bool(true))
             #expect(try await r.mapped(a) == nil)
             let out = await r.summon("w1", bay: "x")
-            #expect(!out.ok && out.error?.message.contains("inválido") == true, "\(out)")
+            #expect(!out.ok && out.error?.message.contains("inválida") == true, "\(out)")
         }
     }
 
@@ -195,7 +195,7 @@ private struct BaitRig {
             #expect(await r.row("x")?["invalid"] == .bool(true))
             #expect(try await r.mapped(a) == nil)
             let out = await r.summon("w1", bay: "x")
-            #expect(!out.ok && out.error?.message.contains("inválido") == true, "\(out)")
+            #expect(!out.ok && out.error?.message.contains("inválida") == true, "\(out)")
         }
     }
 

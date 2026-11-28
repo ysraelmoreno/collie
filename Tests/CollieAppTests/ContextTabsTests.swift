@@ -35,7 +35,7 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "ContextT
         let items = ContextTabs.tabs(paddock: p, bays: [b, a], terminals: ts, selected: .todos)
         #expect(items.map(\.tab) == [.todos, .base, .bay(a.id), .bay(b.id)])
         #expect(items.map(\.title) == ["Todos", "Cercado · base", "a", "b"])
-        #expect(items.map(\.meta) == ["3 contextos", "1 agente", "2 agentes", "pronto"])
+        #expect(items.map(\.meta) == ["3 contextos", "1 agente", "2 agentes", "pronta"])
     }
 
     @Test func storedBayThatIsGoneFallsBackToTodos() {
@@ -79,7 +79,7 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "ContextT
         #expect(items.map(\.isSelected) == [false, false, true])
     }
 
-    @Test func newAgentGoesToTheBayOnlyOnAnBayTab() {
+    @Test func newAgentGoesToTheBayOnlyOnABayTab() {
         let id = UUID()
         #expect(NewAgentTarget.bay(for: .bay(id)) == id)
         #expect(NewAgentTarget.bay(for: .base) == nil)

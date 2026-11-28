@@ -35,7 +35,7 @@ enum BayNeeds {
         return .bay(id)
     }
 
-    /// The "Precisa de você" card's context: "· bay x" / "· cercado base"; nil while the terminal's paddock has no
+    /// The "Precisa de você" card's context: "· baia x" / "· cercado base"; nil while the terminal's paddock has no
     /// bay (nothing to tell apart).
     static func label(of terminal: TerminalRecord, bays: [Bay]) -> String? {
         let mine = bays.filter { $0.paddockId == terminal.paddockId }
@@ -49,8 +49,8 @@ enum BayNeeds {
 
 /// w2-6: ⌘K's bay commands for the current paddock. Pure: the actions are injected (as `PaletteEntry.commands`).
 enum BayPalette {
-    /// One "Ir para o bay x" per bay of `paddock`, "Ir para Todos" and "Ir para o cercado base" when there is one,
-    /// "Novo bay…" in any git paddock; nothing in the Pasto (`paddock == nil`) nor a folder. `selected`: the bay of the
+    /// One "Ir para a baia x" per bay of `paddock`, "Ir para Todos" and "Ir para o cercado base" when there is one,
+    /// "Nova baia…" in any git paddock; nothing in the Pasto (`paddock == nil`) nor a folder. `selected`: the bay of the
     /// tab shown, whose enabled `BayAction`s (`perform`) join; a disabled one (land, PR) never enters the palette.
     static func commands(bays: [Bay], paddock: Paddock?, select: @escaping (ContextTab) -> Void, newBay: @escaping () -> Void,
                          selected: Bay? = nil, perform: @escaping (BayAction, Bay) -> Void = { _, _ in }) -> [PaletteCommand] {

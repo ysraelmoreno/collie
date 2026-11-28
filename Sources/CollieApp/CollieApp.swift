@@ -269,7 +269,7 @@ struct ContentView: View {
         case loops(LoopsTab)
         /// ⌘K's Lotes… and Fábrica… (the sidebar ⋯ menu's, for the current paddock).
         case lots, factory(UUID)
-        /// w2-6: ⌘K's "Novo bay…".
+        /// w2-6: ⌘K's "Nova baia…".
         case newBay(Paddock)
         var id: String {
             switch self {
@@ -455,7 +455,7 @@ struct ContentView: View {
             }
     }
 
-    /// w2-6: go to a bay / Todos / the base, "Novo bay…", and the selected bay's enabled `BayAction`s.
+    /// w2-6: go to a bay / Todos / the base, "Nova baia…", and the selected bay's enabled `BayAction`s.
     private var bayCommands: [PaletteCommand] {
         let p = client.paddocks.first { $0.id == client.currentPaddock }
         let selected: Bay? = if case .bay(let id) = tabs.tab(paddock: p, bays: client.bays) { client.bays.first { $0.id == id } } else { nil }

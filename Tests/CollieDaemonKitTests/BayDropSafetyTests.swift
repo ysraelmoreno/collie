@@ -169,7 +169,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let out = await r.drop("x")
             #expect(out.ok, "\(out)")
             let replies = await seen.replies
-            #expect(replies.count == 1 && replies[0].error?.message.contains("sendo descartado") == true, "\(replies)")
+            #expect(replies.count == 1 && replies[0].error?.message.contains("sendo descartada") == true, "\(replies)")
         }
     }
 
@@ -185,7 +185,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let out = await r.drop("x")
             #expect(out.ok, "\(out)")
             let replies = await seen.replies
-            #expect(replies.count == 1 && replies[0].error?.message.contains("já está sendo descartado") == true, "\(replies)")
+            #expect(replies.count == 1 && replies[0].error?.message.contains("já está sendo descartada") == true, "\(replies)")
             #expect(exists(r.patches.appendingPathComponent("x-1.patch")) && !exists(r.patches.appendingPathComponent("x-2.patch")))
             #expect(await router.dropSafeDropping().isEmpty)
         }

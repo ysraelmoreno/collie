@@ -72,12 +72,12 @@ private func admin(_ d: Daemon, _ p: Paths, _ cmd: String, _ args: [String: JSON
 /// Bays-fix x2: the bay's terminal never leaves its worktree through a symlink, and paddock names never collide
 /// with the bays', fields' and lanes'.
 @Suite(.serialized, .timeLimit(.minutes(5))) struct BayIdentityTests {
-    @Test func summonRefusesAnBaySwappedForASymlinkToAField() async throws {
+    @Test func summonRefusesABaySwappedForASymlinkToAField() async throws {
         try await withRig { r in
             let a = try await r.new("x")
             _ = try r.swapForField(a)
             let out = await r.summon("w1", bay: "x")
-            #expect(!out.ok && out.error?.message.contains("inválido") == true, "\(out)")
+            #expect(!out.ok && out.error?.message.contains("inválida") == true, "\(out)")
         }
     }
 
@@ -130,7 +130,7 @@ private func admin(_ d: Daemon, _ p: Paths, _ cmd: String, _ args: [String: JSON
         #expect(!LaneWorktree.bayIntact(bay("l", link.path)), "a symlink")
     }
 
-    @Test func paddockDeleteWithAnBayRefusesAndListsIt() async throws {
+    @Test func paddockDeleteWithABayRefusesAndListsIt() async throws {
         let repo = try await makeRepo()
         try await withDaemon { d, p in
             #expect(try await admin(d, p, "paddock.create", ["name": .string("feat"), "repo": .string(repo.path)]).ok)

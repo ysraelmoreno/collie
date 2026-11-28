@@ -179,7 +179,7 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
         }
     }
 
-    @Test func theBayTagWithoutAnBayAndWithOneGone() {
+    @Test func theBayTagWithoutABayAndWithOneGone() {
         let pid = UUID()
         let plain = Work(title: "W", terminalId: UUID(), paddockId: pid)
         #expect(WorkStatusText.bayTag(plain, name: "x") == nil, "no bayId: the title is today's")

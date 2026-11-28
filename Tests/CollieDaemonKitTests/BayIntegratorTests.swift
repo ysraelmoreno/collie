@@ -112,7 +112,7 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
         #expect(p3 === p, "the paddock's, by its wrapper too")
     }
 
-    @Test func theLandingIntegratorIsThePaddocksEvenWithAnBaysAlready() async {
+    @Test func theLandingIntegratorIsThePaddocksEvenWithBaysAlready() async {
         let all = PaddockIntegrators(), paddock = UUID(), bay = UUID()
         let a = await all.integrator(context: bay, make: make())
         let landing = await all.landingIntegrator(paddock: paddock, make: make())
@@ -147,7 +147,7 @@ private func withRig(factory: Bool = false, _ body: (Rig) async throws -> Void) 
         }
     }
 
-    @Test func adoptByAnBayLoopNeverTouchesThePaddocksIntegratorNorTheInverse() async throws {
+    @Test func adoptByABayLoopNeverTouchesThePaddocksIntegratorNorTheInverse() async throws {
         try await withRig { r in
             let pw = UUID(), aw = UUID()
             let p = await r.host(work: pw).integrator(dir: URL(fileURLWithPath: r.paddock.path), work: pw)

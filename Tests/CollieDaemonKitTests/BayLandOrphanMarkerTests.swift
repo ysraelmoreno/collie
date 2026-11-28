@@ -245,7 +245,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
         }
     }
 
-    @Test func theWarningIsNotAnBayInTheListNorTheSnapshot() async throws {
+    @Test func theWarningIsNotABayInTheListNorTheSnapshot() async throws {
         try await withRig { r in
             let (base, made) = try await r.cutOff()
             await r.drop()

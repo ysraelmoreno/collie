@@ -30,9 +30,9 @@ extension CommandRouter {
         var bay: Bay?
         if let aid = t.bayId {
             guard let a = bayOf(t)?.bay, a.paddockId == pid else {
-                throw invalid(tr("a baia de '\(t.name)' não existe mais neste cercado: o laço da baia roda na worktree dele", "the bay of '\(t.name)' is gone from this paddock: a bay's loop runs in its worktree") + " [\(aid.uuidString.prefix(8))]")
+                throw invalid(tr("a baia de '\(t.name)' não existe mais neste cercado: o laço da baia roda na worktree dela", "the bay of '\(t.name)' is gone from this paddock: a bay's loop runs in its worktree") + " [\(aid.uuidString.prefix(8))]")
             }
-            guard a.state != .descartado else { throw invalid(tr("a baia '\(a.name)' foi descartado: nenhum laço roda nele", "bay '\(a.name)' was dropped: no loop runs in it")) }
+            guard a.state != .descartado else { throw invalid(tr("a baia '\(a.name)' foi descartada: nenhum laço roda nela", "bay '\(a.name)' was dropped: no loop runs in it")) }
             guard FileManager.default.fileExists(atPath: a.path), (try? Self.vetLane(URL(fileURLWithPath: a.path), paddock: paddock)) != nil else {
                 throw invalid(tr("a baia '\(a.name)' está sem worktree (\(a.path)): o laço da baia precisa dela", "bay '\(a.name)' has no worktree (\(a.path)): the bay's loop needs it"))
             }
@@ -766,7 +766,7 @@ extension CommandRouter {
             let gone = w.bayId.map { id in !ws.bays.contains { $0.id == id && FileManager.default.fileExists(atPath: $0.path) } } ?? false
             try? await work.update(w.id) {
                 Self.sweepLeftRunning(&$0, now: now)
-                if gone { $0.notes.append(WorkNote(at: now, text: tr("[loop] a baia deste trabalho (ou a worktree dele) sumiu", "[loop] this work's bay (or its worktree) is gone"))) }
+                if gone { $0.notes.append(WorkNote(at: now, text: tr("[loop] a baia deste trabalho (ou a worktree dela) sumiu", "[loop] this work's bay (or its worktree) is gone"))) }
             }
         }
         await sweepOrphanLanes()

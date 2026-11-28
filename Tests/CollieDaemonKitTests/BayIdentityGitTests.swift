@@ -248,7 +248,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
             #expect(!LaneWorktree.bayIntact(a))
             #expect(await r.row("x")?["invalid"] == .bool(true))
             let out = await r.summon("w1", bay: "x")
-            #expect(out.error?.message.contains("inválido") == true, "\(out)")
+            #expect(out.error?.message.contains("inválida") == true, "\(out)")
             #expect(await r.d.router.gitIdRecord("w1") == nil)
             #expect(await r.d.router.gitIdSummoning().isEmpty)
         }
@@ -262,7 +262,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
             #expect(!LaneWorktree.bayIntact(a, head: true) && LaneWorktree.bayIntact(a))
             #expect(await r.row("x")?["invalid"] == nil)
             let out = await r.summon("w1", bay: "x")
-            #expect(out.error?.message.contains("inválido") == true, "\(out)")
+            #expect(out.error?.message.contains("inválida") == true, "\(out)")
         }
     }
 
@@ -305,7 +305,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
             await router.gitIdSetProbe { step in if step == "summon.bay" { await router.gitIdRemoveBay("x") } }
             let out = await r.summon("w1", bay: "x")
             await router.gitIdSetProbe(nil)
-            #expect(out.error?.message.contains("descartado durante o summon") == true, "\(out)")
+            #expect(out.error?.message.contains("descartada durante o summon") == true, "\(out)")
             #expect(await router.gitIdRecord("w1") == nil)
             #expect(await router.gitIdSummoning().isEmpty)
         }

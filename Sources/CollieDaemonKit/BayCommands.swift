@@ -69,7 +69,7 @@ extension CommandRouter {
         if flag(r, "field") || flag(r, "no-field") { throw bayError("--bay e --field juntos: a baia já é a worktree do terminal") }
         if str(r, "paddock") != nil || str(r, "cwd") != nil { throw bayError("--bay não aceita --paddock nem --cwd: o terminal nasce na worktree da baia") }
         if asShepherd { throw bayError("--bay não aceita --shepherd: um sub-Pastor fica no cercado") }
-        guard sandboxed(me) else { throw bayError("--bay só com o sandbox de terminais: o terminal da baia roda no sandbox estrito dele") }
+        guard sandboxed(me) else { throw bayError("--bay só com o sandbox de terminais: o terminal da baia roda no sandbox estrito dela") }
         try LaneWorktree.validate(bay: name)
         guard let p = ws.paddocks.first(where: { $0.id == me.paddockId }), !p.isFolder else {
             throw bayError("--bay precisa de um cercado com worktree git: você não está num")
@@ -97,9 +97,9 @@ extension CommandRouter {
     /// A bay a new terminal goes into: not being dropped, still its own worktree, then marked as summoning
     /// (x4: before the caller's first await; the caller unmarks it at its end): `bay drop` refused meanwhile.
     private func claimForSummon(_ a: Bay) throws(ProtocolError) {
-        if bayDropping.contains(a.id) { throw bayError("a baia '\(a.name)' está sendo descartado: a worktree dele vai sumir") }
+        if bayDropping.contains(a.id) { throw bayError("a baia '\(a.name)' está sendo descartada: a worktree dela vai sumir") }
         guard LaneWorktree.bayIntact(a, head: true) else {   // x5: the HEAD only here
-            throw bayError("a baia '\(a.name)' é inválido: \(a.path) não é mais a worktree dele (um symlink, trocada, ou o .git/HEAD dela aponta para outra worktree ou branch); descarte com `bay drop`")
+            throw bayError("a baia '\(a.name)' é inválida: \(a.path) não é mais a worktree dela (um symlink, trocada, ou o .git/HEAD dela aponta para outra worktree ou branch); descarte com `bay drop`")
         }
         baySummoning[a.id, default: 0] += 1
     }
@@ -114,7 +114,7 @@ extension CommandRouter {
         if flag(r, "field") || flag(r, "no-field") { throw bayError("--bay e --field juntos: a baia já é a worktree do terminal") }
         if str(r, "cwd") != nil { throw bayError("--bay não aceita --cwd: o terminal nasce na worktree da baia") }
         guard r.args["sandbox"] != .string("free"), config.sandboxHome != nil else {
-            throw bayError("--bay só com o sandbox de terminais: o terminal da baia roda no sandbox estrito dele")
+            throw bayError("--bay só com o sandbox de terminais: o terminal da baia roda no sandbox estrito dela")
         }
         try LaneWorktree.validate(bay: name)
         var hits = ws.bays.filter { $0.name == name }
@@ -174,7 +174,7 @@ extension CommandRouter {
         switch op {
         case "bay.new":
             // x4: marked before the first await: a `paddock.delete` arriving meanwhile refuses (after its claim)
-            if paddockDeleting.contains(p.id) { throw bayError("o cercado '\(p.name)' está sendo apagado: nenhuma baia criado") }
+            if paddockDeleting.contains(p.id) { throw bayError("o cercado '\(p.name)' está sendo apagado: nenhuma baia criada") }
             bayCreating[p.id, default: 0] += 1
             defer { Self.unmark(&bayCreating, p.id) }
             return try await newBay(name, from: str(r, "from"), paddock: p, git: git)
@@ -188,9 +188,9 @@ extension CommandRouter {
                 throw ProtocolError(code: .notFound, message: "nenhuma baia '\(name)' neste cercado")
             }
             // x1: marked before the first await (the actor is reentrant): a second drop and `summon --bay` refused
-            guard !bayDropping.contains(a.id) else { throw bayError("a baia '\(name)' já está sendo descartado") }
+            guard !bayDropping.contains(a.id) else { throw bayError("a baia '\(name)' já está sendo descartada") }
             // x4: a summon into it in flight would put its agent in a worktree about to go
-            guard baySummoning[a.id] == nil else { throw bayError("a baia '\(name)' não foi descartado: há um summon em andamento nele; tente de novo quando terminar") }
+            guard baySummoning[a.id] == nil else { throw bayError("a baia '\(name)' não foi descartada: há um summon em andamento nela; tente de novo quando terminar") }
             bayDropping.insert(a.id)
             defer { bayDropping.remove(a.id) }
             await cancelBayLand(a.id)   // l4-6: a `verificando` one is cancelled first (its pre-check worktree gone)
@@ -238,7 +238,7 @@ extension CommandRouter {
             }
             base = sha
         } else {
-            guard let h = await Self.rev("HEAD", in: git.dir) else { throw bayError("o HEAD do cercado '\(p.name)' não se lê: nenhuma baia criado") }
+            guard let h = await Self.rev("HEAD", in: git.dir) else { throw bayError("o HEAD do cercado '\(p.name)' não se lê: nenhuma baia criada") }
             base = h
         }
         let lane = try await LaneWorktree.createBay(repoRoot: repo, base: base, name: name, host: git)
@@ -251,7 +251,7 @@ extension CommandRouter {
             dropBayPin(a)
             try? await LaneWorktree.remove(lane, host: git)
             _ = try? await git.laneGit(["branch", "-D", lane.branch], in: repo)
-            throw bayError("o cercado '\(p.name)' foi apagado durante a baia new: baia '\(name)' desfeito")
+            throw bayError("o cercado '\(p.name)' foi apagado durante o `bay new`: baia '\(name)' desfeita")
         }
         ws.bays.append(a)
         do { try await persist() } catch {

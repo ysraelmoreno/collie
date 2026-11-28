@@ -110,7 +110,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
 /// Bays w3-1: the loop's identity by bay. A Shepherd of a bay runs the bay's loop, in the bay's worktree,
 /// beside the paddock's loop and the other bays'; nothing changes for a work without a bay.
 @Suite(.serialized, .timeLimit(.minutes(10))) struct BayLoopIdentityTests {
-    @Test func workStartFromAnBayTerminalRecordsTheBayAndItsBranch() async throws {
+    @Test func workStartFromABayTerminalRecordsTheBayAndItsBranch() async throws {
         try await withPad { x in
             let (a, _, id) = try await x.bay("a1")
             let w = try #require(try await x.d.router.work.get(id))
@@ -121,7 +121,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
         }
     }
 
-    @Test func theBayLoopRunsInTheBayTreeWithAnBayAgent() async throws {
+    @Test func theBayLoopRunsInTheBayTreeWithABayAgent() async throws {
         try await withPad { x in
             let (a, p, id) = try await x.bay("a1")
             try await x.task(p, "T", check: "false")
@@ -139,7 +139,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
         }
     }
 
-    @Test func aPaddockLoopAndAnBayLoopRunTogether() async throws {
+    @Test func aPaddockLoopAndABayLoopRunTogether() async throws {
         try await withPad { x in
             let (a, p, id) = try await x.bay("a1")
             try await x.task(p, "T", check: "false")
@@ -178,7 +178,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
         }
     }
 
-    @Test func parallelAutoLandAndQueueAreRefusedInAnBay() async throws {
+    @Test func parallelAutoLandAndQueueAreRefusedInABay() async throws {
         try await withPad { x in
             let (a, p, _) = try await x.bay("a1")
             try await x.task(p, "T", check: "false")
@@ -202,7 +202,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
             try await x.task(p, "T", check: "false")
             await x.d.router.idSetBayState(a.id, .descartado)
             let dropped = try await x.run(p)
-            #expect(dropped.error?.code == .invalidArgs && dropped.error?.message.contains("descartado") == true, "\(dropped)")
+            #expect(dropped.error?.code == .invalidArgs && dropped.error?.message.contains("descartada") == true, "\(dropped)")
             await x.d.router.idSetBayState(a.id, .ativo)
             let moved = URL(fileURLWithPath: a.path + "-moved")
             try FileManager.default.moveItem(at: URL(fileURLWithPath: a.path), to: moved)
@@ -298,7 +298,7 @@ private func withPad(trust: Bool = true, _ body: (Pad) async throws -> Void) asy
     }
 
     /// Without a bay nothing changes: the paddock's loop, its tree, its reservation and its agent as before.
-    @Test func withoutAnBayNothingChanges() async throws {
+    @Test func withoutABayNothingChanges() async throws {
         try await withPad { x in
             try await x.task(x.s, "P", check: "false")
             #expect(try await x.run(x.s).ok)

@@ -16,13 +16,13 @@ extension CommandRouter {
             switch a.state {
             case .pronto: break
             case .ativo, .bloqueado: moveBay(a.id, .pronto)   // bloqueado: as a new request, its reason cleared
-            default: throw landError(tr("a baia '\(a.name)' está \(a.state.label): só uma baia ativo ou bloqueado fica pronto",
+            default: throw landError(tr("a baia '\(a.name)' está \(a.state.label): só uma baia ativa ou bloqueada fica pronta",
                                         "the bay '\(a.name)' is \(a.state.label): only an active or blocked bay becomes ready"))
             }
             try await persist()
             // l4-12: the owner's `ready` resolves a `land-interrompido`: its marker goes once the state is on disk
             if owner { BayLandMarker.remove(a.id, daemonRoot: config.paths.root) }
-            return landReply(a.id, verdict: nil, message: tr("baia '\(a.name)' pronto", "bay '\(a.name)' ready"))
+            return landReply(a.id, verdict: nil, message: tr("baia '\(a.name)' pronta", "bay '\(a.name)' ready"))
         case "bay.cancel":
             guard bayLandTasks[a.id] != nil else {
                 throw landError(tr("a baia '\(a.name)' não está verificando: nada a cancelar", "the bay '\(a.name)' is not checking: nothing to cancel"))
@@ -35,7 +35,7 @@ extension CommandRouter {
                 throw landError(tr("a baia '\(a.name)' já está verificando: espere o fim ou cancele com `bay cancel`",
                                    "the bay '\(a.name)' is already checking: wait for it or cancel with `bay cancel`"))
             }
-            guard !bayDropping.contains(a.id) else { throw landError(tr("a baia '\(a.name)' está sendo descartado", "the bay '\(a.name)' is being dropped")) }
+            guard !bayDropping.contains(a.id) else { throw landError(tr("a baia '\(a.name)' está sendo descartada", "the bay '\(a.name)' is being dropped")) }
             guard [.ativo, .pronto, .bloqueado].contains(a.state) else {
                 throw landError(tr("a baia '\(a.name)' está \(a.state.label): não aterrissa", "the bay '\(a.name)' is \(a.state.label): it does not land"))
             }
@@ -214,7 +214,7 @@ extension CommandRouter {
     /// l4-18: the owner's warning of the repair `r` of a gone bay's marker `m`; nil: nothing to tell (nothing undone, or
     /// `made` proven and kept). The motivo is the block's code (`BayLandMarker.interrupted`'s first word).
     static func orphanWarning(_ id: UUID, _ r: BayLandMarker.Repaired, marker m: BayLandMarker?, daemonRoot: URL) -> BayOrphanWarning? {
-        let who = tr("baia descartado \(id.uuidString.prefix(8))", "dropped bay \(id.uuidString.prefix(8))")
+        let who = tr("baia descartada \(id.uuidString.prefix(8))", "dropped bay \(id.uuidString.prefix(8))")
         let base = m?.baseCommit ?? "", branch = m?.branch ?? "?", path = m?.paddockPath ?? ""
         func code(_ b: BayBlock) -> String {
             b.detail.first.flatMap { $0.split(separator: ":").first.map(String.init) }.flatMap { $0.contains(" ") ? nil : $0 } ?? b.kind.rawValue
@@ -342,7 +342,7 @@ extension CommandRouter {
         switch out {
         case .landed(let sha, let p):
             moveBay(id, .aterrissado, precheck: p)
-            reply = landReply(id, verdict: "verde", message: tr("baia aterrissado em \(sha.prefix(12))", "bay landed at \(sha.prefix(12))"), landed: sha)
+            reply = landReply(id, verdict: "verde", message: tr("baia aterrissada em \(sha.prefix(12))", "bay landed at \(sha.prefix(12))"), landed: sha)
         case .ask(let card, let p):
             moveBay(id, .pronto, precheck: p)
             if let i = ws.bays.firstIndex(where: { $0.id == id }) { ws.bays[i].decision = card }
@@ -354,7 +354,7 @@ extension CommandRouter {
             }
         case .blocked(let b):
             moveBay(id, .bloqueado, block: b)
-            reply = landReply(id, verdict: "bloqueado", message: tr("baia bloqueado (\(b.kind.rawValue)): ", "bay blocked (\(b.kind.rawValue)): ") + b.message)
+            reply = landReply(id, verdict: "bloqueado", message: tr("baia bloqueada (\(b.kind.rawValue)): ", "bay blocked (\(b.kind.rawValue)): ") + b.message)
         case .precheck(.empty):
             moveBay(id, .pronto)
             reply = landReply(id, verdict: "nada", message: tr("nenhum commit da baia sobre a base: nada a aterrissar", "no commit of the bay over the base: nothing to land"))

@@ -108,13 +108,13 @@ public struct Bay: Codable, Sendable, Equatable {
         /// The chip's text (moved here from the app's `BayActions.swift`).
         public var label: String {
             switch self {
-            case .ativo: tr("ativo", "active")
-            case .pronto: tr("pronto", "ready")
+            case .ativo: tr("ativa", "active")
+            case .pronto: tr("pronta", "ready")
             case .verificando: tr("verificando", "checking")
-            case .bloqueado: tr("bloqueado", "blocked")
+            case .bloqueado: tr("bloqueada", "blocked")
             case .aguardandoPR: tr("aguardando PR", "awaiting PR")
-            case .aterrissado: tr("aterrissado", "landed")
-            case .descartado: tr("descartado", "discarded")
+            case .aterrissado: tr("aterrissada", "landed")
+            case .descartado: tr("descartada", "discarded")
             }
         }
     }

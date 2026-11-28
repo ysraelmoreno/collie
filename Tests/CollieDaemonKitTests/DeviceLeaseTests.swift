@@ -173,7 +173,7 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
         }
     }
 
-    @Test func thePaddockAndAnBayRefuseEachOtherBothWays() async throws {
+    @Test func thePaddockAndABayRefuseEachOtherBothWays() async throws {
         try await withRig { rig, _ in
             #expect(try await rig.open(rig.sp, "emulator-5554").ok)
             let h3 = try await rig.open(rig.sa, "emulator-5554")

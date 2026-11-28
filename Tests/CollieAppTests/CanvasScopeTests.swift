@@ -71,7 +71,7 @@ private struct World {
         #expect(CanvasScope.shownIds(tab: .base, paddock: nil, terminals: w.terminals + [loose], panels: w.panels) == [loose.id])
     }
 
-    @Test func newTerminalOfAnBayIgnoresFramesOfAnotherTab() {
+    @Test func newTerminalOfABayIgnoresFramesOfAnotherTab() {
         let w = World(), s = CanvasState()
         s.shown = w.shown(.base)
         s.place(w.main.id, viewport: vp)

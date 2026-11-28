@@ -120,7 +120,7 @@ struct AutoPinPreferences: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(tr("Baias que aterrissam sozinhos", "Bays that land on their own")).font(.collieUI(14, .semibold)).foregroundStyle(Color.collieText)
+            Text(tr("Baias que aterrissam sozinhas", "Bays that land on their own")).font(.collieUI(14, .semibold)).foregroundStyle(Color.collieText)
             Text(tr("A regra factory.land do collie-work.json (com smoke e áreas) só vale depois que você a fixa aqui. Se o arquivo mudar, as baias voltam a pedir você.",
                     "The collie-work.json factory.land rule (with smoke and areas) only counts once you pin it here. If the file changes, bays ask you again."))
                 .font(.collieMono(12)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)

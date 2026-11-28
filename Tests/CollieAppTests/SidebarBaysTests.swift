@@ -77,7 +77,7 @@ private func groups(_ bays: [Bay], _ terminals: [TerminalRecord], paddock: Paddo
 
     @Test func labelChipAndNeedsOwnerPerState() {
         let all: [Bay.State] = [.ativo, .pronto, .verificando, .bloqueado, .aguardandoPR, .aterrissado, .descartado]
-        #expect(all.map(\.label) == ["ativo", "pronto", "verificando", "bloqueado", "aguardando PR", "aterrissado", "descartado"])
+        #expect(all.map(\.label) == ["ativa", "pronta", "verificando", "bloqueada", "aguardando PR", "aterrissada", "descartada"])
         #expect(all.map(\.chip) == [.ok, .warn, .info, .danger, .info, .muted, .muted])
         #expect(all.filter(\.needsOwner) == [.pronto, .bloqueado])
     }
@@ -86,7 +86,7 @@ private func groups(_ bays: [Bay], _ terminals: [TerminalRecord], paddock: Paddo
         let s = try JSONDecoder().decode([Bay.State].self, from: Data(#"["voando"]"#.utf8))
         #expect(s == [.ativo])
         #expect(s.first?.chip == .ok)
-        #expect(s.first?.label == "ativo")
+        #expect(s.first?.label == "ativa")
     }
 
     @Test func missingWorktreeIsAWarningChip() {

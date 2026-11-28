@@ -128,7 +128,7 @@ private func titles(_ m: MemoryService, _ cwd: URL, _ query: String) async throw
         #expect(await r.mem.repo(for: r.y.path) === shared)   // the other bay still shares
     }
 
-    @Test func routerMapsAnBayItMadeAndForgetsItOnDrop() async throws {
+    @Test func routerMapsABayItMadeAndForgetsItOnDrop() async throws {
         let f = try FakeHome(git: true, socket: false)
         let d = try Daemon(config: testConfig(Paths(root: f.collie), UUID()))
         try await d.start()

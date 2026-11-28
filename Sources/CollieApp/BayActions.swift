@@ -56,7 +56,7 @@ extension ChipKind {
     }
 }
 
-/// The "Novo bay" sheet's state: a free name, its slug (the daemon's rule, `LaneWorktree.validate(bay:)`), and why
+/// The "Nova baia" sheet's state: a free name, its slug (the daemon's rule, `LaneWorktree.validate(bay:)`), and why
 /// it cannot be created yet. `taken`: the names of the repository's bays (one worktree folder per name).
 struct NewBayForm: Equatable {
     var name = ""
@@ -87,12 +87,12 @@ struct NewBayForm: Equatable {
     }
     var canSubmit: Bool { error == nil }
 
-    static let explanation = tr(
+    static var explanation: String { tr(
         "Uma baia é uma segunda worktree dentro deste cercado, para um contexto de trabalho que dura (uma feature, um bug): o agente comum usa a worktree do cercado, o field é a worktree curta de um terminal.",
-        "A bay is a second worktree inside this paddock, for work that lasts (a feature, a bug): a plain agent uses the paddock's worktree, a field is one terminal's short worktree.")
+        "A bay is a second worktree inside this paddock, for work that lasts (a feature, a bug): a plain agent uses the paddock's worktree, a field is one terminal's short worktree.") }
 }
 
-/// The "Novo bay" sheet: name, the slug it becomes, the three ways to work side by side, Criar.
+/// The "Nova baia" sheet: name, the slug it becomes, the three ways to work side by side, Criar.
 struct NewBaySheet: View {
     let actions: BayActions
     let paddock: Paddock
@@ -226,8 +226,8 @@ struct NewBaySheet: View {
                 do {
                     let kept = try await dropOp(bay.paddockId, bay.name)
                     message = kept.isEmpty
-                        ? tr("Baia \(bay.name) descartado. Nada a guardar.", "Bay \(bay.name) discarded. Nothing to keep.")
-                        : tr("Baia \(bay.name) descartado. Patch guardado em \(kept.joined(separator: ", ")).",
+                        ? tr("Baia \(bay.name) descartada. Nada a guardar.", "Bay \(bay.name) discarded. Nothing to keep.")
+                        : tr("Baia \(bay.name) descartada. Patch guardado em \(kept.joined(separator: ", ")).",
                              "Bay \(bay.name) discarded. Patch kept at \(kept.joined(separator: ", ")).")
                     tabs.pick(.todos, paddock: bay.paddockId)
                 } catch { message = Self.text(error) }

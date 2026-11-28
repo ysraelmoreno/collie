@@ -1188,7 +1188,7 @@ actor CommandRouter {
             await registry.remove(rec.id)
             await auth.revoke(rec.id)
             AgentLaunch.removeHooks(for: rec.id, in: hooksDir)
-            throw ProtocolError(code: .invalidArgs, message: "a baia de '\(rec.name)' foi descartado durante o summon: o terminal não foi criado")
+            throw ProtocolError(code: .invalidArgs, message: "a baia de '\(rec.name)' foi descartada durante o summon: o terminal não foi criado")
         }
         if let i = ws.terminals.firstIndex(where: { $0.id == rec.id }) { ws.terminals[i] = rec } else { ws.terminals.append(rec) }
         try await persist()

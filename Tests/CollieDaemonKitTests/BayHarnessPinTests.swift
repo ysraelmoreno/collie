@@ -134,7 +134,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
         }
     }
 
-    @Test func adoptFromAnBayTerminalSwapsOnlyTheBays() async throws {
+    @Test func adoptFromABayTerminalSwapsOnlyTheBays() async throws {
         try await withRig { r in
             #expect(try await r.mode(r.s) == "block")
             let repo = try await r.repoFile()

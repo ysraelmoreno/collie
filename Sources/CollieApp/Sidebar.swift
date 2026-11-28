@@ -16,7 +16,7 @@ struct Sidebar: View {
     @State private var folded: Set<UUID> = []
     @State private var showLots = false
     @State private var showFactory = false
-    /// Non-nil: the "Novo bay" sheet is open for that paddock.
+    /// Non-nil: the "Nova baia" sheet is open for that paddock.
     @State private var newBayIn: Paddock?
     /// `admin.bay.list` of the current paddock (which worktrees are missing); reloaded as its bays change.
     @State private var bayInfos: [BayInfo] = []

@@ -449,3 +449,43 @@ private func obj(_ out: Response) -> [String: JSONValue] {
         }
     }
 }
+
+/// f6-1: the owner's push runs only `<common>/hooks`, never a `core.hooksPath` the agent writes (spec bays-6/f6-1).
+extension BayPRHooksTests {
+    @Test func huskyPrePushInTheWorkingTreeNeverRuns() async throws {
+        try await withRig { r in
+            try await r.makeBay()
+            let sentinel = r.f.home.appendingPathComponent("husky-ran")
+            try r.git(["config", "core.hooksPath", ".husky"])
+            try r.hook(r.f.paddock.appendingPathComponent(".husky/pre-push"), "touch '\(sentinel.path)'")
+            let out = try await r.admin()
+            #expect(out.ok, "\(out)")
+            #expect(!FileManager.default.fileExists(atPath: sentinel.path))
+            guard case .string(let w)? = obj(out)["hooksIgnored"] else { Issue.record("no hooksIgnored: \(out)"); return }
+            #expect(w.contains(".husky"), "\(w)")
+            #expect(try await r.refs().count == 1)
+        }
+    }
+
+    @Test func commonHooksPrePushRuns() async throws {
+        try await withRig { r in
+            try await r.makeBay()
+            let sentinel = r.f.home.appendingPathComponent("common-ran")
+            try r.hook(r.hooks.appendingPathComponent("pre-push"), "touch '\(sentinel.path)'")
+            let out = try await r.admin()
+            #expect(out.ok, "\(out)")
+            #expect(FileManager.default.fileExists(atPath: sentinel.path))
+            #expect(obj(out)["hooksIgnored"] == nil, "\(out)")
+        }
+    }
+
+    @Test func trustedPrePushFailureFailsThePush() async throws {
+        try await withRig { r in
+            try await r.makeBay()
+            try r.hook(r.hooks.appendingPathComponent("pre-push"), "echo 'trusted hook says no' >&2; exit 1")
+            let out = try await r.admin()
+            #expect(!out.ok && out.error?.message.contains("trusted hook says no") == true, "\(out)")
+            #expect(try await r.refs().isEmpty)
+        }
+    }
+}

@@ -69,12 +69,27 @@ extension CommandRouter {
         // the fetch URL (not the push one): it names the provider; parsing drops any credential
         let fetch = await out(["remote", "get-url", remote]).flatMap(GitRemote.parse)
 
+        // f6-1: the repo's hooks run only from `<common>/hooks` (closed to the agent's sandbox); that dir is then pinned by
+        // `-c core.hooksPath` so config changed after this check can't redirect it. Any other dir: the push runs without hooks.
+        // Decision: `hooksIgnored` only when the ignored dir exists (no folder, no hook skipped, nothing to warn about).
+        let paths = (try? await GitRunner.$sandbox.withValue(nil) {
+            try await GitRunner.run(["rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-common-dir"],
+                                    in: dir, timeout: .seconds(10), repoHooks: true)
+        }).flatMap { $0.status == 0 ? $0.stdout.split(separator: "\n").map(String.init) : nil } ?? []
+        let hooksDir = paths.first ?? ""
+        let trusted = paths.count == 2 && BayPRHooks.trusted(hooksDir: hooksDir, commonDir: paths[1])
+        let pinned = trusted ? BayPRHooks.real(hooksDir).map { ["-c", "core.hooksPath=\($0)"] } ?? [] : []
+        let hooksIgnored = !trusted && !hooksDir.isEmpty && FileManager.default.fileExists(atPath: hooksDir)
+            ? tr("os hooks do repositório (\(hooksDir)) ficam fora do .git e não foram executados; rode-os você no terminal",
+                 "the repository's hooks (\(hooksDir)) sit outside .git and were not run; run them yourself in the terminal")
+            : nil
+
         let pushed: ProcessResult
         do {
             pushed = try await GitRunner.$sandbox.withValue(nil) {
-                try await GitRunner.run(["-c", "push.followTags=false", "-c", "push.recurseSubmodules=no",
-                                         "push", remote, "refs/heads/\(branch):refs/heads/\(branch)"],
-                                        in: dir, timeout: .seconds(120), cap: Self.bayPushCap, repoHooks: true)
+                try await GitRunner.run(pinned + ["-c", "push.followTags=false", "-c", "push.recurseSubmodules=no",
+                                                  "push", remote, "refs/heads/\(branch):refs/heads/\(branch)"],
+                                        in: dir, timeout: .seconds(120), cap: Self.bayPushCap, repoHooks: trusted)
             }
         } catch { throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)") }
         let raw = pushed.stderr + "\n" + pushed.stdout
@@ -125,6 +140,7 @@ extension CommandRouter {
                                       "output": .string(shown), "remote": .string(remote), "pushedHead": .string(String(head.prefix(12)))]
         if let url { o["url"] = .string(url) }
         if let remotePage { o["remotePage"] = .string(remotePage) }
+        if let hooksIgnored { o["hooksIgnored"] = .string(hooksIgnored) }
         return .object(o)
     }
 }

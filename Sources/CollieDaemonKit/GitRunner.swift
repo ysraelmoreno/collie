@@ -34,8 +34,8 @@ enum GitRunner {
         // an `ext::` remote (a command as transport), never one the daemon needs.
         // ponytail: other planted config (filters, sshCommand, gpg.program) still runs; sandboxed for an open terminal's request
         // p6-3: `repoHooks` (only the owner's `admin.bay.pr` push): the repository's own hooks run (its `pre-push` refusal
-        // is shown, never bypassed). ponytail: agent-writable code runs as the daemon on the owner's click, as a push from
-        // the owner's own shell would; a sandboxed push needs a profile of its own.
+        // is shown, never bypassed). f6-1: the caller turns it on only for `<common>/hooks` (`BayPRHooks.trusted`), never a
+        // hooks dir the agent writes.
         let hooks = repoHooks ? [] : ["-c", "core.hooksPath=/dev/null"]
         let args = executable.lastPathComponent == "git"
             ? hooks + ["-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never",

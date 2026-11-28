@@ -245,8 +245,8 @@ struct ContentView: View {
     @State private var historyOpener: HistoryOpener?
     /// w2-3: the paddock's canvas tab, shared by the canvas, the tab bar, the sidebar and the new-terminal sheet.
     @State private var tabs: TabViewport
-    /// w2-4: the andar actions over `tabs`.
-    @State private var andarActions: AndarActions
+    /// w2-4: the bay actions over `tabs`.
+    @State private var bayActions: BayActions
     @Binding var paletteOpen: Bool
     @Binding var herdsOpen: Bool
     @AppStorage(CollieApp.sidebarCollapsedKey) private var sidebarCollapsed = false
@@ -269,11 +269,11 @@ struct ContentView: View {
         case loops(LoopsTab)
         /// ⌘K's Lotes… and Fábrica… (the sidebar ⋯ menu's, for the current paddock).
         case lots, factory(UUID)
-        /// w2-6: ⌘K's "Novo andar…".
-        case newAndar(Paddock)
+        /// w2-6: ⌘K's "Novo bay…".
+        case newBay(Paddock)
         var id: String {
             switch self {
-            case .newAndar(let p): "new andar \(p.id)"
+            case .newBay(let p): "new bay \(p.id)"
             case .tour: "tour"
             case .loops: "loops"
             case .lots: "lots"
@@ -312,7 +312,7 @@ struct ContentView: View {
         _paddocks = State(initialValue: PaddockActions(client: client))
         let tabs = TabViewport()
         _tabs = State(initialValue: tabs)
-        _andarActions = State(initialValue: AndarActions(client: client, tabs: tabs))
+        _bayActions = State(initialValue: BayActions(client: client, tabs: tabs))
         _store = State(initialValue: PanelViewStore(panels: { client.panels }, context: { panel in
             PanelHostContext(panel: panel, root: Config.root, workspaceId: client.workspaceId,
                              call: { cmd, args throws(ProtocolError) in try await client.adminCall(cmd, args) },
@@ -367,10 +367,10 @@ struct ContentView: View {
         }
     }
 
-    /// w2-3: a new terminal goes into the andar of the andar tab shown (`NewAgentTarget`); the base otherwise.
-    private var newAgentAndar: Andar? {
+    /// w2-3: a new terminal goes into the bay of the bay tab shown (`NewAgentTarget`); the base otherwise.
+    private var newAgentBay: Bay? {
         let p = client.paddocks.first { $0.id == client.currentPaddock }
-        return NewAgentTarget.andar(for: tabs.tab(paddock: p, andares: client.andares)).flatMap { id in client.andares.first { $0.id == id } }
+        return NewAgentTarget.bay(for: tabs.tab(paddock: p, bays: client.bays)).flatMap { id in client.bays.first { $0.id == id } }
     }
 
     private var shell: ShellContext {
@@ -386,7 +386,7 @@ struct ContentView: View {
                      historyNotice: { historyOpener?.message }, onOpenLoops: { sheet = .loops($0) },
                      fetchHistory: { [client] in try await HistoryOpener.archive($0, client: client) },
                      zoom: { [canvas, viewport] in canvas.zoom(by: $0, around: CGPoint(x: viewport.width / 2, y: viewport.height / 2)) },
-                     tabs: tabs, andar: andarActions)
+                     tabs: tabs, bay: bayActions)
     }
 
     /// The tour's button, once the tour sheet has closed: the same entries as the sidebar, the palette and the menus.
@@ -434,7 +434,7 @@ struct ContentView: View {
                 PaletteCommand(id: "paddock.pasture", title: tr("Ir para o Pasto", "Go to the Pasture"), run: { paddocks.select(nil) })]
             + client.paddocks.map { f in PaletteCommand(id: "paddock.\(f.id)", title: tr("Ir para o cercado \(f.name)", "Go to paddock \(f.name)"), run: { paddocks.select(f.id) }) }
             + (client.paddocks.first { $0.id == client.currentPaddock }.map(paddocks.commands) ?? [])
-        return head + andarCommands + tail(s)
+        return head + bayCommands + tail(s)
     }
 
     private func tail(_ s: ShellContext) -> [PaletteCommand] {
@@ -455,13 +455,13 @@ struct ContentView: View {
             }
     }
 
-    /// w2-6: go to an andar / Todos / the base, "Novo andar…", and the selected andar's enabled `AndarAction`s.
-    private var andarCommands: [PaletteCommand] {
+    /// w2-6: go to a bay / Todos / the base, "Novo bay…", and the selected bay's enabled `BayAction`s.
+    private var bayCommands: [PaletteCommand] {
         let p = client.paddocks.first { $0.id == client.currentPaddock }
-        let selected: Andar? = if case .andar(let id) = tabs.tab(paddock: p, andares: client.andares) { client.andares.first { $0.id == id } } else { nil }
-        return AndarPalette.commands(andares: client.andares, paddock: p, select: { [tabs] in tabs.pick($0, paddock: p?.id) },
-                                     newAndar: { if let p { sheet = .newAndar(p) } }, selected: selected,
-                                     perform: { [andarActions] act, a in if let n = andarActions.perform(act, on: a) { andarActions.message = n } })
+        let selected: Bay? = if case .bay(let id) = tabs.tab(paddock: p, bays: client.bays) { client.bays.first { $0.id == id } } else { nil }
+        return BayPalette.commands(bays: client.bays, paddock: p, select: { [tabs] in tabs.pick($0, paddock: p?.id) },
+                                     newBay: { if let p { sheet = .newBay(p) } }, selected: selected,
+                                     perform: { [bayActions] act, a in if let n = bayActions.perform(act, on: a) { bayActions.message = n } })
     }
 
     /// The current paddock when it can be a factory one (a git paddock: the Pasture and folders cannot).
@@ -488,7 +488,7 @@ struct ContentView: View {
         // Built once: the shell only adds the sidebar beside it, so collapsing it or opening Preferências keeps the canvas.
         Shell(ctx: shell, collapsed: $sidebarCollapsed) {
             DockShell(client: client, store: store) {
-                CanvasView(client: client, canvas: canvas, root: Config.root, store: store, tabs: tabs, andar: andarActions,
+                CanvasView(client: client, canvas: canvas, root: Config.root, store: store, tabs: tabs, bay: bayActions,
                            onNewTerminal: { sheet = .newTerminal($0) }, onOpenPanel: { sheet = .openPanel($0) },
                            onEdit: { sheet = .edit($0) },
                            onApplyHerd: { sheet = .herds($0, nil) }, onSaveHerd: { sheet = .saveHerd },
@@ -515,7 +515,7 @@ struct ContentView: View {
         .task(id: client.state == .connected) { if client.state == .connected { _ = await LanguagePreference.sync(client) } }
         .task(id: client.state == .connected) { if client.state == .connected { await usage.poll(client) } }
         .task { bundledBuild = await Task.detached { BuildID.of(URL(fileURLWithPath: Config.collied)) }.value }
-        .task { andarActions.spawnOp = { _ in sheet = .newTerminal(nil) } }   // w2-4: the andar tab is already picked
+        .task { bayActions.spawnOp = { _ in sheet = .newTerminal(nil) } }   // w2-4: the bay tab is already picked
         .onChange(of: client.badges) { SparkleUpdater.shared.releaseIfIdle() }   // a held relaunch goes once nobody is working
         .task {   // the updater (Sparkle): its relaunch waits for working agents; a local build starts nothing
             SparkleUpdater.shared.busy = { [client] in UpdateModel.activity(terminals: client.terminals, badges: client.badges).busy }
@@ -534,7 +534,7 @@ struct ContentView: View {
         }   // stale install error
         .sheet(item: $sheet, onDismiss: runTourAction) { k in
             switch k {
-            case .newTerminal(let p): TerminalSheet(client: client, canvas: canvas, mode: .create(at: p), andar: newAgentAndar)
+            case .newTerminal(let p): TerminalSheet(client: client, canvas: canvas, mode: .create(at: p), bay: newAgentBay)
             case .edit(let id):
                 if let t = client.terminals.first(where: { $0.id == id }) { TerminalSheet(client: client, canvas: canvas, mode: .edit(t)) }
                 else { Color.clear.onAppear { sheet = nil } }   // the terminal is gone: nothing to edit
@@ -543,7 +543,7 @@ struct ContentView: View {
             case .tour: FeatureTourView(store: tour) { tourAction = $0 }
             case .loops(let tab): LoopsSheet(ctx: shell, initial: tab)
             case .lots: LotsSheet(client: client) { sheet = nil }
-            case .newAndar(let p): NewAndarSheet(actions: andarActions, paddock: p) { sheet = nil }
+            case .newBay(let p): NewBaySheet(actions: bayActions, paddock: p) { sheet = nil }
             case .factory(let id):
                 if let p = client.paddocks.first(where: { $0.id == id }) {
                     VStack(alignment: .trailing, spacing: 12) {
@@ -633,7 +633,7 @@ struct ContentView: View {
                 if let t = client.terminals.first(where: { $0.id == id }), t.paddockId != client.currentPaddock {
                     paddocks.select(t.paddockId)
                 }
-                // w2-6: then the tab of its context (an andar's terminal is off the base tab; w2-7: a panel an andar's
+                // w2-6: then the tab of its context (a bay's terminal is off the base tab; w2-7: a panel a bay's
                 // agent opened too), entered now so the canvas sync does not restore that tab's old view over the centering below
                 tabs.reveal(id, client: client, canvas: canvas, viewport: viewport)
                 guard let f = canvas.frames[id] else { return }

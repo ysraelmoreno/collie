@@ -22,7 +22,7 @@ extension CommandRouter {
         switch r.command {
         case "summon": return try await summon(r, by: me)
         case "field.list", "field.land", "field.drop": return try await fieldCommand(r, by: me)
-        case "andar.new", "andar.list", "andar.get", "andar.drop", "andar.ready", "andar.land", "andar.cancel": return try await andarCommand(r, by: me)
+        case "bay.new", "bay.list", "bay.get", "bay.drop", "bay.ready", "bay.land", "bay.cancel": return try await bayCommand(r, by: me)
         case "dismiss":
             let t = try peer("target")
             // a sub-Shepherd only by the one that summoned it; its own summoned go first (the app's Shepherd never)
@@ -110,9 +110,9 @@ extension CommandRouter {
     /// its folder and its project, so its sandbox is the lane's (strict, closed to the paddock's worktree and the other lanes).
     /// `scratch` (F2 X1, the loop's own; no request carries it): a reviewer, born in that empty folder the daemon made,
     /// as its folder and its project: never the worktree, so nothing the judged agent committed loads there.
-    /// `loopAndar` (w3-1, the loop's own; no request carries it): an andar loop's agent, born in that andar's worktree
-    /// with its `andarId`, as `summon --andar` puts one (claimed the same: never into an andar being dropped).
-    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil, loopAndar: Andar? = nil) async throws -> JSONValue {
+    /// `loopBay` (w3-1, the loop's own; no request carries it): a bay loop's agent, born in that bay's worktree
+    /// with its `bayId`, as `summon --bay` puts one (claimed the same: never into a bay being dropped).
+    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil, loopBay: Bay? = nil) async throws -> JSONValue {
         let name = try need(r, "name")
         try refuseFree(r)
         try refuseFreeSummoner(me)
@@ -149,11 +149,11 @@ extension CommandRouter {
         }
         _ = try connectTargets(r, by: me)   // before the launch: a refused target creates nothing
         // F4: `--field` (or the paddock's `fields.default`): checked before anything is made; never for the loop's own
-        // andares a2: `--andar` (an existing andar of the paddock), checked before anything is made; no field with it
-        let andarPick = try loopAndar.map { a throws(ProtocolError) in try loopAndarPick(a, by: me) }
-            ?? (lane == nil && scratch == nil ? try andarWanted(r, by: me, asShepherd: asShepherd) : nil)
-        defer { if let a = andarPick?.andar { Self.unmark(&andarSummoning, a.id) } }   // x4: marked by `andarWanted`
-        let fieldPick = lane == nil && scratch == nil && andarPick == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil
+        // bays a2: `--bay` (an existing bay of the paddock), checked before anything is made; no field with it
+        let bayPick = try loopBay.map { a throws(ProtocolError) in try loopBayPick(a, by: me) }
+            ?? (lane == nil && scratch == nil ? try bayWanted(r, by: me, asShepherd: asShepherd) : nil)
+        defer { if let a = bayPick?.bay { Self.unmark(&baySummoning, a.id) } }   // x4: marked by `bayWanted`
+        let fieldPick = lane == nil && scratch == nil && bayPick == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil
         let id = UUID()
         var fieldLane: Lane?
         var paddockId = me.paddockId, cwd = me.cwd
@@ -190,11 +190,11 @@ extension CommandRouter {
                 }
             } catch { await unfield(id, fl, paddock: fieldPick.paddock); throw error }
         }
-        if let andarPick {
-            // a2: the andar's worktree (the daemon made it), vetted as a lane: the same strict profile; never created here
-            cwd = try Self.vetLane(URL(fileURLWithPath: andarPick.path), paddock: andarPick.paddock).path
+        if let bayPick {
+            // a2: the bay's worktree (the daemon made it), vetted as a lane: the same strict profile; never created here
+            cwd = try Self.vetLane(URL(fileURLWithPath: bayPick.path), paddock: bayPick.paddock).path
             guard ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir).path == cwd else {
-                throw ProtocolError(code: .unavailable, message: "andar \(cwd) is not its own project root")
+                throw ProtocolError(code: .unavailable, message: "bay \(cwd) is not its own project root")
             }
         }
         if let scratch {
@@ -206,7 +206,7 @@ extension CommandRouter {
         }
         // DX backlog 15, strict mode: outside the project only into a folder the user released to this Shepherd; else a card
         var anywhere = startedOpen(me)
-        if lane == nil, scratch == nil, fieldLane == nil, andarPick == nil, !anywhere, !ProjectRoot.contains(cwd, root: allowed) {
+        if lane == nil, scratch == nil, fieldLane == nil, bayPick == nil, !anywhere, !ProjectRoot.contains(cwd, root: allowed) {
             let released = SandboxGrantStore.applicable(sandboxGrants, terminal: me.id, project: me.projectRoot, lot: ws.lot(of: me.id)?.id)
                 .contains { $0.access == .write && ProjectRoot.contains(cwd, root: URL(fileURLWithPath: $0.path)) }
             guard released else {
@@ -218,12 +218,12 @@ extension CommandRouter {
             }
             anywhere = true
         }
-        let root = lane != nil || scratch != nil || fieldLane != nil || andarPick != nil ? URL(fileURLWithPath: cwd)
+        let root = lane != nil || scratch != nil || fieldLane != nil || bayPick != nil ? URL(fileURLWithPath: cwd)
             : try childProject(cwd: cwd, paddock: ws.paddocks.first { $0.id == paddockId }, allowed: allowed, open: anywhere)
         var rec = TerminalRecord(id: id, name: name, preset: preset, command: command,
                                  cwd: cwd, isShepherd: false, paddockId: paddockId, projectRoot: root.path)
         if let fl = fieldLane { rec.field = FieldRef(name: name, branch: fl.branch, base: fl.base, path: cwd) }
-        rec.andarId = andarPick?.andar.id
+        rec.bayId = bayPick?.bay.id
         rec.model = model
         rec.isShepherd = asShepherd   // before the launch: COLLIE_SHEPHERD and the Shepherd orientation come with the first session
         rec.summonedBy = me.id
@@ -234,7 +234,7 @@ extension CommandRouter {
         if scratch != nil { loopReviewers.insert(rec.id) }
         defer { if scratch != nil, !born { loopReviewers.remove(rec.id) } }
         var result: [String: JSONValue]
-        if andarPick != nil { await fieldProbe?("summon.andar") }   // tests: a drop injected between the summon's awaits
+        if bayPick != nil { await fieldProbe?("summon.bay") }   // tests: a drop injected between the summon's awaits
         do {
             result = try await launch(rec)
             try await ensurePaddock(of: rec)
@@ -252,7 +252,7 @@ extension CommandRouter {
             // F2 W1: a reviewer joins no lot (no lot_board of the judged agent's group, reviewerNoMcp)
             if scratch == nil, let l = ws.lot(of: me.id) { try await place([rec.id], in: l.id); result["lot"] = .string(l.name) }   // grouping, never reach
         } catch { await unfield(rec.id, fieldLane, paddock: fieldPick?.paddock); try? await remove(rec); throw error }
-        if let a = andarPick?.andar { result["andar"] = .object(["name": .string(a.name), "branch": .string(a.branch), "path": .string(cwd)]) }
+        if let a = bayPick?.bay { result["bay"] = .object(["name": .string(a.name), "branch": .string(a.branch), "path": .string(cwd)]) }
         if let fl = fieldLane { result["field"] = .object(["name": .string(name), "branch": .string(fl.branch), "path": .string(cwd)]) }
         if let p = str(r, "prompt"), !p.isEmpty {
             // the summon exists either way: report, don't fail (a retry would hit "already exists")

@@ -26,9 +26,9 @@ struct AutoPinStatus: Equatable {
                 if case .array(let d)? = a[k] { d.compactMap { if case .string(let x) = $0 { x } else { nil } } } else { [] }
             }
             let deny = strings("denyPaths"), allow = strings("allowPaths")
-            // r5-10: where auto counts, before the pin button; none listed: every andar asks
+            // r5-10: where auto counts, before the pin button; none listed: every bay asks
             s.rule = tr("até \(Int(f)) arquivos e \(Int(l)) linhas", "up to \(Int(f)) files and \(Int(l)) lines")
-                + (allow.isEmpty ? tr(", sem allowPaths: todo andar pede você", ", no allowPaths: every andar asks you")
+                + (allow.isEmpty ? tr(", sem allowPaths: toda baia pede você", ", no allowPaths: every bay asks you")
                                  : tr(", só em ", ", only in ") + allow.joined(separator: " "))
                 + (deny.isEmpty ? "" : tr(", nunca ", ", never ") + deny.joined(separator: " "))
         }
@@ -65,12 +65,12 @@ struct AutoPinStatus: Equatable {
     var line: String {
         guard pinned else {
             return rule.map { tr("Não fixada. O arquivo propõe: \($0)", "Not pinned. The file proposes: \($0)") }
-                ?? tr("Sem regra auto no collie-work.json: todo andar pede você.", "No auto rule in collie-work.json: every andar asks you.")
+                ?? tr("Sem regra auto no collie-work.json: toda baia pede você.", "No auto rule in collie-work.json: every bay asks you.")
         }
         let id = hash12.map { " (\($0))" } ?? ""
         if matches == true { return tr("Fixada\(id): \(rule ?? "")", "Pinned\(id): \(rule ?? "")") }
-        return tr("Atenção: a regra do collie-work.json mudou depois de fixada\(id). Os andares pedem você até fixar de novo.",
-                  "Warning: the collie-work.json rule changed after it was pinned\(id). Andares ask you until you pin it again.")
+        return tr("Atenção: a regra do collie-work.json mudou depois de fixada\(id). As baias pedem você até fixar de novo.",
+                  "Warning: the collie-work.json rule changed after it was pinned\(id). Bays ask you until you pin it again.")
     }
     var warns: Bool { pinned && matches != true }
 }
@@ -120,9 +120,9 @@ struct AutoPinPreferences: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(tr("Andares que aterrissam sozinhos", "Andares that land on their own")).font(.collieUI(14, .semibold)).foregroundStyle(Color.collieText)
-            Text(tr("A regra factory.land do collie-work.json (com smoke e áreas) só vale depois que você a fixa aqui. Se o arquivo mudar, os andares voltam a pedir você.",
-                    "The collie-work.json factory.land rule (with smoke and areas) only counts once you pin it here. If the file changes, andares ask you again."))
+            Text(tr("Baias que aterrissam sozinhos", "Bays that land on their own")).font(.collieUI(14, .semibold)).foregroundStyle(Color.collieText)
+            Text(tr("A regra factory.land do collie-work.json (com smoke e áreas) só vale depois que você a fixa aqui. Se o arquivo mudar, as baias voltam a pedir você.",
+                    "The collie-work.json factory.land rule (with smoke and areas) only counts once you pin it here. If the file changes, bays ask you again."))
                 .font(.collieMono(12)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
             ForEach(paddocks) { p in
                 VStack(alignment: .leading, spacing: 4) {

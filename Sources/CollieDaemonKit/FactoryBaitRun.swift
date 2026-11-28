@@ -117,14 +117,14 @@ enum FactoryBaitRun {
     }
 
     /// x4: the commit a bait run copies: the repository's adopted harness base (`HarnessPin`, `harness adopt`). With none,
-    /// the HEAD of a main checkout only: a linked worktree (a paddock, field or andar) is where agents commit, so its
+    /// the HEAD of a main checkout only: a linked worktree (a paddock, field or bay) is where agents commit, so its
     /// HEAD is never taken. nil: the clone's own HEAD (a main checkout without a base).
     static func baitBase(root: URL, daemonRoot: URL) async throws(ProtocolError) -> String? {
         if let f = await HarnessPin.repoFile(root: root, daemonRoot: daemonRoot), let pin = HarnessPin.load(f) { return pin.head }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path, isDirectory: &isDir), isDir.boolValue else {
-            throw ProtocolError(code: .invalidArgs, message: tr("bait run recusado: \(root.path) é uma worktree (cercado, field ou andar) e o repositório não tem base adotada; rode do checkout principal ou adote a base com `collie harness adopt`",
-                                                                "bait run refused: \(root.path) is a worktree (paddock, field or andar) and the repository has no adopted base; run it from the main checkout or adopt the base with `collie harness adopt`"))
+            throw ProtocolError(code: .invalidArgs, message: tr("bait run recusado: \(root.path) é uma worktree (cercado, field ou baia) e o repositório não tem base adotada; rode do checkout principal ou adote a base com `collie harness adopt`",
+                                                                "bait run refused: \(root.path) is a worktree (paddock, field or bay) and the repository has no adopted base; run it from the main checkout or adopt the base with `collie harness adopt`"))
         }
         return nil
     }

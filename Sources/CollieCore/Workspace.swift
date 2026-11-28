@@ -45,8 +45,8 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
     public var summonedBy: UUID?
     /// Fields: the agent's own worktree (`summon --field`); nil: none, or a record from before fields.
     public var field: FieldRef?
-    /// Andares (a2): the andar it works in (`summon --andar`); nil: none, or a record from before andares.
-    public var andarId: UUID?
+    /// Bays (a2): the bay it works in (`summon --bay`); nil: none, or a record from before bays.
+    public var bayId: UUID?
     /// n3 (network): `summon --net` (or `network.attach --target term:<id>` before it starts): it is launched with the
     /// capture proxy and CA in its environment (session `term:<id>`). nil: no, or a record from before this field.
     public var net: Bool?
@@ -56,7 +56,7 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
         self.cwd = cwd; self.isShepherd = isShepherd; self.paddockId = paddockId
         self.sandbox = sandbox; self.projectRoot = projectRoot
     }
-    private enum CodingKeys: String, CodingKey { case id, name, preset, command, cwd, isShepherd, paddockId, sandbox, projectRoot, startMode, model, summonedBy, field, andarId, net }
+    private enum CodingKeys: String, CodingKey { case id, name, preset, command, cwd, isShepherd, paddockId, sandbox, projectRoot, startMode, model, summonedBy, field, bayId, net }
     private enum Legacy: String, CodingKey { case isMaestro, floorId }   // before the herding vocabulary
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self), l = try d.container(keyedBy: Legacy.self)
@@ -71,7 +71,7 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
         model = try? c.decodeIfPresent(String.self, forKey: .model)
         summonedBy = try? c.decodeIfPresent(UUID.self, forKey: .summonedBy)
         field = try? c.decodeIfPresent(FieldRef.self, forKey: .field)
-        andarId = try? c.decodeIfPresent(UUID.self, forKey: .andarId)
+        bayId = try? c.decodeIfPresent(UUID.self, forKey: .bayId)
         net = try? c.decodeIfPresent(Bool.self, forKey: .net)
     }
 }
@@ -86,12 +86,12 @@ public struct FieldRef: Codable, Sendable, Equatable {
     }
 }
 
-/// Andares: a long work context inside a paddock, its own worktree `<repo>/.collie/paddocks/andar-<name>` on
-/// `collie/andar/<name>`, cut from the commit `base`. Kept in the workspace so it outlives a daemon restart.
-public struct Andar: Codable, Sendable, Equatable {
+/// Bays: a long work context inside a paddock, its own worktree `<repo>/.collie/paddocks/bay-<name>` on
+/// `collie/bay/<name>`, cut from the commit `base`. Kept in the workspace so it outlives a daemon restart.
+public struct Bay: Codable, Sendable, Equatable {
     public enum State: String, Codable, Sendable, CaseIterable {
         case ativo, pronto, verificando, bloqueado, aguardandoPR, aterrissado, descartado
-        /// An unknown value (a newer build's state) is `ativo`: the andar stays, the workspace loads.
+        /// An unknown value (a newer build's state) is `ativo`: the bay stays, the workspace loads.
         public init(from d: Decoder) throws { self = State(rawValue: try d.singleValueContainer().decode(String.self)) ?? .ativo }
         /// l4-1: the allowed moves; `aterrissado` and `descartado` are final, every live state may be dropped.
         public func canGo(to next: State) -> Bool {
@@ -105,7 +105,7 @@ public struct Andar: Codable, Sendable, Equatable {
             case .aterrissado, .descartado: return false
             }
         }
-        /// The chip's text (moved here from the app's `AndarActions.swift`).
+        /// The chip's text (moved here from the app's `BayActions.swift`).
         public var label: String {
             switch self {
             case .ativo: tr("ativo", "active")
@@ -119,15 +119,15 @@ public struct Andar: Codable, Sendable, Equatable {
         }
     }
     public var id: UUID, name: String, paddockId: UUID, branch: String, base: String, path: String, createdAt: Date, state: State
-    /// x4: the worktree's own git dir (`<common>/worktrees/andar-<name>`) as git made it; nil on a record older than x4.
+    /// x4: the worktree's own git dir (`<common>/worktrees/bay-<name>`) as git made it; nil on a record older than x4.
     public var gitDir: String? = nil
     /// l4-1: why it is `bloqueado`; set only with that state (`go`), nil otherwise or on a record from before l4-1.
-    /// l4-15: also on a final andar (`descartado`, `aterrissado`), the start repair's warning about its landing marker.
-    public var blockedReason: AndarBlock? = nil
+    /// l4-15: also on a final bay (`descartado`, `aterrissado`), the start repair's warning about its landing marker.
+    public var blockedReason: BayBlock? = nil
     /// l4-1: the last green pre-check; kept across states (only a new pre-check replaces it), nil when none.
-    public var precheck: AndarPrecheck? = nil
+    public var precheck: BayPrecheck? = nil
     /// r5-4: the card of the last landing that asked the owner; nil when none (or unreadable).
-    public var decision: AndarDecision? = nil
+    public var decision: BayDecision? = nil
     public init(id: UUID = UUID(), name: String, paddockId: UUID, branch: String, base: String, path: String,
                 createdAt: Date, state: State = .ativo, gitDir: String? = nil) {
         self.id = id; self.name = name; self.paddockId = paddockId; self.branch = branch; self.base = base
@@ -141,15 +141,15 @@ public struct Andar: Codable, Sendable, Equatable {
         base = try c.decode(String.self, forKey: .base); path = try c.decode(String.self, forKey: .path)
         createdAt = try c.decode(Date.self, forKey: .createdAt); state = try c.decode(State.self, forKey: .state)
         gitDir = try c.decodeIfPresent(String.self, forKey: .gitDir)
-        // unreadable: nil, never the andar lost for one field
-        blockedReason = try? c.decodeIfPresent(AndarBlock.self, forKey: .blockedReason)
-        precheck = try? c.decodeIfPresent(AndarPrecheck.self, forKey: .precheck)
-        decision = try? c.decodeIfPresent(AndarDecision.self, forKey: .decision)
+        // unreadable: nil, never the bay lost for one field
+        blockedReason = try? c.decodeIfPresent(BayBlock.self, forKey: .blockedReason)
+        precheck = try? c.decodeIfPresent(BayPrecheck.self, forKey: .precheck)
+        decision = try? c.decodeIfPresent(BayDecision.self, forKey: .decision)
     }
     /// l4-1: moves to `next` when `canGo` allows it; `bloqueado` needs a `block`. Leaving `bloqueado` clears the reason;
     /// `precheck` is never touched here. false: refused, nothing changed. r5-4: `aterrissado`, `bloqueado` and
     /// `descartado` take the card with them.
-    public mutating func go(_ next: State, block: AndarBlock? = nil) -> Bool {
+    public mutating func go(_ next: State, block: BayBlock? = nil) -> Bool {
         guard state.canGo(to: next), next != .bloqueado || block != nil else { return false }
         state = next
         blockedReason = next == .bloqueado ? block : nil
@@ -158,9 +158,9 @@ public struct Andar: Codable, Sendable, Equatable {
     }
 }
 
-/// r5-4: the card of a landing that asked the owner, bound to the pair it judged (`andarHead` on `baseCommit`, its
-/// `treeHash`): a "yes" counts for that pair only. One per andar; a new one replaces it.
-public struct AndarDecision: Codable, Sendable, Equatable {
+/// r5-4: the card of a landing that asked the owner, bound to the pair it judged (`bayHead` on `baseCommit`, its
+/// `treeHash`): a "yes" counts for that pair only. One per bay; a new one replaces it.
+public struct BayDecision: Codable, Sendable, Equatable {
     public struct Stats: Codable, Sendable, Equatable {
         public var files: Int, lines: Int
         public init(files: Int, lines: Int) { self.files = files; self.lines = lines }
@@ -168,27 +168,27 @@ public struct AndarDecision: Codable, Sendable, Equatable {
     /// r5-7: the card's one cut (no other limit on reasons): past it, the last line is `more(n)`, `n` the ones left out.
     public static let maxReasons = 12
     public static func more(_ n: Int) -> String { tr("e mais \(n)", "and \(n) more") }
-    public var id: UUID, andarHead: String, baseCommit: String, treeHash: String
-    /// One line each, already cleaned (`AndarRisk.Reason.message`), strongest first, at most `maxReasons`.
+    public var id: UUID, bayHead: String, baseCommit: String, treeHash: String
+    /// One line each, already cleaned (`BayRisk.Reason.message`), strongest first, at most `maxReasons`.
     public var reasons: [String]
     public var stats: Stats?
     /// The curator's notes when it raised the risk; empty otherwise.
     public var curator: [String]
     public var createdAt: Date
-    public init(id: UUID = UUID(), andarHead: String, baseCommit: String, treeHash: String, reasons: [String], stats: Stats? = nil,
+    public init(id: UUID = UUID(), bayHead: String, baseCommit: String, treeHash: String, reasons: [String], stats: Stats? = nil,
                 curator: [String] = [], createdAt: Date) {
-        self.id = id; self.andarHead = andarHead; self.baseCommit = baseCommit; self.treeHash = treeHash
+        self.id = id; self.bayHead = bayHead; self.baseCommit = baseCommit; self.treeHash = treeHash
         self.reasons = reasons.count > Self.maxReasons ? Array(reasons.prefix(Self.maxReasons - 1)) + [Self.more(reasons.count - Self.maxReasons + 1)] : reasons; self.stats = stats; self.curator = curator; self.createdAt = createdAt
     }
-    /// Still the andar's card for its branch's head now: the andar `pronto` with this card, and no commit since.
-    public func isCurrent(for andar: Andar, headNow: String) -> Bool {
-        andar.state == .pronto && andar.decision == self && headNow == andarHead
+    /// Still the bay's card for its branch's head now: the bay `pronto` with this card, and no commit since.
+    public func isCurrent(for bay: Bay, headNow: String) -> Bool {
+        bay.state == .pronto && bay.decision == self && headNow == bayHead
     }
 }
 
-/// l4-1: why an andar is `bloqueado`. `kind` is written raw; a value this build does not know is `desconhecido`, its
+/// l4-1: why a bay is `bloqueado`. `kind` is written raw; a value this build does not know is `desconhecido`, its
 /// text kept in `detail[0]`, never a decode error.
-public struct AndarBlock: Codable, Sendable, Equatable {
+public struct BayBlock: Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         /// detail: the conflicting files · the short failure summary · the harness rule
         case conflito, testes, baseMudou = "base-mudou", integradorOcupado = "integrador-ocupado", baseSuja = "base-suja"
@@ -209,7 +209,7 @@ public struct AndarBlock: Codable, Sendable, Equatable {
 
 /// l4-5: the line the owner reads on the chip: what happened and what to do. Values from the repository (file names,
 /// the test summary, the harness rule) come out on one line, with no control or format (bidi, zero-width) characters.
-extension AndarBlock {
+extension BayBlock {
     public static let maxMessage = 300
 
     public var message: String {
@@ -220,11 +220,11 @@ extension AndarBlock {
         case .conflito:
             let shown = d.prefix(3).joined(separator: ", "), more = d.count - min(d.count, 3)
             let rest = more > 0 ? tr(" (e mais \(more))", " (and \(more) more)") : ""
-            s = tr("conflito em \(d.count) arquivo(s): \(shown)\(rest). Refaça o merge da base no andar e peça de novo; o Collie não resolve conflito.",
-                   "conflict in \(d.count) file(s): \(shown)\(rest). Merge the base into the andar again and ask again; Collie does not resolve conflicts.")
+            s = tr("conflito em \(d.count) arquivo(s): \(shown)\(rest). Refaça o merge da base na baia e peça de novo; o Collie não resolve conflito.",
+                   "conflict in \(d.count) file(s): \(shown)\(rest). Merge the base into the bay again and ask again; Collie does not resolve conflicts.")
         case .testes:
-            s = tr("os testes do landing falharam: \(first). Corrija no andar e peça de novo.",
-                   "the landing's tests failed: \(first). Fix it in the andar and ask again.")
+            s = tr("os testes do landing falharam: \(first). Corrija na baia e peça de novo.",
+                   "the landing's tests failed: \(first). Fix it in the bay and ask again.")
         case .baseMudou:
             s = tr("a base mudou várias vezes durante o landing; peça de novo.", "the base changed several times during the landing; ask again.")
         case .integradorOcupado:
@@ -260,11 +260,11 @@ extension AndarBlock {
     }
 }
 
-/// l4-18: the owner's warning about a landing marker whose andar is gone (`andar drop` removes the record). It is not
-/// an `Andar`: it never goes into `Workspace.andares` nor the snapshot's andares, only into its own field and event.
-/// One per marker (`andarId`): each start replaces it, it never adds a second one.
-public struct AndarOrphanWarning: Codable, Sendable, Equatable, Identifiable {
-    public var andarId: UUID
+/// l4-18: the owner's warning about a landing marker whose bay is gone (`bay drop` removes the record). It is not
+/// an `Bay`: it never goes into `Workspace.bays` nor the snapshot's bays, only into its own field and event.
+/// One per marker (`bayId`): each start replaces it, it never adds a second one.
+public struct BayOrphanWarning: Codable, Sendable, Equatable, Identifiable {
+    public var bayId: UUID
     public var paddockPath: String
     /// `operacao-alheia`, `cercado-indisponivel`, `arvore-suja`, `checkout-falhou`, `reset-falhou` (marker kept, the
     /// next start tries again), `base-andou`, `cercado-removido`, `base-desfeita` (marker gone).
@@ -272,19 +272,19 @@ public struct AndarOrphanWarning: Codable, Sendable, Equatable, Identifiable {
     public var baseCommit: String
     /// The landing marker is still on disk: the next start runs the repair again.
     public var markerKept: Bool
-    /// The line the owner reads: what happened and what to do (one line, at most `AndarBlock.maxMessage`).
+    /// The line the owner reads: what happened and what to do (one line, at most `BayBlock.maxMessage`).
     public var message: String
-    public var id: UUID { andarId }
-    public init(andarId: UUID, paddockPath: String, motivo: String, baseCommit: String, markerKept: Bool, message: String) {
-        self.andarId = andarId; self.paddockPath = paddockPath; self.motivo = motivo; self.baseCommit = baseCommit
-        self.markerKept = markerKept; self.message = AndarBlock.plain(message, max: AndarBlock.maxMessage)
+    public var id: UUID { bayId }
+    public init(bayId: UUID, paddockPath: String, motivo: String, baseCommit: String, markerKept: Bool, message: String) {
+        self.bayId = bayId; self.paddockPath = paddockPath; self.motivo = motivo; self.baseCommit = baseCommit
+        self.markerKept = markerKept; self.message = BayBlock.plain(message, max: BayBlock.maxMessage)
     }
 }
 
-/// l4-1: a green pre-check of the pair (base commit, andar head) under `mode`; a red one is an `AndarBlock`, not this.
-public struct AndarPrecheck: Codable, Sendable, Equatable {
+/// l4-1: a green pre-check of the pair (base commit, bay head) under `mode`; a red one is an `BayBlock`, not this.
+public struct BayPrecheck: Codable, Sendable, Equatable {
     public enum Verdict: String, Codable, Sendable { case verde }
-    public var baseCommit: String, andarHead: String
+    public var baseCommit: String, bayHead: String
     /// The tree the simulated merge produced: a sha of 40 or 64 hex (decode refuses anything else).
     public var treeHash: String
     public var mode: LandMode
@@ -292,14 +292,14 @@ public struct AndarPrecheck: Codable, Sendable, Equatable {
     public var tests: String
     public var at: Date
     public var verdict: Verdict = .verde
-    public init(baseCommit: String, andarHead: String, treeHash: String, mode: LandMode, tests: String, at: Date) {
-        self.baseCommit = baseCommit; self.andarHead = andarHead; self.treeHash = treeHash
+    public init(baseCommit: String, bayHead: String, treeHash: String, mode: LandMode, tests: String, at: Date) {
+        self.baseCommit = baseCommit; self.bayHead = bayHead; self.treeHash = treeHash
         self.mode = mode; self.tests = tests; self.at = at
     }
-    private enum CodingKeys: String, CodingKey { case baseCommit, andarHead, treeHash, mode, tests, at, verdict }
+    private enum CodingKeys: String, CodingKey { case baseCommit, bayHead, treeHash, mode, tests, at, verdict }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
-        baseCommit = try c.decode(String.self, forKey: .baseCommit); andarHead = try c.decode(String.self, forKey: .andarHead)
+        baseCommit = try c.decode(String.self, forKey: .baseCommit); bayHead = try c.decode(String.self, forKey: .bayHead)
         treeHash = try c.decode(String.self, forKey: .treeHash)
         guard [40, 64].contains(treeHash.count), treeHash.allSatisfy(\.isHexDigit) else {
             throw DecodingError.dataCorruptedError(forKey: .treeHash, in: c, debugDescription: "not a 40/64 hex sha")
@@ -309,7 +309,7 @@ public struct AndarPrecheck: Codable, Sendable, Equatable {
     }
     /// The green holds only for this exact pair and mode.
     public func matches(base: String, head: String, mode: LandMode) -> Bool {
-        baseCommit == base && andarHead == head && self.mode == mode
+        baseCommit == base && bayHead == head && self.mode == mode
     }
 }
 
@@ -340,7 +340,7 @@ public struct Paddock: Codable, Sendable, Equatable, Identifiable {
     /// the run still holds). Only the app sets it (`admin.paddock.trust-loops`); it goes with the paddock.
     public var trustLoops: Bool?
     /// r5-8/r5-9: `LandPinInput.hash` of what the landing reads from the file the owner pinned (`factory.land` whole, `smoke`,
-    /// `areas`): the HEAD's `auto` lets an andar land on its own only while its hash is this one (the repository proposes,
+    /// `areas`): the HEAD's `auto` lets a bay land on its own only while its hash is this one (the repository proposes,
     /// the owner pins). A pin of r5-8 (only `auto` hashed) no longer matches: the land asks until the owner pins again. Only the app sets it
     /// (`admin.paddock.auto-pin`); missing or unreadable = no pin.
     public var autoPin: String?
@@ -412,18 +412,18 @@ public struct Workspace: Codable, Sendable, Equatable {
     public var designSystem: UUID?   // active design system of pasture and of paddocks without their own
     public var designFirst: DesignFirst = .artifact   // set only by `design.prefer` / Preferences
     public var lots: [Lot] = []
-    public var andares: [Andar] = []
-    /// x3: the `andares` entries that could not be read on load, by name (or `#index` when even that is unreadable).
+    public var bays: [Bay] = []
+    /// x3: the `bays` entries that could not be read on load, by name (or `#index` when even that is unreadable).
     /// Never written: the next save drops them, so whoever loads the workspace says so (the daemon logs them).
-    public var unreadableAndares: [String] = []
+    public var unreadableBays: [String] = []
     /// Before the mode became one Collie-wide preference (`<root>/preferences.json`): read once and moved there.
     public var terminalSandbox: SandboxMode?
     public init(id: UUID, name: String, terminals: [TerminalRecord] = [], connections: [Connection] = [], paddocks: [Paddock] = [], panels: [Panel] = []) {
         self.id = id; self.name = name; self.terminals = terminals; self.connections = connections; self.paddocks = paddocks; self.panels = panels
     }
-    private enum K: String, CodingKey { case schemaVersion, id, name, terminals, connections, paddocks, panels, designSystem, designFirst, lots, terminalSandbox, andares }
+    private enum K: String, CodingKey { case schemaVersion, id, name, terminals, connections, paddocks, panels, designSystem, designFirst, lots, terminalSandbox, bays }
     private enum Legacy: String, CodingKey { case floors }
-    private struct AndarName: Decodable { let name: String }   // before the herding vocabulary
+    private struct BayName: Decodable { let name: String }   // before the herding vocabulary
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
@@ -437,19 +437,19 @@ public struct Workspace: Codable, Sendable, Equatable {
         terminalSandbox = c.contains(.terminalSandbox)   // present but unreadable: strict (fail closed), never the workspace lost
             ? (try? c.decodeIfPresent(SandboxMode.self, forKey: .terminalSandbox)) ?? .strict : nil
         lots = ((try? c.decodeIfPresent([Lossy<Lot>].self, forKey: .lots)) ?? []).compactMap(\.value)   // a bad entry is dropped, never the workspace
-        // x3: a bad entry is dropped alone, named in `unreadableAndares`; the key unreadable as a whole: none, never the workspace
-        let entries = (try? c.decodeIfPresent([Lossy<Andar>].self, forKey: .andares)) ?? []
-        andares = entries.compactMap(\.value)
+        // x3: a bad entry is dropped alone, named in `unreadableBays`; the key unreadable as a whole: none, never the workspace
+        let entries = (try? c.decodeIfPresent([Lossy<Bay>].self, forKey: .bays)) ?? []
+        bays = entries.compactMap(\.value)
         if entries.contains(where: { $0.value == nil }) {
-            let names = (try? c.decodeIfPresent([Lossy<AndarName>].self, forKey: .andares)) ?? []
-            unreadableAndares = entries.indices.filter { entries[$0].value == nil }
+            let names = (try? c.decodeIfPresent([Lossy<BayName>].self, forKey: .bays)) ?? []
+            unreadableBays = entries.indices.filter { entries[$0].value == nil }
                 .map { i in (i < names.count ? names[i].value?.name : nil) ?? "#\(i)" }
         }
     }
-    /// l4-1: a pre-check does not outlive the daemon: an andar left `verificando` goes back to `pronto` on load,
+    /// l4-1: a pre-check does not outlive the daemon: a bay left `verificando` goes back to `pronto` on load,
     /// everything else (its `precheck` included) untouched.
-    public mutating func recoverAndares() {
-        for i in andares.indices where andares[i].state == .verificando { andares[i].state = .pronto }
+    public mutating func recoverBays() {
+        for i in bays.indices where bays[i].state == .verificando { bays[i].state = .pronto }
     }
     // schemaVersion always writes the current version (a decoded v1 file is re-saved as 3).
     public func encode(to encoder: Encoder) throws {
@@ -458,7 +458,7 @@ public struct Workspace: Codable, Sendable, Equatable {
         try c.encode(terminals, forKey: .terminals); try c.encode(connections, forKey: .connections); try c.encode(paddocks, forKey: .paddocks)
         try c.encode(panels, forKey: .panels); try c.encodeIfPresent(designSystem, forKey: .designSystem)
         if !lots.isEmpty { try c.encode(lots, forKey: .lots) }
-        if !andares.isEmpty { try c.encode(andares, forKey: .andares) }
+        if !bays.isEmpty { try c.encode(bays, forKey: .bays) }
         try c.encodeIfPresent(terminalSandbox, forKey: .terminalSandbox)
         if designFirst != .artifact { try c.encode(designFirst, forKey: .designFirst) }   // ponytail: the default is never written
     }

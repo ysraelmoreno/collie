@@ -252,13 +252,13 @@ actor MemoryService {
         for id in ids where reinjectable[terminal]?.remove(id) != nil { reinjected[terminal, default: []].insert(id) }
     }
 
-    /// Andares a3: the toplevel of the worktree of the paddock that owns `toplevel` when `toplevel` is an andar's worktree
-    /// (`Workspace.andares` by `path`), else nil; injected by the `CommandRouter`. A field (and a lane) is never mapped:
-    /// only andares share their paddock's memory (design decision), so a field keeps its own store, as before.
-    nonisolated let andarHome: @Sendable (_ toplevel: String) -> String?
+    /// Bays a3: the toplevel of the worktree of the paddock that owns `toplevel` when `toplevel` is a bay's worktree
+    /// (`Workspace.bays` by `path`), else nil; injected by the `CommandRouter`. A field (and a lane) is never mapped:
+    /// only bays share their paddock's memory (design decision), so a field keeps its own store, as before.
+    nonisolated let bayHome: @Sendable (_ toplevel: String) -> String?
 
-    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil, andarHome: @escaping @Sendable (_ toplevel: String) -> String? = { _ in nil }) {
-        self.globalDir = globalDir; self.embedder = embedder; self.andarHome = andarHome
+    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil, bayHome: @escaping @Sendable (_ toplevel: String) -> String? = { _ in nil }) {
+        self.globalDir = globalDir; self.embedder = embedder; self.bayHome = bayHome
         scores = ScoreStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/scores.json"))
         lifecycle = LifecycleStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/lifecycle.json"))
         events = MemoryEventLog(dir: globalDir.deletingLastPathComponent().appendingPathComponent("metrics"))
@@ -297,8 +297,8 @@ actor MemoryService {
               g.status == 0 else { return global }
         let lines = g.stdout.split(separator: "\n").map(String.init)
         guard lines.count == 2 else { return global }
-        // a3: an andar's worktree keys on its paddock's (store, db, cache); commonDir/dir stay the repository's, the same for both
-        let top = URL(fileURLWithPath: andarHome(lines[0]) ?? lines[0])
+        // a3: a bay's worktree keys on its paddock's (store, db, cache); commonDir/dir stay the repository's, the same for both
+        let top = URL(fileURLWithPath: bayHome(lines[0]) ?? lines[0])
         // the folder is the pasture's (a paddock's commonDir is `<pasture>/.git`), so a paddock of an Orq repo keeps `.orq`
         let common = URL(fileURLWithPath: lines[1])
         let dir = LegacyOrq.repoDirName(repoRoot: common.lastPathComponent == ".git" ? common.deletingLastPathComponent() : top)
@@ -329,7 +329,7 @@ actor MemoryService {
     }
 
     /// Drops the stores of `path` and below (a deleted paddock), closing their indexes, and every cwd cached under
-    /// `path` (a dropped andar: its cwds mapped to the paddock's store, which stays open).
+    /// `path` (a dropped bay: its cwds mapped to the paddock's store, which stays open).
     func evict(under path: String) async {
         func under(_ k: String) -> Bool { k == path || k.hasPrefix(path + "/") }
         let gone = byRoot.filter { under($0.key) }

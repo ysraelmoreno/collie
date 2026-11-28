@@ -295,7 +295,7 @@ extension CommandRouter {
             func err(_ a: [String: String], _ cmd: String = "work.chat.send") async throws -> String? { try await admin(d, p, cmd, a).error?.message }
             #expect(try await err(["text": "  "]) == "Mensagem vazia.")
             #expect(try await err(["text": String(repeating: "x", count: 8_001)]) == "A mensagem passa de 8 000 caracteres.")
-            #expect(try await err(["text": "@T"]) == "Nada para mandar depois de @T.")
+            #expect(try await err(["text": "@T"]) == "Nada para mbay depois de @T.")
             #expect(try await err(["text": "oi", "work": UUID().uuidString]) == "Trabalho não encontrado.")
             #expect(try await err(["before": UUID().uuidString], "work.chat.history") == "Mensagem não encontrada.")
             #expect(try await err(["before": "x"], "work.chat.history") == "Mensagem não encontrada.")

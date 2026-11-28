@@ -41,11 +41,11 @@ private actor Entries {
 private struct Term { var id: String; var token: String; var uuid: UUID { UUID(uuidString: id)! } }
 
 private extension CommandRouter {
-    func cgPutInAndar(_ id: UUID, _ a: Andar) {
+    func cgPutInBay(_ id: UUID, _ a: Bay) {
         guard let i = ws.terminals.firstIndex(where: { $0.id == id }) else { return }
-        ws.terminals[i].andarId = a.id; ws.terminals[i].cwd = a.path; ws.terminals[i].projectRoot = a.path
+        ws.terminals[i].bayId = a.id; ws.terminals[i].cwd = a.path; ws.terminals[i].projectRoot = a.path
     }
-    func cgAndar(_ name: String) -> Andar? { ws.andares.first { $0.name == name } }
+    func cgBay(_ name: String) -> Bay? { ws.bays.first { $0.name == name } }
     func cgSetRunner(_ r: CheckRunner?) { loopCheckRunner = r }
 }
 
@@ -60,7 +60,7 @@ private func call(_ d: Daemon, _ p: Paths, _ t: Term?, _ cmd: String, _ args: [S
     try await send(p, Request(id: "w", terminalId: t?.id, token: t?.token ?? d.adminToken, command: cmd, args: args), timeoutSeconds: 60)
 }
 
-/// The `AndarLoopIdentityTests` rig: a repo, the paddock "feat" with its Shepherd S (an active work), trusted for loops
+/// The `BayLoopIdentityTests` rig: a repo, the paddock "feat" with its Shepherd S (an active work), trusted for loops
 /// unless `trust` is false; `file`, a `collie-work.json` committed on the paddock's branch first.
 private final class Pad {
     let d: Daemon, p: Paths, repo: URL, s: Term, work: UUID, pid: UUID
@@ -78,13 +78,13 @@ private final class Pad {
         pid = try #require(await d.router.ws.paddocks.first { $0.name == "feat" }?.id)
         if trust { _ = try await d.router.setTrustLoops(pid, true) }
     }
-    func andar(_ name: String) async throws -> (andar: Andar, p: Term, work: UUID) {
-        let r = try await call(d, p, s, "andar.new", ["name": .string(name)])
+    func bay(_ name: String) async throws -> (bay: Bay, p: Term, work: UUID) {
+        let r = try await call(d, p, s, "bay.new", ["name": .string(name)])
         #expect(r.ok, "\(r)")
-        let a = try #require(await d.router.cgAndar(name))
+        let a = try #require(await d.router.cgBay(name))
         let t = try await spawnIn(d, p, "P-\(name)", cwd: repo, shepherd: true, paddock: "feat")
-        await d.router.cgPutInAndar(t.uuid, a)
-        let st = try await call(d, p, t, "work.start", ["title": .string("Andar \(name) work")])
+        await d.router.cgPutInBay(t.uuid, a)
+        let st = try await call(d, p, t, "work.start", ["title": .string("Bay \(name) work")])
         #expect(st.ok, "\(st)")
         return (a, t, try #require(try await d.router.work.active(terminal: t.uuid)).id)
     }
@@ -105,8 +105,8 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
     try await withDaemon { d, p in try await body(try await Pad(d, p, trust: trust, file: file)) }
 }
 
-/// Andares w3-9 (w3-4/w3-8): the machine's limit of checks at once. The gate itself (a queue, no clock), the capacity
-/// from an approved `collie-work.json`, and two real loops of two andares that never run a check together.
+/// Bays w3-9 (w3-4/w3-8): the machine's limit of checks at once. The gate itself (a queue, no clock), the capacity
+/// from an approved `collie-work.json`, and two real loops of two bays that never run a check together.
 @Suite(.serialized, .timeLimit(.minutes(10))) struct CheckGateTests {
     /// `name` holds a slot until `hold` opens; it records its entry in `log`.
     private func hold(_ gate: CheckGate, _ p: CheckGate.Priority, _ name: String, _ log: Entries, _ hold: GateHold) -> Task<Void, Never> {
@@ -294,7 +294,7 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
     // MARK: the capacity's wire
 
     @Test func anApprovedFileWithMaxChecksSetsTheCapacity() async throws {
-        try await withPad(file: #"{"version":1,"andares":{"maxChecks":2}}"#) { x in
+        try await withPad(file: #"{"version":1,"bays":{"maxChecks":2}}"#) { x in
             #expect(await x.d.router.checkGate.snapshot().capacity == 1)
             try await x.task(x.s, "T", check: "true")
             let hold = GateHold()   // w3-10: the loop's check waits here, so the loop is still on while the limit is read
@@ -312,12 +312,12 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
             #expect(await gateUntil(x.d.router.checkGate) { $0.capacity == 1 })
             let cfg = try await call(x.d, x.p, x.s, "work.config")
             guard case .object(let o)? = cfg.result, case .string(let out)? = o["output"] else { Issue.record("\(cfg)"); return }
-            #expect(out.contains(CommandRouter.checkLimitLine(1)) && out.contains("andares.maxChecks: 2"), "\(out)")
+            #expect(out.contains(CommandRouter.checkLimitLine(1)) && out.contains("bays.maxChecks: 2"), "\(out)")
         }
     }
 
     @Test func aFileNotYetApprovedOrWithoutTheKeyLeavesOne() async throws {
-        try await withPad(trust: false, file: #"{"version":1,"andares":{"maxChecks":3}}"#) { x in
+        try await withPad(trust: false, file: #"{"version":1,"bays":{"maxChecks":3}}"#) { x in
             try await x.task(x.s, "T", check: "true")
             let r = try await x.run(x.s)
             #expect(r.ok, "the card waits for the owner: \(r)")
@@ -343,9 +343,9 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
 
     // MARK: two real loops
 
-    @Test func twoAndarLoopsNeverRunChecksTogetherAndBothEnd() async throws {
+    @Test func twoBayLoopsNeverRunChecksTogetherAndBothEnd() async throws {
         try await withPad { x in
-            let (_, pa, wa) = try await x.andar("a"), (_, pb, wb) = try await x.andar("b")
+            let (_, pa, wa) = try await x.bay("a"), (_, pb, wb) = try await x.bay("b")
             try await x.task(pa, "TA", check: "check-a")
             try await x.task(pb, "TB", check: "check-b")
             let log = Entries(), first = GateHold()
@@ -392,7 +392,7 @@ private extension CommandRouter {
     func clcTask(_ id: UUID) -> Task<Void, Never>? { workLoops[id]?.task }
 }
 
-/// Andares w3-10: `andares.maxChecks` of an approved loop moves the machine's limit by either way a loop starts
+/// Bays w3-10: `bays.maxChecks` of an approved loop moves the machine's limit by either way a loop starts
 /// (`startLoop`, `chainLoop`: one rule, `applyMaxChecks`), and the machine's last loop to end puts it back to 1.
 @Suite(.serialized, .timeLimit(.minutes(10))) struct ChainLoopCapacityTests {
     private struct Rig { var a: UUID, b: UUID, paddock: UUID, chain: WorkLoop.Chain, repo: URL }
@@ -426,7 +426,7 @@ private extension CommandRouter {
     }
 
     @Test func startAppliesTheApprovedMaxChecks() async throws {
-        try await withPad(file: #"{"version":1,"andares":{"maxChecks":4}}"#) { x in
+        try await withPad(file: #"{"version":1,"bays":{"maxChecks":4}}"#) { x in
             try await x.task(x.s, "T", check: "true")
             let hold = GateHold()
             await x.d.router.cgSetRunner { _, _, _, _, _ async throws(ProtocolError) in

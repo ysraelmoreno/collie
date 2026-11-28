@@ -80,7 +80,7 @@ extension CommandRouter {
     func workConfig(_ t: TerminalRecord) async throws(ProtocolError) -> JSONValue {
         let root = projectRoot(t)
         let committed = await harnessView(t, root: root)
-        // w3-9: the machine's limit in force, file or not (1 until a loop approved with `andares.maxChecks` starts)
+        // w3-9: the machine's limit in force, file or not (1 until a loop approved with `bays.maxChecks` starts)
         let limit = await checkGate.snapshot().capacity
         let limitLine = Self.checkLimitLine(limit)
         let data: Data
@@ -119,8 +119,8 @@ extension CommandRouter {
         }
         let harness = Self.harnessView(committed.view, warning: committed.warning)
         lines += harness?.lines ?? []
-        if let n = c.andares?.maxChecks {
-            lines.append(tr("andares.maxChecks: \(n) (vale quando um laço aprovado com ele começa)", "andares.maxChecks: \(n) (applies when a loop approved with it starts)"))
+        if let n = c.bays?.maxChecks {
+            lines.append(tr("bays.maxChecks: \(n) (vale quando um laço aprovado com ele começa)", "bays.maxChecks: \(n) (applies when a loop approved with it starts)"))
         }
         lines.append(limitLine)
         lines.append(tr("Só leitura: nenhum comando do arquivo foi executado.", "Read only: no command from the file was run."))
@@ -139,8 +139,8 @@ extension CommandRouter {
     }
 
     private func projectRoot(_ t: TerminalRecord) -> URL {
-        // w3-6: an andar's terminal reads its andar's HEAD (and base), never the paddock's worktree
-        if let a = t.andarId.flatMap({ id in ws.andares.first { $0.id == id } }) { return URL(fileURLWithPath: a.path) }
+        // w3-6: a bay's terminal reads its bay's HEAD (and base), never the paddock's worktree
+        if let a = t.bayId.flatMap({ id in ws.bays.first { $0.id == id } }) { return URL(fileURLWithPath: a.path) }
         return ProjectRoot.resolve(cwd: t.cwd, paddock: ws.paddocks.first { $0.id == t.paddockId })
     }
 

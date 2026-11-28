@@ -44,8 +44,8 @@ actor CommandRouter {
     var loopReviewers: Set<UUID> = []
     /// F3: one integrator per paddock (the loop's lanes and the fields share its FIFO queue), and the fields landing.
     let integrators = PaddockIntegrators()
-    /// w3-9: the machine's limit of checks at once, one for every loop of every paddock and andar (capacity 1 until a
-    /// loop approved with `andares.maxChecks` starts).
+    /// w3-9: the machine's limit of checks at once, one for every loop of every paddock and bay (capacity 1 until a
+    /// loop approved with `bays.maxChecks` starts).
     nonisolated let checkGate = CheckGate()
     /// w3-9: the tests' window: what runs the checks of the loops this router starts (nil: `RouterLoopHost.runCheck`).
     var loopCheckRunner: CheckRunner?
@@ -59,29 +59,29 @@ actor CommandRouter {
     var fieldJudged: [UUID: String] = [:]
     /// The most a field's wip patch holds (`git diff` output); past it the worktree stays.
     var fieldWipCap = 64 << 20
-    /// x1: the andares being dropped (marked before the drop's first await): `summon --andar` and a second drop refused.
-    var andarDropping: Set<UUID> = []
-    /// x4: andar id → summons into it in flight (`andarWanted` to the end of `summon`): `andar drop` refuses meanwhile.
-    var andarSummoning: [UUID: Int] = [:]
-    /// x4: paddock ids with an `andar new` in flight: `paddock.delete` refuses meanwhile.
-    var andarCreating: [UUID: Int] = [:]
-    /// l4-6: the land flow in flight per andar (`andar.land`, `admin.andar.land`): one per andar; `andar.cancel` cancels it.
-    var andarLandTasks: [UUID: Task<JSONValue, any Error>] = [:]
-    /// l4-9: this daemon's run, on the markers of its landings (`AndarLandMarker.daemon`).
-    let andarRun = UUID()
+    /// x1: the bays being dropped (marked before the drop's first await): `summon --bay` and a second drop refused.
+    var bayDropping: Set<UUID> = []
+    /// x4: bay id → summons into it in flight (`bayWanted` to the end of `summon`): `bay drop` refuses meanwhile.
+    var baySummoning: [UUID: Int] = [:]
+    /// x4: paddock ids with an `bay new` in flight: `paddock.delete` refuses meanwhile.
+    var bayCreating: [UUID: Int] = [:]
+    /// l4-6: the land flow in flight per bay (`bay.land`, `admin.bay.land`): one per bay; `bay.cancel` cancels it.
+    var bayLandTasks: [UUID: Task<JSONValue, any Error>] = [:]
+    /// l4-9: this daemon's run, on the markers of its landings (`BayLandMarker.daemon`).
+    let bayRun = UUID()
     /// l4-6: the tests' window: what runs the pre-check's test command (nil: `RouterLoopHost.runCheck` in a `CheckGate` slot).
-    var andarCheckRunner: (any AndarCheckRunner)?
-    /// r5-4: the tests' window: the landing's curator (nil: `AndarCurator.judge` on the land flow's host).
-    var andarCurator: (@Sendable (Andar, Paddock, AndarPrecheck, AndarDiffStats?) async -> AndarCurator.Verdict)?
-    /// x4: one in-flight mark (`andarSummoning`, `andarCreating`) off; the key leaves at zero.
+    var bayCheckRunner: (any BayCheckRunner)?
+    /// r5-4: the tests' window: the landing's curator (nil: `BayCurator.judge` on the land flow's host).
+    var bayCurator: (@Sendable (Bay, Paddock, BayPrecheck, BayDiffStats?) async -> BayCurator.Verdict)?
+    /// x4: one in-flight mark (`baySummoning`, `bayCreating`) off; the key leaves at zero.
     static func unmark(_ d: inout [UUID: Int], _ k: UUID) { d[k] = d[k].flatMap { $0 > 1 ? $0 - 1 : nil } }
     /// Tests only: called at a field step ("drop", "rebase.reset") with the step's lock held.
     var fieldProbe: (@Sendable (String) async -> Void)?
     var activitySeq = 0, lastToolCall: [UUID: Int] = [:]
     nonisolated let host = PluginHost()
     nonisolated let memory: MemoryService
-    /// a3: andar worktree → its paddock's, for `memory.andarHome`; refreshed on every `persist()`.
-    nonisolated let andarHomes: AndarHomes
+    /// a3: bay worktree → its paddock's, for `memory.bayHome`; refreshed on every `persist()`.
+    nonisolated let bayHomes: BayHomes
     nonisolated let devices: DeviceService
     /// w3-5: the gate around a device panel's "decide + open" (the lease itself is the open panels).
     nonisolated let deviceLease = DeviceLease()
@@ -127,7 +127,7 @@ actor CommandRouter {
     var jobSweeper: Task<Void, Never>?
     /// `collie work run`: the loops running now, by work id (`stopping`: `work.stop` was asked).
     var workLoops: [UUID: (engine: WorkLoop, task: Task<Void, Never>, stopping: Bool)] = [:]
-    /// Loop contexts (w3-1: a paddock, or an andar of one) with a loop, from `work.run`'s first line (before any await)
+    /// Loop contexts (w3-1: a paddock, or a bay of one) with a loop, from `work.run`'s first line (before any await)
     /// to the loop's end: one loop per context.
     var loopContexts: Set<UUID> = []
     /// Loops waiting for the owner's card: work id → card id (`work.stop` withdraws it).
@@ -247,10 +247,10 @@ actor CommandRouter {
             .filter { SandboxGrantStore.refusal($0.path, op: $0.access.rawValue, home: home, collie: root,
                                                 app: SandboxInput.appBundle(of: config.collieExecutable)) == nil }
         self.usage = UsageService(dir: config.paths.root.appendingPathComponent("usage/providers"))
-        let andarHomes = AndarHomes(workspace)
-        self.andarHomes = andarHomes
+        let bayHomes = BayHomes(workspace)
+        self.bayHomes = bayHomes
         self.memory = MemoryService(globalDir: config.paths.root.appendingPathComponent("memory"), embedder: config.embedder,
-                                    andarHome: { andarHomes.home(of: $0) })
+                                    bayHome: { bayHomes.home(of: $0) })
         let events = memory.events
         asks.askEvents.set { events.emit($0) }   // ask delivery/end in the memory event log (memory_task obedience)
         let me = WeakRouter()   // the service's events go through this router, which exists only once init is done
@@ -427,8 +427,8 @@ actor CommandRouter {
             badges[t.id.uuidString] = running ? live[t.id] : .stopped
         }
         let snap = WorkspaceSnapshot(terminals: ws.terminals, connections: ws.connections, badges: badges, paddocks: ws.paddocks, panels: ws.panels, lots: ws.lots, build: config.build,
-                                     plugins: await pluginManifests(), andares: ws.andares,
-                                     andarWarnings: AndarOrphanWarning.all(daemonRoot: config.paths.root))
+                                     plugins: await pluginManifests(), bays: ws.bays,
+                                     bayWarnings: BayOrphanWarning.all(daemonRoot: config.paths.root))
         return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(snap))
     }
 
@@ -468,7 +468,7 @@ actor CommandRouter {
     }
 
     /// r5-7: the client pid of the request in flight (0: unknown), for what holds past the request's own reach (the
-    /// Shepherd's `andar.land` hold, whose flow runs in a `Task` that inherits it).
+    /// Shepherd's `bay.land` hold, whose flow runs in a `Task` that inherits it).
     @TaskLocal static var requestPeer: pid_t = 0
 
     private func route(_ req: Request, peer: pid_t) async -> Response {
@@ -821,7 +821,7 @@ actor CommandRouter {
             var o: [String: JSONValue] = ["name": .string(t.name), "preset": .string(t.preset.rawValue),
                                           "running": .bool(running), "isShepherd": .bool(t.isShepherd)]
             if let m = t.model { o["model"] = .string(m) }
-            if let a = t.andarId.flatMap({ id in ws.andares.first { $0.id == id } }) { o["andar"] = .string(a.name) }
+            if let a = t.bayId.flatMap({ id in ws.bays.first { $0.id == id } }) { o["bay"] = .string(a.name) }
             if all {
                 let reachable = reach.contains { $0.id == t.id }
                 o["reachable"] = .bool(reachable)
@@ -878,7 +878,7 @@ actor CommandRouter {
         await design.callerGone(id.uuidString)
         await jobsGone(terminal: id)
     }
-    func persist() async throws { andarHomes.set(ws); try await store.save(ws) }
+    func persist() async throws { bayHomes.set(ws); try await store.save(ws) }
     /// Claims `name` for the duration of a launch; the caller releases it (`launching.remove`) with `defer`.
     /// Terminals and panels share one namespace: a panel's name is refused too.
     func reserve(_ name: String) throws(ProtocolError) {
@@ -897,11 +897,11 @@ actor CommandRouter {
             let name = try need("name")
             try reserve(name); defer { launching.remove(name.lowercased()) }
             let preset = try Preset.parse(try need("preset"))
-            // w2-1: `--andar`: the andar's worktree, its paddock, the strict profile (`lanePaddock`); marked summoning
-            let andarPick = try adminAndarWanted(r)
-            defer { if let a = andarPick?.andar { Self.unmark(&andarSummoning, a.id) } }
-            var fl: Paddock? = andarPick?.paddock
-            if andarPick == nil, let f = str(r, "paddock") { fl = try findPaddock(f) }   // w2-7: with --andar, only a disambiguator
+            // w2-1: `--bay`: the bay's worktree, its paddock, the strict profile (`lanePaddock`); marked summoning
+            let bayPick = try adminBayWanted(r)
+            defer { if let a = bayPick?.bay { Self.unmark(&baySummoning, a.id) } }
+            var fl: Paddock? = bayPick?.paddock
+            if bayPick == nil, let f = str(r, "paddock") { fl = try findPaddock(f) }   // w2-7: with --bay, only a disambiguator
             let sandbox: TerminalSandbox   // the only path to a free terminal: the user, in the app
             switch r.args["sandbox"] {
             case nil, .string("sandboxed")?: sandbox = .sandboxed
@@ -918,17 +918,17 @@ actor CommandRouter {
             }
             var cwd = str(r, "cwd") ?? fl?.path ?? r.cwd ?? NSHomeDirectory()
             var root = ProjectRoot.resolve(cwd: cwd, paddock: fl, home: sandboxHomeDir).path
-            if let pick = andarPick {   // vetted as a lane, as `summon --andar`: its own project root
-                cwd = try Self.vetLane(URL(fileURLWithPath: pick.andar.path), paddock: pick.paddock).path
+            if let pick = bayPick {   // vetted as a lane, as `summon --bay`: its own project root
+                cwd = try Self.vetLane(URL(fileURLWithPath: pick.bay.path), paddock: pick.paddock).path
                 guard ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir).path == cwd else {
-                    throw ProtocolError(code: .unavailable, message: "andar \(cwd) is not its own project root")
+                    throw ProtocolError(code: .unavailable, message: "bay \(cwd) is not its own project root")
                 }
                 root = cwd
             }
             var rec = TerminalRecord(id: old?.id ?? UUID(), name: name, preset: preset, command: str(r, "command"),
                                      cwd: cwd, isShepherd: flag(r, "shepherd"), paddockId: fl?.id,
                                      sandbox: sandbox, projectRoot: root)
-            rec.andarId = andarPick?.andar.id
+            rec.bayId = bayPick?.bay.id
             // M2: relaunched free in place: the old record's leashes and lot go before the free process exists (nothing
             // reaches a free terminal, not even during the launch's awaits); a launch that fails puts them back
             var dropped: [Connection] = [], lot: UUID?
@@ -1030,9 +1030,9 @@ actor CommandRouter {
         case "admin.fonts": return try setGoogleFonts(str(r, "download"))
         case "admin.paddock.trust-loops": return try await trustLoops(r)
         case "admin.paddock.auto-pin": return try await autoPinCommand(r)
-        case "admin.andar.cards": return await andarCards()
-        case "admin.andar.list", "admin.andar.new", "admin.andar.drop", "admin.andar.ready", "admin.andar.land", "admin.andar.cancel", "admin.andar.answer":
-            return try await adminAndarCommand(r)
+        case "admin.bay.cards": return await bayCards()
+        case "admin.bay.list", "admin.bay.new", "admin.bay.drop", "admin.bay.ready", "admin.bay.land", "admin.bay.cancel", "admin.bay.answer":
+            return try await adminBayCommand(r)
         case "admin.network.attach-host": return try await network.attachHost(only: NetworkService.listArg(r.args["only"]))
         case "admin.network.detach-host": return try await network.detachHost(removeCA: !flag(r, "keep-ca"))   // n10: removed by default
         case "admin.language": return try setLanguage(str(r, "language"))
@@ -1182,13 +1182,13 @@ actor CommandRouter {
             if let e = error as? ProtocolError { throw e }
             throw ProtocolError(code: .invalidArgs, message: "Failed to spawn '\(rec.name)': \(error)")
         }
-        // x4: an andar's new agent: its andar still on record and not being dropped, checked again after every await of
+        // x4: a bay's new agent: its bay still on record and not being dropped, checked again after every await of
         // the launch, right before the record; else the spawn is undone (never an agent in a deleted worktree)
-        if !existed, let aid = rec.andarId, andarDropping.contains(aid) || !ws.andares.contains(where: { $0.id == aid }) {
+        if !existed, let aid = rec.bayId, bayDropping.contains(aid) || !ws.bays.contains(where: { $0.id == aid }) {
             await registry.remove(rec.id)
             await auth.revoke(rec.id)
             AgentLaunch.removeHooks(for: rec.id, in: hooksDir)
-            throw ProtocolError(code: .invalidArgs, message: "o andar de '\(rec.name)' foi descartado durante o summon: o terminal não foi criado")
+            throw ProtocolError(code: .invalidArgs, message: "a baia de '\(rec.name)' foi descartado durante o summon: o terminal não foi criado")
         }
         if let i = ws.terminals.firstIndex(where: { $0.id == rec.id }) { ws.terminals[i] = rec } else { ws.terminals.append(rec) }
         try await persist()

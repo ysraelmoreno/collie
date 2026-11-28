@@ -9,20 +9,20 @@ import CollieProtocol
 
 private let paddock = Paddock(id: UUID(), name: "p", repoRoot: "/r", path: "/r/p", branch: "collie/p", baseBranch: "main")
 
-private func andar(_ name: String, _ t: Double, _ state: Andar.State = .ativo) -> Andar {
-    Andar(name: name, paddockId: paddock.id, branch: "collie/andar/\(name)", base: "abc", path: "/r/andar-\(name)",
+private func bay(_ name: String, _ t: Double, _ state: Bay.State = .ativo) -> Bay {
+    Bay(name: name, paddockId: paddock.id, branch: "collie/bay/\(name)", base: "abc", path: "/r/bay-\(name)",
           createdAt: Date(timeIntervalSince1970: t), state: state)
 }
 
-private func term(_ andar: UUID?) -> TerminalRecord {
+private func term(_ bay: UUID?) -> TerminalRecord {
     var t = TerminalRecord(id: UUID(), name: "t\(UUID().uuidString.prefix(4))", preset: .claude, command: nil, cwd: "/", isShepherd: false, paddockId: paddock.id)
-    t.andarId = andar
+    t.bayId = bay
     return t
 }
 
 /// The base's Pastor, one worker in `a` (created first) and one in `b`; every frame at the same origin of its own canvas.
 private struct World {
-    let a = andar("pagamentos", 1), b = andar("bug-login", 2)
+    let a = bay("pagamentos", 1), b = bay("bug-login", 2)
     let main: TerminalRecord, x: TerminalRecord, y: TerminalRecord
     var frames: [UUID: CGRect]
     init() {
@@ -31,16 +31,16 @@ private struct World {
         frames = [main.id: f, x.id: f, y.id: f]
     }
     var terminals: [TerminalRecord] { [main, x, y] }
-    var contexts: [TodosBoards.Context] { TodosBoards.contexts(paddock: paddock, andares: [b, a], terminals: terminals, panels: []) }
+    var contexts: [TodosBoards.Context] { TodosBoards.contexts(paddock: paddock, bays: [b, a], terminals: terminals, panels: []) }
     var projection: TodosBoards.Projection { TodosBoards.projection(contexts: contexts, frames: frames) }
 }
 
 @MainActor @Suite(.appPT) struct TodosBoardsTests {
-    @Test func contextsAreBaseThenAndaresByCreation() {
+    @Test func contextsAreBaseThenBaysByCreation() {
         let w = World()
-        #expect(w.contexts.map(\.tab) == [.base, .andar(w.a.id), .andar(w.b.id)])
+        #expect(w.contexts.map(\.tab) == [.base, .bay(w.a.id), .bay(w.b.id)])
         #expect(w.contexts.map(\.nodes) == [[w.main.id], [w.x.id], [w.y.id]])
-        #expect(w.projection.boards.map(\.id) == [AnyHashable(ContextTab.base), AnyHashable(ContextTab.andar(w.a.id)), AnyHashable(ContextTab.andar(w.b.id))])
+        #expect(w.projection.boards.map(\.id) == [AnyHashable(ContextTab.base), AnyHashable(ContextTab.bay(w.a.id)), AnyHashable(ContextTab.bay(w.b.id))])
     }
 
     @Test func displayedIsFramePlusShiftAndNoTwoOverlap() {
@@ -85,12 +85,12 @@ private struct World {
         #expect(s.displayed(w.y.id) == w.frames[w.y.id])
     }
 
-    @Test func growingAndarMovesOnlyTheBoardsBelow() {
+    @Test func growingBayMovesOnlyTheBoardsBelow() {
         var w = World()
         let before = w.projection
         let extra = term(w.a.id)
         w.frames[extra.id] = CGRect(x: 100, y: 600, width: 640, height: 400)
-        let ctxs = TodosBoards.contexts(paddock: paddock, andares: [w.a, w.b], terminals: w.terminals + [extra], panels: [])
+        let ctxs = TodosBoards.contexts(paddock: paddock, bays: [w.a, w.b], terminals: w.terminals + [extra], panels: [])
         let after = TodosBoards.projection(contexts: ctxs, frames: w.frames)
         #expect(after.displayed(w.main.id) == before.displayed(w.main.id))
         #expect(after.displayed(w.x.id) == before.displayed(w.x.id))
@@ -98,37 +98,37 @@ private struct World {
         #expect(after.displayed(w.y.id)!.minY - before.displayed(w.y.id)!.minY == 500)
     }
 
-    @Test func activeAndarHeaderHasLandAndPROffAndDiscard() {
+    @Test func activeBayHeaderHasLandAndPROffAndDiscard() {
         let w = World()
-        let h = TodosBoards.header(for: .andar(w.a.id), paddock: paddock, andares: [w.a, w.b], terminals: w.terminals)!
-        #expect(h.title == "pagamentos" && h.branch == "collie/andar/pagamentos" && h.chip == .ok && h.state == .ativo)
+        let h = TodosBoards.header(for: .bay(w.a.id), paddock: paddock, bays: [w.a, w.b], terminals: w.terminals)!
+        #expect(h.title == "pagamentos" && h.branch == "collie/bay/pagamentos" && h.chip == .ok && h.state == .ativo)
         #expect(h.actions.contains(.land) && h.actions.contains(.openPR) && h.actions.contains(.discard))
-        #expect(!AndarAction.land.enabled(state: .ativo) && !AndarAction.openPR.enabled(state: .ativo))
-        #expect(AndarAction.discard.enabled(state: .ativo))
+        #expect(!BayAction.land.enabled(state: .ativo) && !BayAction.openPR.enabled(state: .ativo))
+        #expect(BayAction.discard.enabled(state: .ativo))
         #expect(h.dashed && h.empty == nil)
     }
 
-    @Test func baseHeaderHasNoAndarButtons() {
+    @Test func baseHeaderHasNoBayButtons() {
         let w = World()
-        let h = TodosBoards.header(for: .base, paddock: paddock, andares: [w.a], terminals: w.terminals)!
+        let h = TodosBoards.header(for: .base, paddock: paddock, bays: [w.a], terminals: w.terminals)!
         #expect(h.actions.isEmpty)
         #expect(h.title == "Cercado · base" && h.subtitle == "Pastor e laço do cercado" && h.branch == "collie/p")
         #expect(h.icon == "arrow.triangle.branch" && !h.dashed)
-        #expect(TodosBoards.header(for: .todos, paddock: paddock, andares: [w.a], terminals: w.terminals) == nil)
+        #expect(TodosBoards.header(for: .todos, paddock: paddock, bays: [w.a], terminals: w.terminals) == nil)
     }
 
     @Test func openTabResolvesToTheBoardsTab() {
         let w = World()
-        #expect(TodosBoards.header(for: .base, paddock: paddock, andares: [w.a], terminals: [])?.open == .base)
-        #expect(TodosBoards.header(for: .andar(w.a.id), paddock: paddock, andares: [w.a], terminals: [])?.open == .andar(w.a.id))
-        #expect(TodosBoards.header(for: .andar(UUID()), paddock: paddock, andares: [w.a], terminals: []) == nil)
+        #expect(TodosBoards.header(for: .base, paddock: paddock, bays: [w.a], terminals: [])?.open == .base)
+        #expect(TodosBoards.header(for: .bay(w.a.id), paddock: paddock, bays: [w.a], terminals: [])?.open == .bay(w.a.id))
+        #expect(TodosBoards.header(for: .bay(UUID()), paddock: paddock, bays: [w.a], terminals: []) == nil)
     }
 
-    @Test func andarWithoutAgentsShowsTheEmptyText() {
-        let w = World(), c = andar("vazio", 3)
-        let h = TodosBoards.header(for: .andar(c.id), paddock: paddock, andares: [w.a, c], terminals: w.terminals)!
-        #expect(h.empty == "Nenhum agente neste andar. “＋ Novo agente” coloca o agente aqui quando este andar está selecionado.")
-        let ctxs = TodosBoards.contexts(paddock: paddock, andares: [w.a, c], terminals: w.terminals, panels: [])
+    @Test func bayWithoutAgentsShowsTheEmptyText() {
+        let w = World(), c = bay("vazio", 3)
+        let h = TodosBoards.header(for: .bay(c.id), paddock: paddock, bays: [w.a, c], terminals: w.terminals)!
+        #expect(h.empty == "Nenhum agente nesta baia. “＋ Novo agente” coloca o agente aqui quando esta baia está selecionada.")
+        let ctxs = TodosBoards.contexts(paddock: paddock, bays: [w.a, c], terminals: w.terminals, panels: [])
         let p = TodosBoards.projection(contexts: ctxs, frames: w.frames)
         #expect(p.boards[2].rect.height == 200 && p.boards[2].shift == .zero)
     }

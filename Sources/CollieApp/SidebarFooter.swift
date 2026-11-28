@@ -13,7 +13,7 @@ enum NeedsYou {
         let agent: String?
         let phrase: String
         let request: NodeRequest
-        /// w2-6: "· andar x" / "· cercado base" (`AndarNeeds.label`); nil while the paddock has no andar.
+        /// w2-6: "· bay x" / "· cercado base" (`BayNeeds.label`); nil while the paddock has no bay.
         var context: String? = nil
         var at: Date { request.at }
         var id: String { request.key + "|" + (terminal?.uuidString ?? "user") }
@@ -22,7 +22,7 @@ enum NeedsYou {
     /// Oldest first. Every card the client holds, also an app card with no terminal (`by == nil`, the user's own).
     /// A card Collie refused on purpose is `.refused`: only **Dispensar**, as in the node's strip.
     static func items(accessCards: [SandboxDenial], leashRequests: [LeashRequest], appCards: [AppCard],
-                      terminals: [TerminalRecord], andares: [Andar] = []) -> [Item] {
+                      terminals: [TerminalRecord], bays: [Bay] = []) -> [Item] {
         func name(_ id: UUID) -> String { terminals.first { $0.id == id }?.name ?? "?" }
         let access = accessCards.map { c in
             Item(terminal: c.terminal, agent: name(c.terminal),
@@ -42,7 +42,7 @@ enum NeedsYou {
         }
         return (access + leash + apps).map { i in
             var i = i
-            i.context = i.terminal.flatMap { id in terminals.first { $0.id == id } }.flatMap { AndarNeeds.label(of: $0, andares: andares) }
+            i.context = i.terminal.flatMap { id in terminals.first { $0.id == id } }.flatMap { BayNeeds.label(of: $0, bays: bays) }
             return i
         }.sorted { $0.at < $1.at }
     }
@@ -63,7 +63,7 @@ struct SidebarFooter: View {
     var body: some View {
         let client = ctx.client
         let items = NeedsYou.items(accessCards: client.accessCards, leashRequests: client.leashRequests,
-                                   appCards: client.appCards, terminals: client.terminals, andares: client.andares)
+                                   appCards: client.appCards, terminals: client.terminals, bays: client.bays)
         VStack(alignment: collapsed ? .center : .leading, spacing: 2) {
             if case .disconnected(let reason) = client.state { disconnected(reason) }
             if !items.isEmpty { needs(items) }

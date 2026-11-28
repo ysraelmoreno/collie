@@ -15,16 +15,16 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     public private(set) var paddocks: [Paddock] = []
     public private(set) var panels: [Panel] = []
     public private(set) var lots: [Lot] = []
-    /// The andares of every paddock (from the snapshot, then `andar`/`andarRemoved`); empty from an older daemon.
-    public private(set) var andares: [Andar] = []
+    /// The bays of every paddock (from the snapshot, then `bay`/`bayRemoved`); empty from an older daemon.
+    public private(set) var bays: [Bay] = []
     /// Open access cards (sandbox denials and agents' requests), one per (terminal, op, folder).
     public private(set) var accessCards: [SandboxDenial] = []
     /// Shepherds' open leash requests (`collie leash request`): Conectar / Recusar on the Shepherd's node.
     public private(set) var leashRequests: [LeashRequest] = []
     /// Apps do cercado waiting for the user: approvals and confirm calls (oldest first).
     public private(set) var appCards: [AppCard] = []
-    /// l4-18: warnings of landing markers whose andar is gone (one per andar id); never andares.
-    public private(set) var andarWarnings: [AndarOrphanWarning] = []
+    /// l4-18: warnings of landing markers whose bay is gone (one per bay id); never bays.
+    public private(set) var bayWarnings: [BayOrphanWarning] = []
     /// A phone waits for the Mac's click (remote API pairing): the confirmation dialog; nil when none.
     public private(set) var remotePairing: RemotePairingRequest?
     /// The user's sandbox grants (per terminal and per lot).
@@ -199,8 +199,8 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         paddocks = snap.paddocks
         panels = snap.panels
         lots = snap.lots
-        andares = snap.andares
-        andarWarnings = snap.andarWarnings
+        bays = snap.bays
+        bayWarnings = snap.bayWarnings
         daemonBuild = snap.build
         setPlugins(snap.plugins)
         if let c = currentPaddock, !paddocks.contains(where: { $0.id == c }) { currentPaddock = nil }   // deleted while away
@@ -248,12 +248,12 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         case .remotePairing(let r): remotePairing = r
         case .remoteReveal(let t, let a, _): onRemoteReveal?(t, a)
         case .work(let id, let paddock): workFeed.workChanged(paddock: paddock, work: id)
-        case .andar(let a):
-            if let i = andares.firstIndex(where: { $0.id == a.id }) { andares[i] = a } else { andares.append(a) }
-        case .andarRemoved(let id): andares.removeAll { $0.id == id }
-        case .andarWarning(let w):
-            if let i = andarWarnings.firstIndex(where: { $0.id == w.id }) { andarWarnings[i] = w } else { andarWarnings.append(w) }
-        case .andarWarningRemoved(let id): andarWarnings.removeAll { $0.id == id }
+        case .bay(let a):
+            if let i = bays.firstIndex(where: { $0.id == a.id }) { bays[i] = a } else { bays.append(a) }
+        case .bayRemoved(let id): bays.removeAll { $0.id == id }
+        case .bayWarning(let w):
+            if let i = bayWarnings.firstIndex(where: { $0.id == w.id }) { bayWarnings[i] = w } else { bayWarnings.append(w) }
+        case .bayWarningRemoved(let id): bayWarnings.removeAll { $0.id == id }
         }
     }
     private func setPlugins(_ ms: [PluginManifest]) { guard ms != plugins else { return }; plugins = ms; PluginManifest.register(ms) }   // unchanged: the registry stays
@@ -261,12 +261,12 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 
     // MARK: commands
 
-    /// `andar`: into that andar's worktree (the daemon puts the cwd, the paddock and the strict sandbox; `cwd` and the
-    /// `paddock` given are not sent with it: w2-7, the andar's own paddock is, to tell apart one name in two repositories).
+    /// `bay`: into that bay's worktree (the daemon puts the cwd, the paddock and the strict sandbox; `cwd` and the
+    /// `paddock` given are not sent with it: w2-7, the bay's own paddock is, to tell apart one name in two repositories).
     public func spawn(name: String, preset: Preset, command: String?, cwd: String, shepherd: Bool, paddock: String? = nil,
-                      sandbox: TerminalSandbox = .sandboxed, andar: Andar? = nil) async throws -> UUID {
+                      sandbox: TerminalSandbox = .sandboxed, bay: Bay? = nil) async throws -> UUID {
         let args = Self.spawnArgs(name: name, preset: preset, command: command, cwd: cwd, shepherd: shepherd, paddock: paddock,
-                                  sandbox: sandbox, andar: andar)
+                                  sandbox: sandbox, bay: bay)
         guard case .object(let o)? = try await admin("admin.spawn", args),
               case .string(let s)? = o["id"], let id = UUID(uuidString: s) else {
             throw ProtocolError(code: .internal, message: "malformed spawn reply")
@@ -275,12 +275,12 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     }
     /// The `admin.spawn` arguments `spawn` sends.
     static func spawnArgs(name: String, preset: Preset, command: String?, cwd: String, shepherd: Bool, paddock: String?,
-                          sandbox: TerminalSandbox, andar: Andar?) -> [String: JSONValue] {
+                          sandbox: TerminalSandbox, bay: Bay?) -> [String: JSONValue] {
         var args: [String: JSONValue] = ["name": .string(name), "preset": .string(preset.rawValue),
                                          "shepherd": .bool(shepherd), "sandbox": .string(sandbox.rawValue)]
         if let command { args["command"] = .string(command) }
-        if let andar {
-            args["andar"] = .string(andar.name); args["paddock"] = .string(andar.paddockId.uuidString)
+        if let bay {
+            args["bay"] = .string(bay.name); args["paddock"] = .string(bay.paddockId.uuidString)
         } else {
             args["cwd"] = .string(cwd)
             if let paddock { args["paddock"] = .string(paddock) }
@@ -288,29 +288,29 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         return args
     }
 
-    // MARK: andares (w2-1: the app's admin.andar.*)
+    // MARK: bays (w2-1: the app's admin.bay.*)
 
-    /// The rows of `admin.andar.list` for the paddock `paddock`.
-    public func andarInfo(paddock: UUID) async throws -> [AndarInfo] {
-        AndarInfo.rows(try await admin("admin.andar.list", ["paddock": .string(paddock.uuidString)], timeout: 30))
+    /// The rows of `admin.bay.list` for the paddock `paddock`.
+    public func bayInfo(paddock: UUID) async throws -> [BayInfo] {
+        BayInfo.rows(try await admin("admin.bay.list", ["paddock": .string(paddock.uuidString)], timeout: 30))
     }
-    /// A new andar of `paddock`, cut from its HEAD (or `from`). The mirror gets it by the `andar` event too.
-    public func newAndar(paddock: UUID, name: String, from: String? = nil) async throws -> Andar {
+    /// A new bay of `paddock`, cut from its HEAD (or `from`). The mirror gets it by the `bay` event too.
+    public func newBay(paddock: UUID, name: String, from: String? = nil) async throws -> Bay {
         var args: [String: JSONValue] = ["paddock": .string(paddock.uuidString), "name": .string(name)]
         if let from { args["from"] = .string(from) }
-        guard case .object(let o)? = try await admin("admin.andar.new", args, timeout: 120), let rec = o["record"],
-              let a = try? JSONDecoder().decode(Andar.self, from: JSONEncoder().encode(rec)) else {
-            throw ProtocolError(code: .internal, message: "malformed admin.andar.new reply")
+        guard case .object(let o)? = try await admin("admin.bay.new", args, timeout: 120), let rec = o["record"],
+              let a = try? JSONDecoder().decode(Bay.self, from: JSONEncoder().encode(rec)) else {
+            throw ProtocolError(code: .internal, message: "malformed admin.bay.new reply")
         }
         return a
     }
-    /// Drops an andar of `paddock` (its terminals dismissed, its work kept as a patch; `keepBranch`: its branch stays).
+    /// Drops a bay of `paddock` (its terminals dismissed, its work kept as a patch; `keepBranch`: its branch stays).
     /// Returns the patches kept (`wip`: the uncommitted work, `patch`: the commits), in that order.
     @discardableResult
-    public func dropAndar(paddock: UUID, name: String, keepBranch: Bool = false) async throws -> [String] {
+    public func dropBay(paddock: UUID, name: String, keepBranch: Bool = false) async throws -> [String] {
         var args: [String: JSONValue] = ["paddock": .string(paddock.uuidString), "name": .string(name)]
         if keepBranch { args["keep-branch"] = .bool(true) }
-        guard case .object(let o)? = try await admin("admin.andar.drop", args, timeout: 120) else { return [] }
+        guard case .object(let o)? = try await admin("admin.bay.drop", args, timeout: 120) else { return [] }
         return ["wip", "patch"].compactMap { if case .string(let s)? = o[$0] { s } else { nil } }
     }
 
@@ -572,11 +572,11 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 }
 
 
-/// One row of `admin.andar.list`: `commits` past its base (nil: git could not count), its open terminals' names,
+/// One row of `admin.bay.list`: `commits` past its base (nil: git could not count), its open terminals' names,
 /// `missing` when its worktree is gone from disk.
-public struct AndarInfo: Sendable, Equatable {
-    public var name: String, branch: String, state: Andar.State, commits: Int?, terminals: [String], missing: Bool
-    public init(name: String, branch: String, state: Andar.State, commits: Int?, terminals: [String], missing: Bool) {
+public struct BayInfo: Sendable, Equatable {
+    public var name: String, branch: String, state: Bay.State, commits: Int?, terminals: [String], missing: Bool
+    public init(name: String, branch: String, state: Bay.State, commits: Int?, terminals: [String], missing: Bool) {
         self.name = name; self.branch = branch; self.state = state; self.commits = commits; self.terminals = terminals; self.missing = missing
     }
     /// One row; nil without a name (a row this build cannot read is skipped, the others stay).
@@ -584,15 +584,15 @@ public struct AndarInfo: Sendable, Equatable {
         guard case .object(let o) = v, case .string(let n)? = o["name"] else { return nil }
         func s(_ k: String) -> String? { if case .string(let x)? = o[k] { return x }; return nil }
         name = n; branch = s("branch") ?? ""
-        state = s("state").flatMap(Andar.State.init(rawValue:)) ?? .ativo
+        state = s("state").flatMap(Bay.State.init(rawValue:)) ?? .ativo
         if case .number(let c)? = o["commits"] { commits = Int(c) } else { commits = nil }
         if case .array(let ts)? = o["terminals"] { terminals = ts.compactMap { if case .string(let x) = $0 { return x }; return nil } } else { terminals = [] }
         missing = o["missing"] == .bool(true)
     }
-    /// The rows of an `andar.list` reply (`{"andares": [...]}`).
-    public static func rows(_ v: JSONValue?) -> [AndarInfo] {
-        guard case .object(let o)? = v, case .array(let rows)? = o["andares"] else { return [] }
-        return rows.compactMap(AndarInfo.init)
+    /// The rows of an `bay.list` reply (`{"bays": [...]}`).
+    public static func rows(_ v: JSONValue?) -> [BayInfo] {
+        guard case .object(let o)? = v, case .array(let rows)? = o["bays"] else { return [] }
+        return rows.compactMap(BayInfo.init)
     }
 }
 

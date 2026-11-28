@@ -170,7 +170,7 @@ extension WorkLoop {
         await Self.reviewSnapshot(judged, dir, into: scratch, until: end, host: host)
     }
 
-    /// r5-3: `reviewSnapshot` with the host given, for a judge with no loop (`AndarCurator`).
+    /// r5-3: `reviewSnapshot` with the host given, for a judge with no loop (`BayCurator`).
     static func reviewSnapshot(_ judged: String, _ dir: URL, into scratch: URL,
                                until end: ContinuousClock.Instant, host: any LoopHost) async -> Result<Snapshot, SnapshotFailure> {
         func fail(_ why: String) -> Result<Snapshot, SnapshotFailure> {
@@ -266,7 +266,7 @@ extension WorkLoop {
         await Self.reviewOneCopy(judged, dir, agent: agent, deadline: deadline, host: host)
     }
 
-    /// r5-3: `reviewOneCopy` with the host given, for a judge with no loop (`AndarCurator`).
+    /// r5-3: `reviewOneCopy` with the host given, for a judge with no loop (`BayCurator`).
     static func reviewOneCopy(_ judged: String, _ dir: URL, agent: String, deadline: Int, host: any LoopHost) async -> (master: URL?, Result<Snapshot, SnapshotFailure>) {
         let end = ContinuousClock.now + .seconds(deadline)
         guard let master = Self.reviewScratch(Self.reviewerName(agent, persona: "copia"), in: host.reviewRoot) else {

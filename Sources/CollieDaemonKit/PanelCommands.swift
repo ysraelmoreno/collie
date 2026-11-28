@@ -83,7 +83,7 @@ extension CommandRouter {
                 state["serial"] = .string(device.serial); state["platform"] = .string(device.platform)
                 state["frame"] = .string(device.frame.rawValue)
                 // w3-5: the context that holds it, kept by the panel (its terminal may go before it)
-                if let a = caller?.andarId { state["andarId"] = .string(a.uuidString) }
+                if let a = caller?.bayId { state["bayId"] = .string(a.uuidString) }
                 if let pid = caller?.paddockId { state["paddockId"] = .string(pid.uuidString) }
             }
             let (p, designWarning, _) = try await openPanel(name: name, pluginId: pluginId, placement: placement, state: state,

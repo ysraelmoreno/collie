@@ -16,9 +16,9 @@ enum PaddockManager {
         guard name.range(of: "^[a-z0-9][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
             throw ProtocolError(code: .invalidArgs, message: "invalid paddock name '\(name)' (use a-z, 0-9, '-', max 40)")
         }
-        // x2: `andar` would block the `collie/andar/<x>` refs, `andar-foo` would look like an andar's worktree (`isLane`)
-        for w in ["andar", "field", "lane"] where name == w || name.hasPrefix(w + "-") {
-            throw ProtocolError(code: .invalidArgs, message: "paddock name '\(name)' is reserved ('\(w)' and '\(w)-*' name the andares, fields and lanes)")
+        // x2: `bay` would block the `collie/bay/<x>` refs, `bay-foo` would look like a bay's worktree (`isLane`)
+        for w in ["bay", "field", "lane"] where name == w || name.hasPrefix(w + "-") {
+            throw ProtocolError(code: .invalidArgs, message: "paddock name '\(name)' is reserved ('\(w)' and '\(w)-*' name the bays, fields and lanes)")
         }
     }
 
@@ -64,7 +64,7 @@ enum PaddockManager {
         if ref.status == 0 { throw fail("branch \(branch) already exists") }
         try GitRunner.exclude("\(dir)/paddocks/", commonDir: try await commonDir(repoRoot))
         // w3-3: the repository's worktree lock (`LaneWorktree.serialWorktree`), git only: a concurrent lane, field or
-        // andar `add` would meet this one halfway ("failed to read …/commondir")
+        // bay `add` would meet this one halfway ("failed to read …/commondir")
         try await LaneWorktree.serialWorktree(repoRoot) { () async throws(ProtocolError) in
             try await git(["worktree", "add", "-b", branch, path.path, base], in: repoRoot)
         }

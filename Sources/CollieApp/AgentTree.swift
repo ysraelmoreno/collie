@@ -24,11 +24,11 @@ enum AgentTree {
     /// The rows of `paddock` (nil: the Pasto), `terminals` being in creation order. A terminal leashed to two Shepherds
     /// goes under the first. A Shepherd is a root, except a sub-Shepherd (`summonedBy` a Shepherd of this paddock), which
     /// nests under its summoner, its workers under it (depth up to 3). A worker is under the Shepherd that leashed or
-    /// summoned it. No Shepherd: a flat list. `andar`: that andar's terminals only; nil: the paddock's base (never an
-    /// andar's terminal, though it carries the paddock's id).
+    /// summoned it. No Shepherd: a flat list. `bay`: that bay's terminals only; nil: the paddock's base (never an
+    /// bay's terminal, though it carries the paddock's id).
     static func rows(terminals: [TerminalRecord], connections: [Connection], badges: [UUID: StatusBadge], pending: [UUID: Int],
-                     paddock: UUID?, collapsed: Set<UUID>, andar: UUID? = nil) -> [Row] {
-        let here = terminals.filter { $0.paddockId == paddock && $0.andarId == andar }
+                     paddock: UUID?, collapsed: Set<UUID>, bay: UUID? = nil) -> [Row] {
+        let here = terminals.filter { $0.paddockId == paddock && $0.bayId == bay }
         let shepherds = Dictionary(here.filter(\.isShepherd).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         func summoner(_ t: TerminalRecord) -> TerminalRecord? { t.isShepherd ? t.summonedBy.flatMap { shepherds[$0] } : nil }
         func row(_ t: TerminalRecord, depth: Int, children: Int = 0) -> Row {

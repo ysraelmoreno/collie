@@ -234,7 +234,7 @@ public struct WorkLoopState: Codable, Sendable, Equatable {
     /// C5c: set by `work run`: the loop's first phase runs every open task's check once (not `--green-ok`) and stops
     /// with `checkAlreadyGreen` when one already passes. nil: none (a loop from before, or a test's).
     public var greenPreCheck: Bool?
-    /// w3-9: `andares.maxChecks` of the `collie-work.json` the owner approved with this loop (the card): the machine's
+    /// w3-9: `bays.maxChecks` of the `collie-work.json` the owner approved with this loop (the card): the machine's
     /// limit of checks at once is set to it when the loop starts. nil: the file had none (the limit does not change).
     public var maxChecks: Int?
     /// C3, `work run --escalate agent:model,…`: the agent of attempt `n` of a task is entry `min(n, count) - 1`; with it
@@ -577,20 +577,20 @@ public struct Work: Codable, Sendable, Equatable {
     public var prd: [WorkPrd]?
     /// F5: the plan package applied to it (`collie work plan apply`). nil: none.
     public var plan: WorkPlan?
-    /// Andares w3-1: the andar its terminal stood in at `work start` (nil: the paddock's own, or none). The loop of a
-    /// work with one runs in that andar's worktree; the paddock stays `paddockId`.
-    public var andarId: UUID?
-    /// The loop's context: the andar, else the paddock, else nil.
-    public var contextId: UUID? { andarId ?? paddockId }
+    /// Bays w3-1: the bay its terminal stood in at `work start` (nil: the paddock's own, or none). The loop of a
+    /// work with one runs in that bay's worktree; the paddock stays `paddockId`.
+    public var bayId: UUID?
+    /// The loop's context: the bay, else the paddock, else nil.
+    public var contextId: UUID? { bayId ?? paddockId }
     public init(id: UUID = UUID(), title: String, terminalId: UUID, paddockId: UUID? = nil, branch: String? = nil, openedAt: Date = Date(),
                 closedAt: Date? = nil, closedBy: String? = nil, tasks: [WorkTask] = [], jobs: [WorkJob] = [], notes: [WorkNote] = [],
-                commits: [String] = [], andarId: UUID? = nil) {
+                commits: [String] = [], bayId: UUID? = nil) {
         self.id = id; self.title = title; self.terminalId = terminalId; self.paddockId = paddockId; self.branch = branch
-        self.andarId = andarId
+        self.bayId = bayId
         self.openedAt = openedAt; self.closedAt = closedAt; self.closedBy = closedBy
         self.tasks = tasks; self.jobs = jobs; self.notes = notes; self.commits = commits
     }
-    private enum CodingKeys: String, CodingKey { case id, title, terminalId, paddockId, branch, openedAt, closedAt, closedBy, tasks, jobs, notes, commits, capturedAt, capturedCommit, askedAt, proposedAt, proposedCommit, lotId, loop, version, prd, plan, andarId }
+    private enum CodingKeys: String, CodingKey { case id, title, terminalId, paddockId, branch, openedAt, closedAt, closedBy, tasks, jobs, notes, commits, capturedAt, capturedCommit, askedAt, proposedAt, proposedCommit, lotId, loop, version, prd, plan, bayId }
     private enum Legacy: String, CodingKey { case floorId }   // before the herding vocabulary
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -612,7 +612,7 @@ public struct Work: Codable, Sendable, Equatable {
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? nil
         prd = (try? c.decodeIfPresent([WorkPrd].self, forKey: .prd)) ?? nil   // F5: tolerant, like the newer ones
         plan = (try? c.decodeIfPresent(WorkPlan.self, forKey: .plan)) ?? nil
-        andarId = (try? c.decodeIfPresent(UUID.self, forKey: .andarId)) ?? nil   // w3-1: unreadable = the paddock's
+        bayId = (try? c.decodeIfPresent(UUID.self, forKey: .bayId)) ?? nil   // w3-1: unreadable = the paddock's
     }
 }
 

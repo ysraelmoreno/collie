@@ -42,7 +42,7 @@ public struct FactoryProfile: Sendable, Equatable {
     public var autolandCI: String?, autolandTimeout: Int?
     // prose
     public var traps: [String] = []
-    /// l4-2: `factory.land`, the validated landing of an andar into its paddock's base (distinct from `land`, the
+    /// l4-2: `factory.land`, the validated landing of a bay into its paddock's base (distinct from `land`, the
     /// paddock's auto-land of `guardrails.land`). nil: the key is absent, validated landing is off (opt-in).
     public var landing: LandRules?
 
@@ -355,7 +355,7 @@ public enum LandTests: Sendable, Equatable, Codable {
 /// l4-2: `factory.land.base`. `protected`: the base takes no direct landing (the block is l4-5's).
 public enum LandBase: String, Sendable, Equatable, CaseIterable, Codable { case open, protected }
 
-/// l4-2: `factory.land`, always read from the commit at the paddock's HEAD (`AndarLandConfig`), never from the andar.
+/// l4-2: `factory.land`, always read from the commit at the paddock's HEAD (`BayLandConfig`), never from the bay.
 public struct LandRules: Sendable, Equatable, Codable {
     public var tests: LandTests, mode: LandMode, base: LandBase
     /// Only read when `tests` is `.areas`; nil there: the areas come from the changed files.
@@ -369,10 +369,10 @@ public struct LandRules: Sendable, Equatable, Codable {
 }
 
 /// r5-1: `factory.land.auto`, the owner's limits for an automatic landing. No field has an "unlimited" default.
-/// r5-10: `allowPaths`, the owner's allow list: an andar lands on its own only when every path its diff brings in matches
-/// one (`AndarRisk.decide`); empty, it always asks. The pre-check runs the andar's own files (scripts, `Package.swift`,
+/// r5-10: `allowPaths`, the owner's allow list: a bay lands on its own only when every path its diff brings in matches
+/// one (`BayRisk.decide`); empty, it always asks. The pre-check runs the bay's own files (scripts, `Package.swift`,
 /// tests), so list only paths that are NOT tests, scripts, build or configuration (`docs/**`, `Sources/Feature/**` of
-/// content): listing `Package.swift`, `Tests/**` or `scripts/**` accepts that an andar rewrites its own check.
+/// content): listing `Package.swift`, `Tests/**` or `scripts/**` accepts that a bay rewrites its own check.
 public struct LandAuto: Sendable, Equatable, Codable {
     public var maxFiles: Int, maxLines: Int, denyPaths: [String], allowPaths: [String]
     public init(maxFiles: Int, maxLines: Int, denyPaths: [String] = [], allowPaths: [String] = []) {
@@ -381,7 +381,7 @@ public struct LandAuto: Sendable, Equatable, Codable {
 
     /// r5-10: an `allowPaths` glob that cannot reach the whole root nor Collie's files: a `confinedGlob` whose first part
     /// has a literal character and no `**` (that crosses '/'): never `**`, `*`, `*/**`, `**.swift`; `*.md` and `docs/**` are
-    /// fine. The first part is never `.collie`, `.git` nor `collie-work.json` (`AndarRisk.builtIn` still wins on top).
+    /// fine. The first part is never `.collie`, `.git` nor `collie-work.json` (`BayRisk.builtIn` still wins on top).
     public static func allowable(_ s: String) -> Bool {
         guard FactoryProfile.confinedGlob(s), let first = s.split(separator: "/", omittingEmptySubsequences: false).first else { return false }
         let f = first.lowercased()
@@ -390,17 +390,17 @@ public struct LandAuto: Sendable, Equatable, Codable {
 }
 
 /// r5-9: everything the landing reads from the `collie-work.json` at the paddock's HEAD to decide an automatic landing
-/// and to run its pre-check: the one source of the hash `Paddock.autoPin` holds and of what `AndarRisk.decide` uses.
+/// and to run its pre-check: the one source of the hash `Paddock.autoPin` holds and of what `BayRisk.decide` uses.
 /// Enumerated from the code (a field the landing reads and this type leaves out is a bug):
-/// - `land`, all of `factory.land` (`LandRules`): `base` (`AndarLand.gates`), `tests`, `areas` and `mode`
-///   (`AndarPrecheckRunner`, `AndarMergeSim`), `mode` (`AndarLand.land`), `auto` (`AndarRisk.decide`), `curator`
-///   (`AndarLandFlow.afterGreen`). Encoded by `Codable`, so a new `LandRules` field enters the hash by itself.
-/// - `smoke` (top level): `AndarPrecheckRunner.command` for `.smoke`, for `.areas` with no area touched, and the tail of
+/// - `land`, all of `factory.land` (`LandRules`): `base` (`BayLand.gates`), `tests`, `areas` and `mode`
+///   (`BayPrecheckRunner`, `BayMergeSim`), `mode` (`BayLand.land`), `auto` (`BayRisk.decide`), `curator`
+///   (`BayLandFlow.afterGreen`). Encoded by `Codable`, so a new `LandRules` field enters the hash by itself.
+/// - `smoke` (top level): `BayPrecheckRunner.command` for `.smoke`, for `.areas` with no area touched, and the tail of
 ///   `ProjectWorkConfig.composeCheck`.
-/// - `areas` (top level, area → command): `AndarPrecheckRunner.command` with `.areas` (`composeCheck`).
+/// - `areas` (top level, area → command): `BayPrecheckRunner.command` with `.areas` (`composeCheck`).
 /// Not read by the landing: `gate` and `fields` (the field land's), `precheck` and `full` (the harness hook's), `harness`
-/// (pinned apart, `HarnessPin`), `andares` (the machine's check slots), the rest of `factory` (the loop's). The curator's
-/// persona is built in (`AndarCurator.persona`), never the file's.
+/// (pinned apart, `HarnessPin`), `bays` (the machine's check slots), the rest of `factory` (the loop's). The curator's
+/// persona is built in (`BayCurator.persona`), never the file's.
 public struct LandPinInput: Sendable, Equatable, Codable {
     public var land: LandRules
     public var smoke: String?
@@ -413,7 +413,7 @@ public struct LandPinInput: Sendable, Equatable, Codable {
         self.init(land: l, smoke: c.smoke, areas: c.areas)
     }
 
-    /// SHA-256 hex of the canonical form: JSON with sorted keys, `auto.denyPaths` and `auto.allowPaths` lowercased and sorted (`AndarRisk`
+    /// SHA-256 hex of the canonical form: JSON with sorted keys, `auto.denyPaths` and `auto.allowPaths` lowercased and sorted (`BayRisk`
     /// matches them lowercased, so order and case do not change what the rule allows). Key order, spaces and fields the
     /// landing does not read never change it.
     public var hash: String {

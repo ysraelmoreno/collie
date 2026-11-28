@@ -91,7 +91,7 @@ extension CommandRouter {
             let hits = ws.terminals.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
             guard hits.count <= 1 else { return try await reply(tr("Mais de um terminal se chama \(name).", "More than one terminal is named \(name).")) }
             guard !name.isEmpty, let t = hits.first else { return try await reply(tr("Não conheço \(name).", "I don't know \(name).")) }
-            guard !rest.isEmpty else { throw ProtocolError(code: .invalidArgs, message: tr("Nada para mandar depois de @\(name).", "Nothing to send after @\(name).")) }
+            guard !rest.isEmpty else { throw ProtocolError(code: .invalidArgs, message: tr("Nada para mbay depois de @\(name).", "Nothing to send after @\(name).")) }
             (target, prompt) = (t, rest)
         } else if let w {
             guard let own = ws.terminals.first(where: { $0.id == w.terminalId }) else {

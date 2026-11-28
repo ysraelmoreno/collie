@@ -137,12 +137,12 @@ public enum WorkStatusText {
         w.loop?.gate.map { tr("portão: ", "gate: ") + RerailText.clean($0, max: CommandRouter.loopCardMax) }
     }
 
-    /// w3-7: an andar's work in its `work status` title: "andar <name>"; "andar ?" once the andar is gone (`name` nil).
-    /// nil: a work without an andar, whose title reads exactly as before.
-    static func andarTag(_ w: Work, name: String?) -> String? {
-        guard w.andarId != nil else { return nil }
+    /// w3-7: a bay's work in its `work status` title: "bay <name>"; "bay ?" once the bay is gone (`name` nil).
+    /// nil: a work without a bay, whose title reads exactly as before.
+    static func bayTag(_ w: Work, name: String?) -> String? {
+        guard w.bayId != nil else { return nil }
         let n = name.map { RerailText.clean($0, max: 80) } ?? "?"
-        return tr("andar \(n)", "andar \(n)")
+        return tr("baia \(n)", "bay \(n)")
     }
 
     /// w3-9: the machine's limit of checks at once (`CheckGate`), shown always; with checks waiting for a slot, how many.

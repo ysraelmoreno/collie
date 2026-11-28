@@ -59,7 +59,7 @@ actor LaneIntegrator {
     /// F3: one integrator per paddock (`PaddockIntegrators`): the loop that takes it `adopt`s it, a field's land lends
     /// its own host for its one integration (`integrate(as:)`).
     private(set) var host: any LoopHost
-    /// The worktree where the merges happen (w3-2: an andar's integrator, the andar's).
+    /// The worktree where the merges happen (w3-2: a bay's integrator, the bay's).
     nonisolated let dir: URL
     /// M7.2. The loop's work: each box it makes carries it (`<n>.work`), and `clearQuarantine` empties only those.
     private(set) var work: UUID?
@@ -121,7 +121,7 @@ actor LaneIntegrator {
     }
 
     /// l4-8: `body` in this integrator's FIFO turn, as one integration: no field, lane or other landing merges in `dir`
-    /// while it runs (an andar's landing to the base: its checks and its apply in one turn).
+    /// while it runs (a bay's landing to the base: its checks and its apply in one turn).
     func exclusive<T: Sendable>(_ body: @Sendable () async -> T) async -> T {
         if busy { await withCheckedContinuation { queued($0) } } else { busy = true }
         defer { if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() } }

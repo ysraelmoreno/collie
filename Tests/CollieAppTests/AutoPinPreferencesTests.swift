@@ -34,10 +34,10 @@ import CollieProtocol
         #expect(AutoPinStatus.from(reply: .object([:])) == nil)
     }
 
-    /// r5-10: the screen says where auto counts, and that without `allowPaths` every andar asks.
+    /// r5-10: the screen says where auto counts, and that without `allowPaths` every bay asks.
     @Test func showsAllowPathsBeforeThePin() throws {
         let s = try #require(AutoPinStatus.from(reply: reply(pinned: false, allow: [])))
-        #expect(s.line == "Não fixada. O arquivo propõe: até 5 arquivos e 100 linhas, sem allowPaths: todo andar pede você, nunca secret/**")
+        #expect(s.line == "Não fixada. O arquivo propõe: até 5 arquivos e 100 linhas, sem allowPaths: toda baia pede você, nunca secret/**")
     }
 }
 

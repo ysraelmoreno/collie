@@ -236,10 +236,10 @@ extension CommandRouter {
             let branch = str(r, "branch").flatMap { $0.isEmpty ? nil : $0 }
             if let b = branch, !(await Self.validBranch(b, in: URL(fileURLWithPath: t.cwd))) { throw invalid("invalid branch '\(b)'") }   // git arg
             let paddock = ws.paddocks.first { $0.id == t.paddockId }
-            // w3-1: a terminal of an andar starts a work of that andar, on the andar's branch
-            let andar = andarOf(t)?.andar
+            // w3-1: a terminal of a bay starts a work of that bay, on the bay's branch
+            let bay = bayOf(t)?.bay
             let w = try await work.start(title: try text("title"), terminal: t.id, paddockId: paddock?.id,
-                                         branch: branch ?? andar?.branch ?? paddock?.gitBranch, andarId: andar?.id)
+                                         branch: branch ?? bay?.branch ?? paddock?.gitBranch, bayId: bay?.id)
             return .object(["id": .string(w.id.uuidString.lowercased())])
 
         case "work.done":   // --id: any work the caller sees, also one whose terminal was removed
@@ -615,8 +615,8 @@ extension CommandRouter {
     /// The `work.status` text: the work, its tasks by state (done ones last, the 5 newest), live jobs, the 5 newest notes and commits.
     private func workSummary(_ w: Work, now: Date, checks: (capacity: Int, waiting: Int)) -> String {
         let who = ws.terminals.first { $0.id == w.terminalId }?.name ?? "?"
-        let andar = WorkStatusText.andarTag(w, name: ws.andares.first { $0.id == w.andarId }?.name)   // w3-7
-        var lines = ["\(w.title) — \(who)" + (andar.map { ", \($0)" } ?? "") + (w.branch.map { ", branch \($0)" } ?? "") + (w.closedBy.map { ", closed by \($0)" } ?? "")
+        let bay = WorkStatusText.bayTag(w, name: ws.bays.first { $0.id == w.bayId }?.name)   // w3-7
+        var lines = ["\(w.title) — \(who)" + (bay.map { ", \($0)" } ?? "") + (w.branch.map { ", branch \($0)" } ?? "") + (w.closedBy.map { ", closed by \($0)" } ?? "")
                      + " [\(w.id.uuidString.lowercased())]"]
         if let l = WorkStatusText.loopLine(w, now: now) { lines.append(l) }
         lines += WorkStatusText.laneLines(w, now: now)   // M3.6: none without lanes

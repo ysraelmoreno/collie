@@ -4,13 +4,13 @@ import CollieProtocol
 
 /// F3: one `LaneIntegrator` per loop context, so the loop's lanes and the fields land through one FIFO queue on the
 /// context's branch; and the fields landing now (one land per field at a time).
-/// w3-2: the key is the context (`contextId`: the andar, else the paddock): an andar's loop integrates its lanes on the
-/// andar's branch in a queue of its own, never the paddock's; the landing of an andar to the base (wave 4) is the
+/// w3-2: the key is the context (`contextId`: the bay, else the paddock): a bay's loop integrates its lanes on the
+/// bay's branch in a queue of its own, never the paddock's; the landing of a bay to the base (wave 4) is the
 /// paddock's integrator, one per paddock, which serialises the landings (`landingIntegrator`).
 actor PaddockIntegrators {
     private var byContextId: [UUID: LaneIntegrator] = [:], landing: Set<String> = []
 
-    /// The context's integrator (`contextId`: an andar's id, else a paddock's): `make`'s, the first time.
+    /// The context's integrator (`contextId`: a bay's id, else a paddock's): `make`'s, the first time.
     func integrator(context contextId: UUID, make: @Sendable () -> LaneIntegrator) -> LaneIntegrator {
         if let i = byContextId[contextId] { return i }
         let i = make()
@@ -23,7 +23,7 @@ actor PaddockIntegrators {
         integrator(context: paddock, make: make)
     }
 
-    /// w3-2: the landing's seam (wave 4): always the paddock's integrator, whoever asks (an andar's landing too), so
+    /// w3-2: the landing's seam (wave 4): always the paddock's integrator, whoever asks (a bay's landing too), so
     /// the landings of one paddock wait in one queue.
     func landingIntegrator(paddock: UUID, make: @Sendable () -> LaneIntegrator) -> LaneIntegrator {
         integrator(context: paddock, make: make)
@@ -35,11 +35,11 @@ actor PaddockIntegrators {
     /// F4: the field (`branch`) is landing now (its dismissal removes the worktree only after).
     func isLanding(_ branch: String) -> Bool { landing.contains(branch) }
 
-    /// l4-4: one andar's landing per paddock at a time (any branch); false: another andar of the paddock is landing.
-    /// l4-8: only the marker: the exclusion from the fields and the loop is the paddock's integrator (`AndarLand.land`).
-    func beginAndarLanding(paddock: UUID) -> Bool { andarLanding.insert(paddock).inserted }
-    func endAndarLanding(paddock: UUID) { andarLanding.remove(paddock) }
-    private var andarLanding: Set<UUID> = []
+    /// l4-4: one bay's landing per paddock at a time (any branch); false: another bay of the paddock is landing.
+    /// l4-8: only the marker: the exclusion from the fields and the loop is the paddock's integrator (`BayLand.land`).
+    func beginBayLanding(paddock: UUID) -> Bool { bayLanding.insert(paddock).inserted }
+    func endBayLanding(paddock: UUID) { bayLanding.remove(paddock) }
+    private var bayLanding: Set<UUID> = []
 }
 
 /// F3: a field's land: the integrator joins the field's branch to the paddock's, the gate again on the merged tree.
@@ -214,21 +214,21 @@ extension CommandRouter {
 
     /// F3: who is in a turn in the paddock's worktree `dir`, but the agents of lanes and fields (their own trees) and the
     /// Shepherd `shepherd` when all it has open is waiting (`fieldShepherdOnlyWaits`).
-    /// Andares a4: the terminals of an andar (`andarId` set) work in the andar's own worktree, never the paddock's.
+    /// Bays a4: the terminals of a bay (`bayId` set) work in the bay's own worktree, never the paddock's.
     func fieldPaddockBusy(paddock: UUID, dir: URL, shepherd: UUID?) async -> String? {
         let skip = await shepherdSkip(shepherd)
         for t in Self.loopReaching(ws.terminals, paddock: paddock, starter: skip, dir: dir, reviewers: loopReviewers)
-        where t.andarId == nil && !LaneWorktree.isLane(URL(fileURLWithPath: t.cwd)) {
+        where t.bayId == nil && !LaneWorktree.isLane(URL(fileURLWithPath: t.cwd)) {
             if await targetBusy(t.id) { return t.name }
         }
         return nil
     }
 
-    /// Andares a4: who is in a turn in the andar `andarId` (its terminals share one worktree), but the Shepherd
-    /// `shepherd` when all it has open is waiting. Sibling of `fieldPaddockBusy`, for the andar's own loop (stage 2).
-    func andarBusy(andarId: UUID, shepherd: UUID?) async -> String? {
+    /// Bays a4: who is in a turn in the bay `bayId` (its terminals share one worktree), but the Shepherd
+    /// `shepherd` when all it has open is waiting. Sibling of `fieldPaddockBusy`, for the bay's own loop (stage 2).
+    func bayBusy(bayId: UUID, shepherd: UUID?) async -> String? {
         let skip = await shepherdSkip(shepherd)
-        for t in ws.terminals where t.andarId == andarId && t.id != skip && !loopReviewers.contains(t.id) {
+        for t in ws.terminals where t.bayId == bayId && t.id != skip && !loopReviewers.contains(t.id) {
             if await targetBusy(t.id) { return t.name }
         }
         return nil

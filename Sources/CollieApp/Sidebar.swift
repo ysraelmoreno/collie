@@ -16,10 +16,10 @@ struct Sidebar: View {
     @State private var folded: Set<UUID> = []
     @State private var showLots = false
     @State private var showFactory = false
-    /// Non-nil: the "Novo andar" sheet is open for that paddock.
-    @State private var newAndarIn: Paddock?
-    /// `admin.andar.list` of the current paddock (which worktrees are missing); reloaded as its andares change.
-    @State private var andarInfos: [AndarInfo] = []
+    /// Non-nil: the "Novo bay" sheet is open for that paddock.
+    @State private var newBayIn: Paddock?
+    /// `admin.bay.list` of the current paddock (which worktrees are missing); reloaded as its bays change.
+    @State private var bayInfos: [BayInfo] = []
 
     static var width: CGFloat { 240 }
     static var collapsedWidth: CGFloat { 56 }
@@ -147,13 +147,13 @@ struct Sidebar: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             ForEach(tree) { row in treeRow(row, order: order) }
-            if let p = paddock(r.id), !p.isFolder { andares(p, pending: pending) }
+            if let p = paddock(r.id), !p.isFolder { bays(p, pending: pending) }
         }
         .padding(.bottom, 4)
         .background(Color.collieRaised.opacity(0.5), in: .rect(cornerRadius: 9))
     }
 
-    /// `indent`: extra levels (an andar's tree sits one deeper than its header).
+    /// `indent`: extra levels (a bay's tree sits one deeper than its header).
     @ViewBuilder private func treeRow(_ row: SidebarModel.TreeRow, order: [UUID], indent: Int = 0) -> some View {
         switch row.kind {
         case .agent(let a): agentRow(a, role: row.role, order: order, indent: indent)
@@ -161,44 +161,44 @@ struct Sidebar: View {
         }
     }
 
-    /// The "Andares" section under the paddock's tree: the label with its ＋, then one group per andar (icon, name, ⋯,
-    /// branch in mono with the state chip, its tree indented), or a line on what an andar is for.
-    private func andares(_ p: Paddock, pending: [UUID: Int]) -> some View {
+    /// The "Bays" section under the paddock's tree: the label with its ＋, then one group per bay (icon, name, ⋯,
+    /// branch in mono with the state chip, its tree indented), or a line on what a bay is for.
+    private func bays(_ p: Paddock, pending: [UUID: Int]) -> some View {
         let client = ctx.client
-        let groups = SidebarModel.andarGroups(andares: client.andares, terminals: client.terminals, connections: client.connections,
+        let groups = SidebarModel.bayGroups(bays: client.bays, terminals: client.terminals, connections: client.connections,
                                               badges: client.badges, pending: pending, panels: client.panels, paddock: p,
-                                              collapsed: folded, selected: NewAgentTarget.andar(for: ctx.tabs.tab(paddock: p, andares: client.andares)),
-                                              infos: andarInfos)
+                                              collapsed: folded, selected: NewAgentTarget.bay(for: ctx.tabs.tab(paddock: p, bays: client.bays)),
+                                              infos: bayInfos)
         return VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(tr("Andares", "Andares")).font(.collieUI(11, .medium)).foregroundStyle(Color.collieMuted).accessibilityAddTraits(.isHeader)
+                Text(tr("Baias", "Bays")).font(.collieUI(11, .medium)).foregroundStyle(Color.collieMuted).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Button { newAndarIn = p } label: {
+                Button { newBayIn = p } label: {
                     Image(systemName: "plus").font(.system(size: 10, weight: .medium)).foregroundStyle(Color.collieMuted)
                         .frame(width: 18, height: 18).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .help(tr("Novo andar…", "New andar…")).accessibilityLabel(tr("Novo andar…", "New andar…"))
+                .help(tr("Nova baia…", "New bay…")).accessibilityLabel(tr("Nova baia…", "New bay…"))
             }
             .padding(.horizontal, 8).padding(.top, 6)
             if groups.isEmpty {
-                Text(tr("Nenhum andar. Um andar é para outro contexto de trabalho (uma feature, um bug).",
-                        "No andar. An andar is for another work context (a feature, a bug)."))
+                Text(tr("Nenhuma baia. Uma baia é para outro contexto de trabalho (uma feature, um bug).",
+                        "No bay. A bay is for another work context (a feature, a bug)."))
                     .font(.collieUI(11)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
             }
-            ForEach(groups) { g in andarGroup(g, paddock: p.id) }
+            ForEach(groups) { g in bayGroup(g, paddock: p.id) }
         }
-        .task(id: groups.map(\.id)) { andarInfos = (try? await client.andarInfo(paddock: p.id)) ?? [] }
-        .sheet(item: $newAndarIn) { p in if let a = ctx.andar { NewAndarSheet(actions: a, paddock: p) { newAndarIn = nil } } }
+        .task(id: groups.map(\.id)) { bayInfos = (try? await client.bayInfo(paddock: p.id)) ?? [] }
+        .sheet(item: $newBayIn) { p in if let a = ctx.bay { NewBaySheet(actions: a, paddock: p) { newBayIn = nil } } }
     }
 
-    private func andarGroup(_ g: SidebarModel.AndarGroup, paddock: UUID) -> some View {
+    private func bayGroup(_ g: SidebarModel.BayGroup, paddock: UUID) -> some View {
         let order = g.agents.map(\.id)
         let chipText = g.missing ? tr("sem worktree", "worktree missing") : g.state.label
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 6) {
-                Button { ctx.tabs.pick(.andar(g.id), paddock: paddock) } label: {
+                Button { ctx.tabs.pick(.bay(g.id), paddock: paddock) } label: {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "square.stack.3d.up").font(.system(size: 10)).foregroundStyle(Color.collieMuted)
                             .padding(.top, 3).accessibilityHidden(true)
@@ -218,9 +218,9 @@ struct Sidebar: View {
                 .buttonStyle(.plain)
                 .help("\(g.name) · \(g.branch) · \(chipText) · \(g.activity.text)")
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(tr("Andar \(g.name), \(chipText), \(g.activity.text)", "Andar \(g.name), \(chipText), \(g.activity.text)"))
+                .accessibilityLabel(tr("Baia \(g.name), \(chipText), \(g.activity.text)", "Bay \(g.name), \(chipText), \(g.activity.text)"))
                 .accessibilityAddTraits(g.isSelected ? [.isButton, .isSelected] : .isButton)
-                if let acts = ctx.andar, let a = ctx.client.andares.first(where: { $0.id == g.id }) { AndarMenu(andar: a, actions: acts) }
+                if let acts = ctx.bay, let a = ctx.client.bays.first(where: { $0.id == g.id }) { BayMenu(bay: a, actions: acts) }
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(g.isSelected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))

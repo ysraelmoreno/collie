@@ -28,11 +28,11 @@ struct Lane: Codable, Sendable, Equatable {
     var isField: Bool {
         path.lastPathComponent.hasPrefix(LaneWorktree.fieldDirPrefix) && branch.hasPrefix(LaneWorktree.fieldBranchPrefix)
     }
-    /// Andares: an `andar-…` folder on a `collie/andar/…` branch, both (as `isField`).
-    var isAndar: Bool {
-        path.lastPathComponent.hasPrefix(LaneWorktree.andarDirPrefix) && branch.hasPrefix(LaneWorktree.andarBranchPrefix)
+    /// Bays: an `bay-…` folder on a `collie/bay/…` branch, both (as `isField`).
+    var isBay: Bool {
+        path.lastPathComponent.hasPrefix(LaneWorktree.bayDirPrefix) && branch.hasPrefix(LaneWorktree.bayBranchPrefix)
     }
-    /// l4-3: an andar's pre-check, a `precheck-…` folder with no branch (detached), both (as `isField`).
+    /// l4-3: a bay's pre-check, a `precheck-…` folder with no branch (detached), both (as `isField`).
     var isPrecheck: Bool { path.lastPathComponent.hasPrefix(LaneWorktree.precheckDirPrefix) && branch.isEmpty }
 }
 
@@ -40,7 +40,7 @@ struct Lane: Codable, Sendable, Equatable {
 /// reads every other worktree's `commondir`; one written halfway by a concurrent `add` kills it ("failed to read
 /// …/commondir"). The calls are short; a waiter takes the lock straight from the one releasing it (FIFO).
 /// w3-3: every `git worktree add|remove|prune` of the daemon goes through it (`LaneWorktree.serialWorktree`): the
-/// lanes, fields and andares here and the paddocks' own (`PaddockManager.create`/`delete`). The key is the repository
+/// lanes, fields and bays here and the paddocks' own (`PaddockManager.create`/`delete`). The key is the repository
 /// (its real root), never the whole daemon: two repositories never wait on each other.
 actor LaneGitQueue {
     static let shared = LaneGitQueue()
@@ -65,7 +65,7 @@ enum LaneWorktree {
     /// `git worktree add|remove|prune` of the daemon. Released on a throw too. Keep `body` to the short git only (no
     /// hook, build or long `await`).
     /// NOT reentrant: calling `serialWorktree` (or anything that does: `LaneWorktree.create`/`createField`/
-    /// `createAndar`/`remove`/`rebased`, `PaddockManager.create`/`delete`) from inside a `body` of the same key waits
+    /// `createBay`/`remove`/`rebased`, `PaddockManager.create`/`delete`) from inside a `body` of the same key waits
     /// on itself forever. Inside, call only the `…Locked` functions and plain git.
     static func serialWorktree<T>(_ repoRoot: URL, _ body: () async throws(ProtocolError) -> T) async throws(ProtocolError) -> T {
         let key = SignedAppCheck.realPath(repoRoot)
@@ -92,20 +92,20 @@ enum LaneWorktree {
     /// field leaves only by `field drop` or its agent's dismissal.
     static let fieldBranchPrefix = "collie/field/"
     static let fieldDirPrefix = "field-"
-    /// Andares: an andar's branch and folder (`collie/andar/<name>`, `andar-<name>`). As a field's, never swept; it
-    /// leaves only by `andar drop`.
-    static let andarBranchPrefix = "collie/andar/"
-    static let andarDirPrefix = "andar-"
-    /// l4-3: an andar's pre-check, a detached worktree of the daemon (`precheck-<andarId8>`, no branch), gone once
+    /// Bays: a bay's branch and folder (`collie/bay/<name>`, `bay-<name>`). As a field's, never swept; it
+    /// leaves only by `bay drop`.
+    static let bayBranchPrefix = "collie/bay/"
+    static let bayDirPrefix = "bay-"
+    /// l4-3: a bay's pre-check, a detached worktree of the daemon (`precheck-<bayId8>`, no branch), gone once
     /// the pre-check ends; one left by a crash goes in the start sweep (`prechecks`).
     static let precheckDirPrefix = "precheck-"
 
-    /// A folder name with a lane's, a field's or an andar's prefix.
+    /// A folder name with a lane's, a field's or a bay's prefix.
     private static func hasWorktreePrefix(_ name: String) -> Bool {
-        name.hasPrefix(dirPrefix) || name.hasPrefix(fieldDirPrefix) || name.hasPrefix(andarDirPrefix) || name.hasPrefix(precheckDirPrefix)
+        name.hasPrefix(dirPrefix) || name.hasPrefix(fieldDirPrefix) || name.hasPrefix(bayDirPrefix) || name.hasPrefix(precheckDirPrefix)
     }
 
-    /// M3.3: `path` has a lane's (or, F2, a field's; or an andar's) shape: a `lane-*`/`field-*`/`andar-*` folder of a `paddocks` folder. By name
+    /// M3.3: `path` has a lane's (or, F2, a field's; or a bay's) shape: a `lane-*`/`field-*`/`bay-*` folder of a `paddocks` folder. By name
     /// only (no file is read): the same answer for a lane already removed.
     static func isLane(_ path: URL) -> Bool {
         hasWorktreePrefix(path.lastPathComponent) && path.deletingLastPathComponent().lastPathComponent == "paddocks"
@@ -127,40 +127,40 @@ enum LaneWorktree {
         }
     }
 
-    /// Andares: the name lands in a path and a branch, so it is checked before any git (the field's rule).
-    static func validate(andar name: String) throws(ProtocolError) {
+    /// Bays: the name lands in a path and a branch, so it is checked before any git (the field's rule).
+    static func validate(bay name: String) throws(ProtocolError) {
         guard name.range(of: "^[a-z0-9][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
-            throw fail("nome de andar inválido '\(name)' (use a-z, 0-9 e '-', começando por letra ou dígito, até 40)")
+            throw fail("nome de baia inválido '\(name)' (use a-z, 0-9 e '-', começando por letra ou dígito, até 40)")
         }
     }
 
     static func work8(_ work: UUID) -> String { String(work.uuidString.lowercased().prefix(8)) }
 
-    /// x2: the andar `a` is still the worktree it was made as: its folder is not a symlink (`lstat`), is its own real
-    /// path, and is named `andar-<name>`. An agent of the paddock writes the paddocks folder's `andar-x` (the profile
+    /// x2: the bay `a` is still the worktree it was made as: its folder is not a symlink (`lstat`), is its own real
+    /// path, and is named `bay-<name>`. An agent of the paddock writes the paddocks folder's `bay-x` (the profile
     /// opens `subpath(project)`): one swapped for a link to a field or lane of the repository would pass `vetLane` and
-    /// put the next `summon --andar` (and the andar's memory) in that other worktree.
-    /// x5: `head` (the summon alone, `andarWanted`) also checks the HEAD (`gitIdentity`'s `branch`). `AndarHomes` and
-    /// `andar list` check only the folder and the git dir: a `git rebase` stopped on a conflict or a `git checkout <sha>`
-    /// must not drop the andar from the memory map (its `.collie`, ignored by git, would go with `andar drop`).
-    static func andarIntact(_ a: Andar, head: Bool = false) -> Bool {
+    /// put the next `summon --bay` (and the bay's memory) in that other worktree.
+    /// x5: `head` (the summon alone, `bayWanted`) also checks the HEAD (`gitIdentity`'s `branch`). `BayHomes` and
+    /// `bay list` check only the folder and the git dir: a `git rebase` stopped on a conflict or a `git checkout <sha>`
+    /// must not drop the bay from the memory map (its `.collie`, ignored by git, would go with `bay drop`).
+    static func bayIntact(_ a: Bay, head: Bool = false) -> Bool {
         let u = URL(fileURLWithPath: a.path)
         let type = (try? FileManager.default.attributesOfItem(atPath: a.path))?[.type] as? FileAttributeType
-        return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path && u.lastPathComponent == andarDirPrefix + a.name
-            && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: head ? andarBranchPrefix + a.name : nil, recorded: a.gitDir))
+        return type != .typeSymbolicLink && SignedAppCheck.realPath(u) == a.path && u.lastPathComponent == bayDirPrefix + a.name
+            && (!lexists(u.appendingPathComponent(".git")) || gitIdentity(u, branch: head ? bayBranchPrefix + a.name : nil, recorded: a.gitDir))
     }
 
     /// x4: the git identity of the worktree `path`: its `.git` points at a git dir of the repository's `worktrees` named
-    /// as the folder (`andar-x` → `<common>/worktrees/andar-x`), the one `recorded` at its birth when known, and (with
+    /// as the folder (`bay-x` → `<common>/worktrees/bay-x`), the one `recorded` at its birth when known, and (with
     /// `branch`) that git dir's HEAD is `refs/heads/<branch>`, detached, or mid-rebase (x5). An agent rewrites its own `.git`; one pointing it at
     /// another field's or lane's git dir would get write access to that git dir through `SandboxInput.gitDirs`.
-    /// `andarIntact` checks it only when a `.git` is there: without one no git dir is granted, and `vetLane` refuses the summon.
+    /// `bayIntact` checks it only when a `.git` is there: without one no git dir is granted, and `vetLane` refuses the summon.
     static func gitIdentity(_ path: URL, branch: String?, recorded: String?) -> Bool {
         guard let wt = SandboxInput.gitDirs(of: path).worktree, wt.lastPathComponent == path.lastPathComponent else { return false }
         if let recorded, SignedAppCheck.realPath(URL(fileURLWithPath: recorded)) != wt.path { return false }
         guard let branch else { return true }
         guard let head = (try? String(contentsOf: wt.appendingPathComponent("HEAD"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-        // x5: a detached HEAD (a sha: `checkout <sha>`, a rebase) and a rebase in progress are the andar's own work, accepted
+        // x5: a detached HEAD (a sha: `checkout <sha>`, a rebase) and a rebase in progress are the bay's own work, accepted
         let rebasing = ["rebase-merge", "rebase-apply"].contains { lexists(wt.appendingPathComponent($0)) }
         return head == "ref: refs/heads/\(branch)" || !head.hasPrefix("ref:") || rebasing
     }
@@ -201,7 +201,7 @@ enum LaneWorktree {
     }
 
     /// The repository's worktrees that sit on a branch: (path as git prints it, short branch name). l4-3: a detached
-    /// one too, with branch "" (no lane's, field's or andar's branch is ever "").
+    /// one too, with branch "" (no lane's, field's or bay's branch is ever "").
     private static func worktrees(_ repoRoot: URL, _ host: some LoopHost) async throws(ProtocolError) -> [(path: String, branch: String)] {
         var out: [(path: String, branch: String)] = [], path: String?
         for line in try await git(["worktree", "list", "--porcelain"], in: repoRoot, host).split(separator: "\n") {
@@ -240,23 +240,23 @@ enum LaneWorktree {
         }
     }
 
-    /// Andares: the andar `name` on the new branch `collie/andar/<name>`, in `andar-<name>`, cut from the sha `base`,
-    /// marked `andar <name>`. The field's birth; no warm copy, so its first build is cold.
-    static func createAndar(repoRoot: URL, base: String, name: String, host: some LoopHost) async throws(ProtocolError) -> Lane {
-        try validate(andar: name)
+    /// Bays: the bay `name` on the new branch `collie/bay/<name>`, in `bay-<name>`, cut from the sha `base`,
+    /// marked `bay <name>`. The field's birth; no warm copy, so its first build is cold.
+    static func createBay(repoRoot: URL, base: String, name: String, host: some LoopHost) async throws(ProtocolError) -> Lane {
+        try validate(bay: name)
         return try await serialWorktree(repoRoot) { () async throws(ProtocolError) -> Lane in
-            try await addLocked(repoRoot: repoRoot, base: base, dir: andarDirPrefix + name, branch: andarBranchPrefix + name,
-                                mark: "andar \(name)", host: host)
+            try await addLocked(repoRoot: repoRoot, base: base, dir: bayDirPrefix + name, branch: bayBranchPrefix + name,
+                                mark: "bay \(name)", host: host)
         }
     }
 
-    /// l4-3: the andar's pre-check worktree, detached at the sha `base`, in `precheck-<andarId8>`, marked
+    /// l4-3: the bay's pre-check worktree, detached at the sha `base`, in `precheck-<bayId8>`, marked
     /// `precheck <owner>` (this daemon's id). An existing path is refused.
-    static func createPrecheck(repoRoot: URL, base: String, andar: UUID, host: some LoopHost) async throws(ProtocolError) -> Lane {
+    static func createPrecheck(repoRoot: URL, base: String, bay: UUID, host: some LoopHost) async throws(ProtocolError) -> Lane {
         let owner = await host.laneOwner()
         guard owner.range(of: "^[A-Za-z0-9._-]{1,64}$", options: .regularExpression) != nil else { throw fail("no daemon id to mark the pre-check with") }
         return try await serialWorktree(repoRoot) { () async throws(ProtocolError) -> Lane in
-            try await addLocked(repoRoot: repoRoot, base: base, dir: precheckDirPrefix + work8(andar), branch: nil,
+            try await addLocked(repoRoot: repoRoot, base: base, dir: precheckDirPrefix + work8(bay), branch: nil,
                                 mark: "precheck \(owner)", host: host)
         }
     }
@@ -380,9 +380,9 @@ enum LaneWorktree {
     }
 
     private static func removeLocked(_ lane: Lane, host: some LoopHost) async throws(ProtocolError) {
-        // a field's and an andar's branch stay: their callers decide (`field drop`, `andar drop`)
-        let field = lane.branch.hasPrefix(fieldBranchPrefix), andar = lane.isAndar, precheck = lane.isPrecheck
-        guard lane.branch.hasPrefix(branchPrefix) || lane.isField || andar || precheck else { throw fail("'\(lane.branch)' is not a lane branch") }
+        // a field's and a bay's branch stay: their callers decide (`field drop`, `bay drop`)
+        let field = lane.branch.hasPrefix(fieldBranchPrefix), bay = lane.isBay, precheck = lane.isPrecheck
+        guard lane.branch.hasPrefix(branchPrefix) || lane.isField || bay || precheck else { throw fail("'\(lane.branch)' is not a lane branch") }
         let root = lane.repoRoot
         // M3c.3: a lane folder swapped for a symlink (or moved out) is never removed, whatever it points at
         if lexists(lane.path), !ownsPath(lane.path, repoRoot: root) { throw fail("lane folder \(lane.path.path) is not the lane's own (a symlink, or moved)") }
@@ -397,14 +397,14 @@ enum LaneWorktree {
             try await git(["worktree", "remove", "--force", wt.path], in: root, host)
         }
         // what is left on disk: only a `lane-…` (a field's: `field-…`) folder of the paddocks folder that no worktree owns
-        let ours = lane.path.lastPathComponent.hasPrefix(field ? fieldDirPrefix : andar ? andarDirPrefix : precheck ? precheckDirPrefix : dirPrefix)
+        let ours = lane.path.lastPathComponent.hasPrefix(field ? fieldDirPrefix : bay ? bayDirPrefix : precheck ? precheckDirPrefix : dirPrefix)
             && lane.path.deletingLastPathComponent().standardizedFileURL.path == paddocksDir(root).standardizedFileURL.path
         if ours, FileManager.default.fileExists(atPath: lane.path.path),
            !(try await worktrees(root, host)).contains(where: { SignedAppCheck.realPath(URL(fileURLWithPath: $0.path)) == real }) {
             do { try FileManager.default.removeItem(at: lane.path) } catch { throw fail("cannot delete lane folder \(lane.path.path): \(error)") }
         }
         try await git(["worktree", "prune"], in: root, host)
-        if !field, !andar, !precheck, try await hasBranch(lane.branch, in: root, host) { try await git(["branch", "-D", lane.branch], in: root, host) }
+        if !field, !bay, !precheck, try await hasBranch(lane.branch, in: root, host) { try await git(["branch", "-D", lane.branch], in: root, host) }
     }
 
     /// The lanes (branches under `collie/lane/`) whose work's short id `pick` takes. Empty when git cannot answer.
@@ -448,7 +448,7 @@ enum LaneWorktree {
         for lane in lanes {
             // F2: a field leaves only by `field drop` or its agent's dismissal, never by a sweep
             if lane.isField || lane.branch.hasPrefix(fieldBranchPrefix) || lane.path.lastPathComponent.hasPrefix(fieldDirPrefix)
-                || lane.branch.hasPrefix(andarBranchPrefix) || lane.path.lastPathComponent.hasPrefix(andarDirPrefix) {
+                || lane.branch.hasPrefix(bayBranchPrefix) || lane.path.lastPathComponent.hasPrefix(bayDirPrefix) {
                 out.spared.append(lane); continue
             }
             // M3c.3: a folder that is not the lane's own (a symlink: its mark would be read through the link) is refused first

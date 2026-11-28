@@ -14,7 +14,7 @@ extension CommandRouter {
                 .array(visible.filter { $0.pluginId == "device" && $0.state["serial"] == .string(serial) }.map(\.name).sorted().map { .string($0) })
             }
             func held(_ row: [String: JSONValue], _ serial: String) -> JSONValue {   // w3-5: who holds it, when held
-                guard let h = DeviceLease.heldBy(serial: serial, panels: ws.panels, andares: ws.andares, paddocks: ws.paddocks) else { return .object(row) }
+                guard let h = DeviceLease.heldBy(serial: serial, panels: ws.panels, bays: ws.bays, paddocks: ws.paddocks) else { return .object(row) }
                 var o = row; o["heldBy"] = .string(h.name); return .object(o)
             }
             var adbError: ProtocolError?, rows: [JSONValue] = []
@@ -96,8 +96,8 @@ extension CommandRouter {
 
     /// w3-5: refuses `serial` when another context's open device panel shows it (`DeviceLease.decide`).
     func refuseHeld(_ serial: String, caller: TerminalRecord?) throws(ProtocolError) {
-        let who = DeviceLease.requester(caller, andares: ws.andares, paddocks: ws.paddocks)
-        if case .heldBy(let h) = DeviceLease.decide(serial: serial, requester: who, panels: ws.panels, andares: ws.andares, paddocks: ws.paddocks) {
+        let who = DeviceLease.requester(caller, bays: ws.bays, paddocks: ws.paddocks)
+        if case .heldBy(let h) = DeviceLease.decide(serial: serial, requester: who, panels: ws.panels, bays: ws.bays, paddocks: ws.paddocks) {
             throw DeviceLease.refusal(serial, h)
         }
     }

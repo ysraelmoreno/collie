@@ -201,10 +201,10 @@ public final class Daemon: Sendable {
         let loaded = (try? Data(contentsOf: wsDir.appendingPathComponent("workspace.json")))
             .flatMap { try? JSONDecoder().decode(Workspace.self, from: $0) }
         var ws = loaded ?? Workspace(id: config.workspaceId, name: "default")
-        if let bad = loaded?.unreadableAndares, !bad.isEmpty {   // x3: the next save drops them; say so
-            FileHandle.standardError.write(Data("collied: unreadable andares dropped from workspace.json: \(bad.joined(separator: ", "))\n".utf8))
+        if let bad = loaded?.unreadableBays, !bad.isEmpty {   // x3: the next save drops them; say so
+            FileHandle.standardError.write(Data("collied: unreadable bays dropped from workspace.json: \(bad.joined(separator: ", "))\n".utf8))
         }
-        ws.recoverAndares()   // l4-1: a pre-check died with the previous daemon
+        ws.recoverBays()   // l4-1: a pre-check died with the previous daemon
         // repair: a canvas panel left on a paddock that no longer exists (before paddock.delete moved them) goes to pasture
         let paddockIds = Set(ws.paddocks.map(\.id))
         for i in ws.panels.indices where ws.panels[i].paddockId.map({ !paddockIds.contains($0) }) == true { ws.panels[i].paddockId = nil }
@@ -298,8 +298,8 @@ public final class Daemon: Sendable {
         sweep(hooksDir) { $0.hasSuffix(".claude.json") || $0.hasSuffix(".mcp.json") }
         await router.pluginCatalog.applyStored()   // the last accepted catalog's recalls, before loading (no network)
         await router.publishPlugins(atStart: true)   // external plug-ins' commands, before any client can authenticate
-        // l4-9: before the token (no client authenticates before the repair): an `admin.andar.land` never meets it mid-apply
-        await router.resetAndaresLeftChecking()   // l4-6: no andar's land flow survives (`verificando` back to `pronto`)
+        // l4-9: before the token (no client authenticates before the repair): an `admin.bay.land` never meets it mid-apply
+        await router.resetBaysLeftChecking()   // l4-6: no bay's land flow survives (`verificando` back to `pronto`)
         try await auth.persist()
         await config.afterAuthPersist?()
         await hub.start()

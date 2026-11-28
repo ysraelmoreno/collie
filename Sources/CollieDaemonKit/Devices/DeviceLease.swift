@@ -5,52 +5,52 @@ import CollieProtocol
 /// w3-5: one device per context. The lease is derived from the open device panels, never stored: a serial is held by
 /// any open device panel of another context showing it, and closing the last one frees it (nothing to release, so a
 /// crash, a removed terminal or a daemon restart can't leak it). Agent contexts only: the user (the app, a terminal on
-/// the pasture) is refused only by an andar, and a panel of the user's with no paddock holds against nobody. The actor
+/// the pasture) is refused only by a bay, and a panel of the user's with no paddock holds against nobody. The actor
 /// is only the gate around "decide + open", so of two simultaneous opens the first to arrive wins; it never waits on
 /// the device itself (a refusal is an error, the agent decides).
 actor DeviceLease {
-    struct Holder: Sendable, Equatable { let context: UUID; let name: String; let isAndar: Bool }
+    struct Holder: Sendable, Equatable { let context: UUID; let name: String; let isBay: Bool }
     enum Decision: Sendable, Equatable { case granted, heldBy(Holder) }
 
-    /// The context that holds `panel`'s device: the andar recorded at open (`state["andarId"]`) while it exists, else
-    /// its paddock (the panel's own, or the one recorded at open: an andar that is gone, a dock panel); nil: neither.
-    static func holder(of panel: Panel, andares: [Andar], paddocks: [Paddock]) -> Holder? {
-        if case .string(let s)? = panel.state["andarId"], let id = UUID(uuidString: s), let a = andares.first(where: { $0.id == id }) {
-            return Holder(context: a.id, name: a.name, isAndar: true)
+    /// The context that holds `panel`'s device: the bay recorded at open (`state["bayId"]`) while it exists, else
+    /// its paddock (the panel's own, or the one recorded at open: a bay that is gone, a dock panel); nil: neither.
+    static func holder(of panel: Panel, bays: [Bay], paddocks: [Paddock]) -> Holder? {
+        if case .string(let s)? = panel.state["bayId"], let id = UUID(uuidString: s), let a = bays.first(where: { $0.id == id }) {
+            return Holder(context: a.id, name: a.name, isBay: true)
         }
         var pid = panel.paddockId
         if pid == nil, case .string(let s)? = panel.state["paddockId"] { pid = UUID(uuidString: s) }
-        return pid.map { id in Holder(context: id, name: paddocks.first { $0.id == id }?.name ?? id.uuidString, isAndar: false) }
+        return pid.map { id in Holder(context: id, name: paddocks.first { $0.id == id }?.name ?? id.uuidString, isBay: false) }
     }
 
-    /// The context a caller opens in: its andar, else its paddock; nil for the user (admin, pasture).
-    static func requester(_ caller: TerminalRecord?, andares: [Andar], paddocks: [Paddock]) -> Holder? {
+    /// The context a caller opens in: its bay, else its paddock; nil for the user (admin, pasture).
+    static func requester(_ caller: TerminalRecord?, bays: [Bay], paddocks: [Paddock]) -> Holder? {
         guard let me = caller else { return nil }
-        if let id = me.andarId, let a = andares.first(where: { $0.id == id }) { return Holder(context: a.id, name: a.name, isAndar: true) }
-        return me.paddockId.map { id in Holder(context: id, name: paddocks.first { $0.id == id }?.name ?? id.uuidString, isAndar: false) }
+        if let id = me.bayId, let a = bays.first(where: { $0.id == id }) { return Holder(context: a.id, name: a.name, isBay: true) }
+        return me.paddockId.map { id in Holder(context: id, name: paddocks.first { $0.id == id }?.name ?? id.uuidString, isBay: false) }
     }
 
     /// `serial` for `requester`: held by the first open device panel of another context showing it (the user, nil, is
-    /// held only by an andar); the same context is always granted (several panels of one andar on one device).
-    static func decide(serial: String, requester: Holder?, panels: [Panel], andares: [Andar], paddocks: [Paddock]) -> Decision {
+    /// held only by a bay); the same context is always granted (several panels of one bay on one device).
+    static func decide(serial: String, requester: Holder?, panels: [Panel], bays: [Bay], paddocks: [Paddock]) -> Decision {
         for p in panels where p.pluginId == "device" && p.state["serial"] == .string(serial) {
-            guard let h = holder(of: p, andares: andares, paddocks: paddocks), h.context != requester?.context,
-                  requester != nil || h.isAndar else { continue }
+            guard let h = holder(of: p, bays: bays, paddocks: paddocks), h.context != requester?.context,
+                  requester != nil || h.isBay else { continue }
             return .heldBy(h)
         }
         return .granted
     }
 
     /// The device panel's holder, by serial, for `device.list`.
-    static func heldBy(serial: String, panels: [Panel], andares: [Andar], paddocks: [Paddock]) -> Holder? {
+    static func heldBy(serial: String, panels: [Panel], bays: [Bay], paddocks: [Paddock]) -> Holder? {
         panels.lazy.filter { $0.pluginId == "device" && $0.state["serial"] == .string(serial) }
-            .compactMap { holder(of: $0, andares: andares, paddocks: paddocks) }.first
+            .compactMap { holder(of: $0, bays: bays, paddocks: paddocks) }.first
     }
 
     static func refusal(_ serial: String, _ h: Holder) -> ProtocolError {
-        let msg = h.isAndar
-            ? tr("o dispositivo \(serial) está em uso pelo andar \(h.name); feche o painel dele ou use outro aparelho",
-                 "device \(serial) is in use by andar \(h.name); close its panel or pick another device")
+        let msg = h.isBay
+            ? tr("o dispositivo \(serial) está em uso pela baia \(h.name); feche o painel dele ou use outro aparelho",
+                 "device \(serial) is in use by bay \(h.name); close its panel or pick another device")
             : tr("o dispositivo \(serial) está em uso pelo cercado \(h.name); feche o painel dele ou use outro aparelho",
                  "device \(serial) is in use by paddock \(h.name); close its panel or pick another device")
         return ProtocolError(code: .unavailable, message: msg)

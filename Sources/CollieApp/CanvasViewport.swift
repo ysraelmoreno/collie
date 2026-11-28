@@ -16,8 +16,8 @@ struct CanvasView: NSViewRepresentable {
     let store: PanelViewStore
     /// w2-3: the paddock's tab (what the canvas shows) and each tab's view.
     var tabs = TabViewport()
-    /// w2-5: the Todos boards' andar buttons (the same `AndarActions` as the bar).
-    var andar: AndarActions?
+    /// w2-5: the Todos boards' bay buttons (the same `BayActions` as the bar).
+    var bay: BayActions?
     var onNewTerminal: (CGPoint) -> Void = { _ in }
     var onOpenPanel: (CGPoint) -> Void = { _ in }
     var onEdit: (UUID) -> Void = { _ in }
@@ -35,7 +35,7 @@ struct CanvasView: NSViewRepresentable {
     func updateNSView(_ v: CanvasViewport, context: Context) {
         v.onNewTerminal = onNewTerminal; v.onOpenPanel = onOpenPanel; v.onEdit = onEdit
         v.onApplyHerd = onApplyHerd; v.onSaveHerd = onSaveHerd; v.onOpenLoops = onOpenLoops; v.active = active
-        v.andarActions = andar
+        v.bayActions = bay
     }
     static func dismantleNSView(_ v: CanvasViewport, coordinator: ()) { v.teardown() }
 }
@@ -60,7 +60,7 @@ struct CanvasView: NSViewRepresentable {
     var onSaveHerd: () -> Void = {}
     var onOpenLoops: (LoopsTab) -> Void = { _ in }
     var active = true
-    var andarActions: AndarActions?
+    var bayActions: BayActions?
     /// w2-5: Todos' boards: a header host each (above the leashes, below the nodes); the outlines are drawn in `draw`.
     private var boardHosts: [ContextTab: NSHostingView<BoardHeaderView>] = [:]
     private var boardOutlines: [(rect: CGRect, dashed: Bool)] = []
@@ -201,9 +201,9 @@ struct CanvasView: NSViewRepresentable {
         guard !tornDown else { return }
         guard layoutLoaded else { loadLayoutOnce(); return }
         let size = bounds.size
-        // this paddock's tab only (w2-3): the base, one andar, or all of it
+        // this paddock's tab only (w2-3): the base, one bay, or all of it
         let current = client.currentPaddock
-        let tab = tabs.tab(paddock: client.paddocks.first { $0.id == current }, andares: client.andares)
+        let tab = tabs.tab(paddock: client.paddocks.first { $0.id == current }, bays: client.bays)
         let shown = CanvasScope.shownIds(tab: tab, paddock: current, terminals: client.terminals, panels: client.panels)
         let ids = client.terminals.map(\.id).filter(shown.contains)
         let panelIds = client.panels.map(\.id).filter(shown.contains)
@@ -399,7 +399,7 @@ struct CanvasView: NSViewRepresentable {
         ctx.fill(dots)   // one call for the whole grid
     }
 
-    /// The Todos boards (the prototype's `.aframe`): dashed for an andar, solid for the base; behind the nodes.
+    /// The Todos boards (the prototype's `.aframe`): dashed for a bay, solid for the base; behind the nodes.
     private func drawBoards() {
         for b in boardOutlines {
             let o = canvas.toScreen(b.rect.origin)
@@ -416,18 +416,18 @@ struct CanvasView: NSViewRepresentable {
 
     /// Todos: the projection (`TodosBoards`) goes to `canvas.displayShift`/`boardRects`, each board gets its header.
     /// Any other tab clears them, so every node is drawn at its own frame again. Recomputed on every sync (a frame,
-    /// the nodes or the andares changed); set only when different, so the observation settles.
+    /// the nodes or the bays changed); set only when different, so the observation settles.
     private func syncBoards(tab: ContextTab, paddock: Paddock?, width: CGFloat) {
         var proj = TodosBoards.Projection()
         var headers: [(BoardLayout.Board, TodosBoards.Header)] = []
-        if tab == .todos, let p = paddock, !ContextTabs.andares(client.andares, of: p).isEmpty {
-            let ctxs = TodosBoards.contexts(paddock: p, andares: client.andares, terminals: client.terminals, panels: client.panels)
+        if tab == .todos, let p = paddock, !ContextTabs.bays(client.bays, of: p).isEmpty {
+            let ctxs = TodosBoards.contexts(paddock: p, bays: client.bays, terminals: client.terminals, panels: client.panels)
             proj = TodosBoards.projection(contexts: ctxs, frames: canvas.frames, width: max(width, 600))
             let pending = AgentTree.pending(accessCards: client.accessCards, leashRequests: client.leashRequests, appCards: client.appCards)
-            let waiting = AndarNeeds.waitingTabs(andares: ContextTabs.andares(client.andares, of: p),
+            let waiting = BayNeeds.waitingTabs(bays: ContextTabs.bays(client.bays, of: p),
                                                  terminals: client.terminals.filter { $0.paddockId == p.id }, badges: client.badges, pending: pending)
             headers = proj.boards.compactMap { b in
-                (b.id.base as? ContextTab).flatMap { TodosBoards.header(for: $0, paddock: p, andares: client.andares, terminals: client.terminals) }
+                (b.id.base as? ContextTab).flatMap { TodosBoards.header(for: $0, paddock: p, bays: client.bays, terminals: client.terminals) }
                     .map { h in var h = h; h.waiting = waiting.contains(h.open); return (b, h) }
             }
         }
@@ -442,11 +442,11 @@ struct CanvasView: NSViewRepresentable {
         for (t, h) in boardHosts where !keep.contains(t) { h.removeFromSuperview(); boardHosts[t] = nil }
         let zoom = canvas.zoom
         for (b, header) in headers {
-            let andar: Andar? = if case .andar(let id) = header.open { client.andares.first { $0.id == id } } else { nil }
+            let bay: Bay? = if case .bay(let id) = header.open { client.bays.first { $0.id == id } } else { nil }
             let tabs = tabs, pid = paddock?.id
             let height = header.empty == nil ? 48 : b.rect.height
             let size = CGSize(width: b.rect.width, height: height)
-            let view = BoardHeaderView(header: header, andar: andar, actions: andarActions, size: size, zoom: zoom) {
+            let view = BoardHeaderView(header: header, bay: bay, actions: bayActions, size: size, zoom: zoom) {
                 tabs.pick(header.open, paddock: pid)
             }
             let h = boardHosts[header.open] ?? {
@@ -456,7 +456,7 @@ struct CanvasView: NSViewRepresentable {
                 return h
             }()
             let r = h.rootView
-            if r.header != header || r.andar != andar || r.size != size || r.zoom != zoom { h.rootView = view }
+            if r.header != header || r.bay != bay || r.size != size || r.zoom != zoom { h.rootView = view }
             let o = canvas.toScreen(b.rect.origin)
             let f = CGRect(x: o.x, y: o.y, width: b.rect.width * zoom, height: height * zoom)
             if h.frame != f { h.frame = f }

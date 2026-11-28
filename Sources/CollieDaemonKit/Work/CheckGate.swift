@@ -1,7 +1,7 @@
 import Foundation
 import CollieProtocol
 
-/// w3-9 (w3-4/w3-8): the machine's limit of checks running at once (`andares.maxChecks`, 1 by default). One per daemon
+/// w3-9 (w3-4/w3-8): the machine's limit of checks running at once (`bays.maxChecks`, 1 by default). One per daemon
 /// (`CommandRouter.checkGate`): every loop's check, gate, accept and pre-check goes through `RouterLoopHost.check`,
 /// which takes a slot here. A free slot is taken at once; otherwise the caller waits in a FIFO queue per priority
 /// (`landing` before any `loop`). `release` hands the slot straight to the first waiting (it never goes through

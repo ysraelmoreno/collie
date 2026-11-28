@@ -76,7 +76,7 @@ private struct LaneWaitHost: LoopHost {
     }
 }
 
-/// Andares w3-9: the wait for a slot of the machine's `CheckGate` is counted in `RouterLoopHost.check` alone and
+/// Bays w3-9: the wait for a slot of the machine's `CheckGate` is counted in `RouterLoopHost.check` alone and
 /// taken out by `WorkLoop` once: at no check point does another loop's queue shrink this loop's `budgeted` (the
 /// timeout its checks get) nor its `--budget` (`spent`). Through the real path: the loop (`LoopRig`), whose checks go
 /// to a real `RouterLoopHost.check` on the daemon's router, on one logical clock.

@@ -72,15 +72,15 @@ enum SidebarModel {
 
     /// The current paddock's tree: `AgentTree.rows` (Shepherds with their workers nested), each agent followed by the
     /// panels it opened (`createdBy`), then the panels without a visible owner. A panel whose owner is hidden under a
-    /// collapsed Shepherd hides with it. `andar`: that andar's tree; nil: the base, which never shows an andar's
+    /// collapsed Shepherd hides with it. `bay`: that bay's tree; nil: the base, which never shows a bay's
     /// terminal nor a panel one of them opened (`contextOf`).
     static func tree(terminals: [TerminalRecord], connections: [Connection], badges: [UUID: StatusBadge], pending: [UUID: Int],
-                     panels: [Panel], paddock: UUID?, collapsed: Set<UUID>, andar: UUID? = nil) -> [TreeRow] {
+                     panels: [Panel], paddock: UUID?, collapsed: Set<UUID>, bay: UUID? = nil) -> [TreeRow] {
         let agents = AgentTree.rows(terminals: terminals, connections: connections, badges: badges, pending: pending,
-                                    paddock: paddock, collapsed: collapsed, andar: andar)
-        let here = visiblePanels(panels, paddock: paddock).filter { contextOf(panel: $0, terminals: terminals) == andar }
+                                    paddock: paddock, collapsed: collapsed, bay: bay)
+        let here = visiblePanels(panels, paddock: paddock).filter { contextOf(panel: $0, terminals: terminals) == bay }
         let shepherds = Set(terminals.filter(\.isShepherd).map(\.id))
-        let inPaddock = Set(terminals.filter { $0.paddockId == paddock && $0.andarId == andar }.map(\.id))
+        let inPaddock = Set(terminals.filter { $0.paddockId == paddock && $0.bayId == bay }.map(\.id))
         var out: [TreeRow] = []
         for a in agents {
             out.append(TreeRow(kind: .agent(a), depth: a.depth, role: shepherds.contains(a.id) ? tr("Pastor", "Shepherd") : nil))
@@ -91,41 +91,41 @@ enum SidebarModel {
         return out
     }
 
-    /// The andar a panel belongs to: its opener's (`createdBy`); nil (the base) when the app opened it, or its opener
-    /// is gone or works in no andar.
+    /// The bay a panel belongs to: its opener's (`createdBy`); nil (the base) when the app opened it, or its opener
+    /// is gone or works in no bay.
     static func contextOf(panel: Panel, terminals: [TerminalRecord]) -> UUID? {
-        panel.createdBy.flatMap { id in terminals.first { $0.id == id } }?.andarId
+        panel.createdBy.flatMap { id in terminals.first { $0.id == id } }?.bayId
     }
 
-    /// One andar of the current paddock, as the sidebar's "Andares" section draws it.
-    struct AndarGroup: Equatable, Identifiable {
+    /// One bay of the current paddock, as the sidebar's "Bays" section draws it.
+    struct BayGroup: Equatable, Identifiable {
         var id: UUID
         var name: String
         var branch: String
-        var state: Andar.State
+        var state: Bay.State
         /// The state's chip; a warning while its worktree is gone from disk (`missing`).
         var chip: ChipKind
         var missing: Bool
-        /// The andar's own tree (`tree(…, andar:)`).
+        /// The bay's own tree (`tree(…, bay:)`).
         var agents: [TreeRow]
         var activity: Activity
         var isSelected: Bool
     }
 
-    /// The andares of `paddock`, by creation. None for the Pasto nor a folder paddock (no worktree to cut one from).
-    /// `infos` (`admin.andar.list`, when loaded) tells which worktrees are missing, by name.
-    static func andarGroups(andares: [Andar], terminals: [TerminalRecord], connections: [Connection], badges: [UUID: StatusBadge],
+    /// The bays of `paddock`, by creation. None for the Pasto nor a folder paddock (no worktree to cut one from).
+    /// `infos` (`admin.bay.list`, when loaded) tells which worktrees are missing, by name.
+    static func bayGroups(bays: [Bay], terminals: [TerminalRecord], connections: [Connection], badges: [UUID: StatusBadge],
                             pending: [UUID: Int], panels: [Panel], paddock: Paddock?, collapsed: Set<UUID>, selected: UUID?,
-                            infos: [AndarInfo] = []) -> [AndarGroup] {
+                            infos: [BayInfo] = []) -> [BayGroup] {
         guard let p = paddock, !p.isFolder else { return [] }
-        return andares.filter { $0.paddockId == p.id }.sorted { $0.createdAt < $1.createdAt }.map { a in
+        return bays.filter { $0.paddockId == p.id }.sorted { $0.createdAt < $1.createdAt }.map { a in
             let missing = infos.first { $0.name == a.name }?.missing ?? false
-            let mine = terminals.filter { $0.paddockId == p.id && $0.andarId == a.id }
-            return AndarGroup(id: a.id, name: a.name, branch: a.branch, state: a.state, chip: missing ? .warn : a.card.chip,
+            let mine = terminals.filter { $0.paddockId == p.id && $0.bayId == a.id }
+            return BayGroup(id: a.id, name: a.name, branch: a.branch, state: a.state, chip: missing ? .warn : a.card.chip,
                               missing: missing,
                               agents: tree(terminals: terminals, connections: connections, badges: badges, pending: pending,
-                                           panels: panels, paddock: p.id, collapsed: collapsed, andar: a.id),
-                              activity: AndarNeeds.waiting(andar: a, terminals: mine, badges: badges, pending: pending)
+                                           panels: panels, paddock: p.id, collapsed: collapsed, bay: a.id),
+                              activity: BayNeeds.waiting(bay: a, terminals: mine, badges: badges, pending: pending)
                                 ? .waiting : activity(mine, badges: badges, pending: pending),
                               isSelected: a.id == selected)
         }

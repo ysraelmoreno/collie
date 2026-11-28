@@ -6,7 +6,7 @@ import CollieClient
 import CollieCore
 import CollieTheme
 
-/// w2-5: the Todos tab, one board per context (base, then the paddock's andares in the sidebar's order), stacked by
+/// w2-5: the Todos tab, one board per context (base, then the paddock's bays in the sidebar's order), stacked by
 /// `BoardLayout`. Pure: the projection only says where each node is drawn; `CanvasState.frames` never change by being
 /// in Todos, and a drag there adds its delta to the node's own frame (`CanvasState.move`), the shift being display only.
 enum TodosBoards {
@@ -16,8 +16,8 @@ enum TodosBoards {
     }
 
     /// The contexts of `paddock`, each with the nodes its own tab shows (`CanvasScope`, the w2-2 context of a node).
-    static func contexts(paddock: Paddock, andares: [Andar], terminals: [TerminalRecord], panels: [Panel]) -> [Context] {
-        ([ContextTab.base] + ContextTabs.andares(andares, of: paddock).map { .andar($0.id) }).map {
+    static func contexts(paddock: Paddock, bays: [Bay], terminals: [TerminalRecord], panels: [Panel]) -> [Context] {
+        ([ContextTab.base] + ContextTabs.bays(bays, of: paddock).map { .bay($0.id) }).map {
             Context(tab: $0, nodes: CanvasScope.shownIds(tab: $0, paddock: paddock.id, terminals: terminals, panels: panels))
         }
     }
@@ -60,34 +60,34 @@ enum TodosBoards {
         var open: ContextTab
         var icon: String
         var title: String
-        var state: Andar.State?
+        var state: Bay.State?
         var chip: ChipKind?
         var branch: String?
         var subtitle: String?
-        /// The andar bar's (`AndarBar.order`, the same `AndarActions`); none on the base.
-        var actions: [AndarAction] = []
+        /// The bay bar's (`BayBar.order`, the same `BayActions`); none on the base.
+        var actions: [BayAction] = []
         var empty: String?
-        /// w2-6: the context waits (`AndarNeeds.waitingTabs`).
+        /// w2-6: the context waits (`BayNeeds.waitingTabs`).
         var waiting = false
         var dashed: Bool { open != .base }
     }
 
-    static var emptyAndar: String {
-        tr("Nenhum agente neste andar. “＋ Novo agente” coloca o agente aqui quando este andar está selecionado.",
-           "No agent in this andar. “＋ New agent” puts the agent here when this andar is selected.")
+    static var emptyBay: String {
+        tr("Nenhum agente nesta baia. “＋ Novo agente” coloca o agente aqui quando esta baia está selecionada.",
+           "No agent in this bay. “＋ New agent” puts the agent here when this bay is selected.")
     }
 
-    static func header(for tab: ContextTab, paddock: Paddock, andares: [Andar], terminals: [TerminalRecord]) -> Header? {
+    static func header(for tab: ContextTab, paddock: Paddock, bays: [Bay], terminals: [TerminalRecord]) -> Header? {
         switch tab {
         case .todos: return nil
         case .base:
             return Header(open: .base, icon: "arrow.triangle.branch", title: tr("Cercado · base", "Paddock · base"),
                           branch: paddock.branch, subtitle: tr("Pastor e laço do cercado", "The paddock's Pastor and loop"))
-        case .andar(let id):
-            guard let a = andares.first(where: { $0.id == id }) else { return nil }
-            let agents = terminals.contains { $0.paddockId == paddock.id && $0.andarId == id }
-            return Header(open: .andar(id), icon: "square.stack.3d.up", title: a.name, state: a.state, chip: a.card.chip,
-                          branch: a.branch, actions: AndarBar.order, empty: agents ? nil : emptyAndar)
+        case .bay(let id):
+            guard let a = bays.first(where: { $0.id == id }) else { return nil }
+            let agents = terminals.contains { $0.paddockId == paddock.id && $0.bayId == id }
+            return Header(open: .bay(id), icon: "square.stack.3d.up", title: a.name, state: a.state, chip: a.card.chip,
+                          branch: a.branch, actions: BayBar.order, empty: agents ? nil : emptyBay)
         }
     }
 }
@@ -95,8 +95,8 @@ enum TodosBoards {
 /// A board's header on the canvas, in canvas points (the host scales it by the zoom).
 struct BoardHeaderView: View {
     let header: TodosBoards.Header
-    let andar: Andar?
-    let actions: AndarActions?
+    let bay: Bay?
+    let actions: BayActions?
     /// Laid out in canvas points, scaled by the canvas zoom (the host is `size * zoom`).
     let size: CGSize
     let zoom: CGFloat
@@ -118,7 +118,7 @@ struct BoardHeaderView: View {
                 if let s = header.subtitle { Text(s).font(.collieUI(12)).foregroundStyle(Color.collieMuted).lineLimit(1) }
                 Spacer(minLength: 0)
                 Button(tr("Abrir aba", "Open tab"), action: open).controlSize(.small)
-                if let a = andar, let actions {
+                if let a = bay, let actions {
                     ForEach(header.actions) { act in
                         let armed = act == .discard && actions.armed == a.id
                         Button(armed ? tr("Confirmar descarte", "Confirm discard") : act.title, role: act.destructive ? .destructive : nil) {

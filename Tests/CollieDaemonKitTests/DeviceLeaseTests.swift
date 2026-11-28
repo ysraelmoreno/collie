@@ -38,11 +38,11 @@ private struct Fx {
 }
 
 private extension CommandRouter {
-    func leaseAdd(_ p: Paddock, _ andares: [Andar]) { ws.paddocks.append(p); ws.andares += andares }
-    func leaseRemoveAndar(_ id: UUID) { ws.andares.removeAll { $0.id == id } }
-    func leaseSet(_ id: UUID, paddock: UUID?, andar: UUID?, root: String? = nil) {
+    func leaseAdd(_ p: Paddock, _ bays: [Bay]) { ws.paddocks.append(p); ws.bays += bays }
+    func leaseRemoveBay(_ id: UUID) { ws.bays.removeAll { $0.id == id } }
+    func leaseSet(_ id: UUID, paddock: UUID?, bay: UUID?, root: String? = nil) {
         guard let i = ws.terminals.firstIndex(where: { $0.id == id }) else { return }
-        ws.terminals[i].paddockId = paddock; ws.terminals[i].andarId = andar
+        ws.terminals[i].paddockId = paddock; ws.terminals[i].bayId = bay
         if let root { ws.terminals[i].cwd = root; ws.terminals[i].projectRoot = root }
     }
     func leaseForget(_ id: UUID) { ws.terminals.removeAll { $0.id == id } }   // the record gone, its panel left open
@@ -50,24 +50,24 @@ private extension CommandRouter {
 
 private struct Term: Sendable { var id: String; var token: String }
 
-/// A daemon over the fake adb/emulator with paddock `p`, its andares `A` and `B`, and the Shepherds `SA` (andar A),
-/// `SB` (andar B) and `SP` (the paddock, no andar), each a running shell.
+/// A daemon over the fake adb/emulator with paddock `p`, its bays `A` and `B`, and the Shepherds `SA` (bay A),
+/// `SB` (bay B) and `SP` (the paddock, no bay), each a running shell.
 private final class Rig: @unchecked Sendable {   // its terms are set once, in init
-    let d: Daemon, p: Paths, paddock: Paddock, a: Andar, b: Andar
+    let d: Daemon, p: Paths, paddock: Paddock, a: Bay, b: Bay
     var sa: Term!, sb: Term!, sp: Term!
     init(_ d: Daemon, _ p: Paths, root: String) async throws {
         self.d = d; self.p = p
         paddock = Paddock(id: UUID(), name: "p", repoRoot: root, path: root, branch: "collie/p", baseBranch: "main")
-        a = Andar(name: "A", paddockId: paddock.id, branch: "collie/andar/A", base: "main", path: root, createdAt: Date(timeIntervalSince1970: 0))
-        b = Andar(name: "B", paddockId: paddock.id, branch: "collie/andar/B", base: "main", path: root, createdAt: Date(timeIntervalSince1970: 0))
+        a = Bay(name: "A", paddockId: paddock.id, branch: "collie/bay/A", base: "main", path: root, createdAt: Date(timeIntervalSince1970: 0))
+        b = Bay(name: "B", paddockId: paddock.id, branch: "collie/bay/B", base: "main", path: root, createdAt: Date(timeIntervalSince1970: 0))
         await d.router.leaseAdd(paddock, [a, b])
-        sa = try await term("SA", andar: a.id, root: root); sb = try await term("SB", andar: b.id, root: root)
-        sp = try await term("SP", andar: nil, root: root)
+        sa = try await term("SA", bay: a.id, root: root); sb = try await term("SB", bay: b.id, root: root)
+        sp = try await term("SP", bay: nil, root: root)
     }
-    func term(_ name: String, andar: UUID?, root: String) async throws -> Term {
+    func term(_ name: String, bay: UUID?, root: String) async throws -> Term {
         let r = try await admin("admin.spawn", ["name": .string(name), "preset": .string("shell"), "cwd": .string("/tmp"), "shepherd": .bool(true)])
         guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
-        await d.router.leaseSet(UUID(uuidString: id)!, paddock: paddock.id, andar: andar, root: root)
+        await d.router.leaseSet(UUID(uuidString: id)!, paddock: paddock.id, bay: bay, root: root)
         return Term(id: id, token: try await tokenOf(d, id))
     }
     func admin(_ cmd: String, _ args: [String: JSONValue] = [:]) async throws -> Response {
@@ -99,39 +99,39 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
     // MARK: the rule, on records
 
     let pid = UUID(), a = UUID()
-    var andares: [Andar] { [Andar(id: a, name: "A", paddockId: pid, branch: "b", base: "main", path: "/x", createdAt: Date(timeIntervalSince1970: 0))] }
+    var bays: [Bay] { [Bay(id: a, name: "A", paddockId: pid, branch: "b", base: "main", path: "/x", createdAt: Date(timeIntervalSince1970: 0))] }
     var paddocks: [Paddock] { [Paddock(id: pid, name: "p", repoRoot: "/x", path: "/x", branch: "collie/p", baseBranch: "main")] }
-    func panel(_ serial: String, andar: UUID? = nil, paddock: UUID? = nil, inState: UUID? = nil) -> Panel {
+    func panel(_ serial: String, bay: UUID? = nil, paddock: UUID? = nil, inState: UUID? = nil) -> Panel {
         var st: [String: JSONValue] = ["serial": .string(serial)]
-        if let andar { st["andarId"] = .string(andar.uuidString) }
+        if let bay { st["bayId"] = .string(bay.uuidString) }
         if let inState { st["paddockId"] = .string(inState.uuidString) }
         return Panel(id: UUID(), name: "d", pluginId: "device", placement: .dockRight, paddockId: paddock, state: st)
     }
 
-    @Test func theAndarRecordedHoldsAndAGoneAndarFallsBackToThePaddock() {
-        let p = panel("e", andar: a, inState: pid)
-        #expect(DeviceLease.holder(of: p, andares: andares, paddocks: paddocks) == .init(context: a, name: "A", isAndar: true))
-        #expect(DeviceLease.holder(of: p, andares: [], paddocks: paddocks) == .init(context: pid, name: "p", isAndar: false))
-        // an old panel without andarId is its paddock's; a panel of the user's with no paddock holds nothing
-        #expect(DeviceLease.holder(of: panel("e", paddock: pid), andares: andares, paddocks: paddocks)?.context == pid)
-        #expect(DeviceLease.holder(of: panel("e"), andares: andares, paddocks: paddocks) == nil)
+    @Test func theBayRecordedHoldsAndAGoneBayFallsBackToThePaddock() {
+        let p = panel("e", bay: a, inState: pid)
+        #expect(DeviceLease.holder(of: p, bays: bays, paddocks: paddocks) == .init(context: a, name: "A", isBay: true))
+        #expect(DeviceLease.holder(of: p, bays: [], paddocks: paddocks) == .init(context: pid, name: "p", isBay: false))
+        // an old panel without bayId is its paddock's; a panel of the user's with no paddock holds nothing
+        #expect(DeviceLease.holder(of: panel("e", paddock: pid), bays: bays, paddocks: paddocks)?.context == pid)
+        #expect(DeviceLease.holder(of: panel("e"), bays: bays, paddocks: paddocks) == nil)
     }
 
     @Test func anotherContextIsHeldTheSameOneAndOtherSerialsAreGranted() {
-        let panels = [panel("e", andar: a, inState: pid)]
-        let b = DeviceLease.Holder(context: UUID(), name: "B", isAndar: true), mine = DeviceLease.Holder(context: a, name: "A", isAndar: true)
+        let panels = [panel("e", bay: a, inState: pid)]
+        let b = DeviceLease.Holder(context: UUID(), name: "B", isBay: true), mine = DeviceLease.Holder(context: a, name: "A", isBay: true)
         func decide(_ s: String, _ r: DeviceLease.Holder?) -> DeviceLease.Decision {
-            DeviceLease.decide(serial: s, requester: r, panels: panels, andares: andares, paddocks: paddocks)
+            DeviceLease.decide(serial: s, requester: r, panels: panels, bays: bays, paddocks: paddocks)
         }
         #expect(decide("e", b) == .heldBy(mine))
         #expect(decide("other", b) == .granted)
         #expect(decide("e", mine) == .granted)
-        #expect(decide("e", nil) == .heldBy(mine))   // the user is refused by an andar…
+        #expect(decide("e", nil) == .heldBy(mine))   // the user is refused by a bay…
         let paddockPanel = [panel("e", paddock: pid)]   // …and not by a paddock
-        #expect(DeviceLease.decide(serial: "e", requester: nil, panels: paddockPanel, andares: andares, paddocks: paddocks) == .granted)
+        #expect(DeviceLease.decide(serial: "e", requester: nil, panels: paddockPanel, bays: bays, paddocks: paddocks) == .granted)
         // a plugin that isn't a device holds nothing
-        let browser = Panel(id: UUID(), name: "w", pluginId: "browser", placement: .dockRight, state: ["serial": .string("e"), "andarId": .string(a.uuidString)])
-        #expect(DeviceLease.decide(serial: "e", requester: b, panels: [browser], andares: andares, paddocks: paddocks) == .granted)
+        let browser = Panel(id: UUID(), name: "w", pluginId: "browser", placement: .dockRight, state: ["serial": .string("e"), "bayId": .string(a.uuidString)])
+        #expect(DeviceLease.decide(serial: "e", requester: b, panels: [browser], bays: bays, paddocks: paddocks) == .granted)
     }
 
     @Test func theGateLetsOneThroughAtATimeInArrivalOrder() async {
@@ -148,13 +148,13 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
 
     // MARK: through the daemon
 
-    @Test func anotherAndarIsRefusedWithTheHoldersNameAndPicksAnotherDevice() async throws {
+    @Test func anotherBayIsRefusedWithTheHoldersNameAndPicksAnotherDevice() async throws {
         try await withRig { rig, _ in
             #expect(try await rig.open(rig.sa, "emulator-5554").ok)
             let r = try await rig.open(rig.sb, "emulator-5554")
             #expect(heldMessage(r, "A"), "\(r)")
             #expect(try await rig.open(rig.sb, "emulator-5556").ok)
-            #expect(try await rig.open(rig.sa, "emulator-5554").ok)   // the same andar: a second panel on it
+            #expect(try await rig.open(rig.sa, "emulator-5554").ok)   // the same bay: a second panel on it
         }
     }
 
@@ -165,7 +165,7 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
             await rig.d.router.leaseForget(UUID(uuidString: rig.sa.id)!)   // the terminal gone, its panel still open
             let h1 = try await rig.open(rig.sb, "emulator-5554")
             #expect(heldMessage(h1, "A"), "\(h1)")
-            await rig.d.router.leaseRemoveAndar(rig.a.id)                   // the andar gone: the paddock holds it, not nobody
+            await rig.d.router.leaseRemoveBay(rig.a.id)                   // the bay gone: the paddock holds it, not nobody
             let h2 = try await rig.open(rig.sb, "emulator-5554")
             #expect(heldMessage(h2, "p"), "\(h2)")
             #expect(try await rig.admin("panel.close", ["name": .string(name)]).ok)
@@ -173,7 +173,7 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
         }
     }
 
-    @Test func thePaddockAndAnAndarRefuseEachOtherBothWays() async throws {
+    @Test func thePaddockAndAnBayRefuseEachOtherBothWays() async throws {
         try await withRig { rig, _ in
             #expect(try await rig.open(rig.sp, "emulator-5554").ok)
             let h3 = try await rig.open(rig.sa, "emulator-5554")
@@ -206,7 +206,7 @@ private func heldMessage(_ r: Response, _ who: String, _ serial: String = "emula
         }
     }
 
-    @Test func aHelperActionOnAnAvdAnotherAndarHoldsIsRefusedBeforeItBoots() async throws {
+    @Test func aHelperActionOnAnAvdAnotherBayHoldsIsRefusedBeforeItBoots() async throws {
         try await withRig { rig, fx in
             #expect(try await rig.open(rig.sa, "emulator-5554").ok)
             let r = try await rig.admin("device.helper", ["action": .string("install"), "serial": .string("avd:Pixel_7")])

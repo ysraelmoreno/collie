@@ -112,16 +112,16 @@ public struct WorkspaceSnapshot: Codable, Sendable, Equatable {
     public var build: String?
     /// The daemon's loaded external plug-ins.
     public var plugins: [PluginSpecDTO]
-    /// The andares of every paddock (`Workspace.andares`); empty from a daemon that predates them.
-    public var andares: [Andar]
-    /// l4-18: warnings of landing markers whose andar is gone (never andares); empty from a daemon that predates them.
-    public var andarWarnings: [AndarOrphanWarning]
-    public init(terminals: [TerminalRecord], connections: [Connection], badges: [String: StatusBadge], paddocks: [Paddock] = [], panels: [Panel] = [], lots: [Lot] = [], build: String? = nil, plugins: [PluginSpecDTO] = [], andares: [Andar] = [],
-                andarWarnings: [AndarOrphanWarning] = []) {
+    /// The bays of every paddock (`Workspace.bays`); empty from a daemon that predates them.
+    public var bays: [Bay]
+    /// l4-18: warnings of landing markers whose bay is gone (never bays); empty from a daemon that predates them.
+    public var bayWarnings: [BayOrphanWarning]
+    public init(terminals: [TerminalRecord], connections: [Connection], badges: [String: StatusBadge], paddocks: [Paddock] = [], panels: [Panel] = [], lots: [Lot] = [], build: String? = nil, plugins: [PluginSpecDTO] = [], bays: [Bay] = [],
+                bayWarnings: [BayOrphanWarning] = []) {
         self.terminals = terminals; self.connections = connections; self.badges = badges; self.paddocks = paddocks; self.panels = panels; self.lots = lots; self.build = build
-        self.plugins = plugins; self.andares = andares; self.andarWarnings = andarWarnings
+        self.plugins = plugins; self.bays = bays; self.bayWarnings = bayWarnings
     }
-    private enum K: String, CodingKey { case terminals, connections, badges, paddocks, panels, lots, build, plugins, andares, andarWarnings }
+    private enum K: String, CodingKey { case terminals, connections, badges, paddocks, panels, lots, build, plugins, bays, bayWarnings }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         terminals = try c.decode([TerminalRecord].self, forKey: .terminals)
@@ -132,8 +132,8 @@ public struct WorkspaceSnapshot: Codable, Sendable, Equatable {
         lots = ((try? c.decodeIfPresent([Lossy<Lot>].self, forKey: .lots)) ?? []).compactMap(\.value)
         build = try c.decodeIfPresent(String.self, forKey: .build)
         plugins = ((try? c.decodeIfPresent([Lossy<PluginSpecDTO>].self, forKey: .plugins)) ?? []).compactMap(\.value)
-        andares = ((try? c.decodeIfPresent([Lossy<Andar>].self, forKey: .andares)) ?? []).compactMap(\.value)
-        andarWarnings = ((try? c.decodeIfPresent([Lossy<AndarOrphanWarning>].self, forKey: .andarWarnings)) ?? []).compactMap(\.value)
+        bays = ((try? c.decodeIfPresent([Lossy<Bay>].self, forKey: .bays)) ?? []).compactMap(\.value)
+        bayWarnings = ((try? c.decodeIfPresent([Lossy<BayOrphanWarning>].self, forKey: .bayWarnings)) ?? []).compactMap(\.value)
     }
 }
 
@@ -169,10 +169,10 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
          appCard(AppCard), appCardRemoved(UUID),
          /// A work was added, changed or removed (`paddock`: its paddock; nil: unknown, a work gone): re-read `work.status`.
          work(UUID, paddock: UUID?),
-         /// An andar was made or changed (upsert), or dropped (andares, wave 2).
-         andar(Andar), andarRemoved(UUID),
-         /// l4-18: a landing marker's warning whose andar is gone (upsert by `andarId`), or that warning cleared.
-         andarWarning(AndarOrphanWarning), andarWarningRemoved(UUID)
+         /// A bay was made or changed (upsert), or dropped (bays, wave 2).
+         bay(Bay), bayRemoved(UUID),
+         /// l4-18: a landing marker's warning whose bay is gone (upsert by `bayId`), or that warning cleared.
+         bayWarning(BayOrphanWarning), bayWarningRemoved(UUID)
 
     private enum K: String, CodingKey { case t, r, id, code, c, reason, badge, f, message, p, name, payload, by, anchor, frames, paddock, l, d, ok, e, m }
 
@@ -209,10 +209,10 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
         case "leashRequestRemoved": self = .leashRequestRemoved(try id())
         case "appCard": self = .appCard(try c.decode(AppCard.self, forKey: .d))
         case "appCardRemoved": self = .appCardRemoved(try id())
-        case "andar": self = .andar(try c.decode(Andar.self, forKey: .d))
-        case "andarRemoved": self = .andarRemoved(try id())
-        case "andarWarning": self = .andarWarning(try c.decode(AndarOrphanWarning.self, forKey: .d))
-        case "andarWarningRemoved": self = .andarWarningRemoved(try id())
+        case "bay": self = .bay(try c.decode(Bay.self, forKey: .d))
+        case "bayRemoved": self = .bayRemoved(try id())
+        case "bayWarning": self = .bayWarning(try c.decode(BayOrphanWarning.self, forKey: .d))
+        case "bayWarningRemoved": self = .bayWarningRemoved(try id())
         case "work": self = .work(try id(), paddock: try c.decodeIfPresent(UUID.self, forKey: .paddock))
         case "remoteReveal":
             self = .remoteReveal(terminal: try c.decodeIfPresent(UUID.self, forKey: .id), artifact: try c.decodeIfPresent(UUID.self, forKey: .e),
@@ -256,10 +256,10 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
         case .leashRequestRemoved(let id): try c.encode("leashRequestRemoved", forKey: .t); try c.encode(id, forKey: .id)
         case .appCard(let x): try c.encode("appCard", forKey: .t); try c.encode(x, forKey: .d)
         case .appCardRemoved(let id): try c.encode("appCardRemoved", forKey: .t); try c.encode(id, forKey: .id)
-        case .andar(let a): try c.encode("andar", forKey: .t); try c.encode(a, forKey: .d)
-        case .andarRemoved(let id): try c.encode("andarRemoved", forKey: .t); try c.encode(id, forKey: .id)
-        case .andarWarning(let w): try c.encode("andarWarning", forKey: .t); try c.encode(w, forKey: .d)
-        case .andarWarningRemoved(let id): try c.encode("andarWarningRemoved", forKey: .t); try c.encode(id, forKey: .id)
+        case .bay(let a): try c.encode("bay", forKey: .t); try c.encode(a, forKey: .d)
+        case .bayRemoved(let id): try c.encode("bayRemoved", forKey: .t); try c.encode(id, forKey: .id)
+        case .bayWarning(let w): try c.encode("bayWarning", forKey: .t); try c.encode(w, forKey: .d)
+        case .bayWarningRemoved(let id): try c.encode("bayWarningRemoved", forKey: .t); try c.encode(id, forKey: .id)
         case .work(let id, let p): try c.encode("work", forKey: .t); try c.encode(id, forKey: .id); try c.encodeIfPresent(p, forKey: .paddock)
         case .remoteReveal(let t, let a, let dev):
             try c.encode("remoteReveal", forKey: .t); try c.encodeIfPresent(t, forKey: .id); try c.encodeIfPresent(a, forKey: .e); try c.encode(dev, forKey: .d)

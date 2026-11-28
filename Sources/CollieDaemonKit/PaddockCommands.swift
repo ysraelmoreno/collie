@@ -95,14 +95,14 @@ extension CommandRouter {
             guard isCreator(f) else { throw refuse("only the Shepherd that created paddock '\(f.name)' can delete it") }
             try claim(f.name); defer { paddockBusy.remove(f.name.lowercased()) }
             paddockDeleting.insert(f.id); defer { paddockDeleting.remove(f.id) }
-            // x2: its andares would be orphaned (record, worktree, branch): refused, never dropped for the user.
-            // x4: after the claim (no await between), and an `andar new` in flight counts as one
-            let andares = ws.andares.filter { $0.paddockId == f.id }.map(\.name)
-            if !andares.isEmpty {
-                throw ProtocolError(code: .invalidArgs, message: "paddock '\(f.name)' has andares (\(andares.joined(separator: ", "))): drop them first with `andar drop`")
+            // x2: its bays would be orphaned (record, worktree, branch): refused, never dropped for the user.
+            // x4: after the claim (no await between), and an `bay new` in flight counts as one
+            let bays = ws.bays.filter { $0.paddockId == f.id }.map(\.name)
+            if !bays.isEmpty {
+                throw ProtocolError(code: .invalidArgs, message: "paddock '\(f.name)' has bays (\(bays.joined(separator: ", "))): drop them first with `bay drop`")
             }
-            if andarCreating[f.id] != nil {
-                throw ProtocolError(code: .invalidArgs, message: "paddock '\(f.name)' has an `andar new` in flight: try again when it ends")
+            if bayCreating[f.id] != nil {
+                throw ProtocolError(code: .invalidArgs, message: "paddock '\(f.name)' has an `bay new` in flight: try again when it ends")
             }
             for t in ws.terminals where t.paddockId == f.id {
                 if await registry.process(t.id)?.isRunning == true {

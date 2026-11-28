@@ -42,8 +42,8 @@ import CollieTheme
     var zoom: (CGFloat) -> Void = { _ in }
     /// w2-3: the paddock's canvas tab (the same instance the canvas reads).
     var tabs = TabViewport()
-    /// w2-4: the andar actions (bar, sidebar ⋯, ⌘K), over `tabs`. nil only in tests that never show an andar.
-    var andar: AndarActions?
+    /// w2-4: the bay actions (bar, sidebar ⋯, ⌘K), over `tabs`. nil only in tests that never show a bay.
+    var bay: BayActions?
 }
 
 /// The window: the single sidebar (`Sidebar`, ⌘\\ collapses it) beside `content` (docks + canvas). `content` keeps one
@@ -92,12 +92,12 @@ struct CanvasChrome<Banners: View>: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(alignment: .top) { ContextTabBar(ctx: ctx); Spacer(minLength: 0); CanvasBar(ctx: ctx) }
-            if let a = ctx.andar { AndarBarView(ctx: ctx, actions: a) }
+            if let a = ctx.bay { BayBarView(ctx: ctx, actions: a) }
             banners
             HostNotice(client: ctx.client)
         }
-        // w2-7: here, not on the bar (empty without andares or in fullscreen): the andar actions' one alert
-        .alert(ctx.andar?.message ?? "", isPresented: Binding(get: { ctx.andar?.alertShown ?? false }, set: { ctx.andar?.alertShown = $0 })) {}
+        // w2-7: here, not on the bar (empty without bays or in fullscreen): the bay actions' one alert
+        .alert(ctx.bay?.message ?? "", isPresented: Binding(get: { ctx.bay?.alertShown ?? false }, set: { ctx.bay?.alertShown = $0 })) {}
         .padding(.horizontal, 12).padding(.bottom, 12)
         .padding(.top, Self.lightsInset)
     }
@@ -141,34 +141,34 @@ struct CanvasBar: View {
     }
 }
 
-/// w2-3: the floating tabs over the canvas's top left (`Todos`, `Cercado · base`, one per andar, ＋). Nothing while
-/// the paddock has no andar. A tab is view state (`TabViewport.pick`); the canvas follows it in its sync.
+/// w2-3: the floating tabs over the canvas's top left (`Todos`, `Cercado · base`, one per bay, ＋). Nothing while
+/// the paddock has no bay. A tab is view state (`TabViewport.pick`); the canvas follows it in its sync.
 struct ContextTabBar: View {
     let ctx: ShellContext
-    @State private var newAndarIn: Paddock?
+    @State private var newBayIn: Paddock?
 
     var body: some View {
         let client = ctx.client
         let p = client.paddocks.first { $0.id == client.currentPaddock }
-        let selected = ctx.tabs.tab(paddock: p, andares: client.andares)
+        let selected = ctx.tabs.tab(paddock: p, bays: client.bays)
         let pending = AgentTree.pending(accessCards: client.accessCards, leashRequests: client.leashRequests, appCards: client.appCards)
-        let waiting = AndarNeeds.waitingTabs(andares: ContextTabs.andares(client.andares, of: p),
+        let waiting = BayNeeds.waitingTabs(bays: ContextTabs.bays(client.bays, of: p),
                                              terminals: client.terminals.filter { $0.paddockId == p?.id }, badges: client.badges, pending: pending)
-        let items = ContextTabs.tabs(paddock: p, andares: client.andares, terminals: client.terminals, selected: selected, waiting: waiting)
+        let items = ContextTabs.tabs(paddock: p, bays: client.bays, terminals: client.terminals, selected: selected, waiting: waiting)
         if let p, !items.isEmpty, ctx.canvas.fullscreen == nil {
             HStack(spacing: 4) {
                 ForEach(items) { item in
                     Button { ctx.tabs.pick(item.tab, paddock: p.id) } label: { tab(item) }.buttonStyle(.plain)
                         .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
                 }
-                Button { newAndarIn = p } label: {
+                Button { newBayIn = p } label: {
                     Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.collieTextSecondary)
                         .frame(width: 28, height: 28).contentShape(.rect)
                 }
-                .buttonStyle(.plain).help(tr("Novo andar…", "New andar…")).accessibilityLabel(tr("Novo andar…", "New andar…"))
+                .buttonStyle(.plain).help(tr("Nova baia…", "New bay…")).accessibilityLabel(tr("Nova baia…", "New bay…"))
             }
             .padding(3).floating()
-            .sheet(item: $newAndarIn) { p in if let a = ctx.andar { NewAndarSheet(actions: a, paddock: p) { newAndarIn = nil } } }
+            .sheet(item: $newBayIn) { p in if let a = ctx.bay { NewBaySheet(actions: a, paddock: p) { newBayIn = nil } } }
         }
     }
 
@@ -176,7 +176,7 @@ struct ContextTabBar: View {
         HStack(spacing: 8) {
             switch item.tab {
             case .todos: Image(systemName: "map").font(.system(size: 11)).foregroundStyle(Color.collieMuted)
-            case .andar: Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(Color.collieMuted)
+            case .bay: Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(Color.collieMuted)
             case .base: EmptyView()
             }
             Text(item.title).font(.collieUI(12, item.isSelected ? .semibold : .regular))

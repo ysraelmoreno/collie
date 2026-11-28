@@ -17,10 +17,10 @@ public struct ProjectWorkConfig: Sendable, Equatable {
     public var fields: FieldsConfig?
     /// h1: the `harness` key (checks and guardrails outside a loop), read strictly by `HarnessConfig`; nil when the file has none.
     public var harness: HarnessConfig?
-    /// w3-9: the `andares` key (the machine's limit of checks at once); nil when the file has none.
-    public var andares: AndaresConfig?
+    /// w3-9: the `bays` key (the machine's limit of checks at once); nil when the file has none.
+    public var bays: BaysConfig?
 
-    public struct AndaresConfig: Sendable, Equatable {
+    public struct BaysConfig: Sendable, Equatable {
         /// Checks running at once on the machine (`CheckGate`), whatever loop runs them.
         public var maxChecks: Int
         public static let maxRange = 1...8
@@ -60,10 +60,10 @@ public struct ProjectWorkConfig: Sendable, Equatable {
         case fieldsMax(Int)
         /// h1: the `harness` key is there and wrong (an unknown field inside it is an error too, like `factory`).
         indirect case invalidHarness(HarnessConfig.HarnessError)
-        /// w3-9: `andares.maxChecks` out of `AndaresConfig.maxRange`.
-        case andaresMaxChecks(Int)
-        /// w3-9: a key inside `andares` other than `maxChecks`.
-        case unknownAndaresKey(String)
+        /// w3-9: `bays.maxChecks` out of `BaysConfig.maxRange`.
+        case baysMaxChecks(Int)
+        /// w3-9: a key inside `bays` other than `maxChecks`.
+        case unknownBaysKey(String)
         /// l4-2: `factory.land.tests` is `smoke` or `areas` and the file has no top-level `smoke`.
         case landNeedsSmoke(tests: String)
 
@@ -87,9 +87,9 @@ public struct ProjectWorkConfig: Sendable, Equatable {
             case .invalidFactory(let e): e.message
             case .fieldsMax(let n): tr("'fields.max' em collie-work.json é \(n); use de \(FieldsConfig.maxRange.lowerBound) a \(FieldsConfig.maxRange.upperBound)", "'fields.max' in collie-work.json is \(n); use \(FieldsConfig.maxRange.lowerBound) to \(FieldsConfig.maxRange.upperBound)")
             case .invalidHarness(let e): e.message
-            case .andaresMaxChecks(let n): tr("'andares.maxChecks' em collie-work.json é \(n); use de \(AndaresConfig.maxRange.lowerBound) a \(AndaresConfig.maxRange.upperBound)", "'andares.maxChecks' in collie-work.json is \(n); use \(AndaresConfig.maxRange.lowerBound) to \(AndaresConfig.maxRange.upperBound)")
+            case .baysMaxChecks(let n): tr("'bays.maxChecks' em collie-work.json é \(n); use de \(BaysConfig.maxRange.lowerBound) a \(BaysConfig.maxRange.upperBound)", "'bays.maxChecks' in collie-work.json is \(n); use \(BaysConfig.maxRange.lowerBound) to \(BaysConfig.maxRange.upperBound)")
             case .landNeedsSmoke(let t): tr("factory.land.tests é '\(t)' mas o arquivo não define smoke", "factory.land.tests is '\(t)' but the file defines no smoke")
-            case .unknownAndaresKey(let k): tr("chave desconhecida em 'andares' de collie-work.json: \(k) (só maxChecks)", "unknown key in collie-work.json's 'andares': \(k) (only maxChecks)")
+            case .unknownBaysKey(let k): tr("chave desconhecida em 'bays' de collie-work.json: \(k) (só maxChecks)", "unknown key in collie-work.json's 'bays': \(k) (only maxChecks)")
             }
         }
     }
@@ -158,17 +158,17 @@ public struct ProjectWorkConfig: Sendable, Equatable {
                 c.fields = fc
                 warnings += f.keys.filter { $0 != "default" && $0 != "max" }.sorted().map { tr("chave desconhecida ignorada: fields.\($0)", "unknown key ignored: fields.\($0)") }
             }
-            if let v = o["andares"] {
-                guard let a = v as? [String: Any] else { throw ConfigError.wrongType(key: "andares", expected: tr("objeto", "an object")) }
-                if let k = a.keys.sorted().first(where: { $0 != "maxChecks" }) { throw ConfigError.unknownAndaresKey(k) }
-                var ac = AndaresConfig()
+            if let v = o["bays"] {
+                guard let a = v as? [String: Any] else { throw ConfigError.wrongType(key: "bays", expected: tr("objeto", "an object")) }
+                if let k = a.keys.sorted().first(where: { $0 != "maxChecks" }) { throw ConfigError.unknownBaysKey(k) }
+                var ac = BaysConfig()
                 if let m = a["maxChecks"] {
                     guard let n = m as? NSNumber, !isBool(n), n.doubleValue == n.doubleValue.rounded(), abs(n.doubleValue) < 1e9
-                    else { throw ConfigError.wrongType(key: "andares.maxChecks", expected: tr("número inteiro", "an integer")) }
-                    guard AndaresConfig.maxRange.contains(n.intValue) else { throw ConfigError.andaresMaxChecks(n.intValue) }
+                    else { throw ConfigError.wrongType(key: "bays.maxChecks", expected: tr("número inteiro", "an integer")) }
+                    guard BaysConfig.maxRange.contains(n.intValue) else { throw ConfigError.baysMaxChecks(n.intValue) }
                     ac.maxChecks = n.intValue
                 }
-                c.andares = ac
+                c.bays = ac
             }
             // after `areas`: `requireBefore.check` names one of them
             if let v = o["harness"] {
@@ -179,7 +179,7 @@ public struct ProjectWorkConfig: Sendable, Equatable {
             }
         } catch let e as ConfigError { return .failure(e) }
         catch { return .failure(.notJSON) }
-        let known = Set(commandKeys + ["version", "areas", "factory", "fields", "harness", "andares"])
+        let known = Set(commandKeys + ["version", "areas", "factory", "fields", "harness", "bays"])
         warnings = o.keys.filter { !known.contains($0) }.sorted().map { tr("chave desconhecida ignorada: \($0)", "unknown key ignored: \($0)") } + warnings
         return .success((c, warnings))
     }

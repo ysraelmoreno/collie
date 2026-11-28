@@ -51,19 +51,19 @@ private func gitFsck(_ repo: URL) async throws {
 }
 
 /// w3-3: one worktree lock per repository (`LaneWorktree.serialWorktree`), the paddocks' own git included.
-/// Decision (autonomous loop): the "andar new"/"andar drop"/"summon --field" of the spec are driven at the level they
-/// reach git (`LaneWorktree.createAndar`/`createField`/`create`/`remove`, `PaddockManager.create`/`delete`), real git
-/// in a temporary repository; the commands themselves stay covered by `AndarCommandsTests`/`FieldCommandsTests`.
+/// Decision (autonomous loop): the "bay new"/"bay drop"/"summon --field" of the spec are driven at the level they
+/// reach git (`LaneWorktree.createBay`/`createField`/`create`/`remove`, `PaddockManager.create`/`delete`), real git
+/// in a temporary repository; the commands themselves stay covered by `BayCommandsTests`/`FieldCommandsTests`.
 @Suite(.timeLimit(.minutes(3))) struct WorktreeLockTests {
-    @Test func concurrentPaddockAndarFieldLaneCreatesAllSucceed() async throws {
+    @Test func concurrentPaddockBayFieldLaneCreatesAllSucceed() async throws {
         let repo = try await makeRepo(), host = LoopFakeHost(dir: repo), sha = try await head(repo)
         let errors = await withTaskGroup(of: String?.self) { g in
             g.addTask { do { _ = try await PaddockManager.create(name: "p1", repoRoot: repo, createdBy: nil); return nil } catch { return "\(error)" } }
             g.addTask { do { _ = try await PaddockManager.create(name: "p2", repoRoot: repo, createdBy: nil); return nil } catch { return "\(error)" } }
-            g.addTask { do { _ = try await LaneWorktree.createAndar(repoRoot: repo, base: sha, name: "a1", host: host); return nil } catch { return "\(error)" } }
+            g.addTask { do { _ = try await LaneWorktree.createBay(repoRoot: repo, base: sha, name: "a1", host: host); return nil } catch { return "\(error)" } }
             g.addTask { do { _ = try await LaneWorktree.createField(repoRoot: repo, base: sha, name: "f1", owner: UUID(), host: host); return nil } catch { return "\(error)" } }
             g.addTask { do { _ = try await LaneWorktree.create(repoRoot: repo, base: sha, work: UUID(), task: "t1", host: host); return nil } catch { return "\(error)" } }
-            g.addTask { do { _ = try await LaneWorktree.createAndar(repoRoot: repo, base: sha, name: "a2", host: host); return nil } catch { return "\(error)" } }
+            g.addTask { do { _ = try await LaneWorktree.createBay(repoRoot: repo, base: sha, name: "a2", host: host); return nil } catch { return "\(error)" } }
             var out: [String] = []
             for await e in g { if let e { out.append(e) } }
             return out
@@ -71,22 +71,22 @@ private func gitFsck(_ repo: URL) async throws {
         #expect(errors.isEmpty, "\(errors)")
         #expect(!errors.contains { $0.contains("commondir") })
         let branches = try await worktreeBranches(repo)
-        for b in ["collie/p1", "collie/p2", "collie/andar/a1", "collie/andar/a2", "collie/field/f1"] { #expect(branches.contains(b), "\(b)") }
+        for b in ["collie/p1", "collie/p2", "collie/bay/a1", "collie/bay/a2", "collie/field/f1"] { #expect(branches.contains(b), "\(b)") }
         #expect(branches.contains { $0.hasPrefix("collie/lane/") })
         let pad = LaneWorktree.paddocksDir(repo)
-        for d in ["p1", "p2", "andar-a1", "andar-a2", "field-f1"] {
+        for d in ["p1", "p2", "bay-a1", "bay-a2", "field-f1"] {
             #expect(FileManager.default.fileExists(atPath: pad.appendingPathComponent("\(d)/f.txt").path), "\(d)")
         }
         try await gitFsck(repo)
     }
 
-    @Test func paddockDeleteBesideAndarNewAndDropStaysCoherent() async throws {
+    @Test func paddockDeleteBesideBayNewAndDropStaysCoherent() async throws {
         let repo = try await makeRepo(), host = LoopFakeHost(dir: repo), sha = try await head(repo)
         let p = try await PaddockManager.create(name: "gone", repoRoot: repo, createdBy: nil)
-        let old = try await LaneWorktree.createAndar(repoRoot: repo, base: sha, name: "old", host: host)
+        let old = try await LaneWorktree.createBay(repoRoot: repo, base: sha, name: "old", host: host)
         let errors = await withTaskGroup(of: String?.self) { g in
             g.addTask { do { try await PaddockManager.delete(p, force: true); return nil } catch { return "delete: \(error)" } }
-            g.addTask { do { _ = try await LaneWorktree.createAndar(repoRoot: repo, base: sha, name: "new", host: host); return nil } catch { return "new: \(error)" } }
+            g.addTask { do { _ = try await LaneWorktree.createBay(repoRoot: repo, base: sha, name: "new", host: host); return nil } catch { return "new: \(error)" } }
             g.addTask { do { try await LaneWorktree.remove(old, host: host); return nil } catch { return "drop: \(error)" } }
             var out: [String] = []
             for await e in g { if let e { out.append(e) } }
@@ -94,11 +94,11 @@ private func gitFsck(_ repo: URL) async throws {
         }
         #expect(errors.isEmpty, "\(errors)")
         let branches = try await worktreeBranches(repo)
-        #expect(branches.contains("collie/andar/new"))
+        #expect(branches.contains("collie/bay/new"))
         #expect(!branches.contains("collie/gone"))
-        #expect(!branches.contains("collie/andar/old"))
+        #expect(!branches.contains("collie/bay/old"))
         #expect(!FileManager.default.fileExists(atPath: p.path))
-        #expect(FileManager.default.fileExists(atPath: LaneWorktree.paddocksDir(repo).appendingPathComponent("andar-new/f.txt").path))
+        #expect(FileManager.default.fileExists(atPath: LaneWorktree.paddocksDir(repo).appendingPathComponent("bay-new/f.txt").path))
         try await gitFsck(repo)
     }
 
@@ -167,10 +167,10 @@ private func gitFsck(_ repo: URL) async throws {
         #expect(try await after.value == 1, "the waiter got the lock after the cancelled body")
     }
 
-    @Test func paddockDeleteWithAndarAndLaneTakesTheLockOnce() async throws {
+    @Test func paddockDeleteWithBayAndLaneTakesTheLockOnce() async throws {
         let repo = try await makeRepo(), host = LoopFakeHost(dir: repo), sha = try await head(repo)
         let p = try await PaddockManager.create(name: "host", repoRoot: repo, createdBy: nil)
-        _ = try await LaneWorktree.createAndar(repoRoot: repo, base: sha, name: "up", host: host)
+        _ = try await LaneWorktree.createBay(repoRoot: repo, base: sha, name: "up", host: host)
         _ = try await LaneWorktree.create(repoRoot: repo, base: sha, work: UUID(), task: "l", host: host)
         // a double acquire would hang here (the lock is not reentrant): the suite's time limit is the witness
         try await PaddockManager.delete(p, force: true)
@@ -181,7 +181,7 @@ private func gitFsck(_ repo: URL) async throws {
         #expect(free)
         let branches = try await worktreeBranches(repo)
         #expect(!branches.contains("collie/host"))
-        #expect(branches.contains("collie/andar/up"))
+        #expect(branches.contains("collie/bay/up"))
     }
 
     @Test func paddockCreateWaitsForTheRepositorysLock() async throws {

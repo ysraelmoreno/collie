@@ -123,9 +123,9 @@ enum SandboxProfile {
         // M3.3: a lane is strict whatever the workspace's mode. Its paddock's worktree, and any `lane-*` sibling of the
         // project (a regex: a lane made after this profile too; the same shape as an `EssentialPaths` `x*` entry).
         let strict = i.mode == .strict || i.lanePaddock != nil
-        // F4: a field is lane-shaped; it is closed to the other fields too (and a lane to the fields); a2: andares the same
+        // F4: a field is lane-shaped; it is closed to the other fields too (and a lane to the fields); a2: bays the same
         let laneClosed = i.lanePaddock.map { p in
-            [sub(real(p))] + [LaneWorktree.dirPrefix, LaneWorktree.fieldDirPrefix, LaneWorktree.andarDirPrefix].map {
+            [sub(real(p))] + [LaneWorktree.dirPrefix, LaneWorktree.fieldDirPrefix, LaneWorktree.bayDirPrefix].map {
                 rx("^" + re(URL(fileURLWithPath: project).deletingLastPathComponent().path + "/" + $0) + "[^/]*(/|$)")
             }
         } ?? []
@@ -187,10 +187,10 @@ enum SandboxProfile {
                     // owner packs every lane's ref and prunes the folder mid-lane, the lane's commit fails and the
                     // attempt is retried in a new lane; open `file-write-create` on them if that is ever seen.
                     writes += [sub(common + "/objects"), sub(worktree)]
-                    // F4: a field the same, with its own branch (`field-<name>` → `collie/field/<name>`); an andar too (a2)
+                    // F4: a field the same, with its own branch (`field-<name>` → `collie/field/<name>`); a bay too (a2)
                     let folder = URL(fileURLWithPath: project).lastPathComponent
                     for (dir, branch) in [(LaneWorktree.dirPrefix, LaneWorktree.branchPrefix), (LaneWorktree.fieldDirPrefix, LaneWorktree.fieldBranchPrefix),
-                                         (LaneWorktree.andarDirPrefix, LaneWorktree.andarBranchPrefix)]
+                                         (LaneWorktree.bayDirPrefix, LaneWorktree.bayBranchPrefix)]
                     where folder.hasPrefix(dir) && folder.count > dir.count {
                         let ref = "/refs/heads/" + branch + folder.dropFirst(dir.count)
                         writes += [lit(common + ref), lit(common + ref + ".lock"), lit(common + "/logs" + ref)]

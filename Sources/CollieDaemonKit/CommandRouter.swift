@@ -71,6 +71,8 @@ actor CommandRouter {
     let andarRun = UUID()
     /// l4-6: the tests' window: what runs the pre-check's test command (nil: `RouterLoopHost.runCheck` in a `CheckGate` slot).
     var andarCheckRunner: (any AndarCheckRunner)?
+    /// r5-4: the tests' window: the landing's curator (nil: `AndarCurator.judge` on the land flow's host).
+    var andarCurator: (@Sendable (Andar, Paddock, AndarPrecheck, AndarDiffStats?) async -> AndarCurator.Verdict)?
     /// x4: one in-flight mark (`andarSummoning`, `andarCreating`) off; the key leaves at zero.
     static func unmark(_ d: inout [UUID: Int], _ k: UUID) { d[k] = d[k].flatMap { $0 > 1 ? $0 - 1 : nil } }
     /// Tests only: called at a field step ("drop", "rebase.reset") with the step's lock held.

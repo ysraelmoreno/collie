@@ -195,6 +195,8 @@ extension CommandRouter {
                                "validated landing is off: add `factory.land` to the paddock's collie-work.json"))
         }
         if a.state == .ativo { moveAndar(id, .pronto) }   // design: `ativo → pronto` implicit when the owner asks to land
+        // r5-4: a new land judges a new pair: the old card goes (the new one, if any, replaces it)
+        if let i = ws.andares.firstIndex(where: { $0.id == id }) { ws.andares[i].decision = nil }
         moveAndar(id, .verificando)
         try await persist()
         if let b = await AndarLand.gates(andar: a, paddock: p, rules: rules, daemonRoot: config.paths.root) {
@@ -219,10 +221,16 @@ extension CommandRouter {
                                                     host: host, now: { Date() })
             switch out {
             case .green(let g, _):
-                moveAndar(id, .pronto, precheck: g)
-                try await persist()
-                return landReply(id, verdict: "verde", message: tr("pre-check verde: o andar aguarda o clique do dono para aterrissar",
-                                                                   "pre-check green: the andar waits for the owner's click to land"))
+                // r5-4: `auto` within the limits lands now (no agent lands without the file's conditions); else the owner's card
+                let judge = andarCurator ?? { a, p, pc, stats in await AndarCurator.judge(andar: a, paddock: p, precheck: pc, diff: stats, host: host) }
+                let after = await AndarLandFlow.afterGreen(andar: a, paddock: p, precheck: g, rules: rules, daemonRoot: config.paths.root,
+                                                           integrators: integrators, runner: runner, host: host,
+                                                           curator: { pc, stats in await judge(a, p, pc, stats) },
+                                                           paddockHost: paddockHost, busy: busy, run: run, keepMarker: true)
+                let reply = try await settle(id, after, marker: true)
+                guard case .landed = after, case .object(var o) = reply else { return reply }
+                o["decision"] = .string("auto")
+                return .object(o)
             case .blocked(let b): return try await settle(id, .blocked(b))
             default: return try await settle(id, .precheck(out))
             }
@@ -254,6 +262,15 @@ extension CommandRouter {
         case .landed(let sha, let p):
             moveAndar(id, .aterrissado, precheck: p)
             reply = landReply(id, verdict: "verde", message: tr("andar aterrissado em \(sha.prefix(12))", "andar landed at \(sha.prefix(12))"), landed: sha)
+        case .ask(let card, let p):
+            moveAndar(id, .pronto, precheck: p)
+            if let i = ws.andares.firstIndex(where: { $0.id == id }) { ws.andares[i].decision = card }
+            reply = landReply(id, verdict: "verde", message: tr("pre-check verde: o andar aguarda o dono para aterrissar (\(card.reasons.first ?? ""))",
+                                                               "pre-check green: the andar waits for the owner to land (\(card.reasons.first ?? ""))"))
+            if case .object(var o)? = reply {
+                o["decision"] = .string("ask"); o["reasons"] = .array(card.reasons.map { .string($0) }); o["card"] = .string(card.id.uuidString)
+                reply = .object(o)
+            }
         case .blocked(let b):
             moveAndar(id, .bloqueado, block: b)
             reply = landReply(id, verdict: "bloqueado", message: tr("andar bloqueado (\(b.kind.rawValue)): ", "andar blocked (\(b.kind.rawValue)): ") + b.message)

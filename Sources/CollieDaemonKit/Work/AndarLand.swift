@@ -63,6 +63,7 @@ enum AndarLand {
         guard a.state == .bloqueado || a.state.canGo(to: .bloqueado) else { return false }
         a.state = .bloqueado
         a.blockedReason = b
+        a.decision = nil   // r5-4: a blocked andar has no card
         return true
     }
 
@@ -473,9 +474,35 @@ enum AndarLandFlow {
         /// The pre-check ended without a green (empty, cancelled, failed): its own outcome.
         case precheck(AndarPrecheck.Outcome)
         case failed(String)
+        /// r5-4: the risk asked the owner: the card to keep, the green pre-check it judged.
+        case ask(AndarDecision, precheck: AndarPrecheck)
     }
 
     static let maxRedo = 2
+
+    /// One round's pre-check: the rules read again from the base, the gates, the pre-check; green, or how the flow ends.
+    private enum Round { case green(LandRules, AndarPrecheck), end(Outcome) }
+
+    private static func round(andar: Andar, paddock: Paddock, daemonRoot: URL, runner: some AndarCheckRunner, host: some LoopHost,
+                              date: () -> Date) async -> Round {
+        let config: AndarLandConfig
+        switch await AndarLandConfig.load(paddock: paddock) {
+        case .success(let c): config = c
+        case .failure(let e): return .end(.failed(e.message))
+        }
+        guard let rules = config.rules else { return .end(.failed(tr("a base não tem factory.land", "the base has no factory.land"))) }
+        if let b = await AndarLand.gates(andar: andar, paddock: paddock, rules: rules, daemonRoot: daemonRoot) { return .end(.blocked(b)) }
+        switch await AndarPrecheckRunner.run(andar: andar, paddock: paddock, rules: rules, baseCommit: config.baseCommit,
+                                             runner: runner, host: host, now: date) {
+        case .green(let g, _): return .green(rules, g)
+        case .blocked(let b): return .end(.blocked(b))
+        case let other: return .end(.precheck(other))
+        }
+    }
+
+    static var baseChanged: AndarBlock {
+        AndarBlock(.baseMudou, detail: [tr("a base mudou \(maxRedo + 1) vezes durante o landing", "the base changed \(maxRedo + 1) times during the landing")])
+    }
 
     static func run(andar: Andar, paddock: Paddock, daemonRoot: URL, integrators: PaddockIntegrators, runner: some AndarCheckRunner, host: some LoopHost,
                     paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil, keepMarker: Bool = false,
@@ -484,19 +511,10 @@ enum AndarLandFlow {
                     nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
                     date: () -> Date = { Date() }) async -> Outcome {
         for _ in 0...maxRedo {
-            let config: AndarLandConfig
-            switch await AndarLandConfig.load(paddock: paddock) {
-            case .success(let c): config = c
-            case .failure(let e): return .failed(e.message)
-            }
-            guard let rules = config.rules else { return .failed(tr("a base não tem factory.land", "the base has no factory.land")) }
-            if let b = await AndarLand.gates(andar: andar, paddock: paddock, rules: rules, daemonRoot: daemonRoot) { return .blocked(b) }
-            let p: AndarPrecheck
-            switch await AndarPrecheckRunner.run(andar: andar, paddock: paddock, rules: rules, baseCommit: config.baseCommit,
-                                                 runner: runner, host: host, now: date) {
-            case .green(let g, _): p = g
-            case .blocked(let b): return .blocked(b)
-            case let other: return .precheck(other)
+            let rules: LandRules, p: AndarPrecheck
+            switch await round(andar: andar, paddock: paddock, daemonRoot: daemonRoot, runner: runner, host: host, date: date) {
+            case .green(let r, let g): rules = r; p = g
+            case .end(let o): return o
             }
             switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, daemonRoot: daemonRoot, integrators: integrators,
                                         host: host, paddockHost: paddockHost, busy: busy, run: run, keepMarker: keepMarker, wait: wait, poll: poll, now: now, nap: nap) {
@@ -506,6 +524,46 @@ enum AndarLandFlow {
             case .failed(let m): return .failed(m)
             }
         }
-        return .blocked(AndarBlock(.baseMudou, detail: [tr("a base mudou \(maxRedo + 1) vezes durante o landing", "the base changed \(maxRedo + 1) times during the landing")]))
+        return .blocked(baseChanged)
+    }
+
+    /// r5-4: the decision after a green pre-check `precheck` (the Shepherd's `andar.land`): the diff's stats, the rule's
+    /// risk, the curator only when the rule alone says `auto` (it can only raise it), then `.auto` lands (a redo runs the
+    /// pre-check and the whole decision again, at most `maxRedo` times, then `base-mudou`) and `.ask` is the owner's card,
+    /// nothing touched. `curator`: the judge of a green pair (the router's `AndarCurator.judge`, a test's fake).
+    static func afterGreen(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, integrators: PaddockIntegrators,
+                           runner: some AndarCheckRunner, host: some LoopHost,
+                           curator: @Sendable (AndarPrecheck, AndarDiffStats?) async -> AndarCurator.Verdict,
+                           paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil, keepMarker: Bool = false,
+                           wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
+                           now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+                           nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
+                           date: () -> Date = { Date() }) async -> Outcome {
+        var rules = rules, p = precheck
+        for i in 0...maxRedo {
+            if i > 0 {
+                switch await round(andar: andar, paddock: paddock, daemonRoot: daemonRoot, runner: runner, host: host, date: date) {
+                case .green(let r, let g): rules = r; p = g
+                case .end(let o): return o
+                }
+            }
+            let stats = await AndarDiffStats.read(base: p.baseCommit, tree: p.treeHash, dir: URL(fileURLWithPath: paddock.path), host: host)
+            let risk = AndarRisk.decide(stats: stats, rules: rules)
+            let verdict: AndarCurator.Verdict? = rules.curator && rules.auto != nil && risk == .auto ? await curator(p, stats) : nil
+            if case .ask(let reasons) = AndarRisk.combine(risk, verdict) {
+                var notes: [String] = []
+                if case .ask(let c)? = verdict { notes = c.map { AndarRisk.Reason.safe($0) } }
+                return .ask(AndarDecision(andarHead: p.andarHead, baseCommit: p.baseCommit, treeHash: p.treeHash, reasons: reasons.map(\.message),
+                                          stats: stats.map { .init(files: $0.files, lines: $0.lines) }, curator: notes, createdAt: date()), precheck: p)
+            }
+            switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, daemonRoot: daemonRoot, integrators: integrators,
+                                        host: host, paddockHost: paddockHost, busy: busy, run: run, keepMarker: keepMarker, wait: wait, poll: poll, now: now, nap: nap) {
+            case .landed(let sha): return .landed(sha: sha, precheck: p)
+            case .redo: continue
+            case .blocked(let b): return .blocked(b)
+            case .failed(let m): return .failed(m)
+            }
+        }
+        return .blocked(baseChanged)
     }
 }

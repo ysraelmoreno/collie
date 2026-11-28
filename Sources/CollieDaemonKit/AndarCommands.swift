@@ -47,6 +47,15 @@ extension CommandRouter {
                                      "treeHash": .string(String(p.treeHash.prefix(12))), "mode": .string(p.mode.rawValue),
                                      "at": .string(ISO8601DateFormatter().string(from: p.at))])
         }
+        // r5-4: the card only while it is the pair's (no commit on the andar since)
+        if let d = a.decision {
+            let head = (try? await git.laneGit(["rev-parse", "--verify", "\(a.branch)^{commit}"], in: git.dir))
+                .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+            if let head, d.isCurrent(for: a, headNow: head) {
+                o["decision"] = .object(["id": .string(d.id.uuidString), "reasons": .array(d.reasons.map { .string($0) }),
+                                         "createdAt": .string(ISO8601DateFormatter().string(from: d.createdAt))])
+            }
+        }
         if !FileManager.default.fileExists(atPath: a.path) { o["missing"] = .bool(true) }
         else if !LaneWorktree.andarIntact(a) { o["invalid"] = .bool(true) }   // x2: swapped (a symlink, renamed)
         return .object(o)

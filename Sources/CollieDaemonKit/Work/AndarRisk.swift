@@ -62,7 +62,7 @@ enum AndarRisk {
         /// One line, no control character; paths from the repository are cleaned and capped.
         var message: String {
             switch self {
-            case .noAutoRule: tr("sem factory.land.auto: o dono decide", "no factory.land.auto: the owner decides")
+            case .noAutoRule: tr("a regra do cercado não permite aterrissar sozinho: aguarde o dono", "the paddock's rule does not allow landing on its own: wait for the owner")
             case .tooManyFiles(let n, let m): tr("\(n) arquivos, o limite é \(m)", "\(n) files, the limit is \(m)")
             case .tooManyLines(let n, let m): tr("\(n) linhas, o limite é \(m)", "\(n) lines, the limit is \(m)")
             case .deniedPath(let p, let g): tr("\(Self.safe(p)) casa \(Self.safe(g)) (denyPaths)", "\(Self.safe(p)) matches \(Self.safe(g)) (denyPaths)")

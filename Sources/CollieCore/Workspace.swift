@@ -126,12 +126,14 @@ public struct Andar: Codable, Sendable, Equatable {
     public var blockedReason: AndarBlock? = nil
     /// l4-1: the last green pre-check; kept across states (only a new pre-check replaces it), nil when none.
     public var precheck: AndarPrecheck? = nil
+    /// r5-4: the card of the last landing that asked the owner; nil when none (or unreadable).
+    public var decision: AndarDecision? = nil
     public init(id: UUID = UUID(), name: String, paddockId: UUID, branch: String, base: String, path: String,
                 createdAt: Date, state: State = .ativo, gitDir: String? = nil) {
         self.id = id; self.name = name; self.paddockId = paddockId; self.branch = branch; self.base = base
         self.path = path; self.createdAt = createdAt; self.state = state; self.gitDir = gitDir
     }
-    private enum CodingKeys: String, CodingKey { case id, name, paddockId, branch, base, path, createdAt, state, gitDir, blockedReason, precheck }
+    private enum CodingKeys: String, CodingKey { case id, name, paddockId, branch, base, path, createdAt, state, gitDir, blockedReason, precheck, decision }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
@@ -142,14 +144,43 @@ public struct Andar: Codable, Sendable, Equatable {
         // unreadable: nil, never the andar lost for one field
         blockedReason = try? c.decodeIfPresent(AndarBlock.self, forKey: .blockedReason)
         precheck = try? c.decodeIfPresent(AndarPrecheck.self, forKey: .precheck)
+        decision = try? c.decodeIfPresent(AndarDecision.self, forKey: .decision)
     }
     /// l4-1: moves to `next` when `canGo` allows it; `bloqueado` needs a `block`. Leaving `bloqueado` clears the reason;
-    /// `precheck` is never touched here. false: refused, nothing changed.
+    /// `precheck` is never touched here. false: refused, nothing changed. r5-4: `aterrissado`, `bloqueado` and
+    /// `descartado` take the card with them.
     public mutating func go(_ next: State, block: AndarBlock? = nil) -> Bool {
         guard state.canGo(to: next), next != .bloqueado || block != nil else { return false }
         state = next
         blockedReason = next == .bloqueado ? block : nil
+        if [.aterrissado, .bloqueado, .descartado].contains(next) { decision = nil }
         return true
+    }
+}
+
+/// r5-4: the card of a landing that asked the owner, bound to the pair it judged (`andarHead` on `baseCommit`, its
+/// `treeHash`): a "yes" counts for that pair only. One per andar; a new one replaces it.
+public struct AndarDecision: Codable, Sendable, Equatable {
+    public struct Stats: Codable, Sendable, Equatable {
+        public var files: Int, lines: Int
+        public init(files: Int, lines: Int) { self.files = files; self.lines = lines }
+    }
+    public static let maxReasons = 12
+    public var id: UUID, andarHead: String, baseCommit: String, treeHash: String
+    /// One line each, already cleaned (`AndarRisk.Reason.message`), at most `maxReasons`.
+    public var reasons: [String]
+    public var stats: Stats?
+    /// The curator's notes when it raised the risk; empty otherwise.
+    public var curator: [String]
+    public var createdAt: Date
+    public init(id: UUID = UUID(), andarHead: String, baseCommit: String, treeHash: String, reasons: [String], stats: Stats? = nil,
+                curator: [String] = [], createdAt: Date) {
+        self.id = id; self.andarHead = andarHead; self.baseCommit = baseCommit; self.treeHash = treeHash
+        self.reasons = Array(reasons.prefix(Self.maxReasons)); self.stats = stats; self.curator = curator; self.createdAt = createdAt
+    }
+    /// Still the andar's card for its branch's head now: the andar `pronto` with this card, and no commit since.
+    public func isCurrent(for andar: Andar, headNow: String) -> Bool {
+        andar.state == .pronto && andar.decision == self && headNow == andarHead
     }
 }
 

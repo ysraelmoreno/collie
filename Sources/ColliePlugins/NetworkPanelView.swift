@@ -15,6 +15,10 @@ struct NetworkView: View {
         VStack(spacing: 0) {
             if let h = model.host { hostBanner(h) }
             bar
+            if !model.targets.isEmpty { TargetChips(model: model) }
+            if let step = model.targets.first(where: { $0.id == model.serial })?.step, !model.allTargets {
+                notice(step, tone: .collieAttention, icon: "info.circle")
+            }
             if let e = model.error ?? model.pollError { notice(e, tone: .collieDanger, icon: "exclamationmark.triangle") }
             if !model.restartSuggested.isEmpty {
                 notice(tr("Reinicie \(model.restartSuggested.joined(separator: ", ")) no emulador para que leia a CA do Collie.", "Restart \(model.restartSuggested.joined(separator: ", ")) on the emulator so it reads Collie's CA."),
@@ -44,7 +48,7 @@ struct NetworkView: View {
     /// n5: while the whole Mac goes through Collie's proxy: what is opened, how much was kept, and the way out.
     private func hostBanner(_ h: NetworkPanelModel.HostBanner) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.shield").foregroundStyle(Color.collieAttention)
+            Image(systemName: "exclamationmark.shield").foregroundStyle(Color.collieDanger)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Interceptando o Mac inteiro", "Intercepting the whole Mac")).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText)
                 Text(Self.hostLine(h))
@@ -56,13 +60,38 @@ struct NetworkView: View {
                 .buttonStyle(CollieButtonStyle(.quiet))
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Color.collieAttention.opacity(0.12))
+        .background(Color.collieDanger.opacity(0.14))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(tr("Modo host ligado: o Mac inteiro passa pelo proxy do Collie", "Host mode on: the whole Mac goes through Collie's proxy"))
     }
 
     private var bar: some View {
         HStack(spacing: 8) {
+            if model.targets.isEmpty { emulatorPicker }   // an older daemon without network.targets
+            if model.serial == "host", !model.attached {
+                TextField(tr("hosts permitidos (api.ex.com,*.ex.dev)", "allowed hosts (api.ex.com,*.ex.dev)"), text: $model.hostOnly)
+                    .collieField().frame(width: 220).accessibilityLabel(tr("Hosts permitidos do modo host", "Host mode allowed hosts"))
+            }
+            Button { Task { await model.refresh(); await model.loadTargets() } } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(CollieButtonStyle(.quiet)).disabled(model.busy)
+                .accessibilityLabel(tr("Recarregar alvos", "Reload targets"))
+            Button(model.attached ? tr("Parar", "Stop") : tr("Interceptar", "Intercept")) { Task { await model.toggle() } }
+                .buttonStyle(CollieButtonStyle(model.attached ? .secondary : .primary))
+                .disabled(model.serial == nil || model.busy || model.allTargets
+                          || (model.serial == "host" && !model.attached && model.hostOnly.trimmingCharacters(in: .whitespaces).isEmpty))
+                .accessibilityLabel(model.attached ? tr("Parar a interceptação", "Stop intercepting") : tr("Interceptar o tráfego do alvo", "Intercept the target's traffic"))
+            status
+            if model.pendingDetach { CollieTag(tr("restaurando emulador", "restoring emulator"), tone: .attention) }
+            if model.dropped > 0 { CollieTag(tr("\(model.dropped) perdidas", "\(model.dropped) dropped"), tone: .attention) }
+            if let on = model.onLabel { CollieTag(on, tone: .attention) }
+            Spacer(minLength: 8)
+            tabs
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private var emulatorPicker: some View {
+        Group {
             Picker(tr("Emulador", "Emulator"), selection: Binding(get: { model.serial ?? "" }, set: { s in Task { await model.select(serial: s) } })) {
                 if model.emulators.isEmpty { Text(tr("Nenhum emulador", "No emulator")).tag("") }
                 ForEach(model.emulators, id: \.self) { Text($0).tag($0) }
@@ -70,18 +99,11 @@ struct NetworkView: View {
             }
             .labelsHidden().frame(width: 160).disabled(model.busy || model.attached)
             .accessibilityLabel(tr("Emulador", "Emulator"))
-            Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(CollieButtonStyle(.quiet)).disabled(model.busy)
-                .accessibilityLabel(tr("Recarregar emuladores", "Reload emulators"))
-            Button(model.attached ? tr("Parar", "Stop") : tr("Interceptar", "Intercept")) { Task { await model.toggle() } }
-                .buttonStyle(CollieButtonStyle(model.attached ? .secondary : .primary))
-                .disabled(model.serial == nil || model.busy)
-                .accessibilityLabel(model.attached ? tr("Parar a interceptação", "Stop intercepting") : tr("Interceptar o tráfego do emulador", "Intercept the emulator's traffic"))
-            status
-            if model.pendingDetach { CollieTag(tr("restaurando emulador", "restoring emulator"), tone: .attention) }
-            if model.dropped > 0 { CollieTag(tr("\(model.dropped) perdidas", "\(model.dropped) dropped"), tone: .attention) }
-            if let on = model.onLabel { CollieTag(on, tone: .attention) }
-            Spacer(minLength: 8)
+        }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 8) {
             Picker("", selection: $tab) {
                 Text(tr("Fluxos", "Flows")).tag(PanelTab.flows)
                 Text(tr("Regras (\(model.rules.count))", "Rules (\(model.rules.count))")).tag(PanelTab.rules)
@@ -94,7 +116,6 @@ struct NetworkView: View {
                 .buttonStyle(CollieButtonStyle(.quiet)).disabled(!model.attached)
                 .accessibilityLabel(tr("Limpar requisições capturadas", "Clear captured requests"))
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     private var status: some View {
@@ -110,6 +131,41 @@ struct NetworkView: View {
         Label(text, systemImage: icon).font(.collieUI(12)).foregroundStyle(tone).textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
             .background(tone.opacity(0.08))
+    }
+}
+
+/// n6: one chip per `network.targets` row, plus "Todos"; the state is a word and an icon, not only a color.
+private struct TargetChips: View {
+    @ObservedObject var model: NetworkPanelModel
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip(tr("Todos", "All"), detail: nil, icon: "square.stack", on: model.allTargets) { model.selectAll() }
+                ForEach(model.targets) { t in
+                    chip(t.label, detail: "\(t.kindText) · \(t.stateText)", icon: t.attached ? "dot.radiowaves.left.and.right" : t.state == "unavailable" ? "nosign" : "circle",
+                         on: !model.allTargets && model.serial == t.id) { Task { await model.select(serial: t.id) } }
+                        .help(t.step ?? t.stateText)
+                        .disabled(model.busy)   // switching keeps every session: each chip reads its own status
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+        }
+    }
+
+    private func chip(_ label: String, detail: String?, icon: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                Text(label).font(.collieUI(12, on ? .semibold : .regular))
+                if let detail { Text(detail).font(.collieUI(11)).foregroundStyle(Color.collieMuted) }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(on ? Color.collieRaised : Color.clear, in: Capsule())
+            .overlay(Capsule().stroke(on ? Color.collieAccent : Color.collieBorder, lineWidth: on ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([label, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -130,9 +186,10 @@ private struct FlowList: View {
     @ObservedObject var model: NetworkPanelModel
 
     var body: some View {
-        let rows = model.visible
+        let rows = model.visible, column = model.showsTargetColumn
         VStack(spacing: 0) {
             HStack(spacing: 8) {
+                if column { Text(tr("Alvo", "Target")).frame(width: 90, alignment: .leading) }
                 Text(tr("Método", "Method")).frame(width: 56, alignment: .leading)
                 Text("Status").frame(width: 44, alignment: .leading)
                 Text(tr("Host / caminho", "Host / path")).frame(maxWidth: .infinity, alignment: .leading)
@@ -143,14 +200,15 @@ private struct FlowList: View {
             .padding(.horizontal, 12).padding(.vertical, 6)
             Rectangle().fill(Color.collieBorderSoft).frame(height: 1)
             if rows.isEmpty {
-                Text(model.attached ? tr("Aguardando requisições…", "Waiting for requests…") : tr("Escolha um emulador e clique em Interceptar.", "Pick an emulator and click Intercept."))
+                Text(model.attached || model.allTargets ? tr("Aguardando requisições…", "Waiting for requests…") : tr("Escolha um alvo e clique em Interceptar.", "Pick a target and click Intercept."))
                     .font(.collieUI(13)).foregroundStyle(Color.collieMuted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(rows) { r in
-                                FlowRowView(row: r, selected: model.selected == r.id, badge: model.mappedBadge(r.summary)) { Task { await model.select(flow: r.id) } }
+                                FlowRowView(row: r, selected: model.selected == r.id, badge: model.mappedBadge(r.summary),
+                                            target: column ? model.targetLabel(r.serial) : nil) { Task { await model.select(flow: r.id) } }
                             }
                         }
                     }
@@ -163,15 +221,18 @@ private struct FlowList: View {
 }
 
 private struct FlowRowView: View {
-    let row: FlowRow, selected: Bool, badge: String?, action: () -> Void
+    let row: FlowRow, selected: Bool, badge: String?, target: String?, action: () -> Void
     var body: some View {
-        let s = row.summary, tone = NetworkPanelModel.tone(s)
+        let s = row.summary, tone = NetworkPanelModel.tone(s), lead = NetworkPanelModel.emphasizesHost(row.serial)
         Button(action: action) {
             HStack(spacing: 8) {
+                if let target { Text(target).lineLimit(1).truncationMode(.middle).frame(width: 90, alignment: .leading) }
                 Text(s.method).font(.collieMono(12, .medium)).foregroundStyle(Color.collieText).frame(width: 56, alignment: .leading)
                 Text(NetworkPanelModel.statusText(s)).font(.collieMono(12, .medium)).foregroundStyle(tone.color).frame(width: 44, alignment: .leading)
                 HStack(spacing: 6) {
-                    (Text(s.host).foregroundStyle(Color.collieTextSecondary) + Text(s.path).foregroundStyle(Color.collieText))
+                    // n6: host and simulator mix every app: the destination host leads, in bold
+                    (Text(s.host).foregroundStyle(lead ? Color.collieText : Color.collieTextSecondary).fontWeight(lead ? .semibold : nil)
+                        + Text(s.path).foregroundStyle(lead ? Color.collieTextSecondary : Color.collieText))
                         .font(.collieMono(12)).lineLimit(1).truncationMode(.middle)
                     if let badge { CollieTag(badge, tone: .attention).lineLimit(1) }
                 }
@@ -185,7 +246,7 @@ private struct FlowRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(s.method) \(s.host)\(s.path), \(NetworkPanelModel.statusText(s))\(badge.map { ", \($0)" } ?? "")")
+        .accessibilityLabel("\(target.map { $0 + ", " } ?? "")\(s.method) \(s.host)\(s.path), \(NetworkPanelModel.statusText(s))\(badge.map { ", \($0)" } ?? "")")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -354,6 +415,7 @@ private struct RulesList: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(r.name ?? r.id).font(.collieUI(13, .medium)).foregroundStyle(Color.collieText)
                                     Text(r.summary).font(.collieMono(12)).foregroundStyle(Color.collieTextSecondary).lineLimit(1).truncationMode(.middle)
+                                    Text(model.ruleMeta(r)).font(.collieUI(11)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.tail)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 if r.empty { CollieTag(tr("toda requisição", "every request"), tone: .attention) }
@@ -366,7 +428,7 @@ private struct RulesList: View {
                     }
                 }
                 HStack {
-                    Text("A primeira regra ligada que casa vence. Todas voltam desligadas quando o Collie abre.")
+                    Text(tr("A primeira regra ligada que casa vence. Todas voltam desligadas quando o Collie abre.", "The first enabled rule that matches wins. All come back off when Collie opens."))
                         .font(.collieUI(12)).foregroundStyle(Color.collieMuted)
                     Spacer()
                     Button(tr("Remover todas", "Remove all")) { Task { await model.clearRules() } }.buttonStyle(CollieButtonStyle(.quiet))
@@ -392,14 +454,21 @@ private struct MapFormView: View {
                 row("Host") { TextField(tr("qualquer (aceita *)", "any (accepts *)"), text: $form.host).collieField() }
                 row(tr("Caminho", "Path")) { TextField(tr("qualquer (aceita *)", "any (accepts *)"), text: $form.path).collieField() }
                 row("Query") { TextField(tr("k=v&k2=v2 (todas precisam estar)", "k=v&k2=v2 (all must be present)"), text: $form.query).collieField() }
-                row(tr("Ação", "Action")) {
+                row(tr("Alvo", "Target")) {
+                    TextField(tr("qualquer sessão", "any session"), text: Binding(get: { form.target ?? "" }, set: { form.target = $0.isEmpty ? nil : $0 }))
+                        .collieField()
+                }
+                row(tr("Mapa remoto", "Map remote")) {
+                    TextField(tr("vazio, ou https://localhost:3000 (vai como está)", "empty, or https://localhost:3000 (goes as is)"), text: $form.remote).collieField()
+                }
+                if form.remote.trimmingCharacters(in: .whitespaces).isEmpty { row(tr("Ação", "Action")) {
                     Picker("", selection: $form.drop) { Text(tr("Responder com…", "Respond with…")).tag(false); Text(tr("Cortar a conexão", "Drop the connection")).tag(true) }
                         .pickerStyle(.segmented).labelsHidden().frame(width: 260)
-                }
-                if !form.drop { row("Status") { TextField("200", value: $form.status, format: .number).collieField().frame(width: 80) } }
+                } }
+                if !form.drop, form.remote.trimmingCharacters(in: .whitespaces).isEmpty { row("Status") { TextField("200", value: $form.status, format: .number).collieField().frame(width: 80) } }
                 row(tr("Atraso (ms)", "Delay (ms)")) { TextField("0", value: $form.delayMs, format: .number).collieField().frame(width: 80) }
             }
-            if !form.drop {
+            if !form.drop, form.remote.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text(tr("Cabeçalhos (um por linha)", "Headers (one per line)")).font(.collieUI(12)).foregroundStyle(Color.collieMuted)
                 TextEditor(text: $form.headers).font(.collieMono(12)).frame(height: 54).accessibilityLabel(tr("Cabeçalhos", "Headers"))
                 Text(tr("Corpo (até 5 MiB, sem compressão)", "Body (up to 5 MiB, uncompressed)")).font(.collieUI(12)).foregroundStyle(Color.collieMuted)

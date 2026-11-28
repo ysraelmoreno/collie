@@ -41,6 +41,19 @@ public struct RuleRow: Decodable, Identifiable, Equatable, Sendable {
     public let delayMs: Int
     /// Matches every request.
     public let empty: Bool
+    /// n6: the session it is scoped to (nil: every session) and the terminal that made it (nil: the app's).
+    public var target: String? = nil
+    public var owner: String? = nil
+
+    /// "local", "remote", "drop" as words; a newer build's kind reads as unknown.
+    public var actionText: String {
+        switch action {
+        case "local": tr("resposta local", "local response")
+        case "remote": tr("mapa remoto", "map remote")
+        case "drop": tr("queda", "drop")
+        default: tr("ação desconhecida", "unknown action")
+        }
+    }
 
     /// "GET api.example.com/pdp/* → 200 · 2.1 KB", "… → queda", plus " · atraso 8 s".
     public var summary: String {
@@ -71,6 +84,10 @@ public struct MapForm: Equatable, Sendable {
     public var bodyFile: String?
     /// Ligar agora.
     public var enabled = true
+    /// n6: the session the rule is scoped to (prefilled with the flow's); nil or "": every session.
+    public var target: String?
+    /// n6: map remote (`--remote scheme://host[:port][/prefix]`): the request goes there as is; no response fields sent.
+    public var remote = ""
 
     public init() {}
 
@@ -79,6 +96,8 @@ public struct MapForm: Equatable, Sendable {
         let f = d.flow, u = URLComponents(string: f.url)
         // the addon globs mitmproxy's raw path (glob characters escaped here) and compares decoded query values
         from = f.id; method = f.method; host = u?.host ?? ""
+        // n6: scoped to the flow's session, except an emulator's (its rules stay untargeted, as before targets)
+        target = f.target.flatMap { NetTarget(id: $0)?.kind == "emulator" ? nil : $0 }
         path = (u?.percentEncodedPath ?? "").map { "[*?".contains($0) ? "[\($0)]" : String($0) }.joined()
         query = (u?.queryItems ?? []).map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
         status = f.status ?? 200
@@ -94,12 +113,14 @@ public struct MapForm: Equatable, Sendable {
     }
 
     func args(serial: String?) -> [String: JSONValue] {
+        if let r = remote.trimmingCharacters(in: .whitespaces).nilIfEmpty { return remoteArgs(r) }
         func t(_ s: String) -> String? { let v = s.trimmingCharacters(in: .whitespaces); return v.isEmpty ? nil : v }
         func lines(_ s: String, _ sep: Character) -> [JSONValue] {
             s.split(separator: sep).compactMap { t(String($0)) }.map { .string($0) }
         }
         var a: [String: JSONValue] = [:]
-        if let from { a["from"] = .string(from); if let serial { a["serial"] = .string(serial) } }
+        if let from { a["from"] = .string(from); if let serial { a["serial"] = .string(target?.nilIfEmpty ?? serial) } }
+        if let t = target?.nilIfEmpty { a["target"] = .string(t) }
         for (k, v) in [("name", name), ("method", method), ("host", host), ("path", path)] { if let v = t(v) { a[k] = .string(v) } }
         let q = lines(query, "&"); if !q.isEmpty { a["query"] = .array(q) }
         if delayMs > 0 { a["delay"] = .number(Double(delayMs)) }
@@ -110,6 +131,61 @@ public struct MapForm: Equatable, Sendable {
         if let bodyFile { a["body-file"] = .string(bodyFile) } else if let body { a["body"] = .string(body) }
         return a
     }
+
+    /// `--remote` goes without `from`, status, headers, body or drop (the daemon refuses them together).
+    private func remoteArgs(_ url: String) -> [String: JSONValue] {
+        var a: [String: JSONValue] = ["remote": .string(url)]
+        for (k, v) in [("name", name), ("method", method), ("host", host), ("path", path), ("target", target ?? "")] {
+            if let v = v.trimmingCharacters(in: .whitespaces).nilIfEmpty { a[k] = .string(v) }
+        }
+        let q = query.split(separator: "&").compactMap { String($0).trimmingCharacters(in: .whitespaces).nilIfEmpty }.map { JSONValue.string($0) }
+        if !q.isEmpty { a["query"] = .array(q) }
+        if delayMs > 0 { a["delay"] = .number(Double(delayMs)) }
+        if !enabled { a["disabled"] = .bool(true) }
+        return a
+    }
+}
+
+extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
+
+/// n6: a `network.targets` row, one chip. An unknown kind or state (a newer build's) is shown as such, never a failure.
+public struct TargetChip: Decodable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public var kind = "unknown", label: String, state = "unknown"
+    public var reason: String?
+    enum K: String, CodingKey { case id, kind, label, state, reason }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "unknown"
+        label = ((try? c.decodeIfPresent(String.self, forKey: .label)) ?? nil) ?? id
+        state = (try? c.decodeIfPresent(String.self, forKey: .state)) ?? "unknown"
+        reason = (try? c.decodeIfPresent(String.self, forKey: .reason)) ?? nil
+    }
+    public init(id: String, kind: String, label: String, state: String, reason: String? = nil) {
+        self.id = id; self.kind = kind; self.label = label; self.state = state; self.reason = reason
+    }
+    public var attached: Bool { state == "attached" }
+    /// The state in words (the chip never says it by color alone).
+    public var stateText: String {
+        switch state {
+        case "attached": tr("capturando", "capturing")
+        case "available": tr("disponível", "available")
+        case "unavailable": tr("indisponível", "unavailable")
+        default: tr("estado desconhecido", "unknown state")
+        }
+    }
+    public var kindText: String {
+        switch kind {
+        case "emulator": tr("emulador", "emulator")
+        case "simulator": tr("simulador", "simulator")
+        case "terminal": tr("terminal", "terminal")
+        case "host": tr("Mac inteiro", "whole Mac")
+        default: tr("alvo desconhecido", "unknown target")
+        }
+    }
+    /// What to do to make it capturable (nil: nothing).
+    public var step: String? { state == "unavailable" ? NetworkPanelModel.step(reason ?? "") ?? reason : nil }
 }
 
 /// A `network.flow` row: the summary and the emulator it came from (panels are not bound to a serial).
@@ -160,6 +236,12 @@ public struct BodyPreview: Equatable, Sendable {
     public struct HostBanner: Decodable, Equatable, Sendable {
         public var attached: Bool; public var hosts: [String]?; public var flows: Int?; public var caTrusted: Bool?
     }
+    /// n6: `network.targets`, the chips (emulators, simulators, terminals, `host`). Empty: an older daemon, the picker.
+    @Published public private(set) var targets: [TargetChip] = []
+    /// n6: the "Todos" chip: every session's flows, with the target column.
+    @Published public private(set) var allTargets = false
+    /// n6: `host`'s Interceptar sends this allowlist (`admin.network.attach-host --only`).
+    @Published public var hostOnly = ""
 
     // ponytail: same cap as the daemon's store; older rows go first
     static let maxRows = 2000
@@ -180,20 +262,47 @@ public struct BodyPreview: Equatable, Sendable {
     public var visible: [FlowRow] {
         let q = filter.trimmingCharacters(in: .whitespaces)
         return rows.filter { r in
-            r.serial == serial && (q.isEmpty || [r.summary.method, r.summary.host, r.summary.path, r.summary.status.map(String.init) ?? ""]
+            (allTargets || r.serial == serial) && (q.isEmpty || [r.summary.method, r.summary.host, r.summary.path, r.summary.status.map(String.init) ?? ""]
                 .contains { $0.localizedCaseInsensitiveContains(q) })
         }
+    }
+
+    /// n6: the "alvo" column, only while 2+ sessions are live (one target: the chip already says which).
+    public var showsTargetColumn: Bool {
+        Set(targets.filter(\.attached).map(\.id) + rows.map(\.serial)).count >= 2
+    }
+
+    /// n6: a chip's or a row's target name: the daemon's label, else the id's short one.
+    public func targetLabel(_ id: String) -> String {
+        targets.first { $0.id == id }?.label ?? NetTarget(id: id)?.label ?? id
+    }
+
+    /// n6: `host` and simulator flows lead with the destination host (they mix every app's traffic).
+    public nonisolated static func emphasizesHost(_ target: String) -> Bool {
+        ["host", "simulator"].contains(NetTarget(id: target)?.kind ?? "")
+    }
+
+    /// n6: the rule list's second line: target, owner, action and who approved it.
+    public func ruleMeta(_ r: RuleRow) -> String {
+        let target = r.target.map(targetLabel) ?? tr("qualquer alvo", "any target")
+        let owner = r.owner.map { o in targetLabel("term:" + o) } ?? tr("você (app)", "you (app)")
+        let approval: String = if r.owner == nil { tr("criada por você", "made by you") }
+            else if r.target == "term:" + (r.owner ?? "") { tr("sem cartão (só o terminal dele)", "no card (its own terminal only)") }
+            else if r.enabled { tr("aprovada por você (cartão)", "approved by you (card)") }
+            else { tr("aguarda seu cartão", "awaiting your card") }
+        return [tr("alvo: ", "target: ") + target, tr("dono: ", "owner: ") + owner, r.actionText, approval].joined(separator: " · ")
     }
 
     // MARK: events
 
     /// A `network.flow`: replaces the row with that id (same serial) or appends it.
     public func apply(event: String, payload: JSONValue) {
-        guard event == "network.flow", case .object(let o) = payload, case .string(let s)? = o["serial"],
+        // n6: `serial` only comes for an emulator; every flow carries `target`
+        guard event == "network.flow", case .object(let o) = payload, case .string(let s)? = o["serial"] ?? o["target"],
               let summary = Self.decode(FlowSummary.self, payload) else { return }
         if let i = rows.firstIndex(where: { $0.id == summary.id && $0.serial == s }) { rows[i].summary = summary }
         else { rows.append(FlowRow(serial: s, summary: summary)); if rows.count > Self.maxRows { rows.removeFirst(rows.count - Self.maxRows) } }
-        if selected == summary.id, s == serial { Task { await loadDetail() } }   // the response arrived
+        if selected == summary.id, s == detailTarget { Task { await loadDetail() } }   // the response arrived
         // ponytail: a rule made elsewhere (CLI, agent) shows up by name; a removed one's flows refetch per event
         if let m = summary.mappedBy, !rules.contains(where: { $0.id == m }) { Task { await loadRules() } }
     }
@@ -205,6 +314,7 @@ public struct BodyPreview: Equatable, Sendable {
         while !Task.isCancelled, !stopped {
             await poll()
             await loadHost()   // n5: the host banner rides the same poll
+            await loadTargets()   // n6: the chips too
             try? await Task.sleep(for: pollInterval)
         }
     }
@@ -218,6 +328,15 @@ public struct BodyPreview: Equatable, Sendable {
         guard let s = try? await fetch(HostBanner.self, "network.status", ["target": .string("host")]) else { return }
         host = s.attached ? s : nil
     }
+
+    /// n6: the chips. A row a newer build added that does not decode is skipped; a failed read keeps the last list.
+    public func loadTargets() async {
+        guard case .array(let a)? = try? await call(Commands.networkTargets, [:]) else { return }
+        targets = a.compactMap { Self.decode(TargetChip.self, $0) }
+    }
+
+    /// n6: the "Todos" chip.
+    public func selectAll() { allTargets = true; selected = nil; detail = nil }
 
     /// The banner's Desligar: the Mac's proxy restored; `removeCA`: the CA's trust removed from the login keychain too.
     public func detachHost(removeCA: Bool = false) async {
@@ -240,7 +359,9 @@ public struct BodyPreview: Equatable, Sendable {
             do throws(ProtocolError) {
                 emulators = try await fetch([Dev].self, "device.list", [:])
                     .filter { $0.platform != "ios" && $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial)
-                if !attached, serial.map({ !emulators.contains($0) }) ?? true, serial != emulators.first {
+                // n6: only an emulator selection follows device.list (a simulator, terminal or host chip stays)
+                let gone = serial.map { s in (NetTarget(id: s).map { $0.kind == "emulator" } ?? true) && !emulators.contains(s) } ?? true
+                if !attached, gone, serial != emulators.first {
                     serial = emulators.first; selected = nil; detail = nil
                 }
             } catch { failure = Self.describe(error) }
@@ -250,7 +371,7 @@ public struct BodyPreview: Equatable, Sendable {
     }
 
     public func select(serial s: String) async {
-        serial = s; selected = nil; detail = nil; restartSuggested = []; error = nil
+        serial = s; allTargets = false; selected = nil; detail = nil; restartSuggested = []; error = nil
         captureGen += 1
         pollError = await loadStatus()
     }
@@ -309,7 +430,11 @@ public struct BodyPreview: Equatable, Sendable {
         struct Attach: Decodable { let port: Int?; let restartSuggested: [String]? }
         var failed = false
         do throws(ProtocolError) {
-            if attached {
+            if serial == NetTarget.host.id {   // n5/n6: the whole Mac is the owner's admin command, with its allowlist
+                if attached { _ = try await call("admin.network.detach-host", [:]); attached = false; dropRows(serial) }
+                else { _ = try await call("admin.network.attach-host", ["only": .string(hostOnly)]); attached = true; await loadList() }
+                await loadHost()
+            } else if attached {
                 _ = try await call("network.detach", ["serial": .string(serial)])
                 attached = false; port = nil; restartSuggested = []; pendingDetach = false; dropped = 0
                 dropRows(serial)
@@ -337,10 +462,13 @@ public struct BodyPreview: Equatable, Sendable {
         await loadDetail()
     }
 
+    /// The selected flow's session (with "Todos", the row's, not the chip's).
+    var detailTarget: String? { allTargets ? rows.first { $0.id == selected }?.serial ?? serial : serial }
+
     private func loadDetail() async {
         detailGen += 1
         let gen = detailGen
-        guard let id = selected, let serial else { return }
+        guard let id = selected, let serial = detailTarget else { return }
         do throws(ProtocolError) {
             let v = try await call("network.get", ["serial": .string(serial), "id": .string(id)])
             // off main: base64 of up to 20 MB of bodies, and the previews
@@ -358,8 +486,13 @@ public struct BodyPreview: Equatable, Sendable {
     // MARK: map rules
 
     public func loadRules() async {
-        do throws(ProtocolError) { rules = try await fetch([RuleRow].self, "network.rule-list", [:]) }
-        catch { self.error = Self.describe(error) }
+        // n6: row by row: one rule a newer build wrote that does not decode never hides the others
+        do throws(ProtocolError) {
+            guard case .array(let a) = try await call("network.rule-list", [:]) else {
+                throw ProtocolError(code: .internal, message: tr("Resposta inválida de network.rule-list.", "Invalid response from network.rule-list."))
+            }
+            rules = a.compactMap { Self.decode(RuleRow.self, $0) }
+        } catch { self.error = Self.describe(error) }
     }
 
     /// Ligar / desligar. The app's own rules need no card.
@@ -403,7 +536,7 @@ public struct BodyPreview: Equatable, Sendable {
 
     /// The selected flow's request as cURL, on the pasteboard.
     public func copyCurl() async {
-        guard let id = selected, let serial else { return }
+        guard let id = selected, let serial = detailTarget else { return }
         error = nil
         struct C: Decodable { let curl: String }
         do throws(ProtocolError) {
@@ -498,10 +631,24 @@ public struct BodyPreview: Equatable, Sendable {
     static func describe(_ e: ProtocolError) -> String {
         let m = e.message
         if m.contains("brew install") { return m }
+        if let s = step(m) { return s + "\n" + m }
         if m == "No emulator online" { return tr("Nenhum emulador ligado.", "No emulator online.") }
         if m.hasPrefix("No network panel reachable") { return tr("Nenhum painel Rede alcançável.", "No Network panel reachable.") }
         if m.contains("is not being captured") { return tr("Esse emulador não está sendo interceptado.", "That emulator is not being intercepted.") }
         return m
+    }
+
+    /// n6: the step an `unavailable` reason (or error) asks for, in pt and en whatever language the daemon spoke.
+    public nonisolated static func step(_ m: String) -> String? {
+        let l = m.lowercased()
+        if l.contains("--net") { return tr("Reinicie o terminal com --net (summon --net).", "Restart the terminal with --net (summon --net).") }
+        if l.contains("keychain") || l.contains("ca do collie não foi confiada") || l.contains("ca was not trusted") {
+            return tr("Aceite o pedido do macOS para confiar na CA do Collie (keychain) e ligue de novo.", "Accept the macOS prompt to trust Collie's CA (keychain) and turn it on again.")
+        }
+        if l.contains("simuladores ligados") || l.contains("booted simulators") || l.contains("proxy do mac") || l.contains("mac's proxy") {
+            return tr("Feche o segundo simulador (ou o outro alvo no proxy do Mac) e tente de novo.", "Close the second simulator (or the other target on the Mac's proxy) and try again.")
+        }
+        return nil
     }
 
     private func fetch<T: Decodable>(_ t: T.Type, _ command: String, _ args: [String: JSONValue]) async throws(ProtocolError) -> T {

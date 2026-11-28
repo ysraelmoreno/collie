@@ -119,7 +119,7 @@ extension CommandRouter {
         guard let p = ws.paddocks.first(where: { $0.id == me.paddockId }), !p.isFolder else {
             throw andarError("andares vivem num cercado com worktree git: você não está num")
         }
-        return try await andarCommand(r, paddock: p)
+        return try await andarCommand(r, paddock: p, by: me.id)
     }
 
     /// w2-1: `admin.andar.list|new|drop --paddock <id>`: the app's `andar.*` on the paddock it names (an id; a name too).
@@ -139,8 +139,9 @@ extension CommandRouter {
         return .object(o)
     }
 
-    /// `andar.*` on the paddock `p` (a worktree one): the Shepherd's (its own paddock) and the app's (`admin.andar.*`).
-    func andarCommand(_ r: Request, paddock p: Paddock) async throws -> JSONValue {
+    /// `andar.*` on the paddock `p` (a worktree one): the Shepherd's (its own paddock, `shepherd` its id) and the app's
+    /// (`admin.andar.*`, `shepherd` nil).
+    func andarCommand(_ r: Request, paddock p: Paddock, by shepherd: UUID? = nil) async throws -> JSONValue {
         let git = fieldGit(p)
         let op = r.command.hasPrefix("admin.") ? String(r.command.dropFirst("admin.".count)) : r.command
         if op == "andar.list" {
@@ -172,7 +173,13 @@ extension CommandRouter {
             guard andarSummoning[a.id] == nil else { throw andarError("o andar '\(name)' não foi descartado: há um summon em andamento nele; tente de novo quando terminar") }
             andarDropping.insert(a.id)
             defer { andarDropping.remove(a.id) }
+            await cancelAndarLand(a.id)   // l4-6: a `verificando` one is cancelled first (its pre-check worktree gone)
             return try await dropAndar(a, paddock: p, git: git, keepBranch: flag(r, "keep-branch"))
+        case "andar.ready", "andar.land", "andar.cancel":
+            guard let a = ws.andares.first(where: { $0.paddockId == p.id && $0.name == name }) else {
+                throw ProtocolError(code: .notFound, message: "nenhum andar '\(name)' neste cercado")
+            }
+            return try await andarLandCommand(op, a, paddock: p, by: shepherd, owner: r.command.hasPrefix("admin."))
         default: throw ProtocolError(code: .internal, message: "'\(r.command)' not implemented yet")
         }
     }

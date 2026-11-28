@@ -300,6 +300,7 @@ public final class Daemon: Sendable {
         await router.userEnv.warm()
         await router.startJobSweep()
         await router.stopLoopsLeftRunning()   // a loop never survives its daemon: `collie work run` again continues it
+        await router.resetAndaresLeftChecking()   // l4-6: nor an andar's land flow (`verificando` back to `pronto`)
         await router.memory.setProposalState { [weak router] in await router?.proposalState() ?? ([], []) }
         await router.memory.setVerifier { [weak router] id, kind in await router?.enqueueVerify(id, kind: kind) ?? false }
         await router.migrateProposals()   // once: the proposals already waiting go through the curator

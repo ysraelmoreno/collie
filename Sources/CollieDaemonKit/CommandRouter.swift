@@ -65,6 +65,10 @@ actor CommandRouter {
     var andarSummoning: [UUID: Int] = [:]
     /// x4: paddock ids with an `andar new` in flight: `paddock.delete` refuses meanwhile.
     var andarCreating: [UUID: Int] = [:]
+    /// l4-6: the land flow in flight per andar (`andar.land`, `admin.andar.land`): one per andar; `andar.cancel` cancels it.
+    var andarLandTasks: [UUID: Task<JSONValue, any Error>] = [:]
+    /// l4-6: the tests' window: what runs the pre-check's test command (nil: `RouterLoopHost.runCheck` in a `CheckGate` slot).
+    var andarCheckRunner: (any AndarCheckRunner)?
     /// x4: one in-flight mark (`andarSummoning`, `andarCreating`) off; the key leaves at zero.
     static func unmark(_ d: inout [UUID: Int], _ k: UUID) { d[k] = d[k].flatMap { $0 > 1 ? $0 - 1 : nil } }
     /// Tests only: called at a field step ("drop", "rebase.reset") with the step's lock held.
@@ -1013,7 +1017,8 @@ actor CommandRouter {
         case "admin.sandbox": return try await setSandboxMode(str(r, "mode"))
         case "admin.fonts": return try setGoogleFonts(str(r, "download"))
         case "admin.paddock.trust-loops": return try await trustLoops(r)
-        case "admin.andar.list", "admin.andar.new", "admin.andar.drop": return try await adminAndarCommand(r)
+        case "admin.andar.list", "admin.andar.new", "admin.andar.drop", "admin.andar.ready", "admin.andar.land", "admin.andar.cancel":
+            return try await adminAndarCommand(r)
         case "admin.language": return try setLanguage(str(r, "language"))
         case "admin.loop-model": return try setLoopModel(str(r, "model"))
         case let c where c == "admin.remote" || c.hasPrefix("admin.remote."): return try await remoteCommand(r)

@@ -1,0 +1,183 @@
+import Foundation
+import CollieCore
+import CollieProtocol
+
+/// l4-6: the owner's landing of an andar. `andar.ready|land|cancel` (the Shepherd's, its own paddock) and
+/// `admin.andar.ready|land|cancel` (the app's). The Shepherd's `land` only verifies (the pre-check of `factory.land` on
+/// the paddock's base) and says the andar waits for the owner's click; only `admin.andar.land` lands (design: no agent
+/// lands on the base without the file's conditions or the owner's click). The flow runs in a `Task` per andar
+/// (`andarLandTasks`): its git and test wait off the router's actor, only its state moves on it.
+extension CommandRouter {
+    private func landError(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
+
+    func andarLandCommand(_ op: String, _ a: Andar, paddock p: Paddock, by shepherd: UUID?, owner: Bool) async throws -> JSONValue {
+        switch op {
+        case "andar.ready":
+            switch a.state {
+            case .pronto: break
+            case .ativo, .bloqueado: moveAndar(a.id, .pronto)   // bloqueado: as a new request, its reason cleared
+            default: throw landError(tr("o andar '\(a.name)' está \(a.state.label): só um andar ativo ou bloqueado fica pronto",
+                                        "the andar '\(a.name)' is \(a.state.label): only an active or blocked andar becomes ready"))
+            }
+            try await persist()
+            return landReply(a.id, verdict: nil, message: tr("andar '\(a.name)' pronto", "andar '\(a.name)' ready"))
+        case "andar.cancel":
+            guard andarLandTasks[a.id] != nil else {
+                throw landError(tr("o andar '\(a.name)' não está verificando: nada a cancelar", "the andar '\(a.name)' is not checking: nothing to cancel"))
+            }
+            await cancelAndarLand(a.id)
+            return landReply(a.id, verdict: nil, message: tr("verificação do andar '\(a.name)' cancelada", "the andar '\(a.name)''s check was cancelled"))
+        default:   // andar.land
+            // marked before the first await (the actor is reentrant): a second land meanwhile is refused
+            guard andarLandTasks[a.id] == nil, a.state != .verificando else {
+                throw landError(tr("o andar '\(a.name)' já está verificando: espere o fim ou cancele com `andar cancel`",
+                                   "the andar '\(a.name)' is already checking: wait for it or cancel with `andar cancel`"))
+            }
+            guard !andarDropping.contains(a.id) else { throw landError(tr("o andar '\(a.name)' está sendo descartado", "the andar '\(a.name)' is being dropped")) }
+            guard [.ativo, .pronto, .bloqueado].contains(a.state) else {
+                throw landError(tr("o andar '\(a.name)' está \(a.state.label): não aterrissa", "the andar '\(a.name)' is \(a.state.label): it does not land"))
+            }
+            let id = a.id
+            let t = Task { try await self.andarLandFlow(id, paddock: p, by: shepherd, owner: owner) }
+            andarLandTasks[id] = t
+            defer { andarLandTasks[id] = nil }
+            return try await t.value
+        }
+    }
+
+    /// Cancels the land flow of `id` (if any) and waits for its end: its pre-check worktree removed, the andar `pronto`.
+    func cancelAndarLand(_ id: UUID) async {
+        guard let t = andarLandTasks[id] else { return }
+        t.cancel()
+        _ = try? await t.value
+    }
+
+    /// At the daemon's start: no flow outlives its daemon, so an andar left `verificando` is `pronto` again (its
+    /// `precheck-*` worktree goes with the start sweep, `sweepOrphanLanes`).
+    func resetAndaresLeftChecking() async {
+        var changed = false
+        for i in ws.andares.indices where ws.andares[i].state == .verificando { changed = ws.andares[i].go(.pronto) || changed }
+        if changed { try? await persist() }
+    }
+
+    /// The andar `id` moved to `next` (`go`'s rules; already there is fine), with `precheck` when given, and its event.
+    @discardableResult
+    private func moveAndar(_ id: UUID, _ next: Andar.State, block: AndarBlock? = nil, precheck: AndarPrecheck? = nil) -> Bool {
+        guard let i = ws.andares.firstIndex(where: { $0.id == id }) else { return false }
+        if let precheck { ws.andares[i].precheck = precheck }
+        let ok = ws.andares[i].state == next && next != .bloqueado ? true : ws.andares[i].go(next, block: block)
+        let a = ws.andares[i], hub = hub
+        Task { await hub.emit(.andar(a)) }
+        return ok
+    }
+
+    /// The flow: config, pre-check (and for the owner, the landing), then the andar's state from the outcome, persisted.
+    private func andarLandFlow(_ id: UUID, paddock p: Paddock, by shepherd: UUID?, owner: Bool) async throws -> JSONValue {
+        guard let a = ws.andares.first(where: { $0.id == id }) else { throw ProtocolError(code: .notFound, message: "andar sumiu") }
+        let land: AndarLandConfig
+        switch await AndarLandConfig.load(paddock: p) {
+        case .success(let c): land = c
+        case .failure(let e): throw e
+        }
+        guard let rules = land.rules else {
+            throw landError(tr("landing validado desligado: acrescente `factory.land` ao collie-work.json do cercado",
+                               "validated landing is off: add `factory.land` to the paddock's collie-work.json"))
+        }
+        if a.state == .ativo { moveAndar(id, .pronto) }   // design: `ativo → pronto` implicit when the owner asks to land
+        moveAndar(id, .verificando)
+        try await persist()
+        // ponytail: l4-5's `AndarLand.gates` (harness, base-protegida) is not in this tree yet; base-protegida inline
+        // here so no merge lands on a protected base. l4-5 puts the gates in front of this.
+        if rules.base == .protected {
+            return try await settle(id, .blocked(AndarBlock(.baseProtegida, detail: [tr("esta base exige PR", "this base requires a PR")])))
+        }
+        let shepherdId = shepherd ?? ws.terminals.first(where: { $0.isShepherd && $0.paddockId == p.id && sandboxed($0) })?.id
+        let host = RouterLoopHost(router: self, starter: shepherdId ?? UUID(), root: config.paths.root, work: UUID(), paddock: p.id,
+                                  dir: URL(fileURLWithPath: p.path), sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) })
+        let runner = await andarRunner(shepherd: shepherdId)
+        guard owner else {
+            let out = await AndarPrecheckRunner.run(andar: a, paddock: p, rules: rules, baseCommit: land.baseCommit, runner: runner,
+                                                    host: host, now: { Date() })
+            switch out {
+            case .green(let g, _):
+                moveAndar(id, .pronto, precheck: g)
+                try await persist()
+                return landReply(id, verdict: "verde", message: tr("pre-check verde: o andar aguarda o clique do dono para aterrissar",
+                                                                   "pre-check green: the andar waits for the owner's click to land"))
+            case .blocked(let b): return try await settle(id, .blocked(b))
+            default: return try await settle(id, .precheck(out))
+            }
+        }
+        // the kept green pre-check counts only for the current pair and mode; else (or on a redo) the whole flow
+        var out: AndarLandFlow.Outcome?
+        let head = (try? await host.laneGit(["rev-parse", "--verify", "\(a.branch)^{commit}"], in: URL(fileURLWithPath: p.repoRoot)))
+            .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+        if let pc = a.precheck, let head, pc.matches(base: land.baseCommit, head: head, mode: rules.mode) {
+            switch await AndarLand.land(andar: a, paddock: p, precheck: pc, rules: rules, integrators: integrators, host: host) {
+            case .landed(let sha): out = .landed(sha: sha, precheck: pc)
+            case .redo: out = nil
+            case .blocked(let b): out = .blocked(b)
+            case .failed(let m): out = .failed(m)
+            }
+        }
+        if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, integrators: integrators, runner: runner, host: host) }
+        return try await settle(id, out ?? .failed("internal"))
+    }
+
+    /// The andar's state from `out`, persisted, and the reply. Decision: a flow that failed without a block reason (git, the
+    /// runner, cancelled) puts the andar back to `pronto` and is an error, the last green pre-check kept.
+    private func settle(_ id: UUID, _ out: AndarLandFlow.Outcome) async throws -> JSONValue {
+        var reply: JSONValue?, failure: ProtocolError?
+        switch out {
+        case .landed(let sha, let p):
+            moveAndar(id, .aterrissado, precheck: p)
+            reply = landReply(id, verdict: "verde", message: tr("andar aterrissado em \(sha.prefix(12))", "andar landed at \(sha.prefix(12))"), landed: sha)
+        case .blocked(let b):
+            moveAndar(id, .bloqueado, block: b)
+            reply = landReply(id, verdict: "bloqueado", message: tr("andar bloqueado: \(b.kind.rawValue)", "andar blocked: \(b.kind.rawValue)"))
+        case .precheck(.empty):
+            moveAndar(id, .pronto)
+            reply = landReply(id, verdict: "nada", message: tr("nenhum commit do andar sobre a base: nada a aterrissar", "no commit of the andar over the base: nothing to land"))
+        case .precheck(.cancelled):
+            moveAndar(id, .pronto)
+            failure = landError(tr("verificação cancelada", "check cancelled"))
+        case .precheck(.failed(let m)), .failed(let m):
+            moveAndar(id, .pronto)
+            failure = ProtocolError(code: .unavailable, message: tr("o landing não terminou: \(m)", "the landing did not finish: \(m)"))
+        case .precheck(.green), .precheck(.blocked):
+            moveAndar(id, .pronto)
+            failure = ProtocolError(code: .internal, message: "internal: unexpected pre-check outcome")
+        }
+        try await persist()
+        if let failure { throw failure }
+        return reply ?? .null
+    }
+
+    private func landReply(_ id: UUID, verdict: String?, message: String, landed sha: String? = nil) -> JSONValue {
+        guard let a = ws.andares.first(where: { $0.id == id }) else { return .object(["message": .string(message)]) }
+        var o: [String: JSONValue] = ["name": .string(a.name), "state": .string(a.state.rawValue), "message": .string(message)]
+        if let verdict { o["verdict"] = .string(verdict); o["needsOwner"] = .bool(sha == nil) }
+        if let p = a.precheck, let v = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(p)) { o["precheck"] = v }
+        if a.state == .bloqueado, let b = a.blockedReason {
+            o["blocked"] = .object(["kind": .string(b.kind.rawValue), "detail": .array(b.detail.map { .string($0) })])
+        }
+        if let sha { o["landed"] = .bool(true); o["sha"] = .string(sha) }
+        return .object(o)
+    }
+
+    /// The pre-check's runner: the tests' (`andarCheckRunner`), else a `.landing` slot of the machine's `CheckGate`, then
+    /// the check under the profile of a Shepherd of the paddock (never unsandboxed when the daemon sandboxes terminals).
+    private func andarRunner(shepherd: UUID?) async -> any AndarCheckRunner {
+        if let andarCheckRunner { return andarCheckRunner }
+        let root = config.paths.root, home = config.sandboxHome
+        let profile = home == nil ? nil : shepherd.map { SandboxLaunch.profileFile($0, root: root) }
+        let env = RouterLoopHost.checkEnv(await loopUserEnv(), sandbox: home.flatMap { h in shepherd.map { ($0, root, config.shell, h) } })
+        return GatedCheckRunner(gate: checkGate) { (c: String, d: URL, t: Duration) async throws(ProtocolError) -> ProcessResult in
+            if home != nil, !(profile.map { FileManager.default.fileExists(atPath: $0.path) } ?? false) {
+                throw ProtocolError(code: .unavailable, message: tr("sem o perfil de sandbox de um Pastor do cercado: o pre-check não roda sem sandbox",
+                                                                    "no sandbox profile of a Shepherd of the paddock: the pre-check does not run unsandboxed"))
+            }
+            return try await RouterLoopHost.runCheck(c, in: d, profile: profile, env: env, timeout: t)
+        }
+    }
+}

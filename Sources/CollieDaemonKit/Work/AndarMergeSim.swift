@@ -39,11 +39,18 @@ enum AndarMergeSim {
         case .rebase: steps = [["checkout", "-q", "--detach", andarHead], ["rebase", "-q", "--no-autostash", base]]; abort = ["rebase", "--abort"]
         case .pr: return .failed("mode pr is not simulated")
         }
+        let before = out(await git(["rev-parse", "HEAD"]))
         for step in steps {
             let r = await git(step)
             guard r?.status != 0 else { continue }
             let files = (out(await git(["diff", "--name-only", "--diff-filter=U"])) ?? "").split(separator: "\n").map(String.init).sorted()
             _ = await git(abort)
+            // l4-8: a step that failed after making its commit (a hook's refusal): HEAD moved across this apply's own git,
+            // so that commit is this apply's and is undone here; anything else on the branch is never reset
+            if mode != .rebase, let before, let now = out(await git(["rev-parse", "HEAD"])), now != before,
+               out(await git(["rev-parse", "HEAD^"])) == before {
+                _ = await git(["reset", "-q", "--hard", before])
+            }
             if files.isEmpty { return .failed(why(r)) }
             let more = files.count - maxFiles
             return .conflict(files: more > 0 ? Array(files.prefix(maxFiles)) + [tr("e mais \(more)", "and \(more) more")] : files)

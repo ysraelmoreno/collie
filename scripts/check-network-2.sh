@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8|n9|n10
+# Checks of the network wave 2 (docs/superpowers/specs/network-2/n*.md): scripts/check-network-2.sh n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12
 # Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8|n9|n10}"
+ID="${1:?n1|n2|n3|n4|n5|n6|n7|n8|n9|n10|n11|n12}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -rq "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -37,5 +37,9 @@ case "$ID" in
       swift_min 36 --filter NetworkReviewFixTests --filter NetworkTargetTests --filter NetworkSimulatorTests --filter NetworkTerminalTests --filter NetworkRemoteRuleTests --filter NetworkHostTests --filter NetworkPanelTargetTests $OLD ;;
   n10) suite NetworkHostMigrationTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
       swift_min 56 --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkTargetTests --filter NetworkSimulatorTests --filter NetworkTerminalTests --filter NetworkRemoteRuleTests --filter NetworkHostTests --filter NetworkPanelTargetTests $OLD ;;
+  n11) suite NetworkHostRuleVisibilityTests
+      swift_min 50 --filter NetworkHostRuleVisibilityTests --filter NetworkReviewFixTests --filter NetworkTerminalTests --filter NetworkHostTests --filter NetworkHostMigrationTests $OLD ;;
+  n12) suite NetworkSystemProxyStageTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
+      swift_min 62 --filter NetworkSystemProxyStageTests --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkSimulatorTests --filter NetworkHostTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

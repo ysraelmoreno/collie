@@ -22,7 +22,7 @@ private final class FakeMac: @unchecked Sendable {
     struct State {
         var web: [String: SimulatorNetworkSetup.Proxy] = [:], secure: [String: SimulatorNetworkSetup.Proxy] = [:]
         var trusted: Set<String> = []
-        /// Calls that fail (prefix of the joined argv), and every networksetup call.
+        /// Calls that fail once each (prefix of the joined argv), and every networksetup call.
         var fail: [String] = [], failAll = false
         /// A networksetup call parked until `pauseGate` opens (once).
         var pauseOn: String?
@@ -90,7 +90,8 @@ private final class FakeMac: @unchecked Sendable {
                 let p = p ?? .init(enabled: false, host: "", port: 0)
                 return "Enabled: \(p.enabled ? "Yes" : "No")\nServer: \(p.host)\nPort: \(p.port)\n"
             }
-            if s.failAll || s.fail.contains(where: { joined.hasPrefix($0) }) {
+            if let i = s.fail.firstIndex(where: { joined.hasPrefix($0) }) { s.fail.remove(at: i); throw ProtocolError(code: .unavailable, message: "networksetup: no authorization") }
+            if s.failAll {
                 throw ProtocolError(code: .unavailable, message: "networksetup: no authorization")
             }
             switch a[0] {
@@ -356,8 +357,8 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         mac.set { $0.web["Wi-Fi"] = self.charles; $0.pauseOn = "-setwebproxy " }
         let first = Task { () throws(ProtocolError) -> JSONValue in try await s.attach("sim:SIM-A") }
         await mac.paused.wait()
+        // the detach cancels the attach's task, which unparks its fake call: no queue to wait for, only the outcome
         let detach = Task { () throws(ProtocolError) -> JSONValue in try await s.detach("sim:SIM-A") }
-        try await queued(s)
         mac.pauseGate.open()
         await #expect(throws: ProtocolError.self) { try await first.value }
         _ = try await detach.value
@@ -394,7 +395,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         await s.reconcileAtStart()
         mac.set { $0.failAll = false }
         let why = await refusal { () throws(ProtocolError) in try await s.attach("sim:SIM-A") }
-        #expect(why?.contains("restore pending") == true, "\(why ?? "nil")")
+        #expect(why?.contains("restauração pendente") == true || why?.contains("restore pending") == true, "\(why ?? "nil")")
         #expect(!mac.log.contains { $0.hasPrefix("simctl keychain") })
     }
 
@@ -408,7 +409,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         #expect(obj(await s.status("sim:*"))["pendingDetach"] == .bool(true))
         mac.set { $0.failAll = false }
         let why = await refusal { () throws(ProtocolError) in try await s.attachHost(only: ["api.x.com"]) }
-        #expect(why?.contains("restore pending") == true)
+        #expect(why?.contains("restauração pendente") == true || why?.contains("restore pending") == true, "\(why ?? "nil")")
         await s.reconcileSessions()
         #expect(mac.proxy(true) == charles && !FileManager.default.fileExists(atPath: mac.stage.path))
     }

@@ -22,7 +22,7 @@ extension CommandRouter {
         }
         // the default only for a `--net` terminal (its session up, or marked to start with it): any other keeps today's leash
         let netOn: Bool
-        if let me = caller, let own { netOn = me.net == true || (await network.isAttached(own)) } else { netOn = false }
+        if let me = caller, let own { let live = await network.isAttached(own); netOn = me.net == true || live } else { netOn = false }
         let ownScope = caller != nil && r.command != Commands.networkTargets && (given == own || (given == nil && !panel && netOn))
         if !panel && !ownScope {
             throw ProtocolError(code: .notFound, message: tr(

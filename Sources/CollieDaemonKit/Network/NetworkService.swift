@@ -97,9 +97,10 @@ actor NetworkService {
     /// n10: the pre-n10 shared CA is still trusted (its removal failed or was refused): status and banner say so.
     private var legacyCATrusted = false
     private var legacyMigrated = false
-    /// n12: the host CA's removal running now (past its check): an `attach-host` waits for it before starting mitmdump
-    /// on the confdir it deletes. Its result: whether the trust went.
-    private var forgetting: Task<Bool, Never>?
+    /// n12: the host CA's removal running now (past its check): an `attach-host` waits (`forgetWaiters`) for it before
+    /// starting mitmdump on the confdir it deletes.
+    private var forgetting = false
+    private var forgetWaiters: [CheckedContinuation<Void, Never>] = []
     /// n12: whether the host CA is trusted, as last seen (the trust of an attach, a removal, `hostStatus`'s check).
     private var hostCATrusted = false
     /// n12: the system proxy's one queue (FIFO), for the one stage simulators and `host` share: every attach, detach,
@@ -228,7 +229,7 @@ actor NetworkService {
         defer { if sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil { hostAllow = nil } }
         defer {
             if removeCA, sessions[NetTarget.host.id] == nil, attaching[NetTarget.host.id] == nil {
-                onKeychain { h in await self.forgetUnlessAttached(h) }
+                onKeychain { s, h in await s.forgetUnlessAttached(h) }
                 migrateLegacyCA()
             }
         }
@@ -266,10 +267,10 @@ actor NetworkService {
     }
 
     /// Queued after whatever keychain work is under way.
-    private func onKeychain(_ op: @escaping @Sendable (HostNetworkSetup) async -> Void) {
+    private func onKeychain(_ op: @escaping @Sendable (isolated NetworkService, HostNetworkSetup) async -> Void) {
         guard let h = hostDevice else { return }
         let prev = keychain
-        let t = Task { await prev?.value; await op(h) }
+        let t = Task { await prev?.value; await op(self, h) }
         keychain = t
         Task { await t.value; self.keychainDone(t) }
     }
@@ -279,9 +280,9 @@ actor NetworkService {
     /// Restriction A: the pre-n10 shared CA's trust removed, once (again on the next start or `attach-host` until it works).
     private func migrateLegacyCA() {
         guard let h = hostDevice, h.legacyCA != nil, !legacyMigrated else { return }
-        onKeychain { h in
+        onKeychain { s, h in
             let still = await h.migrateLegacy()
-            await self.legacyChecked(still: still)
+            s.legacyChecked(still: still)
         }
     }
 
@@ -296,10 +297,10 @@ actor NetworkService {
             FileHandle.standardError.write(Data("collied: host CA removal skipped: host is on again\n".utf8))
             return
         }
-        let t = Task { (try? await h.forget()) != nil }
-        forgetting = t
-        let removed = await t.value
-        if forgetting == t { forgetting = nil }
+        forgetting = true
+        let removed = (try? await h.forget()) != nil
+        forgetting = false
+        forgetWaiters.forEach { $0.resume() }; forgetWaiters = []
         if removed { hostCATrusted = false }
     }
 
@@ -354,7 +355,7 @@ actor NetworkService {
     /// `host`'s CA is trusted before, outside the queue, after any CA removal under way has finished.
     private func startSession(_ serial: String, id: UUID) async throws(ProtocolError) -> Session {
         let proxy: any NetworkProxy, host = serial == NetTarget.host.id
-        if host, let f = forgetting { _ = await f.value }   // n12: never mitmdump on a confdir being deleted
+        if host, forgetting { await withCheckedContinuation { forgetWaiters.append($0) } }   // n12: never mitmdump on a confdir being deleted
         if host {   // n5: only with its allowlist, never a plain mitmdump on the whole Mac
             guard let start = startHostProxy, let allow = hostAllow else {
                 throw ProtocolError(code: .invalidArgs, message: tr("host precisa de --only", "host needs --only"))

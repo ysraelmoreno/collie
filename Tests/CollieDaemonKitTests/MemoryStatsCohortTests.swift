@@ -27,7 +27,50 @@ private struct OpenFacts: GitFacts {
     func pathExists(_ rel: String) -> Bool { true }
 }
 
+private extension CommandRouter {
+    func cohortInsert(_ t: TerminalRecord) { ws.terminals.append(t) }
+}
+
 @Suite(.serialized, .memoryPT) struct MemoryStatsCohortTests {
+    // MARK: w3-10, a loop task's event placed as its searches are
+
+    @Test func loopTaskEventCarriesItsLotAndProject() async throws {
+        try await withDaemon { d, _ in
+            let lot = UUID(), t = UUID()
+            await d.router.memory.noteLoopTerminal(t, lot: lot, project: "/repo/x")
+            let repo = try await makeRepo(); defer { try? FileManager.default.removeItem(at: repo) }
+            let u = UUID()
+            await d.router.cohortInsert(TerminalRecord(id: u, name: "loop-a", preset: .shell, command: nil, cwd: repo.path, isShepherd: false,
+                                                       paddockId: nil, projectRoot: repo.path))
+            await d.router.noteLoopTerminal(u)   // the loop host's summon: the terminal's own project, as its `searched`
+            d.router.memory.events.flush()
+            let es = d.router.memory.events.read(since: .distantPast).filter { $0.type == .loopTask }
+            #expect(es.first { $0.terminal == t }.map { $0.lot == lot && $0.project == "/repo/x" } == true)
+            let mine = await d.router.memory.repo(for: repo.path).root?.path
+            #expect(mine != nil && es.first { $0.terminal == u }?.project == mine, "\(es)")
+        }
+    }
+
+    @Test func statsByProjectCountsTheLoopTasksPulls() async throws {
+        try await withDaemon { d, p in
+            let repo = try await makeRepo(); defer { try? FileManager.default.removeItem(at: repo) }
+            let t = UUID()
+            await d.router.cohortInsert(TerminalRecord(id: t, name: "loop-a", preset: .shell, command: nil, cwd: repo.path, isShepherd: false,
+                                                       paddockId: nil, projectRoot: repo.path))
+            await d.router.noteLoopTerminal(t)
+            let project = try #require(await d.router.memory.repo(for: repo.path).root?.path)
+            d.router.memory.events.emit(MemoryEvent(type: .searched, terminal: t, agent: "claude", project: project, hits: 1))
+            d.router.memory.events.emit(MemoryEvent(type: .searched, terminal: t, agent: "claude", project: project, hits: 2))
+            d.router.memory.events.flush()
+            let r = try await send(p, Request(id: "s", token: d.adminToken, command: "memory.stats",
+                                              args: ["project": .string(project), "since": .string("1d")]), timeoutSeconds: 60)
+            #expect(r.ok, "\(r)")
+            let rep = try JSONDecoder.iso.decode(MemoryObservability.Report.self, from: JSONEncoder().encode(try #require(r.result)))
+            #expect(rep.byAgent["claude"]?.taskPulls == 2 && rep.byAgent["claude"]?.tasksWithPull == 1, "\(rep.byAgent)")
+        }
+    }
+
+
     @Test func earnedByCountsEvidenceImplicitAndUnknown() {
         var recs: [MemoryRecord] = [], entries: [UUID: LifecycleEntry] = [:]
         for (i, by) in [("evidence" as String?), nil, "implicit", "legado"].enumerated() {

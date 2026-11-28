@@ -449,10 +449,17 @@ extension CommandRouter {
             }
         }
         do { try await work.update(id) { $0.loop = loop } } catch { loopContexts.remove(ctx); return false }
-        // w3-9: the approved file's `andares.maxChecks` (on the card) is the machine's limit from now; none: it stays
-        if let n = loop.maxChecks { await checkGate.setCapacity(n) }
+        await applyMaxChecks(loop)
         runEngine(id, paddock: paddock.id, andar: andar, starter: starter, dir: dir)
         return true
+    }
+
+    /// w3-9/w3-10: the approved loop's `andares.maxChecks` (on the card) is the machine's limit from now; none: it stays.
+    /// One rule for both ways a loop starts (`startLoop` after the card, `chainLoop` for a queued work the card approved):
+    /// only a `running` loop moves it, as only an approved loop ever runs.
+    func applyMaxChecks(_ loop: WorkLoopState?) async {
+        guard let loop, loop.state == .running, let n = loop.maxChecks else { return }
+        await checkGate.setCapacity(n)
     }
 
     /// The engine of `id`'s loop, registered in `workLoops` before this returns (no await in between). `ready` (A5, a
@@ -503,7 +510,9 @@ extension CommandRouter {
         runEngine(id, paddock: pid, starter: starter, dir: URL(fileURLWithPath: p.path), ready: ready)
         let at = Date()
         try? await work.update(id) { _ = WorkLoop.activate(&$0, c, at: at, base: base) }
-        let ok = (try? await work.get(id))?.loop.map { $0.state == .running && $0.startedAt == at } ?? false
+        let l = (try? await work.get(id))?.loop, ok = l.map { $0.state == .running && $0.startedAt == at } ?? false
+        // w3-10: before the engine may run (and end): an end before it would leave the limit set with no loop
+        if ok { await applyMaxChecks(l) }
         go.yield(ok); go.finish()
         if !ok {
             workLoops[id] = nil
@@ -659,6 +668,8 @@ extension CommandRouter {
         var chained = false, refused: String?
         if let next, !halted { refused = await chainLoop(next, paddock: paddock, starter: starter); chained = refused == nil }
         if !chained { loopContexts.remove(andar ?? paddock) }
+        // w3-10: the machine's last loop ended (no engine left): the limit goes back to the default, never stuck at its value
+        if workLoops.isEmpty { await checkGate.setCapacity(1) }
         // the engine left the owner's line to the chain's next work: it did not start, so this loop tells, counting its lands
         if let next, !chained, let w = try? await work.get(id) {
             let title = RerailText.clean((try? await work.get(next.next))?.title ?? "?", max: 80)
@@ -1202,7 +1213,7 @@ struct RouterLoopHost: LoopHost {
             await router.loopDismiss(id)
             throw ProtocolError(code: .unauthorized, message: "'\(name)' started without a sandbox")
         }
-        await router.memory.noteLoopTerminal(id)   // mg2: its session parks for the verdict (`settleParked`)
+        await router.noteLoopTerminal(id)   // mg2: its session parks for the verdict (`settleParked`)
         return id
     }
 

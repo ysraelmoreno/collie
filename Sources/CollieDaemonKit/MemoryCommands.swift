@@ -713,6 +713,14 @@ extension CommandRouter {
 
     private func isoString(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
 
+    /// w3-10: a loop task's terminal (`MemoryService.noteLoopTerminal`), placed as its `searched` events are (its lot, its
+    /// cwd's project): without it `memory stats --project`/`--lot` drops the `loopTask` and the task's pulls count 0.
+    func noteLoopTerminal(_ id: UUID) async {
+        let cwd = ws.terminals.first { $0.id == id }?.cwd
+        let project = if let cwd { await memory.repo(for: cwd).root?.path } else { String?.none }
+        await memory.noteLoopTerminal(id, lot: ws.lot(of: id)?.id, project: project)
+    }
+
     private func searched(_ me: TerminalRecord, ids: [UUID], lot: UUID?, project: String?) {
         memory.events.emit(MemoryEvent(type: .searched, terminal: me.id, lot: lot, project: project, ids: ids, hits: ids.count))
     }

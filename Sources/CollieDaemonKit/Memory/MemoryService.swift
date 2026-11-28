@@ -212,10 +212,12 @@ actor MemoryService {
     /// (`settleParked`). Only these park at `endSession`: a reviewer's or a human's session is judged by no loop, so it
     /// must not take a `parkedCap` slot. ponytail: capped like `parked`; an attempt a fault drops is forgotten there.
     private var loopTerminals: [UUID] = []
-    func noteLoopTerminal(_ terminal: UUID) {
+    /// w3-10: `lot`/`project` place the `loopTask` event as the terminal's `searched` ones are, so `memory stats --project`
+    /// (or `--lot`) keeps it beside them (`CommandRouter.noteLoopTerminal` reads them from the terminal).
+    func noteLoopTerminal(_ terminal: UUID, lot: UUID? = nil, project: String? = nil) {
         loopTerminals.removeAll { $0 == terminal }; loopTerminals.append(terminal)
         if loopTerminals.count > Self.parkedCap { loopTerminals.removeFirst(loopTerminals.count - Self.parkedCap) }
-        events.emit(MemoryEvent(type: .loopTask, terminal: terminal))   // mb1: its searches count as a loop task's
+        events.emit(MemoryEvent(type: .loopTask, terminal: terminal, lot: lot, project: project))   // mb1: its searches count as a loop task's
     }
     /// mg1: terminals whose session got a prompt of the user's own (`InputProvenance.submit`, as `resolvePending(user:)`),
     /// and how many `flag --useful` each counted. In memory only; `endSession` clears both.

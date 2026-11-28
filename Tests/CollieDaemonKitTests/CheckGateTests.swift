@@ -297,14 +297,22 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
         try await withPad(file: #"{"version":1,"andares":{"maxChecks":2}}"#) { x in
             #expect(await x.d.router.checkGate.snapshot().capacity == 1)
             try await x.task(x.s, "T", check: "true")
+            let hold = GateHold()   // w3-10: the loop's check waits here, so the loop is still on while the limit is read
+            await x.d.router.cgSetRunner { _, _, _, _, _ async throws(ProtocolError) in
+                await hold.wait(); return ProcessResult(status: 0, stdout: "", stderr: "", truncated: false)
+            }
             let r = try await x.run(x.s)
             #expect(r.ok, "\(r)")
+            #expect(await gateUntil(x.d.router.checkGate) { $0.inUse == 1 })
             #expect(await x.d.router.checkGate.snapshot().capacity == 2, "the trusted paddock's run is the approval")
+            await hold.open()
             #expect(try await x.d.router.work.get(x.work)?.loop?.maxChecks == 2)
             #expect(await x.ended(x.work))
+            // w3-10: the machine's last loop ended: the limit is back to 1, the file still says 2
+            #expect(await gateUntil(x.d.router.checkGate) { $0.capacity == 1 })
             let cfg = try await call(x.d, x.p, x.s, "work.config")
             guard case .object(let o)? = cfg.result, case .string(let out)? = o["output"] else { Issue.record("\(cfg)"); return }
-            #expect(out.contains(CommandRouter.checkLimitLine(2)) && out.contains("andares.maxChecks: 2"), "\(out)")
+            #expect(out.contains(CommandRouter.checkLimitLine(1)) && out.contains("andares.maxChecks: 2"), "\(out)")
         }
     }
 
@@ -366,6 +374,109 @@ private func withPad(trust: Bool = true, file: String? = nil, _ body: (Pad) asyn
             let after = try await call(x.d, x.p, pa, "work.status")
             guard case .object(let o2)? = after.result, case .string(let out2)? = o2["output"] else { Issue.record("\(after)"); return }
             #expect(out2.contains(tr("Limite de checks: 1", "Check limit: 1")), "the limit shows with the queue empty: \(out2)")
+        }
+    }
+}
+
+private extension CommandRouter {
+    /// A factory paddock on `repo`, reserved as a running loop holds it (`AutoLandTestsChain`'s rig).
+    func clcPaddock(_ repo: URL) -> UUID {
+        var p = Paddock(id: UUID(), name: "fab", repoRoot: repo.path, path: repo.path, branch: "main", baseBranch: "main")
+        p.factory = true
+        ws.paddocks.append(p); loopContexts.insert(p.id)
+        return p.id
+    }
+    func clcFactory(_ id: UUID, _ on: Bool) { if let i = ws.paddocks.firstIndex(where: { $0.id == id }) { ws.paddocks[i].factory = on } }
+    /// An engine as `workLoops` holds one: another loop of the machine still on, or the first work's just ended.
+    func clcPlant(_ id: UUID, dir: URL) { workLoops[id] = (WorkLoop(store: work, host: LoopFakeHost(dir: dir)), Task {}, false) }
+    func clcTask(_ id: UUID) -> Task<Void, Never>? { workLoops[id]?.task }
+}
+
+/// Andares w3-10: `andares.maxChecks` of an approved loop moves the machine's limit by either way a loop starts
+/// (`startLoop`, `chainLoop`: one rule, `applyMaxChecks`), and the machine's last loop to end puts it back to 1.
+@Suite(.serialized, .timeLimit(.minutes(10))) struct ChainLoopCapacityTests {
+    private struct Rig { var a: UUID, b: UUID, paddock: UUID, chain: WorkLoop.Chain, repo: URL }
+
+    /// A (ended, its engine planted) chains to B, queued and approved with `maxChecks`.
+    private func rig(_ d: Daemon, maxChecks: Int? = 3) async throws -> Rig {
+        let repo = try await makeRepo()
+        try await commitFactoryProfile(repo)
+        let pid = await d.router.clcPaddock(repo)
+        let a = try await d.router.work.start(title: "A", terminal: UUID(), paddockId: pid, branch: nil)
+        try await d.router.work.update(a.id) { $0.loop = WorkLoopState(state: .finished, tries: 1, timeout: 60, tasks: []) }
+        let b = try await d.router.work.start(title: "B", terminal: UUID(), paddockId: pid, branch: nil)
+        try await d.router.work.update(b.id) {
+            $0.tasks = [WorkTask(id: "b", title: "Task b", check: "true")]
+            var l = WorkLoopState(tries: 1, timeout: 60, tasks: ["b"]); l.autoLand = .init(gate: "true"); l.state = .queued
+            l.autoLand?.approvedAt = Date(); l.maxChecks = maxChecks
+            $0.loop = l
+        }
+        await d.router.clcPlant(a.id, dir: repo)
+        return Rig(a: a.id, b: b.id, paddock: pid, chain: .init(next: b.id, max: 2, perDay: nil, chained: 1, budget: 500, after: "A"), repo: repo)
+    }
+
+    @Test func chainAppliesTheApprovedMaxChecks() async throws {
+        try await withDaemon { d, _ in
+            let r = try await rig(d); defer { try? FileManager.default.removeItem(at: r.repo) }
+            await d.router.clcPlant(UUID(), dir: r.repo)   // another loop of the machine stays on: the limit is not reset
+            #expect(await d.router.chainLoop(r.chain, paddock: r.paddock, starter: UUID()) == nil)
+            await d.router.clcTask(r.b)?.value   // no terminal starter: the chained engine stops at once
+            #expect(await d.router.checkGate.snapshot().capacity == 3)
+        }
+    }
+
+    @Test func startAppliesTheApprovedMaxChecks() async throws {
+        try await withPad(file: #"{"version":1,"andares":{"maxChecks":4}}"#) { x in
+            try await x.task(x.s, "T", check: "true")
+            let hold = GateHold()
+            await x.d.router.cgSetRunner { _, _, _, _, _ async throws(ProtocolError) in
+                await hold.wait(); return ProcessResult(status: 0, stdout: "", stderr: "", truncated: false)
+            }
+            #expect(try await x.run(x.s).ok)
+            #expect(await gateUntil(x.d.router.checkGate) { $0.inUse == 1 })
+            #expect(await x.d.router.checkGate.snapshot().capacity == 4)
+            await hold.open()
+            #expect(await x.ended(x.work))
+        }
+    }
+
+    @Test func aLoopNotApprovedNeverMovesTheLimit() async throws {
+        try await withDaemon { d, _ in
+            // the rule itself: a queued loop (the card's answer not yet its run) moves nothing
+            var queued = WorkLoopState(tries: 1, timeout: 60, tasks: []); queued.state = .queued; queued.maxChecks = 5
+            await d.router.applyMaxChecks(queued)
+            #expect(await d.router.checkGate.snapshot().capacity == 1)
+            // a chain that does not start its work (the paddock lost the factory mark): the work's file moves nothing
+            let r = try await rig(d); defer { try? FileManager.default.removeItem(at: r.repo) }
+            await d.router.clcFactory(r.paddock, false)
+            #expect(await d.router.chainLoop(r.chain, paddock: r.paddock, starter: UUID()) != nil)
+            #expect(try await d.router.work.get(r.b)?.loop?.state == .queued)
+            #expect(await d.router.checkGate.snapshot().capacity == 1)
+        }
+    }
+
+    @Test func theLastLoopToEndResetsTheLimitToOne() async throws {
+        try await withDaemon { d, _ in
+            let r = try await rig(d); defer { try? FileManager.default.removeItem(at: r.repo) }
+            await d.router.checkGate.setCapacity(3)
+            await d.router.loopEnded(r.a, starter: UUID(), paddock: r.paddock)
+            #expect(await d.router.checkGate.snapshot().capacity == 1)
+            // and a chained work that ran and ended last: its limit goes too
+            let s = try await rig(d); defer { try? FileManager.default.removeItem(at: s.repo) }
+            await d.router.loopEnded(s.a, starter: UUID(), paddock: s.paddock, next: s.chain)
+            await d.router.clcTask(s.b)?.value
+            #expect(try await d.router.work.get(s.b)?.loop?.state == .stopped)
+            #expect(await gateUntil(d.router.checkGate) { $0.capacity == 1 })
+        }
+    }
+
+    @Test func anotherActiveLoopKeepsTheLastLimitApplied() async throws {
+        try await withDaemon { d, _ in
+            let r = try await rig(d); defer { try? FileManager.default.removeItem(at: r.repo) }
+            await d.router.checkGate.setCapacity(3)
+            await d.router.clcPlant(UUID(), dir: r.repo)
+            await d.router.loopEnded(r.a, starter: UUID(), paddock: r.paddock)
+            #expect(await d.router.checkGate.snapshot().capacity == 3)
         }
     }
 }

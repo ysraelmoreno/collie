@@ -10,7 +10,7 @@ private extension CommandRouter {
     func landTestsAndares() -> [Andar] { ws.andares }
     func landTestsToken(_ id: UUID) async -> String { await auth.issue(for: id) }
     func landTestsRunner(_ r: any AndarCheckRunner) { andarCheckRunner = r }
-    func landTestsEdit(_ name: String, _ f: (inout Andar) -> Void) async throws {
+    func landTestsEdit(_ name: String, _ f: @Sendable (inout Andar) -> Void) async throws {
         guard let i = ws.andares.firstIndex(where: { $0.name == name }) else { return }
         f(&ws.andares[i]); try await persist()
     }
@@ -60,7 +60,7 @@ private let landConfig = #"{"smoke":"echo smoke","factory":{"version":1,"land":{
 
 /// The `AndarAdminCommandsTests` rig (a real git repository, the paddock `p`, a Shepherd S in it, the app's admin
 /// channel over the socket), the pre-check's runner a fake.
-private final class Rig {
+private final class Rig: @unchecked Sendable {
     let f: FakeHome, paths: Paths, paddock: Paddock, ws = UUID()
     var d: Daemon
     var s: TerminalRecord!
@@ -126,7 +126,7 @@ private final class Rig {
         ((try? FileManager.default.contentsOfDirectory(atPath: f.repo.appendingPathComponent(".collie/paddocks").path)) ?? [])
             .filter { $0.hasPrefix(LaneWorktree.precheckDirPrefix) }
     }
-    func edit(_ name: String = "x", _ body: @escaping (inout Andar) -> Void) async throws { try await d.router.landTestsEdit(name, body) }
+    func edit(_ name: String = "x", _ body: @escaping @Sendable (inout Andar) -> Void) async throws { try await d.router.landTestsEdit(name, body) }
 }
 
 private func withRig(factory: Bool = true, _ body: (Rig) async throws -> Void) async throws {

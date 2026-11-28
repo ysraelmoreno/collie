@@ -45,8 +45,8 @@ case "$ID" in
   l4-9) suite AndarLandSafetyTests
         need "onto" Sources/CollieDaemonKit/Work/AndarLand.swift
         swift_min 30 --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
-  l4-10) suite AndarLandSafetyTests
+  l4-10) suite AndarLandSafetyTests; suite AndarLandShepherdTests
         if grep -nE 'sandboxed\(' Sources/CollieDaemonKit/AndarLandCommands.swift | grep -iE 'shepherd' >&2; then echo "o Pastor do land nao depende de sandbox (spec l4-10)" >&2; exit 1; fi
-        swift_min 36 --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
+        swift_min 36 --filter AndarLandShepherdTests --filter AndarLandSafetyTests --filter AndarLandQueueTests --filter AndarLandCommandsTests --filter AndarBlockTests --filter AndarPrecheckTests --filter FieldAutoLandTests --filter LaneIntegratorRaceTests --filter LaneIntegratorWaitTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

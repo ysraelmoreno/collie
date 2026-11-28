@@ -41,10 +41,10 @@ case "$ID" in
       swift_min 50 --filter NetworkHostRuleVisibilityTests --filter NetworkReviewFixTests --filter NetworkTerminalTests --filter NetworkHostTests --filter NetworkHostMigrationTests $OLD ;;
   n12) suite NetworkSystemProxyStageTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
       swift_min 62 --filter NetworkSystemProxyStageTests --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkSimulatorTests --filter NetworkHostTests $OLD ;;
-  n13) suite NetworkHostRuleVisibilityTests
-      swift_min 58 --filter NetworkHostRuleVisibilityTests --filter NetworkReviewFixTests --filter NetworkTerminalTests --filter NetworkHostTests --filter NetworkHostMigrationTests $OLD ;;
-  n14) suite NetworkSystemProxyStageTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
+  n13) suite NetworkHostRuleVisibilityTests; suite NetworkRuleCreatorVisibilityTests
+      swift_min 58 --filter NetworkRuleCreatorVisibilityTests --filter NetworkHostRuleVisibilityTests --filter NetworkReviewFixTests --filter NetworkTerminalTests --filter NetworkHostTests --filter NetworkHostMigrationTests $OLD ;;
+  n14) suite NetworkSystemProxyStageTests; suite NetworkProxyNeverDeadTests; need "pendingDetach" Sources/CollieDaemonKit/Network/NetworkService.swift
       if grep -nE 'try\? *d\.detach|try\? *await *d\.detach' Sources/CollieDaemonKit/Network/NetworkService.swift >&2; then echo "rollback nao pode engolir o erro do detach (spec n14)" >&2; exit 1; fi
-      swift_min 70 --filter NetworkSystemProxyStageTests --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkSimulatorTests --filter NetworkHostTests $OLD ;;
+      swift_min 70 --filter NetworkProxyNeverDeadTests --filter NetworkSystemProxyStageTests --filter NetworkHostMigrationTests --filter NetworkReviewFixTests --filter NetworkSimulatorTests --filter NetworkHostTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

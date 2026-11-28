@@ -156,21 +156,19 @@ struct AndarRiskTests {
         let all: [AndarRisk.Reason] = [.noAutoRule, .tooManyFiles(3, 2), .tooManyLines(9, 8), .deniedPath("a\nb\u{1b}[31m", ".github/**"),
                                        .builtInPath(".collie/x\r"), .binaryFile("x\t.png"), .statsUnavailable, .moreFiles(3),
                                        .curator("a\nb"), .curator(""), .builtInPath(String(repeating: "a", count: 500))]
-        let saved = L10n.current
-        defer { L10n.current = saved }
-        for lang in [L10n.Language.pt, .en] {
-            L10n.current = lang
-            for r in all {
-                let m = r.message
-                #expect(!m.isEmpty)
-                #expect(!m.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }, "\(m)")
-                #expect(m.count <= 260)
+        for lang in Lang.allCases {
+            L10n.$override.withValue(lang) {
+                for r in all {
+                    let m = r.message
+                    #expect(!m.isEmpty)
+                    #expect(!m.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }, "\(m)")
+                    #expect(m.count <= 260)
+                }
             }
         }
-        L10n.current = .pt
-        let pt = AndarRisk.Reason.tooManyFiles(3, 2).message
-        L10n.current = .en
-        #expect(AndarRisk.Reason.tooManyFiles(3, 2).message != pt)
+        let pt = L10n.$override.withValue(.pt) { AndarRisk.Reason.tooManyFiles(3, 2).message }
+        let en = L10n.$override.withValue(.en) { AndarRisk.Reason.tooManyFiles(3, 2).message }
+        #expect(pt == "3 arquivos, o limite é 2" && en == "3 files, the limit is 2")
     }
 
     @Test func reasonsAreCodable() throws {

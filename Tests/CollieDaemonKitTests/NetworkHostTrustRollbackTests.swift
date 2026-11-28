@@ -180,7 +180,8 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         #expect(!mac.caTrusted && !mac.confdirExists, "\(mac.log)")
         #expect(mac.proxy(false) == charles && mac.proxy(true)?.enabled != true)
         #expect(obj(await s.hostStatus())["caWarnings"] == nil)
-        #expect(await !s.isAttached("host"))
+        let on = await s.isAttached("host")
+        #expect(!on)
     }
 
     @Test func withKeepCATheTrustAcceptedAfterTheDetachStays() async throws {
@@ -237,7 +238,8 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         // and an attach that ends attached never takes it away either
         _ = try await s.attachHost(only: ["api.x.com"])
         await s.keychainSettled()
-        #expect(mac.caTrusted && (await s.isAttached("host")))
+        let live = await s.isAttached("host")
+        #expect(mac.caTrusted && live)
     }
 
     // MARK: a removal that fails stays pending
@@ -250,13 +252,15 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         #expect(mac.caTrusted && mac.confdirExists)
         let warnings = obj(await s.hostStatus())["caWarnings"]
         #expect(warnings == .array([.string(NetworkService.caStillTrusted), .string(NetworkService.caRemovalPending)]), "\(String(describing: warnings))")
-        #expect(await s.polling)
+        let polling = await s.polling
+        #expect(polling)
         await s.reconcileSessions()   // the poller's next pass
         await s.keychainSettled()
         #expect(!mac.caTrusted && !mac.confdirExists, "\(mac.log)")
         #expect(obj(await s.hostStatus())["caWarnings"] == nil)
         await s.reconcileSessions()
-        #expect(await !s.polling)
+        let idle = await !s.polling
+        #expect(idle)
         #expect(mac.proxy(false) == charles)
     }
 

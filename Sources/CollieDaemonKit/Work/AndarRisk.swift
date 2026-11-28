@@ -10,13 +10,34 @@ struct AndarDiffStats: Sendable, Equatable {
         var path: String, added: Int, deleted: Int, binary: Bool
     }
     var entries: [Entry]
+    /// r5-6: paths whose old or new mode is `120000` (a symlink), from `git diff --raw` of the same diff: the numstat
+    /// does not show modes. Defaulted, so every `AndarDiffStats(entries:)` stays as it was.
+    var symlinks: [String] = []
     var files: Int { entries.count }
     var lines: Int { entries.reduce(0) { $0 + $1.added + $1.deleted } }
 
-    /// nil (the caller asks the owner): git failed, its output was cut, or a line could not be read.
+    /// nil (the caller asks the owner): git failed, its output was cut, or a line could not be read (numstat or raw).
     static func read(base: String, tree: String, dir: URL, host: some LoopHost) async -> AndarDiffStats? {
-        guard let r = try? await host.laneGit(["diff", "--numstat", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir) else { return nil }
-        return parse(r)
+        guard let r = try? await host.laneGit(["diff", "--numstat", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
+              var stats = parse(r),
+              let raw = try? await host.laneGit(["diff", "--raw", "-z", "--no-renames", "\(base)^{tree}", tree], in: dir),
+              let links = parseSymlinks(raw) else { return nil }
+        stats.symlinks = links
+        return stats
+    }
+
+    /// r5-6: `:oldmode newmode oldsha newsha status\0path\0` per file; the paths with a `120000` mode on either side.
+    static func parseSymlinks(_ r: ProcessResult) -> [String]? {
+        guard r.status == 0, !r.truncated else { return nil }
+        let f = r.stdout.split(separator: "\0", omittingEmptySubsequences: true)
+        guard f.count % 2 == 0 else { return nil }
+        var links: [String] = []
+        for i in stride(from: 0, to: f.count, by: 2) {
+            let h = f[i].split(separator: " ")
+            guard h.count == 5, h[0].hasPrefix(":"), !f[i + 1].isEmpty else { return nil }
+            if h[0].dropFirst() == "120000" || h[1] == "120000" { links.append(String(f[i + 1])) }
+        }
+        return links
     }
 
     /// `added\tdeleted\tpath\0` per file (`-\t-` for a binary one).
@@ -53,6 +74,8 @@ enum AndarRisk {
         case builtInPath(String)
         /// Counts as going past `maxLines`: its size is unknown.
         case binaryFile(String)
+        /// r5-6: a symlink brought in (mode `120000`): what reads it follows it out of the repository.
+        case symlink(String)
         case statsUnavailable
         /// More file reasons than `maxShown`: how many were left out.
         case moreFiles(Int)
@@ -68,6 +91,7 @@ enum AndarRisk {
             case .deniedPath(let p, let g): tr("\(Self.safe(p)) casa \(Self.safe(g)) (denyPaths)", "\(Self.safe(p)) matches \(Self.safe(g)) (denyPaths)")
             case .builtInPath(let p): tr("\(Self.safe(p)) é do Collie: sempre pergunta", "\(Self.safe(p)) belongs to Collie: always asks")
             case .binaryFile(let p): tr("\(Self.safe(p)) é binário", "\(Self.safe(p)) is binary")
+            case .symlink(let p): tr("\(Self.safe(p)) é um symlink: sempre pergunta", "\(Self.safe(p)) is a symlink: always asks")
             case .statsUnavailable: tr("o diff do resultado não pôde ser lido", "the result's diff could not be read")
             case .moreFiles(let n): tr("e mais \(n)", "and \(n) more")
             case .curator(let s):
@@ -84,10 +108,17 @@ enum AndarRisk {
     /// Path reasons shown on the card; the rest is one `moreFiles`.
     static let maxShown = 50
 
-    /// Collie's own files: the root `collie-work.json` and the root `.collie/` (APFS: any case). `docs/collie-work.json` is not.
+    /// Collie's own files: the root `collie-work.json`, the root `.collie` itself (a file or symlink there) and anything
+    /// under it (APFS: any case). `docs/collie-work.json` and `docs/.collie` are not.
     static func builtIn(_ path: String) -> Bool {
         let p = path.lowercased()
-        return p == "collie-work.json" || p.hasPrefix(".collie/")
+        return p == "collie-work.json" || p == ".collie" || p.hasPrefix(".collie/")
+    }
+
+    /// r5-6: `denyPaths` as `PersonaRouter.matches`, plus `dir/**` matching `dir` itself (a file or symlink named as the
+    /// directory). Only here: the router's other uses keep their meaning.
+    static func denied(glob: String, path: String) -> Bool {
+        PersonaRouter.matches(glob: glob, path: path) || (glob.hasSuffix("/**") && path == glob.dropLast(3))
     }
 
     /// Every reason that applies (the card shows them all), in a stable order: limits, then each path by name.
@@ -98,13 +129,18 @@ enum AndarRisk {
         if stats.files > auto.maxFiles { reasons.append(.tooManyFiles(stats.files, auto.maxFiles)) }
         if stats.lines > auto.maxLines { reasons.append(.tooManyLines(stats.lines, auto.maxLines)) }
         let globs = auto.denyPaths.map { ($0, $0.lowercased()) }
+        let links = Set(stats.symlinks)
         var paths: [Reason] = []
         for e in stats.entries.sorted(by: { $0.path < $1.path }) {
             let lower = e.path.lowercased()
             if builtIn(e.path) { paths.append(.builtInPath(e.path)) }
-            else if let g = globs.first(where: { PersonaRouter.matches(glob: $0.1, path: lower) }) { paths.append(.deniedPath(e.path, g.0)) }
+            else if let g = globs.first(where: { denied(glob: $0.1, path: lower) }) { paths.append(.deniedPath(e.path, g.0)) }
             if e.binary { paths.append(.binaryFile(e.path)) }
+            if links.contains(e.path) { paths.append(.symlink(e.path)) }
         }
+        // ponytail: raw and numstat read the same diff; a symlink missing from the numstat still asks
+        let listed = Set(stats.entries.map(\.path))
+        paths += stats.symlinks.filter { !listed.contains($0) }.sorted().map(Reason.symlink)
         reasons += paths.prefix(maxShown)
         if paths.count > maxShown { reasons.append(.moreFiles(paths.count - maxShown)) }
         return reasons.isEmpty ? .auto : .ask(reasons)

@@ -286,6 +286,11 @@ extension CommandRouter {
         let busy: @Sendable () async -> String? = { [self] in await self.fieldPaddockBusy(paddock: pid, dir: dir, shepherd: shepherdId) }
         let run = andarRun
         guard owner else {
+            // r5-6: the calling Shepherd is in its own turn (this request) while the land waits for the paddock to be free:
+            // a hold as `field land`'s, so `fieldPaddockBusy` leaves it out (only it, never another terminal), released on
+            // any exit (error or cancel included). Only the caller's own id: with no caller, nobody's turn is ours.
+            if let shepherd { fieldLandHolds[shepherd, default: 0] += 1 }
+            defer { if let shepherd { fieldLandHolds[shepherd, default: 1] -= 1; if fieldLandHolds[shepherd] ?? 0 <= 0 { fieldLandHolds[shepherd] = nil } } }
             let out = await AndarPrecheckRunner.run(andar: a, paddock: p, rules: rules, baseCommit: land.baseCommit, runner: runner,
                                                     host: host, now: { Date() })
             switch out {

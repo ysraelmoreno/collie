@@ -9,13 +9,16 @@ public struct FlowStore: Sendable {
     public private(set) var bytes = 0
     /// Device serial stamped on new flows (the addon does not know which emulator it serves).
     public var serial: String?
+    /// The session's `NetTarget.id` stamped on new flows (nil: the serial, as before targets).
+    public var target: String?
     private var order: [String] = []
     private var flows: [String: Flow] = [:]
 
-    public init(capacity: Int = 2000, byteBudget: Int = 256 * 1024 * 1024, serial: String? = nil) {
+    public init(capacity: Int = 2000, byteBudget: Int = 256 * 1024 * 1024, serial: String? = nil, target: String? = nil) {
         self.capacity = max(1, capacity)
         self.byteBudget = max(0, byteBudget)
         self.serial = serial
+        self.target = target ?? serial
     }
 
     public var summaries: [FlowSummary] { order.compactMap { flows[$0]?.summary } }
@@ -32,7 +35,7 @@ public struct FlowStore: Sendable {
         case .request(let r):
             if flows[r.id] == nil { order.append(r.id) }
             flows[r.id] = Flow(
-                id: r.id, serial: serial, started: r.ts, method: r.method, url: r.url, httpVersion: r.httpVersion,
+                id: r.id, serial: serial, target: target, started: r.ts, method: r.method, url: r.url, httpVersion: r.httpVersion,
                 reqHeaders: r.headers, reqBody: r.body, status: nil, reason: nil, resHeaders: [], resBody: nil,
                 timing: FlowTiming(start: r.ts), state: .pending, tls: r.tls, mappedBy: r.mappedBy)
         case .response(let r):

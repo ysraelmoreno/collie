@@ -202,7 +202,7 @@ import Foundation
             MCPSchema.tools(plugins: plugins).compactMap { if case .object(let o) = $0, case .string(let n)? = o["name"] { n } else { nil } }
         }
         #expect(!names([]).contains { $0.hasPrefix("network_") })   // captured traffic: only with a network panel leashed
-        #expect(names(["network"]).filter { $0.hasPrefix("network_") }.count == 13)
+        #expect(names(["network"]).filter { $0.hasPrefix("network_") }.count == 14)
     }
 
     @Test func mcpSchemaListsShepherdToolsOnlyForShepherd() throws {

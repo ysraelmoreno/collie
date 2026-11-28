@@ -244,6 +244,8 @@ extension PluginRegistry {
         CommandSpec(name: "network.\(n)", summary: summary, params: params, timeoutSeconds: timeout)
     }
     private static let flowId = ParamSpec("id", .string, positional: true, required: true, help: "Flow id (from network.list)")
+    private static let serial = ParamSpec("serial", .string, help: "Emulator serial (default: the attached one)")
+    private static let tgt = ParamSpec("target", .string, help: "Target id (network.targets): emulator-5554, sim:<UDID>, sim:*, term:<id>, host; same as --serial for an emulator")
     private static let ruleId = ParamSpec("id", .string, positional: true, required: true, help: "Rule id (from network.rule-list)")
 
     /// HTTP(S) interceptor for an Android emulator: collied runs mitmdump and points the emulator at it.
@@ -253,15 +255,18 @@ extension PluginRegistry {
         placements: [.dockBottom, .dockRight, .dockLeft, .canvas], defaultPlacement: .dockBottom,
         commands: [
             ncmd("attach", "Intercept an Android emulator's HTTP(S): start the proxy, install its CA and set the emulator's proxy",
-                 [ParamSpec("serial", .string, help: "Emulator serial (default: the only one running)")], timeout: 120),
+                 [ParamSpec("serial", .string, help: "Emulator serial (default: the only one running)"), tgt], timeout: 120),
             ncmd("detach", "Stop intercepting: clear the emulator's proxy and stop the proxy",
-                 [ParamSpec("serial", .string, help: "Emulator serial (default: the attached one)")], timeout: 60),
-            ncmd("status", "Interceptor state {attached,serial,port,flows}"),
+                 [ParamSpec("serial", .string, help: "Emulator serial (default: the attached one)"), tgt], timeout: 60),
+            ncmd("status", "Interceptor state {attached,serial,target,port,flows}", [serial, tgt]),
             ncmd("list", "Captured flows, oldest first [{id,method,host,path,status,size,durationMs,state}]",
-                 [ParamSpec("limit", .int, help: "Newest N flows (default 100)"), ParamSpec("host", .string, help: "Keep flows whose host contains this text")]),
-            ncmd("get", "One flow with headers and bodies (decoded when possible)", [flowId]),
-            ncmd("curl", "The flow's request as a cURL command", [flowId]),
-            ncmd("clear", "Forget the captured flows"),
+                 [ParamSpec("limit", .int, help: "Newest N flows (default 100)"), ParamSpec("host", .string, help: "Keep flows whose host contains this text"),
+                  serial, tgt]),
+            ncmd("get", "One flow with headers and bodies (decoded when possible)", [flowId, serial, tgt]),
+            ncmd("curl", "The flow's request as a cURL command", [flowId, serial, tgt]),
+            ncmd("clear", "Forget the captured flows", [serial, tgt]),
+            CommandSpec(name: Commands.networkTargets, summary: "What can be captured now [{id,kind,label,state: available|attached|unavailable,reason?}]; attaches nothing",
+                        timeoutSeconds: 30),
             ncmd("rule-add", "Map local: answer matching requests with a made-up response (or --drop the connection) instead of the server. "
                  + "First enabled rule wins. A terminal's rule waits for the user's OK on a card",
                  [ParamSpec("name", .string, help: "Label"), ParamSpec("method", .string, help: "GET, POST… (any case)"),

@@ -14,7 +14,9 @@ extension CommandRouter {
             throw ProtocolError(code: .notFound, message: "No network panel reachable. Open one with `panel open network`.")
         }
         if r.command.hasPrefix("network.rule-") { return try await networkRuleCommand(r, caller: caller) }
-        if r.command == "network.status", str(r, "serial") == nil, await network.attached.isEmpty {
+        if r.command == Commands.networkTargets { return await network.targets(terminals: await networkTerminals(caller)) }
+        if r.command == "network.status", try Self.targetArg(serial: str(r, "serial"), target: str(r, "target")) == nil,
+           await network.attached.isEmpty {
             return .object(["attached": .bool(false)])
         }
         let serial = try await networkSerial(r)
@@ -144,15 +146,34 @@ extension CommandRouter {
         return id
     }
 
+    /// `--serial` or `--target` (a `NetTarget` id): the same id twice is fine, two different ones are refused. nil: neither.
+    static func targetArg(serial: String?, target: String?) throws(ProtocolError) -> String? {
+        let s = serial.flatMap { $0.isEmpty ? nil : $0 }, t = target.flatMap { $0.isEmpty ? nil : $0 }
+        if let t, NetTarget(id: t) == nil {
+            throw ProtocolError(code: .invalidArgs, message: "Unknown target '\(t)' (emulator-…, sim:<UDID>, sim:*, term:<id>, host; see network.targets)")
+        }
+        if let s, let t, s != t { throw ProtocolError(code: .invalidArgs, message: "--serial \(s) and --target \(t) differ; pass one") }
+        return t ?? s
+    }
+
+    /// The live terminals `network.targets` lists: every one for the app, only itself for a terminal.
+    private func networkTerminals(_ caller: TerminalRecord?) async -> [(id: UUID, name: String)] {
+        var out: [(id: UUID, name: String)] = []
+        for t in ws.terminals where caller == nil || caller?.id == t.id {
+            if await registry.process(t.id)?.isRunning ?? false { out.append((t.id, t.name)) }
+        }
+        return out
+    }
+
     private func networkSerial(_ r: Request) async throws(ProtocolError) -> String {
-        if let s = str(r, "serial"), !s.isEmpty { return s }
+        if let s = try Self.targetArg(serial: str(r, "serial"), target: str(r, "target")) { return s }
         let candidates = r.command == "network.attach"
             ? try await devices.devices().filter { $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial)
             : await network.attached
         switch candidates.count {
         case 1: return candidates[0]
         case 0: throw ProtocolError(code: .invalidArgs, message: r.command == "network.attach" ? "No emulator online" : "No emulator is being captured")
-        default: throw ProtocolError(code: .ambiguous, message: "Several emulators (\(candidates.joined(separator: ", "))); pass --serial")
+        default: throw ProtocolError(code: .ambiguous, message: "Several emulators (\(candidates.joined(separator: ", "))); pass --serial or --target")
         }
     }
 

@@ -1,6 +1,8 @@
 import Foundation
 import CollieNetwork
 import CollieProtocol
+import CollieCore
+import CollieDevice
 
 /// The proxy a capture session runs through: `MitmProcess` in the daemon, a fake in tests.
 protocol NetworkProxy: Sendable {
@@ -30,7 +32,12 @@ protocol NetworkDevice: Sendable {
 }
 extension DeviceNetworkSetup: NetworkDevice {}
 
+/// The booted iOS simulators (`simctl list devices -j`, booted only) for `network.targets`; a fake in tests.
+typealias SimulatorLister = @Sendable () async -> [SimDevice]
+
 /// Runs the `network.*` commands: HTTP(S) capture of an Android emulator through mitmdump.
+/// Sessions are keyed by target id (`NetTarget.id`; an emulator's is its serial, so `serial` below reads "target id").
+/// Only emulators attach for now (`guardEmulator`); the other targets are listed by `targets` as unavailable.
 /// **One mitmdump per serial**: with `adb reverse` every device reaches the proxy as 127.0.0.1, so a shared one could not
 /// tell whose flow is whose (the addon only sees the client address). Each session owns its proxy, its `FlowStore` and
 /// the reader turning the addon's lines into flows; every flow change goes out as `network.flow` (a `FlowSummary` plus
@@ -60,6 +67,7 @@ actor NetworkService {
     private let startProxy: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy
     private let device: @Sendable () async throws(ProtocolError) -> any NetworkDevice
     private let onlineEmulators: @Sendable () async -> [String]
+    private let simulators: SimulatorLister
     private let emit: @Sendable (String, String, JSONValue) async -> Void
     private let pollInterval: Duration
     private let capacity: Int
@@ -75,9 +83,11 @@ actor NetworkService {
          startProxy: @escaping @Sendable (String) async throws(ProtocolError) -> any NetworkProxy,
          device: @escaping @Sendable () async throws(ProtocolError) -> any NetworkDevice,
          onlineEmulators: @escaping @Sendable () async -> [String],
+         simulators: @escaping SimulatorLister = { [] },
          emit: @escaping @Sendable (String, String, JSONValue) async -> Void) {
         self.capacity = capacity; self.pollInterval = pollInterval; self.stopBudget = stopBudget; self.rules = rules
-        self.startProxy = startProxy; self.device = device; self.onlineEmulators = onlineEmulators; self.emit = emit
+        self.startProxy = startProxy; self.device = device; self.onlineEmulators = onlineEmulators; self.simulators = simulators
+        self.emit = emit
     }
 
     /// The daemon's: mitmdump from `mitmdump()` (looked up per use: it may be installed while the daemon runs), its CA in
@@ -99,6 +109,7 @@ actor NetworkService {
             },
             device: { () throws(ProtocolError) in DeviceNetworkSetup(adb: try await devices.tool()) },
             onlineEmulators: { ((try? await devices.devices()) ?? []).filter { $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial) },
+            simulators: { ((try? await devices.simulators()) ?? []).filter { $0.state == "booted" } },
             emit: emit)
     }
 
@@ -150,7 +161,7 @@ actor NetworkService {
         do { d = try await device() } catch { proxy.stop(); throw error }
         do {
             let r = try await d.attach(serial: serial, port: proxy.port, caCert: proxy.caCert)
-            return Session(proxy: proxy, store: FlowStore(capacity: capacity, serial: serial), reader: read(serial, proxy), attach: r)
+            return Session(proxy: proxy, store: FlowStore(capacity: capacity, serial: serial, target: serial), reader: read(serial, proxy), attach: r)
         } catch {
             _ = try? await d.detach(serial: serial, port: proxy.port)
             proxy.stop()
@@ -171,7 +182,7 @@ actor NetworkService {
             let log = try await device().detach(serial: serial, port: port)
             if sessions[serial] == nil { pendingDetach[serial] = nil }
             stopPollingIfIdle()
-            return .object(["serial": .string(serial), "attached": .bool(false), "steps": .array(log.map { .string($0) })])
+            return .object(["serial": .string(serial), "target": .string(serial), "attached": .bool(false), "steps": .array(log.map { .string($0) })])
         } catch {
             if sessions[serial] == nil { pendingDetach.updateValue(port, forKey: serial); startPolling() }
             throw error
@@ -180,13 +191,13 @@ actor NetworkService {
 
     func status(_ serial: String) -> JSONValue {
         guard let s = sessions[serial] else {
-            var o: [String: JSONValue] = ["serial": .string(serial), "attached": .bool(false)]
+            var o: [String: JSONValue] = ["serial": .string(serial), "target": .string(serial), "attached": .bool(false)]
             if pendingDetach[serial] != nil { o["pendingDetach"] = .bool(true) }
             return .object(o)
         }
         let up = s.proxy.upstreamCA
         var o: [String: JSONValue] = [
-            "serial": .string(serial), "attached": .bool(true), "port": .number(Double(s.proxy.port)),
+            "serial": .string(serial), "target": .string(serial), "attached": .bool(true), "port": .number(Double(s.proxy.port)),
             "flows": .number(Double(s.store.summaries.count)), "sdk": .number(Double(s.attach.sdk)), "ca": .string(s.attach.hash),
             "proxyRunning": .bool(s.proxy.exited == nil), "dropped": .number(Double(s.proxy.dropped)),
             "upstreamCA": .string(up.mode.rawValue),
@@ -222,7 +233,7 @@ actor NetworkService {
     func clear(_ serial: String) throws(ProtocolError) -> JSONValue {
         try session(serial)
         sessions[serial]?.store.clear()
-        return .object(["serial": .string(serial), "flows": .number(0)])
+        return .object(["serial": .string(serial), "target": .string(serial), "flows": .number(0)])
     }
 
     // MARK: map rules
@@ -325,6 +336,30 @@ actor NetworkService {
     /// Serials being captured.
     var attached: [String] { Array(sessions.keys).sorted() }
 
+    /// `network.targets`: what could be captured now, each `{id, kind, label, state, reason?}`; lists, attaches nothing.
+    /// Emulators online (and any attached one gone offline), booted simulators, the given live terminals, and `host`.
+    /// Only emulators attach today: the rest is `unavailable` with the reason.
+    func targets(terminals: [(id: UUID, name: String)]) async -> JSONValue {
+        func row(_ t: NetTarget, _ label: String, reason: String?) -> JSONValue {
+            var o: [String: JSONValue] = ["id": .string(t.id), "kind": .string(t.kind), "label": .string(label)]
+            if sessions[t.id] != nil || attaching[t.id] != nil { o["state"] = .string("attached") }
+            else if let reason { o["state"] = .string("unavailable"); o["reason"] = .string(reason) }
+            else { o["state"] = .string("available") }
+            return .object(o)
+        }
+        var out: [JSONValue] = []
+        let emulators = Set(await onlineEmulators()).union(sessions.keys.filter { NetTarget(id: $0)?.kind == "emulator" })
+        for e in emulators.sorted() { if let t = NetTarget(id: e), case .emulator = t { out.append(row(t, e, reason: nil)) } }
+        let later = tr("captura ainda não disponível para este alvo", "capture not available for this target yet")
+        for d in await simulators() where NetTarget(id: "sim:" + d.udid) != nil {
+            out.append(row(.simulator(d.udid), "\(d.name) (\(d.runtime))", reason: later))
+        }
+        for t in terminals { out.append(row(.terminal(t.id), t.name, reason: later)) }
+        out.append(row(.host, tr("Este computador", "This computer"),
+                       reason: tr("só o dono, pelo app; ainda não disponível", "owner only, from the app; not available yet")))
+        return .array(out)
+    }
+
     // MARK: lifecycle
 
     /// Daemon start: undo what a previous daemon left on the online emulators (no session survives a restart). Each
@@ -405,7 +440,8 @@ actor NetworkService {
 
     private func ingest(_ serial: String, _ event: FlowEvent) async {
         guard let summary = sessions[serial]?.store.apply(event), case .object(var o) = Self.json(summary) else { return }
-        o["serial"] = .string(serial)
+        if case .emulator? = NetTarget(id: serial) { o["serial"] = .string(serial) }
+        o["target"] = .string(serial)
         await emit(serial, "network.flow", .object(o))
     }
 

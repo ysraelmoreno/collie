@@ -35,7 +35,10 @@ public enum FlowState: Codable, Equatable, Sendable {
 
 public struct Flow: Codable, Equatable, Sendable {
     public var id: String
+    /// The emulator's serial (kept, written and read, for emulators only); `target` is the session's `NetTarget.id`.
     public var serial: String?
+    /// Absent in a flow from before targets: decoding reads `serial` as the target.
+    public var target: String? = nil
     public var started: Date
     public var method: String
     public var url: String
@@ -51,6 +54,11 @@ public struct Flow: Codable, Equatable, Sendable {
     public var tls: FlowTLS?
     public var mappedBy: String?
 
+    enum CodingKeys: String, CodingKey {
+        case id, serial, target, started, method, url, httpVersion, reqHeaders, reqBody, status, reason, resHeaders, resBody
+        case timing, state, tls, mappedBy
+    }
+
     public var summary: FlowSummary {
         let u = URLComponents(string: url)
         var path = u?.percentEncodedPath ?? url
@@ -59,7 +67,31 @@ public struct Flow: Codable, Equatable, Sendable {
         return FlowSummary(
             id: id, method: method, host: u?.host ?? "", path: path, status: status, size: resBody?.size,
             durationMs: timing.end.map { Int(($0.timeIntervalSince(timing.start) * 1000).rounded()) }, state: state,
-            mappedBy: mappedBy)
+            mappedBy: mappedBy, target: target ?? serial)
+    }
+}
+
+extension Flow {
+    /// As synthesized, plus `target ?? serial`: an old flow (only `serial`) reads as targeted at its emulator.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        serial = try c.decodeIfPresent(String.self, forKey: .serial)
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? serial
+        started = try c.decode(Date.self, forKey: .started)
+        method = try c.decode(String.self, forKey: .method)
+        url = try c.decode(String.self, forKey: .url)
+        httpVersion = try c.decode(String.self, forKey: .httpVersion)
+        reqHeaders = try c.decode([Header].self, forKey: .reqHeaders)
+        reqBody = try c.decodeIfPresent(Body.self, forKey: .reqBody)
+        status = try c.decodeIfPresent(Int.self, forKey: .status)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        resHeaders = try c.decode([Header].self, forKey: .resHeaders)
+        resBody = try c.decodeIfPresent(Body.self, forKey: .resBody)
+        timing = try c.decode(FlowTiming.self, forKey: .timing)
+        state = try c.decode(FlowState.self, forKey: .state)
+        tls = try c.decodeIfPresent(FlowTLS.self, forKey: .tls)
+        mappedBy = try c.decodeIfPresent(String.self, forKey: .mappedBy)
     }
 }
 
@@ -74,5 +106,7 @@ public struct FlowSummary: Codable, Equatable, Sendable {
     public var state: FlowState
     /// The map rule that answered or cut it (`Flow.mappedBy`), not the server.
     public var mappedBy: String?
+    /// The session's `NetTarget.id` (nil in a summary from before targets).
+    public var target: String? = nil
     public var mapped: Bool { mappedBy != nil }
 }

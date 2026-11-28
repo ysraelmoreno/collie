@@ -33,6 +33,8 @@ public struct CommandSpec: Sendable, Equatable {
 }
 
 public enum Commands {
+    /// The network plug-in's target list (read-only), named here so the router and the spec share one string.
+    public static let networkTargets = "network.targets"
     /// Core, built-in plug-ins' and external plug-ins' commands (`PluginRegistry.setExternal` changes it).
     public static var all: [CommandSpec] { builtIn + PluginRegistry.externalSpecs.flatMap(\.commands) }
     static let builtIn: [CommandSpec] = core + PluginRegistry.builtIn.flatMap(\.commands)

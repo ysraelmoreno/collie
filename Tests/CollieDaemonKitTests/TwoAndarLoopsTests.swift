@@ -169,8 +169,8 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
             // the reach rule is today's (who the caller reaches), andar or not: the andar's Shepherd as the paddock's
             let fromA = try await call(x.d, x.p, pa, "work.status", ["all": .bool(true)])
             let fromS = try await call(x.d, x.p, x.s, "work.status", ["all": .bool(true)])
-            #expect(output(fromA).contains("Andar a work") && !output(fromA).contains("Andar b work"), output(fromA))
-            #expect(output(fromS).contains("Paddock work") && !output(fromS).contains("Andar a work"), output(fromS))
+            #expect(output(fromA).contains("Andar a work") && !output(fromA).contains("Andar b work"), "\(output(fromA))")
+            #expect(output(fromS).contains("Paddock work") && !output(fromS).contains("Andar a work"), "\(output(fromS))")
             // `work wait` takes the same `works`
             let wait = try await call(x.d, x.p, pa, "work.wait", ["since": .number(0), "timeout": .number(1)])
             guard case .object(let wo)? = wait.result, case .array(let ww)? = wo["works"], case .object(let w0)? = ww.first else { Issue.record("\(wait)"); return }
@@ -213,8 +213,10 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
             #expect(try x.sentinel(ad) == "one\n", "a's reset put a's sentinel back")
             #expect(try x.sentinel(bd) == "dirty\n", "b's tree untouched")
             #expect(try x.sentinel(x.dir) == "dirty\n", "the paddock's tree untouched")
-            #expect(await x.state(wb) == .running && (await x.attemptAgent(wb))?.id == agentB.id)
-            #expect(await x.state(x.work) == .running && (await x.attemptAgent(x.work))?.id == agentP.id)
+            #expect(await x.state(wb) == .running)
+            #expect(await x.state(x.work) == .running)
+            let nowB = await x.attemptAgent(wb), nowP = await x.attemptAgent(x.work)
+            #expect(nowB?.id == agentB.id && nowP?.id == agentP.id, "the same agents go on")
             #expect(await x.freed(a.id))
             try await x.stop(pb, wb); try await x.stop(x.s, x.work)
         }
@@ -261,7 +263,9 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
             #expect(la.state == .stopped || la.state == .finished, "\(la)")
             #expect(la.used == 2, "both tries spent: \(la)")
             #expect(await x.freed(a.id))
-            #expect(await x.state(wb) == .running && (await x.attemptAgent(wb))?.id == agentB.id)
+            #expect(await x.state(wb) == .running)
+            let nowB = await x.attemptAgent(wb)
+            #expect(nowB?.id == agentB.id, "the same agent goes on")
             try await x.stop(pb, wb)
         }
     }
@@ -321,7 +325,7 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
                 if cap == 1 {
                     #expect(await gateUntil(gate) { $0.inUse == 1 && $0.waiting == [.loop] }, "b's check waits for a's")
                     let st = output(try await call(x.d, x.p, pb, "work.status"))
-                    #expect(st.contains(tr("Checks na fila: 1", "Checks queued: 1")), st)
+                    #expect(st.contains(tr("Checks na fila: 1", "Checks queued: 1")), "\(st)")
                 } else {
                     #expect(await gateUntil(gate) { $0.inUse == 2 && $0.waiting.isEmpty })
                     #expect(await running.until { $0 == 2 }, "both checks run at once")

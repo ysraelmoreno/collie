@@ -14,7 +14,8 @@ enum TrScan {
 
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     // ponytail: the old name in pieces, so this file never holds it (BaySweepTests' closed list does not name it)
-    static let oldName = "(?<![Ss]t)[Aa]nd" + "ar"
+    // b4: lowercase after a lowercase letter is a Portuguese word ("mandar", "comandar"), never the old name
+    static let oldName = "(?<![Ss]t)(?:(?<![a-zà-ÿ])and" + "ar|And" + "ar)"
 
     /// A plain string literal at `i` (`s[i] == "\""`), its interpolations as one space; nil for `"""` or a broken one.
     static func literal(_ s: [Character], _ i: inout Int) -> String? {

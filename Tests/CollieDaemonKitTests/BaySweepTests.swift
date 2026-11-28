@@ -10,7 +10,8 @@ import CollieProtocol
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     // ponytail: the old name in pieces, so this file is not on the list below
     private static let old = "and" + "ar"
-    private static let pattern = try! NSRegularExpression(pattern: "(?<![Ss]t)[Aa]nd" + "ar")
+    // b4: lowercase after a lowercase letter is a Portuguese word ("mandar", "comandar"), never the old name
+    private static let pattern = try! NSRegularExpression(pattern: "(?<![Ss]t)(?:(?<![a-zà-ÿ])and" + "ar|And" + "ar)")
     /// Closed list, by full path: the b1 reader, its suites, and the b3 check script (fixed by the spec, it names the rename).
     private static let allowed: Set<String> = [
         "Sources/CollieCore/BayLegacy.swift",
@@ -46,6 +47,11 @@ import CollieProtocol
             return Self.hit(text) ? f.path : nil
         }
         #expect(bad.isEmpty, "\(bad)")
+    }
+
+    @Test func thePatternSparesPortugueseWordsButNotIdentifiers() {
+        #expect(!Self.hit("Nada para m" + Self.old + " depois; com" + Self.old + "; Standard"))
+        #expect(Self.hit(Self.old) && Self.hit("make" + "A" + Self.old.dropFirst()) && Self.hit("\"" + Self.old + "Id\""))
     }
 
     @Test func noFileNorFolderHasTheOldName() {

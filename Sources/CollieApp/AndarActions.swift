@@ -19,6 +19,22 @@ extension Andar.State {
     }
     /// The owner is the next step (land it, unblock it): the "espera você" dot.
     var needsOwner: Bool { self == .pronto || self == .bloqueado }
+
+    /// l4-16: the card of an andar in this state with `blocked` (`Andar.blockedReason`). A final andar (`aterrissado`,
+    /// `descartado`) carrying one has a repair warning (l4-15): it shows as a block, needing its owner, with the reason.
+    func card(blocked: AndarBlock?) -> AndarCard {
+        if let blocked, self == .aterrissado || self == .descartado { return AndarCard(chip: .danger, needsOwner: true, warning: blocked.message) }
+        return AndarCard(chip: chip, needsOwner: needsOwner, warning: nil)
+    }
+}
+
+/// l4-16: how an andar's card looks: its chip, the "espera você" dot, and a final andar's repair warning.
+struct AndarCard: Equatable {
+    var chip: ChipKind, needsOwner: Bool, warning: String?
+}
+
+extension Andar {
+    var card: AndarCard { state.card(blocked: blockedReason) }
 }
 
 extension ChipKind {

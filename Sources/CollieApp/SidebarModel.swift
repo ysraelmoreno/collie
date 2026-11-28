@@ -121,7 +121,7 @@ enum SidebarModel {
         return andares.filter { $0.paddockId == p.id }.sorted { $0.createdAt < $1.createdAt }.map { a in
             let missing = infos.first { $0.name == a.name }?.missing ?? false
             let mine = terminals.filter { $0.paddockId == p.id && $0.andarId == a.id }
-            return AndarGroup(id: a.id, name: a.name, branch: a.branch, state: a.state, chip: missing ? .warn : a.state.chip,
+            return AndarGroup(id: a.id, name: a.name, branch: a.branch, state: a.state, chip: missing ? .warn : a.card.chip,
                               missing: missing,
                               agents: tree(terminals: terminals, connections: connections, badges: badges, pending: pending,
                                            panels: panels, paddock: p.id, collapsed: collapsed, andar: a.id),

@@ -65,7 +65,8 @@ enum AndarBar {
         if let c = info?.commits { facts.append(c == 1 ? tr("1 commit à frente", "1 commit ahead") : tr("\(c) commits à frente", "\(c) commits ahead")) }
         facts.append(mine.count == 1 ? tr("1 agente", "1 agent") : tr("\(mine.count) agentes", "\(mine.count) agents"))
         if info?.missing == true { facts.append(tr("worktree ausente", "worktree missing")) }
-        return Bar(name: andar.name, branch: andar.branch, state: andar.state, chip: andar.state.chip, facts: facts, actions: order,
+        if let w = andar.card.warning { facts.append(w) }   // l4-16: a final andar's repair warning, on its bar
+        return Bar(name: andar.name, branch: andar.branch, state: andar.state, chip: andar.card.chip, facts: facts, actions: order,
                    waiting: AndarNeeds.waiting(andar: andar, terminals: mine, badges: badges, pending: pending))
     }
 

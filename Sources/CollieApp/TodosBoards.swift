@@ -86,7 +86,7 @@ enum TodosBoards {
         case .andar(let id):
             guard let a = andares.first(where: { $0.id == id }) else { return nil }
             let agents = terminals.contains { $0.paddockId == paddock.id && $0.andarId == id }
-            return Header(open: .andar(id), icon: "square.stack.3d.up", title: a.name, state: a.state, chip: a.state.chip,
+            return Header(open: .andar(id), icon: "square.stack.3d.up", title: a.name, state: a.state, chip: a.card.chip,
                           branch: a.branch, actions: AndarBar.order, empty: agents ? nil : emptyAndar)
         }
     }

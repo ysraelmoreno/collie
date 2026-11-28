@@ -16,7 +16,7 @@ enum AndarNeeds {
 
     /// Something there waits: a request or an attention, or the andar itself waits for its owner (`needsOwner`).
     static func waiting(andar: Andar?, terminals: [TerminalRecord], badges: [UUID: StatusBadge], pending: [UUID: Int]) -> Bool {
-        count(andar: andar?.id, terminals: terminals, badges: badges, pending: pending) > 0 || andar?.state.needsOwner == true
+        count(andar: andar?.id, terminals: terminals, badges: badges, pending: pending) > 0 || andar?.card.needsOwner == true
     }
 
     /// The tabs with the dot: each context that waits, and `.todos` when any does. `andares`: the paddock's

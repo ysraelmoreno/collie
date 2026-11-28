@@ -307,6 +307,7 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     /// `persist`, so one the andar cannot take (the router's orphans) is told to the owner before its marker goes.
     /// l4-15: `dropped`, an andar `descartado` (or gone): the land ended before the drop, so a detached HEAD is the owner's
     /// and is checked out only when there is an undo to run; a `made` proven by its tree is kept with no checkout either.
+    /// l4-16: an alien operation, or a paddock whose git does not answer, with the tip at `made` is a `retry` (marker kept).
     @discardableResult
     static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false }, settled: (AndarLandMarker) -> Bool = { _ in false },
                        dropped: (AndarLandMarker) -> Bool = { _ in false },
@@ -356,15 +357,30 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
             guard let r = await git(args, d), r.status == 0 else { return nil }
             return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard let g = await out(["rev-parse", "--absolute-git-dir"]) else { return .blocked(Self.stuck) }
+        // l4-16: an alien operation or a paddock git cannot read stops the repair; with the tip at `made` (or unknown:
+        // the paddock unreadable) the undo may still run once it clears, so the marker stays (`.retry`); with nothing to
+        // undo a dropped andar's marker just goes (no warning), a live one's is blocked as before.
+        func tipAtMade() async -> Bool? {
+            guard let made, made != baseCommit else { return false }
+            return await out(["rev-parse", "-q", "--verify", "refs/heads/\(branch)^{commit}"]).map { $0 == made }
+        }
+        func halted(_ code: String, _ why: String, else final: AndarBlock) async -> Repaired {
+            if await tipAtMade() != false { return .retry(interrupted("\(code): \(why)")) }
+            return dropped ? .back : .blocked(final)
+        }
+        guard let g = await out(["rev-parse", "--absolute-git-dir"]) else {
+            return await halted("cercado-indisponivel", tr("o git do cercado não respondeu", "the paddock's git did not answer"), else: Self.stuck)
+        }
         func read(_ name: String) -> String? {
             (try? String(contentsOf: URL(fileURLWithPath: g).appendingPathComponent(name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let rebase = ["rebase-merge", "rebase-apply"].first { FileManager.default.fileExists(atPath: URL(fileURLWithPath: g).appendingPathComponent($0).path) }
         let mergeHead = await out(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
         // l4-9: only this landing's operation is aborted: the owner's own rebase or merge (its resolutions) stays
-        if let rebase, read("\(rebase)/onto") != baseCommit || !([andarHead, baseCommit].contains { $0 == read("\(rebase)/orig-head") }) { return .blocked(Self.alien) }
-        if let mergeHead, mergeHead != andarHead { return .blocked(Self.alien) }
+        let alienRebase = rebase.map { r in read("\(r)/onto") != baseCommit || !([andarHead, baseCommit].contains { $0 == read("\(r)/orig-head") }) } ?? false
+        if alienRebase || (mergeHead.map { $0 != andarHead } ?? false) {
+            return await halted("operacao-alheia", tr("operação git do dono em curso", "the owner's git operation in progress"), else: Self.alien)
+        }
         if rebase != nil { _ = await git(["rebase", "--abort"], d) }
         if mergeHead != nil { _ = await git(["merge", "--abort"], d) }
         // l4-11: `made` on the branch is a commit the tree guard may never have checked: undone as `AndarLand.undo`, or blocked

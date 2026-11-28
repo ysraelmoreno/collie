@@ -132,7 +132,9 @@ struct SimulatorNetworkSetup: Sendable {
             // n12: ours is any port of the stage (`ports`), not only the latest: a partial attach or a merged stage leaves
             // the Mac on an older one, which is still ours to put back
             let cur = try await get(k, st.service)
-            guard cur.enabled, st.isOurs(cur) else { log.append("\(k.rawValue): left (not ours)"); continue }
+            // n14: a restore cut between `-set…proxy` (which turns it on) and its `…state off` is still ours to finish
+            let halfRestored = !prev.enabled && !st.isOurs(prev) && cur.host == prev.host && cur.port == prev.port
+            guard cur.enabled, st.isOurs(cur) || halfRestored else { log.append("\(k.rawValue): left (not ours)"); continue }
             if st.isOurs(prev) {   // n10: a dead proxy of ours recorded as "before" (an older build): off, and said
                 log.append(tr("\(k.rawValue): o anterior era um proxy nosso (127.0.0.1:\(prev.port)), desligado",
                               "\(k.rawValue): the previous one was a proxy of ours (127.0.0.1:\(prev.port)), turned off"))

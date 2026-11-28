@@ -79,8 +79,11 @@ enum AndarLand {
     /// l4-9: `busy`, who blocks the paddock's tree (nil: `host.othersWorking()`); the owner's land passes the fields'
     /// look (`CommandRouter.fieldPaddockBusy`), which leaves out the paddock's Shepherd while it only waits. `run`: the
     /// daemon's run that writes the marker (`AndarLandMarker.daemon`), so its own start repair skips a live landing.
+    /// l4-12: `keepMarker`, the marker stays when the landing returns: the caller removes it once the andar's final state is
+    /// on disk (the router's `settle`), so a daemon dying in between finds it at its start.
     static func land(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, integrators: PaddockIntegrators,
                      host: some LoopHost, paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil,
+                     keepMarker: Bool = false,
                      wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                      now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                      nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) }) async -> Outcome {
@@ -112,7 +115,8 @@ enum AndarLand {
                         if case .blocked(let b) = o, b.kind == .integradorOcupado { return .busy(b) }
                         return .done(o)   // l4-10: a dirty tree (or git failing) ends it now
                     }
-                    return .done(await landing(andar: andar, paddock: paddock, precheck: precheck, rules: rules, daemonRoot: daemonRoot, host: host, run: run))
+                    return .done(await landing(andar: andar, paddock: paddock, precheck: precheck, rules: rules, daemonRoot: daemonRoot, host: host, run: run,
+                                               keepMarker: keepMarker))
                 }
                 switch turn {
                 case .done(let o): return o
@@ -154,7 +158,7 @@ enum AndarLand {
     }
 
     private static func landing(andar: Andar, paddock: Paddock, precheck: AndarPrecheck, rules: LandRules, daemonRoot: URL, host: some LoopHost,
-                                run: UUID?) async -> Outcome {
+                                run: UUID?, keepMarker: Bool) async -> Outcome {
         let dir = URL(fileURLWithPath: paddock.path), repo = URL(fileURLWithPath: paddock.repoRoot)
         func raw(_ args: [String], in d: URL = dir) async -> ProcessResult? { try? await host.laneGit(args, in: d) }
         func out(_ args: [String], in d: URL = dir) async -> String? {
@@ -171,11 +175,11 @@ enum AndarLand {
 
         // l4-8: marked before the tree is touched, so a daemon that dies mid-way finds it at its start (`AndarLandMarker.repair`)
         var marker = AndarLandMarker(andar: andar.id, paddockPath: paddock.path, branch: branch, baseCommit: precheck.baseCommit,
-                                     andarHead: precheck.andarHead, made: nil, daemon: run)
+                                     andarHead: precheck.andarHead, made: nil, daemon: run, tree: precheck.treeHash)
         guard marker.save(daemonRoot: daemonRoot) else {
             return .failed(tr("o marcador do landing não pôde ser gravado", "the landing's marker could not be written"))
         }
-        defer { AndarLandMarker.remove(andar.id, daemonRoot: daemonRoot) }
+        defer { if !keepMarker { AndarLandMarker.remove(andar.id, daemonRoot: daemonRoot) } }
         func undo(made: String?) async {
             await AndarLand.undo(made: made, branch: branch, base: precheck.baseCommit, andarHead: precheck.andarHead, in: dir, host: host)
         }
@@ -231,7 +235,8 @@ enum AndarLand {
 }
 
 /// l4-8: an andar's landing in progress in the paddock's tree, `<daemon root>/andar-landing/<andar id>.json` (0600):
-/// written before the tree is touched, removed once the landing kept or undid its result. One found at the daemon's
+/// written before the tree is touched, removed once the landing kept or undid its result (l4-12: the router's, only once the
+/// andar's final state is on disk). One found at the daemon's
 /// start is a landing cut off mid-way: `repair` brings the paddock back to its branch when that is safe, else leaves the
 /// tree alone and the andar `bloqueado` (`stuck`).
 struct AndarLandMarker: Codable, Sendable, Equatable {
@@ -243,6 +248,17 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     var made: String?
     /// l4-9: the daemon's run that is landing (`CommandRouter.andarRun`): its own start repair leaves it alone.
     var daemon: UUID? = nil
+    /// l4-12: the tree the pre-check tested (`AndarPrecheck.treeHash`): the repair keeps a `made` whose tree is this one.
+    var tree: String? = nil
+
+    /// l4-12: what the start repair did with a marker.
+    enum Repaired: Sendable, Equatable {
+        /// The paddock back on its branch (at `baseCommit` if `made` was its tip and not proven).
+        case back
+        /// `made` is the branch's tip and its tree the pre-check's: the landing happened, the andar is `aterrissado`.
+        case landed(String)
+        case blocked(AndarBlock)
+    }
 
     static func dir(daemonRoot: URL) -> URL { daemonRoot.appendingPathComponent("andar-landing") }
     static func file(_ andar: UUID, daemonRoot: URL) -> URL { dir(daemonRoot: daemonRoot).appendingPathComponent("\(andar.uuidString).json") }
@@ -277,43 +293,63 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
     /// rebase onto `baseCommit` from `andarHead` or `baseCommit`, a merge of `andarHead`; any other is `alien`, nothing
     /// touched); then `checkout <branch>` only on a clean tree whose HEAD is one of the marker's commits; else nothing
     /// touched and its andar returned with its block. l4-11: a branch whose tip is `made` (the tree guard may not have run)
-    /// is then reset to `baseCommit`; one built on `made`, or an undo that cannot run, is `land-interrompido`, untouched. Every marker is removed (an unreadable one too) and told in `log`,
-    /// but a live one (`live`: this daemon's own landing), left as it is. No marker: nothing done.
+    /// is then reset to `baseCommit`; one built on `made`, or an undo that cannot run, is `land-interrompido`, untouched.
+    /// l4-12: a tip at `made` whose tree is the marker's `tree` is kept (`.landed`, no undo). `persist` gets every result
+    /// (an empty list too) and writes the andares' states; only once it returns true are the markers removed, and never a
+    /// `land-interrompido` one (it stays until the owner resolves it). An unreadable marker is removed; each is told in
+    /// `log`; a live one (`live`: this daemon's own landing, or an andar already blocked by it) is left as it is.
+    @discardableResult
     static func repair(daemonRoot: URL, live: (AndarLandMarker) -> Bool = { _ in false },
                        log: (String) -> Void = { FileHandle.standardError.write(Data("collied: \($0)\n".utf8)) },
-                       git: @Sendable ([String], URL) async -> ProcessResult? = { try? await RouterLoopHost.loopGit($0, in: $1, profile: nil) }) async -> [(andar: UUID, block: AndarBlock)] {
+                       git: @Sendable ([String], URL) async -> ProcessResult? = { try? await RouterLoopHost.loopGit($0, in: $1, profile: nil) },
+                       persist: @Sendable ([(andar: UUID, result: Repaired)]) async -> Bool = { _ in true }) async -> [(andar: UUID, block: AndarBlock)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: dir(daemonRoot: daemonRoot), includingPropertiesForKeys: nil)) ?? []
-        var stuck: [(andar: UUID, block: AndarBlock)] = []
+        var found: [(andar: UUID, result: Repaired)] = [], done: [URL] = []
         for f in files.sorted(by: { $0.path < $1.path }) where f.pathExtension == "json" {
             guard let m = (try? Data(contentsOf: f)).flatMap({ try? JSONDecoder().decode(AndarLandMarker.self, from: $0) }) else {
                 try? FileManager.default.removeItem(at: f)
                 log("andar landing marker \(f.lastPathComponent) unreadable: removed"); continue
             }
             if live(m) { continue }
-            defer { try? FileManager.default.removeItem(at: f) }
-            if let b = await m.repaired(git: git) {
-                stuck.append((m.andar, b)); log("andar \(m.andar.uuidString): landing cut off; paddock left as is (see git status in \(m.paddockPath))")
-            } else { log("andar \(m.andar.uuidString): landing cut off; paddock back on \(m.branch)") }
+            let r = await m.repaired(git: git)
+            found.append((m.andar, r))
+            switch r {
+            case .back: log("andar \(m.andar.uuidString): landing cut off; paddock back on \(m.branch)"); done.append(f)
+            case .landed(let sha): log("andar \(m.andar.uuidString): landing cut off after it landed at \(sha.prefix(12)); kept"); done.append(f)
+            case .blocked(let b):
+                log("andar \(m.andar.uuidString): landing cut off; paddock left as is (see git status in \(m.paddockPath))")
+                if b.kind != .landInterrompido { done.append(f) }
+            }
         }
-        return stuck
+        guard await persist(found) else { return blocks(found) }
+        for f in done { try? FileManager.default.removeItem(at: f) }
+        return blocks(found)
     }
 
-    /// nil: the paddock back on its branch (at `baseCommit` if `made` was its tip); else the andar's block, the tree left as it is.
-    private func repaired(git: @Sendable ([String], URL) async -> ProcessResult?) async -> AndarBlock? {
+    private static func blocks(_ found: [(andar: UUID, result: Repaired)]) -> [(andar: UUID, block: AndarBlock)] {
+        found.compactMap { f -> (andar: UUID, block: AndarBlock)? in
+            guard case .blocked(let b) = f.result else { return nil }
+            return (f.andar, b)
+        }
+    }
+
+    /// The paddock back on its branch (at `baseCommit` if `made` was its unproven tip), `made` kept as landed, or the
+    /// andar's block, the tree left as it is.
+    private func repaired(git: @Sendable ([String], URL) async -> ProcessResult?) async -> Repaired {
         let d = URL(fileURLWithPath: paddockPath)
         func out(_ args: [String]) async -> String? {
             guard let r = await git(args, d), r.status == 0 else { return nil }
             return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard let g = await out(["rev-parse", "--absolute-git-dir"]) else { return Self.stuck }
+        guard let g = await out(["rev-parse", "--absolute-git-dir"]) else { return .blocked(Self.stuck) }
         func read(_ name: String) -> String? {
             (try? String(contentsOf: URL(fileURLWithPath: g).appendingPathComponent(name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let rebase = ["rebase-merge", "rebase-apply"].first { FileManager.default.fileExists(atPath: URL(fileURLWithPath: g).appendingPathComponent($0).path) }
         let mergeHead = await out(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
         // l4-9: only this landing's operation is aborted: the owner's own rebase or merge (its resolutions) stays
-        if let rebase, read("\(rebase)/onto") != baseCommit || !([andarHead, baseCommit].contains { $0 == read("\(rebase)/orig-head") }) { return Self.alien }
-        if let mergeHead, mergeHead != andarHead { return Self.alien }
+        if let rebase, read("\(rebase)/onto") != baseCommit || !([andarHead, baseCommit].contains { $0 == read("\(rebase)/orig-head") }) { return .blocked(Self.alien) }
+        if let mergeHead, mergeHead != andarHead { return .blocked(Self.alien) }
         if rebase != nil { _ = await git(["rebase", "--abort"], d) }
         if mergeHead != nil { _ = await git(["merge", "--abort"], d) }
         // l4-11: `made` on the branch is a commit the tree guard may never have checked: undone as `AndarLand.undo`, or blocked
@@ -321,26 +357,31 @@ struct AndarLandMarker: Codable, Sendable, Equatable {
         let onBase: Bool
         if let made, made != baseCommit, let tip {
             if tip != made, await git(["merge-base", "--is-ancestor", made, tip], d)?.status == 0 {
-                return interrupted(tr("a base andou depois dele", "the base moved on after it"))   // someone built on it: never reset
+                return .blocked(interrupted(tr("a base andou depois dele", "the base moved on after it")))   // someone built on it: never reset
             }
             onBase = tip == made
         } else { onBase = false }
         guard await out(["--literal-pathspecs", "status", "--porcelain", "--untracked-files=no"]) == "",
               let h = await out(["rev-parse", "HEAD"]), ([baseCommit, andarHead] + (made.map { [$0] } ?? [])).contains(h) else {
-            return onBase ? interrupted(tr("a árvore do cercado não está limpa", "the paddock's tree is not clean")) : Self.stuck
+            return onBase ? .blocked(interrupted(tr("a árvore do cercado não está limpa", "the paddock's tree is not clean"))) : .blocked(Self.stuck)
         }
         if await out(["symbolic-ref", "-q", "--short", "HEAD"]) != branch {
             guard await git(["checkout", "-q", branch], d)?.status == 0 else {
-                return onBase ? interrupted(tr("o checkout da branch falhou", "the branch's checkout failed")) : Self.stuck
+                return onBase ? .blocked(interrupted(tr("o checkout da branch falhou", "the branch's checkout failed"))) : .blocked(Self.stuck)
             }
         }
-        guard onBase, let made else { return nil }
+        guard onBase, let made else { return .back }
+        // l4-12: the tree guard's proof, made again: `made`'s tree is the pre-check's, so the landing is kept, not undone
+        if let tree, await out(["rev-parse", "--verify", "\(made)^{tree}"]) == tree,
+           await out(["rev-parse", "HEAD"]) == made, await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch {
+            return .landed(made)
+        }
         // only while HEAD and the branch are still `made` (the checkout above put HEAD on the branch)
         guard await out(["rev-parse", "HEAD"]) == made, await out(["symbolic-ref", "-q", "--short", "HEAD"]) == branch,
               await git(["reset", "-q", "--hard", baseCommit], d)?.status == 0, await out(["rev-parse", "HEAD"]) == baseCommit else {
-            return interrupted(tr("o reset para a base falhou", "the reset to the base failed"))
+            return .blocked(interrupted(tr("o reset para a base falhou", "the reset to the base failed")))
         }
-        return nil
+        return .back
     }
 
     /// l4-11: the block when `made` is on the base and the repair did not undo it.
@@ -365,7 +406,7 @@ enum AndarLandFlow {
     static let maxRedo = 2
 
     static func run(andar: Andar, paddock: Paddock, daemonRoot: URL, integrators: PaddockIntegrators, runner: some AndarCheckRunner, host: some LoopHost,
-                    paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil,
+                    paddockHost: (any LoopHost)? = nil, busy: (@Sendable () async -> String?)? = nil, run: UUID? = nil, keepMarker: Bool = false,
                     wait: Duration = FieldLand.paddockWait, poll: Duration = .seconds(2),
                     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                     nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) },
@@ -386,7 +427,7 @@ enum AndarLandFlow {
             case let other: return .precheck(other)
             }
             switch await AndarLand.land(andar: andar, paddock: paddock, precheck: p, rules: rules, daemonRoot: daemonRoot, integrators: integrators,
-                                        host: host, paddockHost: paddockHost, busy: busy, run: run, wait: wait, poll: poll, now: now, nap: nap) {
+                                        host: host, paddockHost: paddockHost, busy: busy, run: run, keepMarker: keepMarker, wait: wait, poll: poll, now: now, nap: nap) {
             case .landed(let sha): return .landed(sha: sha, precheck: p)
             case .redo: continue
             case .blocked(let b): return .blocked(b)

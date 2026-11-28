@@ -20,6 +20,8 @@ extension CommandRouter {
                                         "the andar '\(a.name)' is \(a.state.label): only an active or blocked andar becomes ready"))
             }
             try await persist()
+            // l4-12: the owner's `ready` resolves a `land-interrompido`: its marker goes once the state is on disk
+            if owner { AndarLandMarker.remove(a.id, daemonRoot: config.paths.root) }
             return landReply(a.id, verdict: nil, message: tr("andar '\(a.name)' pronto", "andar '\(a.name)' ready"))
         case "andar.cancel":
             guard andarLandTasks[a.id] != nil else {
@@ -72,18 +74,36 @@ extension CommandRouter {
     /// tree (`AndarLandMarker`) is repaired, or its andar `bloqueado` with the tree left as it is.
     /// l4-9: it runs before any client can authenticate (`Daemon.start`); even so a live flow of this daemon (its task,
     /// or its marker by `andarRun`) is no crash: neither repaired nor put back to `pronto`.
+    /// l4-12: the markers go only after the states are on disk (`AndarLandMarker.repair`'s `persist`); an andar already
+    /// `bloqueado(land-interrompido)` keeps its marker and is not repaired again until the owner resolves it.
     func resetAndaresLeftChecking() async {
-        var changed = false
         let run = andarRun, flowing = Set(andarLandTasks.keys)
-        for (id, b) in await AndarLandMarker.repair(daemonRoot: config.paths.root, live: { $0.daemon == run || flowing.contains($0.andar) }) {
-            guard andarLandTasks[id] == nil, let i = ws.andares.firstIndex(where: { $0.id == id }) else { continue }
+        let held = Set(ws.andares.filter { $0.state == .bloqueado && $0.blockedReason?.kind == .landInterrompido }.map(\.id))
+        await AndarLandMarker.repair(daemonRoot: config.paths.root, live: { $0.daemon == run || flowing.contains($0.andar) || held.contains($0.andar) },
+                                     persist: { [self] found in await self.settleRepairs(found) })
+    }
+
+    /// The start's states from the repair's results, then `verificando` back to `pronto`, persisted. false: not on disk.
+    private func settleRepairs(_ found: [(andar: UUID, result: AndarLandMarker.Repaired)]) async -> Bool {
+        var changed = false, orphans: [UUID] = []
+        for (id, r) in found {
+            guard andarLandTasks[id] == nil, let i = ws.andares.firstIndex(where: { $0.id == id }) else {
+                if andarLandTasks[id] == nil { orphans.append(id) }   // ponytail: an andar gone keeps no marker, its block has no one to show
+                continue
+            }
             if ws.andares[i].state == .pronto { _ = ws.andares[i].go(.verificando) }   // `recoverAndares` moved it from there
-            changed = AndarLand.block(b, on: &ws.andares[i]) || changed
+            switch r {
+            case .back: break
+            case .landed: changed = ws.andares[i].go(.aterrissado) || changed
+            case .blocked(let b): changed = AndarLand.block(b, on: &ws.andares[i]) || changed
+            }
         }
         for i in ws.andares.indices where ws.andares[i].state == .verificando && andarLandTasks[ws.andares[i].id] == nil {
             changed = ws.andares[i].go(.pronto) || changed
         }
-        if changed { try? await persist() }
+        if changed { do { try await persist() } catch { return false } }
+        for id in orphans { AndarLandMarker.remove(id, daemonRoot: config.paths.root) }
+        return true
     }
 
     /// The andar `id` moved to `next` (`go`'s rules; already there is fine), with `precheck` when given, and its event.
@@ -114,7 +134,7 @@ extension CommandRouter {
         moveAndar(id, .verificando)
         try await persist()
         if let b = await AndarLand.gates(andar: a, paddock: p, rules: rules, daemonRoot: config.paths.root) {
-            return try await settle(id, .blocked(b))   // no pre-check spent; the last one kept
+            return try await settle(id, .blocked(b), marker: owner)   // no pre-check spent; the last one kept
         }
         // l4-10: one Shepherd for the busy look, the hosts and the runner, sandboxed or not (only the runner needs a profile)
         let shepherdId = landShepherd(paddock: p.id, caller: shepherd)
@@ -149,7 +169,7 @@ extension CommandRouter {
             .flatMap { $0.status == 0 ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
         if let pc = a.precheck, let head, pc.matches(base: land.baseCommit, head: head, mode: rules.mode) {
             switch await AndarLand.land(andar: a, paddock: p, precheck: pc, rules: rules, daemonRoot: config.paths.root,
-                                        integrators: integrators, host: host, paddockHost: paddockHost, busy: busy, run: run) {
+                                        integrators: integrators, host: host, paddockHost: paddockHost, busy: busy, run: run, keepMarker: true) {
             case .landed(let sha): out = .landed(sha: sha, precheck: pc)
             case .redo: out = nil
             case .blocked(let b): out = .blocked(b)
@@ -157,13 +177,14 @@ extension CommandRouter {
             }
         }
         if out == nil { out = await AndarLandFlow.run(andar: a, paddock: p, daemonRoot: config.paths.root, integrators: integrators, runner: runner, host: host,
-                                                    paddockHost: paddockHost, busy: busy, run: run) }
-        return try await settle(id, out ?? .failed("internal"))
+                                                    paddockHost: paddockHost, busy: busy, run: run, keepMarker: true) }
+        return try await settle(id, out ?? .failed("internal"), marker: true)
     }
 
     /// The andar's state from `out`, persisted, and the reply. Decision: a flow that failed without a block reason (git, the
-    /// runner, cancelled) puts the andar back to `pronto` and is an error, the last green pre-check kept.
-    private func settle(_ id: UUID, _ out: AndarLandFlow.Outcome) async throws -> JSONValue {
+    /// runner, cancelled) puts the andar back to `pronto` and is an error, the last green pre-check kept. l4-12: `marker`
+    /// (the owner's flow), the andar's landing marker is removed only once the state is on disk.
+    private func settle(_ id: UUID, _ out: AndarLandFlow.Outcome, marker: Bool = false) async throws -> JSONValue {
         var reply: JSONValue?, failure: ProtocolError?
         switch out {
         case .landed(let sha, let p):
@@ -186,6 +207,7 @@ extension CommandRouter {
             failure = ProtocolError(code: .internal, message: "internal: unexpected pre-check outcome")
         }
         try await persist()
+        if marker { AndarLandMarker.remove(id, daemonRoot: config.paths.root) }
         if let failure { throw failure }
         return reply ?? .null
     }

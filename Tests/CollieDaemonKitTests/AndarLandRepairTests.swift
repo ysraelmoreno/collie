@@ -133,7 +133,7 @@ private struct Repo {
             #expect(try await r.head(r.paddockDir) == owner, "\(mode)")
             #expect(try await r.status() == "", "\(mode)")
             #expect(try await git(r.paddockDir, "merge-base", "--is-ancestor", made, owner) == "")
-            #expect(r.markers().isEmpty)
+            #expect(r.markers() == ["\(a.id.uuidString).json"], "l4-12: kept until the owner resolves it")
             let x = r.afterStart(a, out)
             #expect(x.state == .bloqueado && x.blockedReason?.kind == .landInterrompido)
             #expect(x.blockedReason?.message.contains("git log") == true && x.blockedReason?.message.contains(String(made.prefix(12))) == true,
@@ -187,10 +187,11 @@ private struct Repo {
         try await r.commit("owner.txt", "o\n", in: r.paddockDir)
         let owner = try await r.tip()
         let first = await r.repair(), second = await r.repair()
-        #expect(first.first?.block.kind == .landInterrompido && second.isEmpty)
+        // l4-12: the marker stays, so the second repair finds the same block, nothing touched
+        #expect(first.first?.block.kind == .landInterrompido && second.first?.block == first.first?.block)
         #expect(try await r.tip() == owner)
         #expect(try await r.status() == "")
-        #expect(r.markers().isEmpty)
+        #expect(r.markers().count == 1)
     }
 
     @Test func theNewReasonKeepsItsDiskForm() throws {

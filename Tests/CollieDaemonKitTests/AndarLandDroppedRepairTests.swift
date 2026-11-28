@@ -177,7 +177,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             let (base, _) = try await r.cutOff()
             try await r.drop()
             try await r.restart()
-            #expect(!r.hasMarker && (try r.tip()) == base)
+            #expect(try !r.hasMarker && r.tip() == base)
             try r.git(r.f.paddock, "checkout", "-q", "--detach", base)
             try await r.restart()
             #expect(!r.hasMarker)

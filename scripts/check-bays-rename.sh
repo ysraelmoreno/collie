@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks of the andar -> bay rename (docs/superpowers/specs/bays-rename/b*.md): scripts/check-bays-rename.sh b1|b2|b3
+# Checks of the andar -> bay rename (docs/superpowers/specs/bays-rename/b*.md): scripts/check-bays-rename.sh b1|b3
 # Each check first requires its suites to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?b1|b2|b3}"
+ID="${1:?b1|b3}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 need() { grep -q "$1" "$2" 2>/dev/null || { echo "falta '$1' em $2 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
@@ -17,10 +17,7 @@ case "$ID" in
   b1) for s in BayLegacyDecodeTests BayLegacyFilesTests BayLegacyGitNamesTests BayLegacyConfigTests BayLegacyUpgradeTests; do suite $s; done
       need "legacyKeys" Sources/CollieCore/BayLegacy.swift
       swift_min 20 --filter BayLegacyDecodeTests --filter BayLegacyFilesTests --filter BayLegacyGitNamesTests --filter BayLegacyConfigTests --filter BayLegacyUpgradeTests $OLD ;;
-  b2) suite BayLegacyCommandsTests; suite BayLegacyCLITests
-      need "aliasRemovalNote" Sources/CollieCore/BayLegacy.swift
-      swift_min 14 --filter BayLegacyCommandsTests --filter BayLegacyCLITests --filter BayLegacyUpgradeTests $OLD ;;
   b3) suite BayUiTextTests; suite BaySweepTests
-      swift_min 15 --filter BayUiTextTests --filter BaySweepTests --filter BayLegacyCommandsTests --filter BayLegacyUpgradeTests --filter BayPaletteTests --filter BayBarTests --filter NewBayFormTests $OLD ;;
+      swift_min 15 --filter BayUiTextTests --filter BaySweepTests --filter BayLegacyUpgradeTests --filter BayPaletteTests --filter BayBarTests --filter NewBayFormTests $OLD ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

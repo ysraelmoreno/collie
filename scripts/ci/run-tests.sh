@@ -123,7 +123,7 @@ reap() { for p in $(orphans); do [[ "$before" == *" $p "* ]] || kill -KILL "$p" 
 esc() { sed 's/[][\.*^$()+?{}|]/\\&/g' <<< "$1"; }
 
 # the quarantine lane: run.txt holds every test an entry matches; pass 1 runs them all in one serial process, passes 2
-# and 3 only those not yet passed. A test passed when its log has "✔ Test <name> passed" (ponytail: by function name, so
+# and 3 only those not yet passed. A test passed when its log has "<SUMMARY_MARK> Test <name> passed" (✔, or ━ with a known issue) (ponytail: by function name, so
 # two quarantined tests with the same name in different suites would share a verdict; none do today)
 if [ "$CI_LANE" = flaky ]; then
     grep -E -- "$(IFS='|'; echo "${flaky[*]:-^$}")" "$OUT/run.txt" > "$OUT/flaky.txt" || true

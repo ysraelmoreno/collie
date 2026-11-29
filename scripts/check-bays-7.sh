@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the bays wave 7 (docs/superpowers/specs/bays-7/d7-*.md): scripts/check-bays-7.sh d7-1|d7-2
+# Checks of the bays wave 7 (docs/superpowers/specs/bays-7/d7-*.md): scripts/check-bays-7.sh d7-1|d7-2|d7-3
 # Each check first requires its suite to exist (a --filter that matches no test passes by itself), then a minimum test count.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,5 +19,7 @@ case "$ID" in
   d7-2) suite FieldLandHoldClientDeathTests
         ! grep -rq 'fieldLandHolds' Sources || { echo "fieldLandHolds ainda existe (spec d7-2)" >&2; exit 1; }
         swift_min 6 --filter FieldLandHoldClientDeathTests --filter FieldLandTests --filter BayShepherdSelfBusyTests ;;
+  d7-3) suite SystemProxyOwnershipRecoveryTests
+        swift_min 8 --filter SystemProxyOwnershipRecoveryTests --filter SystemProxyOwnershipTests --filter NetworkSystemProxyStageTests --filter NetworkServiceTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

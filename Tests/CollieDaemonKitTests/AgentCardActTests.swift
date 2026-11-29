@@ -186,7 +186,7 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
 
     @Test func noticeLineIsDataWithACleanCutTitle() throws {
         var r = registry()
-        let title = "Rev\u{202E}isão\u{07}" + String(repeating: "x", count: 90)
+        let title = #"Rev\u202Eisão\u0007"# + String(repeating: "x", count: 90)   // JSON escapes: a raw control is bad JSON
         let spec = #"{"v":1,"kind":"card","title":"\#(title)","nodes":[{"id":"b","type":"buttons","actions":[{"id":"g","label":"Ir","do":"notify-agent"}]}]}"#
         let c = try #require(shown(&r, spec))
         let e = try #require(event(r.act(id: c.id, node: "b", action: "notify-agent", values: nil)))
@@ -293,7 +293,7 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
     @Test func cliRewritesEvent() {
         #expect(AgentCardFile.cliArgv(["ui", "event", "12"]) == ["card", "event", "12"])
         let parsed = try? ArgvParser.parse(AgentCardFile.cliArgv(["ui", "event", "12"]))
-        #expect(parsed?.command == "card.event" && parsed?.args == ["seq": .number(12)])
+        #expect(parsed?.command == "card.event" && parsed?.args == ["seq": .string("12")])   // num() reads either
         #expect(Commands.all.first { $0.name == "card.act" }?.exposedToMCP == false)
     }
 }

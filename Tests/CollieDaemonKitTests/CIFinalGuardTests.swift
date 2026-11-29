@@ -25,6 +25,19 @@ import Foundation
         #expect(p.terminationStatus == 0, "git \(args)")
         return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
+    /// b29401df: the c9-4 spec commit, the base this task started from. The CI checkout is shallow (one commit), so the
+    /// tests that diff against it run only when it exists (c10-1): disabled without the history, never green by mistake.
+    static let base = "b29401df"
+    /// `git cat-file -e <sha>^{commit}` exits 0: the condition of every test that diffs against a fixed commit.
+    static func hasCommit(_ sha: String) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", root.path, "cat-file", "-e", "\(sha)^{commit}"]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return false }  // no git to ask: the history is not there either
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
 
     @Test func occupyToleratesAPortAlreadyTaken() throws {
         let f = try Self.slice(Self.text("FigcraftServerTests.swift"), "func occupy(", "\n}\n")
@@ -49,7 +62,10 @@ import Foundation
     @Test func sharedCommitHelperUnchanged() throws {
         let h = try Self.slice(Self.text("PaddockManagerTests.swift"), "func commit(_ file: String", "\n}\n")
         #expect(h.contains(#"sh(["add", "."], dir)"#), "\(h)")
-        // b29401df: the c9-4 spec commit, the base this task started from
+    }
+
+    @Test(.enabled(if: CIFinalGuardTests.hasCommit(CIFinalGuardTests.base), "needs the git history (b29401df)"))
+    func sharedCommitHelperUnchangedSinceBase() throws {
         #expect(try Self.git(["diff", "b29401df", "--", "Tests/CollieDaemonKitTests/PaddockManagerTests.swift"]).isEmpty)
     }
 
@@ -69,6 +85,10 @@ import Foundation
 
     @Test func sourcesUnchanged() throws {
         #expect(try Self.git(["diff", "--name-only", "HEAD", "--", "Sources"]).isEmpty)
+    }
+
+    @Test(.enabled(if: CIFinalGuardTests.hasCommit(CIFinalGuardTests.base), "needs the git history (b29401df)"))
+    func sourcesUnchangedSinceBase() throws {
         #expect(try Self.git(["diff", "--name-only", "b29401df", "HEAD", "--", "Sources"]).isEmpty)
     }
 }

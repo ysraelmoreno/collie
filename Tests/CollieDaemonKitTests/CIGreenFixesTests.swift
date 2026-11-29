@@ -45,9 +45,9 @@ import Foundation
         }
     }
 
-    @Test func theShardsStayThreeAndSerial() throws {
+    @Test func theShardsAreFourAndSerial() throws {
         let s = try Self.read("scripts/ci/run-tests.sh")
-        #expect(s.contains("SHARDS=\"${SHARDS:-3}\""))
+        #expect(s.contains("SHARDS=\"${SHARDS:-4}\""))
         #expect(s.contains("--no-parallel"))
     }
 }

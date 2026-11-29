@@ -1,6 +1,6 @@
 #!/bin/bash
 # The CI test run, with a verdict that depends on the code only. Run after `swift build --build-tests`:
-#   scripts/ci/run-tests.sh            (SHARDS=3, logs in $OUT, default a temp dir)
+#   scripts/ci/run-tests.sh            (SHARDS=4, logs in $OUT, default a temp dir)
 #
 # Why not a bare `swift test`: its exit code is the test process's, and that process can end early. Run 44660112287
 # went green with 237 recorded issues because the process exited 0 mid-run (no "Test run with N tests" line), and
@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 SWIFT="${SWIFT:-swift}"             # the test replaces it
 SKIP_FILE="${SKIP_FILE:-scripts/ci/ci-skip.txt}"
-SHARDS="${SHARDS:-3}"
+SHARDS="${SHARDS:-4}"
 OUT="${OUT:-$(mktemp -d)}"
 mkdir -p "$OUT"
 fail() { echo "run-tests: $*" >&2; exit 1; }

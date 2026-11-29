@@ -75,31 +75,23 @@ extension CommandRouter {
         // the fetch URL (not the push one): it names the provider; parsing drops any credential
         let fetch = await out(["remote", "get-url", remote]).flatMap(GitRemote.parse)
 
-        // f6-1: the repo's hooks run only from `<common>/hooks` (closed to the agent's sandbox); that dir is then pinned by
-        // `-c core.hooksPath` so config changed after this check can't redirect it. Any other dir: the push runs without hooks.
-        // Decision: `hooksIgnored` only when the ignored dir exists (no folder, no hook skipped, nothing to warn about).
-        // Decision: both calls pass `config`, which replaces an inherited GIT_CONFIG_* list (a daemon started from a
-        // terminal whose env carries the harness's core.hooksPath): the lookup and the push read the repository's config.
+        // f6-4: the push never runs a repository hook (GitRunner's `core.hooksPath=/dev/null`), not even `<common>/hooks`:
+        // the usual managers put there a fixed shim that runs what the working tree says (`.pre-commit-config.yaml`,
+        // `lefthook.yml`, `package.json`, `npm test`), which the agent edits, and this push runs outside the sandbox with
+        // the owner's keys. Decision: the owner is warned (`hooksIgnored`) whenever the repo has a hook a plain push would run.
+        // Decision: `config` replaces an inherited GIT_CONFIG_* list (a daemon started from a terminal whose env carries
+        // the harness's core.hooksPath), so the lookup reads the repository's own config.
         let pushConfig = [("push.followTags", "false"), ("push.recurseSubmodules", "no")]
-        let where_: ProcessResult? = try? await GitRunner.$sandbox.withValue(nil) {
-            try await GitRunner.run(["rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-common-dir"],
-                                    in: dir, timeout: .seconds(10), config: pushConfig, repoHooks: true)
-        }
-        var paths: [String] = []
-        if let where_, where_.status == 0 { paths = where_.stdout.split(separator: "\n").map(String.init) }
-        let hooksDir = paths.first ?? ""
-        let trusted = paths.count == 2 && BayPRHooks.trusted(hooksDir: hooksDir, commonDir: paths[1])
-        let pinned = trusted ? BayPRHooks.real(hooksDir).map { ["-c", "core.hooksPath=\($0)"] } ?? [] : []
-        let hooksIgnored = !trusted && !hooksDir.isEmpty && FileManager.default.fileExists(atPath: hooksDir)
-            ? tr("os hooks do repositório (\(hooksDir)) ficam fora do .git e não foram executados; rode-os você no terminal",
-                 "the repository's hooks (\(hooksDir)) sit outside .git and were not run; run them yourself in the terminal")
+        let hooksIgnored = await Self.repoHasHooks(in: dir, config: pushConfig)
+            ? tr("os hooks do repositório não foram executados no push do Collie (eles rodam código do projeto fora do sandbox); rode-os você no terminal antes de publicar",
+                 "the repository's hooks were not run by Collie's push (they run the project's code outside the sandbox); run them yourself in the terminal before publishing")
             : nil
 
         let pushed: ProcessResult
         do {
             pushed = try await GitRunner.$sandbox.withValue(nil) {
-                try await GitRunner.run(pinned + ["push", remote, "refs/heads/\(branch):refs/heads/\(branch)"],
-                                        in: dir, timeout: .seconds(120), config: pushConfig, cap: Self.bayPushCap, repoHooks: trusted)
+                try await GitRunner.run(["push", remote, "refs/heads/\(branch):refs/heads/\(branch)"],
+                                        in: dir, timeout: .seconds(120), config: pushConfig, cap: Self.bayPushCap)
             }
         } catch { throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)") }
         let raw = pushed.stderr + "\n" + pushed.stdout
@@ -112,13 +104,14 @@ extension CommandRouter {
         let rejection = PushOutput.rejection(in: raw)
         if case .protected(let line) = rejection {
             ws.bays[i].state = .bloqueado
-            ws.bays[i].blockedReason = BayBlock(.baseProtegida, detail: [PushOutput.shown(line, limit: 500)])
+            // f6-4: `line` is already redacted, then cut (`PushOutput.rejection`)
+            ws.bays[i].blockedReason = BayBlock(.baseProtegida, detail: [line])
             ws.bays[i].decision = nil
             let b = ws.bays[i], hub = hub
             try await persist()
             Task { await hub.emit(.bay(b)) }
-            throw ProtocolError(code: .conflict, message: tr("o servidor recusou o push (branch protegida): \(PushOutput.shown(line, limit: 500))",
-                                                             "the server refused the push (protected branch): \(PushOutput.shown(line, limit: 500))"))
+            throw ProtocolError(code: .conflict, message: tr("o servidor recusou o push (branch protegida): \(line)",
+                                                             "the server refused the push (protected branch): \(line)"))
         }
         guard rejection == nil, pushed.status == 0 else {
             throw ProtocolError(code: .unavailable, message: tr("o push não foi aceito:\n\(shown)", "the push was not accepted:\n\(shown)"))
@@ -152,5 +145,33 @@ extension CommandRouter {
         if let remotePage { o["remotePage"] = .string(remotePage) }
         if let hooksIgnored { o["hooksIgnored"] = .string(hooksIgnored) }
         return .object(o)
+    }
+
+    /// f6-4: the repo has a hook a plain `git push` would run: an executable `pre-push` or `reference-transaction` in
+    /// `<common>/hooks`, or a configured `core.hooksPath` (any scope but this command's `-c`) naming an existing folder
+    /// (relative to the working tree, as git reads it). Decision: a configured folder counts whatever it holds.
+    static func repoHasHooks(in dir: URL, config: [(String, String)]) async -> Bool {
+        func git(_ args: [String]) async -> String {
+            let r = try? await GitRunner.$sandbox.withValue(nil) {
+                try await GitRunner.run(args, in: dir, timeout: .seconds(10), config: config)
+            }
+            return r?.status == 0 ? r?.stdout ?? "" : ""
+        }
+        let fm = FileManager.default
+        let common = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !common.isEmpty, ["pre-push", "reference-transaction"].contains(where: {
+            fm.isExecutableFile(atPath: URL(fileURLWithPath: common).appendingPathComponent("hooks/\($0)").path)
+        }) { return true }
+        // `--show-scope` lines are `<scope>\t<value>`; the last one outside `command` wins, as git reads it
+        let set = await git(["config", "--show-scope", "--type=path", "--get-all", "core.hooksPath"])
+            .split(separator: "\n").compactMap { l -> String? in
+                let p = l.split(separator: "\t", maxSplits: 1)
+                return p.count == 2 && p[0] != "command" ? String(p[1]) : nil
+            }.last
+        guard let set, !set.isEmpty else { return false }
+        let top = await git(["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = set.hasPrefix("/") ? set : URL(fileURLWithPath: top.isEmpty ? dir.path : top).appendingPathComponent(set).path
+        var isDir: ObjCBool = false
+        return fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
 }

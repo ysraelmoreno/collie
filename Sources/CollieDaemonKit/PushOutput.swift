@@ -72,12 +72,16 @@ enum PushOutput {
             let isRejected = lead.hasPrefix("! [remote rejected]") || lead.hasPrefix("! [rejected]")
             let isError = low.hasPrefix("error:") || low.hasPrefix("fatal:")
             guard isRemote || isRejected || isError else { continue }
-            if isProtected(line) { return .protected(RerailText.clean(line, max: 500)) }
+            if isProtected(line) { return .protected(cut(line)) }
             let remoteError = isRemote && low.contains("error:")
-            if first == nil, isRejected || isError || remoteError { first = RerailText.clean(line, max: 500) }
+            if first == nil, isRejected || isError || remoteError { first = cut(line) }
         }
         return first.map(Rejection.other)
     }
+
+    /// f6-4: a server line as it is stored and shown: credentials masked (`shown`) before the cut at 500, so a
+    /// `https://u:TOKEN@` crossing character 500 never loses its `@` and leaks part of the token.
+    static func cut(_ line: String) -> String { RerailText.clean(shown(line, limit: 500), max: 500) }
 
     /// `scheme://user:token@` → `scheme://***@` (the userinfo of any URL in the text): the same matches as the old
     /// `([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@`, found by one linear pass (f6-2: that regex was O(n²) on a long line

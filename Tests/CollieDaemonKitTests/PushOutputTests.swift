@@ -184,4 +184,23 @@ import CollieCore
             #expect(!PushOutput.shown(out, limit: limit).contains(token))
         }
     }
+
+    /// f6-4: the mask runs before the cut at 500. The token starts at character 490 and ends past 500, so a cut first
+    /// would keep `https://u:` and 10 characters of it with no `@` left for the redaction to find.
+    @Test(arguments: ["remote: error: GH006: Protected branch update failed ", "remote: error: disk quota "])
+    func rejectionMasksBeforeTheCut(_ head: String) throws {
+        let token = "Qz7VkSECRETt9xLmWq"
+        let pad = String(repeating: "a", count: 490 - head.count - " https://u:".count)
+        let text = head + pad + " https://u:" + token + "@host.example/acme/app.git"
+        let at = try #require(text.range(of: token))
+        #expect(text.distance(from: text.startIndex, to: at.lowerBound) == 490)
+        let line: String
+        switch PushOutput.rejection(in: text) {
+        case .protected(let l)?, .other(let l)?: line = l
+        case nil: Issue.record("no rejection"); return
+        }
+        #expect(line.contains("GH006") || line.contains("disk quota"))
+        let chars = Array(token)
+        for k in 0...(chars.count - 4) { #expect(!line.contains(String(chars[k..<(k + 4)])), "\(line)") }
+    }
 }

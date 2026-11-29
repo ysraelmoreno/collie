@@ -291,19 +291,19 @@ private func obj(_ out: Response) -> [String: JSONValue] {
         }
     }
 
-    @Test func localPrePushRefusalShownNotBypassed() async throws {
+    /// f6-4: the push runs with `core.hooksPath=/dev/null` (no repository hook, not even a refusing one), never `--no-verify`.
+    @Test func localPrePushNeverRunsHooksOff() async throws {
         try await withRig { r in
             try await r.makeBay()
             try r.git(["config", "core.hooksPath", r.hooks.path])
             try r.hook(r.hooks.appendingPathComponent("pre-push"), "echo 'refused by the pre-push hook' >&2; exit 1")
-            let before = try #require(await r.bay())
             let fake = try r.fakeGit(failOnPush: false)
             let out = await GitRunner.$testExecutable.withValue(fake.exe) { await r.d.router.prTestsAdmin(r.request("admin.bay.pr", "x")) }
-            #expect(!out.ok && out.error?.message.contains("refused by the pre-push hook") == true, "\(out)")
-            #expect(await r.bay() == before)
-            #expect(try await r.refs().isEmpty)
+            #expect(out.ok, "\(out)")
+            #expect(try await r.refs().count == 1)
             let pushes = Rig.pushes(fake.log)
-            #expect(pushes.count == 1 && !pushes[0].contains("--no-verify") && pushes[0].hasSuffix("push origin refs/heads/collie/bay/x:refs/heads/collie/bay/x"), "\(pushes)")
+            #expect(pushes.count == 1 && !pushes[0].contains("--no-verify") && pushes[0].hasPrefix("-c core.hooksPath=/dev/null ")
+                    && pushes[0].hasSuffix("push origin refs/heads/collie/bay/x:refs/heads/collie/bay/x"), "\(pushes)")
         }
     }
 
@@ -450,9 +450,27 @@ private func obj(_ out: Response) -> [String: JSONValue] {
     }
 }
 
-/// f6-1: the owner's push runs only `<common>/hooks`, never a `core.hooksPath` the agent writes (spec bays-6/f6-1).
-extension BayPRHooksTests {
-    @Test func huskyPrePushInTheWorkingTreeNeverRuns() async throws {
+/// f6-4: the owner's push never runs a repository hook, wherever it sits (spec bays-6/f6-4).
+extension BayPRNoHooksTests {
+    private func warned(_ out: Response) -> Bool {
+        guard case .string(let w)? = obj(out)["hooksIgnored"] else { return false }
+        return w.contains("não foram executados") || w.contains("were not run")
+    }
+
+    @Test func commonHooksPrePushNeverRuns() async throws {
+        try await withRig { r in
+            try await r.makeBay()
+            let sentinel = r.f.home.appendingPathComponent("common-ran")
+            try r.hook(r.hooks.appendingPathComponent("pre-push"), "touch '\(sentinel.path)'")
+            let out = try await r.admin()
+            #expect(out.ok, "\(out)")
+            #expect(!FileManager.default.fileExists(atPath: sentinel.path))
+            #expect(warned(out), "\(out)")
+            #expect(try await r.refs() == ["refs/heads/collie/bay/x \(try await r.head())"])
+        }
+    }
+
+    @Test func huskyPrePushNeverRuns() async throws {
         try await withRig { r in
             try await r.makeBay()
             let sentinel = r.f.home.appendingPathComponent("husky-ran")
@@ -461,31 +479,80 @@ extension BayPRHooksTests {
             let out = try await r.admin()
             #expect(out.ok, "\(out)")
             #expect(!FileManager.default.fileExists(atPath: sentinel.path))
-            guard case .string(let w)? = obj(out)["hooksIgnored"] else { Issue.record("no hooksIgnored: \(out)"); return }
-            #expect(w.contains(".husky"), "\(w)")
+            #expect(warned(out), "\(out)")
             #expect(try await r.refs().count == 1)
         }
     }
 
-    @Test func commonHooksPrePushRuns() async throws {
+    @Test func shimReadingPackageJsonNeverRuns() async throws {
         try await withRig { r in
             try await r.makeBay()
-            let sentinel = r.f.home.appendingPathComponent("common-ran")
-            try r.hook(r.hooks.appendingPathComponent("pre-push"), "touch '\(sentinel.path)'")
+            let sentinel = r.f.home.appendingPathComponent("shim-ran")
+            try #"{"scripts":{"prepush":"touch '\#(sentinel.path)'"}}"#
+                .write(to: r.f.paddock.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+            try r.hook(r.hooks.appendingPathComponent("pre-push"),
+                       #"cmd=$(sed -n 's/.*"prepush":"\(.*\)".*/\1/p' package.json); sh -c "$cmd""#)
             let out = try await r.admin()
             #expect(out.ok, "\(out)")
-            #expect(FileManager.default.fileExists(atPath: sentinel.path))
-            #expect(obj(out)["hooksIgnored"] == nil, "\(out)")
+            #expect(!FileManager.default.fileExists(atPath: sentinel.path))
+            #expect(warned(out), "\(out)")
         }
     }
 
-    @Test func trustedPrePushFailureFailsThePush() async throws {
+    @Test func referenceTransactionNeverRuns() async throws {
         try await withRig { r in
             try await r.makeBay()
-            try r.hook(r.hooks.appendingPathComponent("pre-push"), "echo 'trusted hook says no' >&2; exit 1")
+            let sentinel = r.f.home.appendingPathComponent("reftx-ran")
+            try r.hook(r.hooks.appendingPathComponent("reference-transaction"), "touch '\(sentinel.path)'")
             let out = try await r.admin()
-            #expect(!out.ok && out.error?.message.contains("trusted hook says no") == true, "\(out)")
-            #expect(try await r.refs().isEmpty)
+            #expect(out.ok, "\(out)")
+            #expect(!FileManager.default.fileExists(atPath: sentinel.path))
+            #expect(warned(out), "\(out)")
+        }
+    }
+
+    @Test func failingPrePushDoesNotStopThePush() async throws {
+        try await withRig { r in
+            try await r.makeBay()
+            try r.hook(r.hooks.appendingPathComponent("pre-push"), "echo 'hook says no' >&2; exit 1")
+            let out = try await r.admin()
+            #expect(out.ok && warned(out), "\(out)")
+            #expect(try await r.refs().count == 1)
+        }
+    }
+
+    @Test func noHookNoWarning() async throws {
+        try await withRig { r in
+            try await r.makeBay()
+            let out = try await r.admin()
+            #expect(out.ok, "\(out)")
+            #expect(obj(out)["hooksIgnored"] == nil, "\(out)")
+            #expect(try await r.refs().count == 1)
+        }
+    }
+
+    /// The token starts at character 490 of the server's line and ends past 500: a cut before the mask keeps
+    /// `https://u:` + 10 characters of it with no `@`, which no redaction then finds.
+    @Test func protectedLineTokenAcrossTheCutNeverStored() async throws {
+        try await withRig { r in
+            try await r.makeBay()
+            let token = "Qz7VkSECRETt9xLmWq"
+            let head = "error: GH006: Protected branch update failed "
+            let pad = String(repeating: "a", count: 490 - "remote: ".count - head.count - " https://u:".count)
+            let line = head + pad + " https://u:" + token + "@host.example/acme/app.git"
+            #expect(("remote: " + line).range(of: token).map { ("remote: " + line).distance(from: ("remote: " + line).startIndex, to: $0.lowerBound) } == 490)
+            try r.preReceive("printf '%s\\n' '\(line)'; exit 1")
+            let out = try await r.admin()
+            let message = out.error?.message ?? ""
+            #expect(!out.ok && message.contains("GH006"), "\(out)")
+            let a = try #require(await r.bay())
+            let detail = a.blockedReason?.detail.joined(separator: "\n") ?? ""
+            #expect(a.blockedReason?.kind == .baseProtegida && detail.contains("GH006"), "\(detail)")
+            let chars = Array(token)
+            for k in 0...(chars.count - 4) {
+                let piece = String(chars[k..<(k + 4)])
+                #expect(!detail.contains(piece) && !message.contains(piece), "\(piece): \(detail) | \(message)")
+            }
         }
     }
 }

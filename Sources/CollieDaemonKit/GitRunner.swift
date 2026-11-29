@@ -15,7 +15,7 @@ enum GitRunner {
     /// hold `=`, which `-c key=value` would split).
     static func run(_ args: [String], in dir: URL, timeout: Duration = .seconds(120),
                     executable: URL = URL(fileURLWithPath: "/usr/bin/git"), config: [(String, String)] = [],
-                    cap: Int = 1 << 20, stdin: Data? = nil, repoHooks: Bool = false) async throws(ProtocolError) -> GitResult {
+                    cap: Int = 1 << 20, stdin: Data? = nil) async throws(ProtocolError) -> GitResult {
         let executable = testExecutable ?? executable
         var env = ProcessInfo.processInfo.environment
         if !config.isEmpty {   // replaces any inherited GIT_CONFIG_* list
@@ -33,10 +33,9 @@ enum GitRunner {
         // core.fsmonitor and hooks in the (agent-writable) repo would run arbitrary code in the daemon's git (R4); so would
         // an `ext::` remote (a command as transport), never one the daemon needs.
         // ponytail: other planted config (filters, sshCommand, gpg.program) still runs; sandboxed for an open terminal's request
-        // p6-3: `repoHooks` (only the owner's `admin.bay.pr` push): the repository's own hooks run (its `pre-push` refusal
-        // is shown, never bypassed). f6-1: the caller turns it on only for `<common>/hooks` (`BayPRHooks.trusted`), never a
-        // hooks dir the agent writes.
-        let hooks = repoHooks ? [] : ["-c", "core.hooksPath=/dev/null"]
+        // f6-4: no exception, not even the owner's `admin.bay.pr` push (a hook in `<common>/hooks` is often a shim that
+        // runs what the agent-writable working tree says).
+        let hooks = ["-c", "core.hooksPath=/dev/null"]
         let args = executable.lastPathComponent == "git"
             ? hooks + ["-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never",
                "-c", "core.commitGraph=false"] + args : args

@@ -3,14 +3,17 @@ import Testing
 
 /// c8-2: no `.swift` file in Sources/ or Tests/ writes a typed-throws closure literal as the right operand of `??` or as a
 /// ternary branch (Swift 6.3.3's SILGen crashed on `NetworkService.init` and on `FactoryBaitRunTests`' `Rig.run`).
-/// The fix is a typed `let` before the call, then `x ?? local`. This file is skipped: its strings hold the bad shape.
+/// The fix is a typed `let` before the call, then `x ?? local`. Skipped: this file and NetworkServiceInitShapeTests (c8-1),
+/// whose strings and comments hold the bad shape.
 @Suite struct TypedThrowsClosureShapeTests {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    static let skipped: Set<String> = [URL(fileURLWithPath: #filePath).lastPathComponent, "NetworkServiceInitShapeTests.swift"]
 
     static let files: [URL] = ["Sources", "Tests"].flatMap { dir -> [URL] in
         let base = root.appendingPathComponent(dir)
         let all = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-        return all.filter { $0.pathExtension == "swift" && $0.lastPathComponent != URL(fileURLWithPath: #filePath).lastPathComponent }
+        return all.filter { $0.pathExtension == "swift" && !skipped.contains($0.lastPathComponent) }
     }
 
     /// `?? {` then `throws(` before any brace: the closure literal's own header.

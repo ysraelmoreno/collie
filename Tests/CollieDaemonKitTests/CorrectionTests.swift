@@ -337,8 +337,9 @@ private func curated(_ out: CuratorOutput? = nil) -> (FakeCurator, (inout Daemon
             // `hookRelevant` queues on a detached Task: wait for the 5, then a short pause proves it stays at 5 (c10-4)
             let store = await d.router.memory.repo(for: repo.path)
             let five: () async -> Bool = {
-                await d.router.curator.queued(kind: .correction).count == 5
-                    && (try? await all(store))?.filter { $0.status == .proposed }.count == 5   // R15 L1: one waiting quote per queued job
+                let jobs = await d.router.curator.queued(kind: .correction).count
+                let quotes = (try? await all(store))?.filter { $0.status == .proposed }.count   // R15 L1: one waiting quote per queued job
+                return jobs == 5 && quotes == 5
             }
             guard await waitFor(10, five) else { Issue.record("never 5 queued jobs and 5 proposals"); return }
             try await Task.sleep(for: .milliseconds(100))
@@ -356,8 +357,9 @@ private func curated(_ out: CuratorOutput? = nil) -> (FakeCurator, (inout Daemon
             // `hookRelevant` queues on a detached Task: wait for the 1, then a short pause proves it stays at 1 (c10-4)
             let store = await d.router.memory.repo(for: repo.path)
             let one: () async -> Bool = {
-                await d.router.curator.queued(kind: .correction).count == 1
-                    && (try? await all(store))?.filter { $0.status == .proposed }.count == 1
+                let jobs = await d.router.curator.queued(kind: .correction).count
+                let quotes = (try? await all(store))?.filter { $0.status == .proposed }.count
+                return jobs == 1 && quotes == 1
             }
             guard await waitFor(10, one) else { Issue.record("never 1 queued job and 1 proposal"); return }
             try await Task.sleep(for: .milliseconds(100))

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the CI repair wave 8 (docs/superpowers/specs/ci-8/c8-*.md): scripts/check-ci-8.sh c8-1
+# Checks of the CI repair wave 8 (docs/superpowers/specs/ci-8/c8-*.md): scripts/check-ci-8.sh c8-1|c8-2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?c8-1}"
@@ -13,5 +13,7 @@ swift_min() {
 case "$ID" in
   c8-1) suite NetworkServiceInitShapeTests
         swift_min 6 --filter NetworkServiceInitShapeTests --filter NetworkServiceTests --filter NetworkSystemProxyStageTests ;;
+  c8-2) suite TypedThrowsClosureShapeTests
+        swift_min 4 --filter TypedThrowsClosureShapeTests --filter FactoryBaitRunTests --filter NetworkServiceInitShapeTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

@@ -58,7 +58,8 @@ import CollieCore
 
     @Test func refreshEveryDefaultsToFiveSeconds() async throws {
         let mem = MemoryService(globalDir: FileManager.default.temporaryDirectory.appendingPathComponent("collie-seam-\(UUID().uuidString)"))
-        #expect(stored("refreshEvery", of: mem.global, as: TimeInterval.self) == 5)
+        let g = await mem.global
+        #expect(stored("refreshEvery", of: g, as: TimeInterval.self) == 5)
         #expect(try await refreshes(every: nil, gap: 4.9) == 1)
         #expect(try await refreshes(every: nil, gap: 5.1) == 2)
     }

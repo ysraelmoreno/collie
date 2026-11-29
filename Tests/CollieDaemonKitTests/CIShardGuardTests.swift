@@ -25,9 +25,9 @@ import Foundation
         return hits
     }
 
-    @Test func theShardsDefaultToSix() throws {
+    @Test func theShardsDefaultToFour() throws {
         let s = try Self.read("scripts/ci/run-tests.sh")
-        #expect(s.contains("SHARDS=\"${SHARDS:-6}\""))
+        #expect(s.contains("SHARDS=\"${SHARDS:-4}\""))
         #expect(!s.contains("SHARDS=3"))
     }
 

@@ -1,6 +1,7 @@
 #!/bin/bash
 # The CI test run, with a verdict that depends on the code only. Run after `swift build --build-tests`:
-#   scripts/ci/run-tests.sh            (SHARDS=6, logs in $OUT, default a temp dir)
+#   scripts/ci/run-tests.sh            (SHARDS=4, logs in $OUT, default a temp dir)
+#   CI_LANE=flaky scripts/ci/run-tests.sh   (only scripts/ci/ci-flaky.txt, informative: see below)
 # Knobs: DURATIONS_FILE (per-suite seconds, default scripts/ci/test-durations.tsv), CI_TEST_PARALLEL=1 (no --no-parallel).
 # At the end, pass or fail, it writes $OUT/durations.tsv (same format as the baseline; refresh it with
 # scripts/ci/update-durations.sh) and $OUT/summary.md (time per shard, the 30 slowest tests).
@@ -14,11 +15,18 @@
 # processes balanced by measured duration (LPT over DURATIONS_FILE) and run side by side, each serial (`--no-parallel`). A shard passes only if swift test exits 0, prints no
 # failure or Fatal error, and its last line says "Test run with N tests … passed" with N the count it was given.
 # Each shard also has CI_SHARD_TIMEOUT seconds (default 1500): past it, it fails naming the last suite/test started.
+#
+# Two lanes (p2-1, policy in docs/ci-quarantine.md). The default (required) lane also skips every FLAKY_FILE entry
+# (scripts/ci/ci-flaky.txt, the quarantine). CI_LANE=flaky runs only those entries, one serial process, re-runs the ones
+# that failed up to 2 more times, writes $OUT/flaky-summary.md and exits 0 even when some failed (reported, not fatal);
+# a malformed list, an entry matching no test or a broken `swift test list` still exit nonzero, in either lane.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SWIFT="${SWIFT:-swift}"             # the test replaces it
 SKIP_FILE="${SKIP_FILE:-scripts/ci/ci-skip.txt}"
-SHARDS="${SHARDS:-6}"
+SHARDS="${SHARDS:-4}"
+FLAKY_FILE="${FLAKY_FILE:-scripts/ci/ci-flaky.txt}"
+CI_LANE="${CI_LANE:-}"
 DURATIONS_FILE="${DURATIONS_FILE:-scripts/ci/test-durations.tsv}"
 # a suite missing from DURATIONS_FILE weighs max(1, tests * this): the baseline mean (4495 s / ~6600 tests)
 SECONDS_PER_UNKNOWN_TEST=0.7
@@ -26,26 +34,37 @@ OUT="${OUT:-$(mktemp -d)}"
 mkdir -p "$OUT"
 fail() { echo "run-tests: $*" >&2; exit 1; }
 
-# ci-skip.txt: "<regex over the test id>  # <reason>" per line; a pattern without a reason, or matching no test, fails
-patterns=()
-while IFS= read -r line || [ -n "$line" ]; do
-    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
-    [[ "$line" == *" # "* ]] || fail "$SKIP_FILE: no reason (\"  # why\") in: $line"
-    p="${line%% # *}"; p="${p%"${p##*[![:space:]]}"}"
-    [ -n "${line#* # }" ] && [ -n "$p" ] || fail "$SKIP_FILE: empty pattern or reason in: $line"
-    # swift-testing matches --skip against more than the listed id: a "$" there skips nothing (the count check would fail)
-    [[ "$p" != *'$' ]] || fail "$SKIP_FILE: no trailing \$ (swift-testing would skip nothing): $p"
-    patterns+=("$p")
-done < "$SKIP_FILE"
+# ci-skip.txt and ci-flaky.txt: "<regex over the test id>  # <reason>" per line; a pattern without a reason, or matching
+# no test, fails. readlist FILE leaves FILE's patterns in $list
+readlist() {
+    list=()
+    [ -r "$1" ] || fail "$1: missing"
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+        [[ "$line" == *" # "* ]] || fail "$1: no reason (\"  # why\") in: $line"
+        p="${line%% # *}"; p="${p%"${p##*[![:space:]]}"}"
+        [ -n "${line#* # }" ] && [ -n "$p" ] || fail "$1: empty pattern or reason in: $line"
+        # swift-testing matches --skip against more than the listed id: a "$" there skips nothing (the count check would fail)
+        [[ "$p" != *'$' ]] || fail "$1: no trailing \$ (swift-testing would skip nothing): $p"
+        list+=("$p")
+    done < "$1"
+}
+readlist "$SKIP_FILE"; patterns=(${list[@]+"${list[@]}"})
+readlist "$FLAKY_FILE"; flaky=(${list[@]+"${list[@]}"})
 
 "$SWIFT" test list --skip-build > "$OUT/all.txt" || fail "swift test list failed"
 grep -q . "$OUT/all.txt" || fail "swift test list listed no test"
 cp "$OUT/all.txt" "$OUT/run.txt"
+for p in ${flaky[@]+"${flaky[@]}"}; do
+    grep -Eq -- "$p" "$OUT/all.txt" || fail "$FLAKY_FILE: '$p' matches no test: remove it"
+done
+# the required lane skips the quarantine too: from here on it is one more skip pattern
+[ "$CI_LANE" = flaky ] || patterns+=(${flaky[@]+"${flaky[@]}"})
 for p in ${patterns[@]+"${patterns[@]}"}; do
     grep -Eq -- "$p" "$OUT/all.txt" || fail "$SKIP_FILE: '$p' matches no test: remove it"
     grep -Ev -- "$p" "$OUT/run.txt" > "$OUT/tmp.txt" || true; mv "$OUT/tmp.txt" "$OUT/run.txt"
 done
-echo "run-tests: $(wc -l < "$OUT/all.txt" | tr -d ' ') tests, $(wc -l < "$OUT/run.txt" | tr -d ' ') to run, ${#patterns[@]} skip patterns"
+echo "run-tests: $(wc -l < "$OUT/all.txt" | tr -d ' ') tests, $(wc -l < "$OUT/run.txt" | tr -d ' ') to run, ${#patterns[@]} skip patterns, ${#flaky[@]} in quarantine"
 
 # shards (LPT): suites (the id up to its first "/") heaviest first, each to the shard with the least weight so far; the
 # weight is the suite's seconds in DURATIONS_FILE, else max(1, tests * SECONDS_PER_UNKNOWN_TEST); ties by name.
@@ -73,20 +92,13 @@ before=" $(orphans | tr '\n' ' ') "
 TO="${CI_SHARD_TIMEOUT:-1500}"
 killgroup() { kill -"$1" -- "-$2" 2>/dev/null || true; }
 pids=()
-for ((i = 0; i < SHARDS; i++)); do
-    [ -s "$OUT/suites-$i.txt" ] || continue
-    args=()
-    # a suite filters as "^Mod\.Suite/"; a @Test outside any suite is its own group ("Mod.f()", no "/"), filtered by
-    # its whole id with the regex characters escaped: "^Mod\.f()/" would match nothing and drop it from every shard
-    while IFS= read -r s; do
-        e=$(sed 's/[][\.*^$()+?{}|]/\\&/g' <<< "$s")
-        [[ "$s" == *"("* ]] && args+=(--filter "^$e") || args+=(--filter "^$e/")
-    done < "$OUT/suites-$i.txt"
-    for p in ${patterns[@]+"${patterns[@]}"}; do args+=(--skip "$p"); done
+# launch I ARGS...: one swift test process in the background under the watchdog; writes $OUT/shard-I.log|jsonl, rc-I.txt
+launch() {
+    local i=$1; shift; local args=("$@")
     rm -f "$OUT/exit-$i" "$OUT/exit-$i.tmp"
     # --ignore-lock: the shards only read the built .build (--skip-build); without it they would wait for each other
     # CI_TEST_PARALLEL=1 drops --no-parallel (swift-testing then runs in parallel): off by default until P2 measures it
-    par=(--no-parallel); [ "${CI_TEST_PARALLEL:-0}" = 1 ] && par=()
+    local par=(--no-parallel); [ "${CI_TEST_PARALLEL:-0}" = 1 ] && par=()
     ( start=$SECONDS; set +e; set -m
       # the event stream (one JSON line per event) survives a KILL; the console log is block-buffered to the file and
       # lost its last 4 KB in run 44969188276, so on a timeout the test named comes from the stream
@@ -101,9 +113,52 @@ for ((i = 0; i < SHARDS; i++)); do
       wait "$g" 2>/dev/null
       echo "$rc $((SECONDS - start)) $timedout" > "$OUT/rc-$i.txt" ) 2>/dev/null &
     pids+=($!)
+}
+reap() { for p in $(orphans); do [[ "$before" == *" $p "* ]] || kill -KILL "$p" 2>/dev/null || true; done; }
+esc() { sed 's/[][\.*^$()+?{}|]/\\&/g' <<< "$1"; }
+
+# the quarantine lane: run.txt holds every test an entry matches; pass 1 runs them all in one serial process, passes 2
+# and 3 only those not yet passed. A test passed when its log has "✔ Test <name> passed" (ponytail: by function name, so
+# two quarantined tests with the same name in different suites would share a verdict; none do today)
+if [ "$CI_LANE" = flaky ]; then
+    grep -E -- "$(IFS='|'; echo "${flaky[*]:-^$}")" "$OUT/run.txt" > "$OUT/flaky.txt" || true
+    cp "$OUT/flaky.txt" "$OUT/todo.txt"; : > "$OUT/verdicts.txt"
+    for pass in 1 2 3; do
+        [ -s "$OUT/todo.txt" ] || break
+        args=(); while IFS= read -r t; do args+=(--filter "^$(esc "$t")"); done < "$OUT/todo.txt"
+        pids=(); launch "flaky-$pass" "${args[@]}"; wait ${pids[@]+"${pids[@]}"}; reap
+        : > "$OUT/next.txt"
+        while IFS= read -r t; do
+            if grep -qF "✔ Test ${t##*/} passed" "$OUT/shard-flaky-$pass.log" 2>/dev/null; then
+                [ "$pass" = 1 ] && echo "$t	passou na 1a" >> "$OUT/verdicts.txt" || echo "$t	passou na repeticao" >> "$OUT/verdicts.txt"
+            else echo "$t" >> "$OUT/next.txt"; fi
+        done < "$OUT/todo.txt"
+        mv "$OUT/next.txt" "$OUT/todo.txt"
+    done
+    while IFS= read -r t; do echo "$t	falhou sempre" >> "$OUT/verdicts.txt"; done < "$OUT/todo.txt"
+    { echo "## Testes frageis (informativo)"; echo
+      echo "Quarentena: scripts/ci/ci-flaky.txt (politica em docs/ci-quarantine.md). Nao falha o job."; echo
+      echo "| teste | resultado |"; echo "|---|---|"
+      sort "$OUT/verdicts.txt" | awk -F'\t' '{ printf "| `%s` | %s |\n", $1, $2 }'; } > "$OUT/flaky-summary.md"
+    cat "$OUT/flaky-summary.md"
+    echo "run-tests: quarantine lane: $(grep -c 'passou na 1a' "$OUT/verdicts.txt" || true) passed, $(grep -c 'repeticao' "$OUT/verdicts.txt" || true) on retry, $(grep -c 'falhou sempre' "$OUT/verdicts.txt" || true) always failed (informative, exit 0)"
+    exit 0
+fi
+
+for ((i = 0; i < SHARDS; i++)); do
+    [ -s "$OUT/suites-$i.txt" ] || continue
+    args=()
+    # a suite filters as "^Mod\.Suite/"; a @Test outside any suite is its own group ("Mod.f()", no "/"), filtered by
+    # its whole id with the regex characters escaped: "^Mod\.f()/" would match nothing and drop it from every shard
+    while IFS= read -r s; do
+        e=$(esc "$s")
+        [[ "$s" == *"("* ]] && args+=(--filter "^$e") || args+=(--filter "^$e/")
+    done < "$OUT/suites-$i.txt"
+    for p in ${patterns[@]+"${patterns[@]}"}; do args+=(--skip "$p"); done
+    launch "$i" "${args[@]}"
 done
 wait ${pids[@]+"${pids[@]}"}
-for p in $(orphans); do [[ "$before" == *" $p "* ]] || kill -KILL "$p" 2>/dev/null || true; done
+reap
 
 # the report, pass or fail: per test function (ids "Mod.Suite/f()/file.swift:L:C"), testStarted→testEnded by testID
 report() {

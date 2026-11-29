@@ -1,7 +1,7 @@
 import Testing
 import Foundation
 
-/// p1-1: shards balanced by measured duration (LPT over scripts/ci/test-durations.tsv), 6 shards, a permanent duration
+/// p1-1: shards balanced by measured duration (LPT over scripts/ci/test-durations.tsv), 4 shards (p2-1), a permanent duration
 /// report and the (off) parallelism switch. Read-only shape checks by `#filePath`, plus the LPT simulated on the baseline.
 @Suite struct CIShardBalanceTests {
     private static let root = URL(fileURLWithPath: #filePath)
@@ -41,10 +41,10 @@ import Foundation
         #expect(zip(rows, rows.dropFirst()).allSatisfy { $0.1 >= $1.1 })
     }
 
-    @Test func sixShardsOnTheBaselineAreWithin15PercentOfTheMean() throws {
+    @Test func fourShardsOnTheBaselineAreWithin15PercentOfTheMean() throws {
         let rows = try #require(Self.baseline(try Self.read("scripts/ci/test-durations.tsv")))
-        let load = Self.lpt(rows.map { ($0.0, $0.1) }, shards: 6)
-        let mean = load.reduce(0, +) / 6
+        let load = Self.lpt(rows.map { ($0.0, $0.1) }, shards: 4)
+        let mean = load.reduce(0, +) / 4
         #expect(load.max()! / mean < 1.15, "\(load)")
     }
 
@@ -53,9 +53,9 @@ import Foundation
         #expect(load.sorted() == [40, 100])
     }
 
-    @Test func runTestsDefaultsToSixShardsByDuration() throws {
+    @Test func runTestsDefaultsToFourShardsByDuration() throws {
         let s = try Self.read("scripts/ci/run-tests.sh")
-        #expect(s.contains("SHARDS=\"${SHARDS:-6}\""))
+        #expect(s.contains("SHARDS=\"${SHARDS:-4}\""))
         #expect(s.contains("DURATIONS_FILE"))
         #expect(s.contains("SECONDS_PER_UNKNOWN_TEST="))
     }

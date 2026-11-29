@@ -20,12 +20,14 @@ import CollieProtocol
     @Test func noTypedThrowsClosureAfterNilCoalescing() throws {
         #expect(!Self.source.isEmpty)
         // `?? {` up to its `in`: a typed-throws closure literal as the right operand of `??`
-        #expect(try Self.matches(#"\?\?\s*\{[^{}]*?throws\(ProtocolError\)"#).isEmpty)
+        let hits = try Self.matches(#"\?\?\s*\{[^{}]*?throws\(ProtocolError\)"#)
+        #expect(hits.isEmpty)
     }
 
     @Test func noTypedThrowsClosureInTernary() throws {
         // `cond ? { ... throws(ProtocolError) ... }`: `?` not part of `??` nor of an optional type/chain
-        #expect(try Self.matches(#"[^?\w)\]>]\s\?\s*\{[^{}]*?throws\(ProtocolError\)"#).isEmpty)
+        let hits = try Self.matches(#"[^?\w)\]>]\s\?\s*\{[^{}]*?throws\(ProtocolError\)"#)
+        #expect(hits.isEmpty)
     }
 
     @Test func daemonInitNamesItsLocalsAndStaticFuncs() {
@@ -46,12 +48,14 @@ import CollieProtocol
 
     @Test func injectedProxyWinsAndNeverLooksUpMitmdump() async throws {
         let fake = ShapeFakeProxy()
-        let (svc, _) = Self.service(proxy: { _ throws(ProtocolError) in fake }, mitmdump: {
+        let proxy: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy = { _ throws(ProtocolError) in fake }
+        let (svc, _) = Self.service(proxy: proxy, mitmdump: {
             Issue.record("mitmdump looked up with an injected proxy"); return nil
         })
         let p = try await svc.startProxy("emulator-5554")
         #expect(p as? ShapeFakeProxy === fake)
-        let h = try await #require(svc.startHostProxy)("api\\.x\\.com")
+        let host = try #require(svc.startHostProxy)
+        let h = try await host("api.x.com")
         #expect(h as? ShapeFakeProxy === fake)
     }
 

@@ -133,16 +133,22 @@ private final class Rig {
     }
 
     /// The reviewer never claims the bay as the agent does (`claimForSummon`): nothing left marked summoning, and a bay
-    /// whose worktree is not intact (`bayIntact` false) still gets its reviewer, which never enters it.
+    /// whose worktree is no longer intact (`bayIntact` false: its `.git` pointer gone) still gets its reviewer, which never
+    /// enters it. A bay no longer on record refuses it at the launch (x4), so no reviewer is left orphaned.
     @Test func reviewerNeverClaimsTheBay() async throws {
         let r = try await Rig()
+        let bay = try await r.newBay("gen")
+        try FileManager.default.removeItem(atPath: bay.path + "/.git")
+        #expect(!LaneWorktree.bayIntact(bay, head: true))
+        let (id, scratch) = try await r.reviewer("w-gen-t1-testes-rev", r.host(bay))
+        let rec = try #require(await r.d.router.rbRecord(id))
+        #expect(rec.bayId == bay.id)
+        #expect(rec.cwd == SignedAppCheck.realPath(scratch))
+        #expect(await r.d.router.rbSummoning(bay.id) == 0)
+        await r.d.router.loopDismiss(id)
         let gone = Bay(name: "gone", paddockId: r.paddock.id, branch: "collie/bay/gone", base: "main",
                        path: r.f.repo.appendingPathComponent(".collie/paddocks/bay-gone").path, createdAt: Date())
-        let (id, scratch) = try await r.reviewer("w-gone-t1-testes-rev", r.host(gone))
-        let rec = try #require(await r.d.router.rbRecord(id))
-        #expect(rec.bayId == gone.id)
-        #expect(rec.cwd == SignedAppCheck.realPath(scratch))
-        #expect(await r.d.router.rbSummoning(gone.id) == 0)
-        await r.d.router.loopDismiss(id)
+        await #expect(throws: ProtocolError.self) { _ = try await r.reviewer("w-gone-t1-testes-rev", r.host(gone)) }
+        #expect(await r.d.router.rbTerminals().allSatisfy { $0.bayId != gone.id })
     }
 }

@@ -6,6 +6,15 @@ import CollieProtocol
 
 /// F2 R4: the loop runs the review (`Effect.runReview`) with `LoopFakeHost`'s reviewers: one fresh terminal per persona,
 /// personas and spec from the attempt's BASE commit, every reviewer dismissed before the machine moves on.
+/// Commits only `.gitattributes`: a newer git's `git add .` after it re-encodes `u.txt` (UTF-8 on disk) and fails (c9-4).
+private func commitAttributes(_ text: String, in dir: URL) async throws {
+    try text.write(to: dir.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+    for args in [["add", ".gitattributes"], ["commit", "-m", "edit .gitattributes"]] {
+        let r = try await GitRunner.run(args, in: dir)
+        #expect(r.status == 0, "git \(args) failed: \(r.stderr)")
+    }
+}
+
 @Suite struct WorkLoopReviewTests {
     private static func persona(_ name: String, model: String, paths: String) -> String {
         "---\nname: \(name)\nmodel: \(model)\npaths: \(paths)\n---\nCorpo \(name) ORIGINAL\n"
@@ -846,7 +855,7 @@ import CollieProtocol
             try FileManager.default.createDirectory(at: d.appendingPathComponent("Tests"), withIntermediateDirectories: true)
             try await commit("Tests/u.txt", "olá\n", in: d)
             try await commit("Tests/s.txt", "$Format:%H$\n", in: d)
-            try await commit(".gitattributes", "Tests/u.txt working-tree-encoding=UTF-16\nTests/s.txt export-subst\n", in: d)
+            try await commitAttributes("Tests/u.txt working-tree-encoding=UTF-16\nTests/s.txt export-subst\n", in: d)
         }))
         _ = await r.run()
         let files = try #require(await r.host.snapshotFiles["w-task-a-t1-testes-rev"])

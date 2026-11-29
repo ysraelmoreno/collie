@@ -812,7 +812,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
             let before = try await serverPort(d)
             await d.router.figcraft.stop()
             let held = occupy(before)   // the server comes back on another port
-            defer { close(held) }
+            defer { if held >= 0 { close(held) } }
             #expect(try await call(p, m, "design.run", ["command": "align.left", "params": #"{"ids":[1]}"#]).ok)
             let now = try await serverPort(d)
             #expect(now != before && fx.calls.last { $0.hasPrefix("join ") } == "join 127.0.0.1:\(now)", "\(now) \(fx.calls)")
@@ -964,7 +964,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
             let before = try await serverPort(d)
             await d.router.figcraft.stop()
             let held = occupy(before)
-            defer { close(held) }
+            defer { if held >= 0 { close(held) } }
             let r = try await call(p, m, "design.inspect", ["depth": "2"])   // a new client joins the stored link
             #expect(r.ok, "\(r)")
             let now = try await serverPort(d)

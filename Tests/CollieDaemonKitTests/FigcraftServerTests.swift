@@ -60,6 +60,8 @@ func occupy(_ port: UInt16) -> Int32 {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
     var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_port = port.bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
     let ok = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    // c9-4: parallel CI shards run their own test servers; a port someone else already took is just as occupied
+    if ok != 0 && errno == EADDRINUSE { close(fd); return -1 }
     #expect(ok == 0 && listen(fd, 1) == 0)
     return fd
 }
@@ -104,7 +106,7 @@ private func healthy(_ port: UInt16) async -> Bool {
     @Test func portFallsThroughWhenBusy() async throws {
         let fx = Fixture()
         let held = occupy(fx.port)
-        defer { close(held) }
+        defer { if held >= 0 { close(held) } }
         let s = fx.server()
         let (url, _) = try await s.ensureRunning()
         #expect(url.hasPrefix("ws://127.0.0.1:\(fx.port + 1)/"), "\(url)")
@@ -139,7 +141,7 @@ private func healthy(_ port: UInt16) async -> Bool {
         let s = fx.server()
         _ = try await s.ensureRunning()
         await s.stop()
-        close(held)   // the base port is free again: a new daemon still prefers the last one
+        if held >= 0 { close(held) }   // the base port is free again: a new daemon still prefers the last one
         let s2 = fx.server()
         let (url, _) = try await s2.ensureRunning()
         #expect(url.hasPrefix("ws://127.0.0.1:\(fx.port + 1)/"), "\(url)")
@@ -152,7 +154,7 @@ private func healthy(_ port: UInt16) async -> Bool {
         let s = fx.server(["COLLIE_FAKE_FIG_SERVER_DIE": "1"])
         let (url, _) = try await s.ensureRunning()
         #expect(url.hasPrefix("ws://127.0.0.1:\(fx.port + 1)/"), "\(url)")
-        close(held)   // the base port is free again, but the restart must not move
+        if held >= 0 { close(held) }   // the base port is free again, but the restart must not move
         #expect(await waitFor(5) { await !healthy(fx.port + 1) })
         try await Task.sleep(for: .milliseconds(1300))   // exit reported and the 1 s backoff over
         let (again, _) = try await s.ensureRunning()

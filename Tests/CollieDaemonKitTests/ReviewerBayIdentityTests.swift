@@ -133,12 +133,14 @@ private final class Rig {
     }
 
     /// The reviewer never claims the bay as the agent does (`claimForSummon`): nothing left marked summoning, and a bay
-    /// whose worktree is no longer intact (`bayIntact` false: its folder gone) still gets its reviewer, which never
+    /// whose worktree is no longer intact (`bayIntact` false: a symlink now) still gets its reviewer, which never
     /// enters it. A bay no longer on record refuses it at the launch (x4), so no reviewer is left orphaned.
     @Test func reviewerNeverClaimsTheBay() async throws {
         let r = try await Rig()
         let bay = try await r.newBay("gen")
-        try FileManager.default.removeItem(atPath: bay.path)   // the worktree gone from disk, the bay still on record
+        // the worktree swapped for a symlink (to a folder outside it): the bay still on record, no longer intact
+        try FileManager.default.removeItem(atPath: bay.path)
+        try FileManager.default.createSymbolicLink(atPath: bay.path, withDestinationPath: r.f.other.path)
         #expect(!LaneWorktree.bayIntact(bay, head: true))
         let (id, scratch) = try await r.reviewer("w-gen-t1-testes-rev", r.host(bay))
         let rec = try #require(await r.d.router.rbRecord(id))

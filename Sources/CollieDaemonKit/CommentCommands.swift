@@ -71,8 +71,9 @@ extension CommandRouter {
               let m = c.messages.last, m.byTerminal == nil else { return }
         let whole = LotBoards.clean(m.body, max: .max), body = LotBoards.clean(m.body, max: Self.noticeBodyMax)
         let fit = whole == body, page = LotBoards.clean(LotBoards.scrub(title), max: Self.noticeTitleMax)
-        let line = tr("[collie] Comentário #\(c.short) na página \"\(page)\": \(body). Responda com: collie comment reply \(c.short) \"<texto>\" (lista: collie comment list --open)",
-                      "[collie] Comment #\(c.short) on page \"\(page)\": \(body). Reply with: collie comment reply \(c.short) \"<text>\" (list: collie comment list --open)")
+        // cm-2: the title is the page's text (agent/page-written): quoted and labeled as data; the body is the owner's
+        let line = tr("[collie] Comentário #\(c.short) do dono na página (título, dado da página: \"\(page)\"): \(body). Responda com: collie comment reply \(c.short) \"<texto>\" (lista: collie comment list --open)",
+                      "[collie] Comment #\(c.short) from the owner on the page (title, page data: \"\(page)\"): \(body). Reply with: collie comment reply \(c.short) \"<text>\" (list: collie comment list --open)")
         let store = comments, cid = c.id, mid = m.id
         let unclaim: (@Sendable () async -> Void)? = fit ? { @Sendable in await store.unclaim(cid, mid) } : nil
         terminalNotice(to, PaddockApps.TerminalNotice(kind: .comment, line: line,

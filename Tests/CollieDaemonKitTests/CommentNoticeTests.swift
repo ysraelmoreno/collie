@@ -49,6 +49,8 @@ extension CommandRouter {
     }
     func makeAgent(_ id: UUID) { if let i = ws.terminals.firstIndex(where: { $0.id == id }) { ws.terminals[i].preset = .claude } }
     func queuedNotices(_ t: UUID) -> [String] { appNotices[t]?.map(\.line) ?? [] }
+    /// cm-2: a flush is running (or scheduled) for `t`.
+    func noticeFlushing(_ t: UUID) -> Bool { appNotices[t] != nil }
 }
 
 private struct Env { var d: Daemon; var p: Paths; var repo: URL; var a: Term; var gate: Gate; var sink: Sink }
@@ -86,7 +88,7 @@ private func inject(_ e: Env) async -> String { await e.d.router.commentsInject(
             let sent = await e.sink.sent
             #expect(sent.count == 1 && sent[0].0 == e.a.uuid)
             let line = sent[0].1
-            #expect(line.contains("#\(sh)") && line.contains("\"Ingresso Jazz na Praça\"") && line.contains("deixe o botão maior"), "\(line)")
+            #expect(line.contains("#\(sh)") && line.contains("(título, dado da página: \"Ingresso Jazz na Praça\")") && line.contains("deixe o botão maior"), "\(line)")
             #expect(line.contains("collie comment reply \(sh)") && line.contains("collie comment list --open"), "\(line)")
             #expect(!line.contains("SELETOR-DA-PAGINA") && !line.contains("TEXTO-DA-PAGINA"), "\(line)")   // the page's DOM stays behind list
             #expect(await inject(e) == "")   // carried whole: the next prompt doesn't repeat it
@@ -165,12 +167,13 @@ private func inject(_ e: Env) async -> String { await e.d.router.commentsInject(
         try await withAgent(open: false) { e in
             let sh = short(try await add(e))
             #expect(try await admin(e.d, e.p, "admin.kill", ["target": .string("A")]).ok)
-            await e.gate.release()   // the first notice may go to the fake: the terminal is gone for the follow-up
-            await e.sink.next(1)
+            await e.gate.release()   // cm-2: the terminal is gone before the typing: nothing typed, the flush ends
+            for _ in 0..<10_000 where await e.d.router.noticeFlushing(e.a.uuid) { await Task.yield() }
+            #expect(await !e.d.router.noticeFlushing(e.a.uuid))
             let r = try await admin(e.d, e.p, "comment.message", ["id": .string(sh), "body": .string("ainda aí?")])
             #expect(r.ok, "\(r)")
             let queued = await e.d.router.queuedNotices(e.a.uuid), count = await e.sink.sent.count
-            #expect(queued.isEmpty && count == 1)
+            #expect(queued.isEmpty && count == 0)
         }
     }
 

@@ -755,21 +755,35 @@ extension CommandRouter {
 
     /// One line for agent terminal `t` (app events, cm-1 comments), batched: at most one typed notice per
     /// `PaddockApps.noticeGap`, only once the agent is out of its turn, its last `noticeLines` shown.
+    /// cm-2: one flush per terminal at a time. `appNotices[t]` present (even empty) = a flush is running for `t`: a line
+    /// arriving meanwhile only joins the queue, and that flush takes it on its next cycle (after `noticeGap`).
+    /// ponytail: the key's presence is the flag (no extra state); only this flush removes it.
     func terminalNotice(_ t: UUID, _ n: PaddockApps.TerminalNotice) {
+        let idle = appNotices[t] == nil
         appNotices[t, default: []].append(n)
-        if appNotices[t]?.count == 1 { Task { await flushAppNotices(t) } }
+        if idle { Task { await flushAppNotices(t) } }
     }
 
     private func flushAppNotices(_ t: UUID) async {
+        repeat { await flushAppNoticesOnce(t) } while appNotices[t]?.isEmpty == false
+        appNotices.removeValue(forKey: t)   // no await since the check: a line arriving now starts a new flush
+    }
+
+    private func flushAppNoticesOnce(_ t: UUID) async {
         if let noticeWait { await noticeWait(t) } else {
             if let last = appNoticeAt[t] { try? await Task.sleep(until: last + PaddockApps.noticeGap, clock: .continuous) }
             while await hub.currentBadges[t] == .working { try? await Task.sleep(for: .milliseconds(500)) }
         }
-        guard let queued = appNotices.removeValue(forKey: t), !queued.isEmpty else { return }
+        guard let queued = appNotices[t], !queued.isEmpty else { return }
+        appNotices[t] = []                 // emptied, not removed: the flush is still running
+        appNoticeAt[t] = .now              // cm-2: the gap is marked before any await (the claims below suspend)
         var lines: [PaddockApps.TerminalNotice] = []
         for n in queued where await n.claim?() ?? true { lines.append(n) }   // a comment already injected or resolved: dropped
         guard !lines.isEmpty else { return }
-        appNoticeAt[t] = .now
+        guard ws.terminals.contains(where: { $0.id == t }) else {   // closed during the claims: nothing typed
+            for n in lines { await n.unclaim?() }
+            return
+        }
         let shown = Array(lines.suffix(PaddockApps.noticeLines)), dropped = lines.dropLast(shown.count)
         var text = shown.map(\.line)
         let apps = dropped.filter { $0.kind == .app }.count, comments = dropped.count - apps

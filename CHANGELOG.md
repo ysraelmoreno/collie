@@ -4,6 +4,38 @@ All notable changes to Collie, by version. The format follows [Keep a Changelog]
 
 Names in quotes are labels of the app in Portuguese.
 
+## [1.0.0] — 2026-11-29
+
+First stable release. It collects everything since 0.3.1: the network interceptor, bays with owner-approved landing and pull requests, the harness, the device flows and a CI that is green again. One change is **breaking** (below).
+
+### Breaking
+- **"Andar" is now "bay" ("Baia"):** the paddock subdivision with its own worktree and loop is `collie bay …`, the protocol commands are `bay.*` / `admin.bay.*`, the branch is `collie/bay/<name>` and the config key is `bays.maxChecks`. **`collie andar` and `andar.*` no longer exist** (an unknown command, no alias). Old saved data keeps working: the previous state, the old folders, branch and folder prefixes and the `andares` key of `collie-work.json` are still read, and only the new names are written.
+
+### Added
+- **Network interceptor ("Rede"):** HTTP(S) capture with map rules, per target: an Android emulator, an iOS Simulator, a Collie terminal (through its environment) and **the whole Mac (host mode)**. The panel has chips per target, a target column, a red banner while the Mac's proxy is on, and rule owners. Host mode needs the owner's click (`admin.network.attach-host`), uses its own CA and rules file, and never leaves the Mac on a dead proxy: a failed restore is retried, and the next start undoes a stage left behind. An agent copying a flow from another target (`--from`) gets only the **shape** of the response, never its values.
+- **Bays with owner-approved landing:** a bay lands into the paddock's base only through a pre-check (the bay's own checks), a risk decision on the diff that enters and a card the owner answers. **Auto-land** exists only for paths the owner listed and pinned (`allowPaths`, shown in Preferences); symlinks, submodules, the harness and denied paths always ask. Landing is serialized by an integrator per paddock and survives a restart: an interrupted landing is repaired, never left half done.
+- **Pull request by the owner's click (preview):** a bay waiting for review (`aguardandoPR`) is published with `admin.bay.pr`, which pushes **only the bay's branch** (explicit refspec, no force, no `--no-verify`) and shows the link to open the PR on GitHub, GitLab or Azure DevOps. The bay stays `aguardandoPR` until the base contains its commit or the owner says it was merged (`admin.bay.pr-check`, `admin.bay.merged`). Nothing is pushed by itself.
+- **Loops by bay:** each bay runs its own loop, in parallel, with its own identity, worktree lock, harness base and device lease; `status` names the bay.
+- **Harness:** per-terminal git hooks and a hook answer from the daemon, protected paths with an owner pin, `collie harness explain` and `harness_check` as an MCP tool, and a base per paddock or per bay.
+- **Device flows ("Fluxos") and devices:** flow plans that settle step by step, a server that classifies destructive taps and refuses unknown keys, an accessibility helper with its own recovery, device leases by the open panels, gamepad and typed-Enter handling.
+- **Factory:** `collie factory verify` and bait runs, with the result in `factory.doctor`.
+- **Memory:** the loop prompt asks the agent to search the task's memory and cite the id; `memory stats` splits cohorts and shows loose versus evidenced use; reads of a memory that nobody used decay after 30 days.
+- **App:** one window shell (sidebar and canvas), a floating bar, a first-use card, ⌘K entries for what left the screen and "espera você" dots; Portuguese and English follow the language everywhere a message is shown.
+
+### Changed
+- **The owner's push never runs the repository's hooks** (a hook shim reads the working tree, which an agent writes) and shows a notice when a hook exists; run it yourself in the terminal.
+- **The CI is green again:** four shards of about 1,700 tests under 1,500 s each, tests that no longer depend on the runner's hostname, the git history or the clock, and a compiler crash on Swift 6.3 fixed in the code.
+
+### Fixed
+- **A detach of one system-proxy target no longer undoes another's** and never leaves the Mac on a dead proxy; the `field land` hold dies with its client.
+- **A bay whose landing was interrupted** is held for the owner and is not repaired behind their back (including after a publish attempt).
+- **Terminals under load:** a PTY spawn that fails with a transient kernel error (`-6`) is retried instead of losing the terminal.
+- **An agent's `git add`** no longer fails with `index.lock` because of the daemon's background `git status` (`GIT_OPTIONAL_LOCKS=0`).
+
+### Security
+- **Credentials and server text:** anything a git server prints is masked and bounded before it reaches a card, a log or a message, with a linear-time scan (a long line cannot freeze the daemon).
+- **Authority stays out of the repository:** auto-land is an allowlist the owner pins in the app, never a rule the agent can edit; the daemon decides what a button does, never the text it carries.
+
 ## [0.3.1] — 2026-11-26
 
 ### Fixed

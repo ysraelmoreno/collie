@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2
+# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?p1-1}"
@@ -17,5 +17,10 @@ case "$ID" in
         swift_min 8 --filter CIShardBalanceTests --filter CIShardGuardTests ;;
   p1-2) suite CILoadFixesTests
         swift_min 6 --filter CILoadFixesTests --filter PushOutputPerfTests --filter 'MemoryCaptureTests/scrubIsLinearOnBigText' --filter 'FigcraftServerTests/restartKeepsItsPort' --filter 'DeviceHelperTests/uiAndScreenReadThroughTheHelperWithItsStates' ;;
+  p1-3) suite CILoadToleranceTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p1-3: so testes)" >&2; exit 1; }
+        swift_min 8 --filter CILoadToleranceTests --filter 'DesignSystemTests/newFileWarnsWhenScopeLockIsHeld' --filter 'DesignSystemTests/createAndPublishKeepOneDeadline' --filter 'DesignCommandTests/timedOutEditDropsItsClient' --filter 'WorkChatCommandTests/rerailInjectsIntoPTY' --filter 'ArtifactImportTests/agentHTMLBecomesScreen' --filter 'MemoryCaptureTests/scrubIsLinearOnBigText' --filter 'ClaudeImportTests/unclosedTagsStayLinear' --filter PushOutputPerfTests --filter 'HybridSearchTests/vectorsFillInBackground' --filter 'ArtifactTests/systemTokensShareTheExportDeadline' ;;
+  p1-4) suite CITestSeamsTests
+        swift_min 6 --filter CITestSeamsTests --filter 'ArtifactImportTests/agentHTMLBecomesScreen' --filter 'HybridSearchTests/hybridSearchFast' --filter FigcraftServerTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

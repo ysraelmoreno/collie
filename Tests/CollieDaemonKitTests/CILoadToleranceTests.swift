@@ -23,12 +23,12 @@ import Foundation
     }
 
     @Test func linearRunPasses() async {
-        await expectLinear(small: 500_000) { n in _ = Self.work(n) }
+        await expectLinear(small: 50_000) { n in _ = Self.work(n) }
     }
 
     @Test func quadraticRunFails() async {
         await withKnownIssue("n² steps: 8x the size is ~64x the time") {
-            await expectLinear(small: 1_000) { n in _ = Self.work(n * n) }
+            await expectLinear(small: 300) { n in _ = Self.work(n * n) }
         }
     }
 

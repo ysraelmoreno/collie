@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the comments wave 1 (docs/superpowers/specs/comments-1/cm-*.md): scripts/check-comments-1.sh cm-1
+# Checks of the comments wave 1 (docs/superpowers/specs/comments-1/cm-*.md): scripts/check-comments-1.sh cm-1|cm-2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?cm-1}"
@@ -13,5 +13,7 @@ swift_min() {
 case "$ID" in
   cm-1) suite CommentNoticeTests
         swift_min 8 --filter CommentNoticeTests --filter CommentCommandTests --filter CommentStoreTests ;;
+  cm-2) suite CommentNoticeRaceTests
+        swift_min 6 --filter CommentNoticeRaceTests --filter CommentNoticeTests --filter CommentCommandTests --filter CommentStoreTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

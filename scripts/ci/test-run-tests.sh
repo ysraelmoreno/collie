@@ -202,6 +202,46 @@ printf '^A\\.S1/a\\(\\)\n' > "$T/flaky"
 CI_LANE=flaky run; [ "$rc" != 0 ] || fail "entry without reason fails the quarantine lane"; grep -q "no reason" "$T/err" || fail "says no reason"
 printf '# the quarantine, empty\n' > "$T/flaky"
 
+# p2-2 the final line with ━ (U+2501), a run with a known issue (run 46311838106 failed a shard that had passed)
+printf '' > "$T/skip"; : > "$T/dur"; rm -f "$T"/rc-* "$T"/hang-* "$T"/out-* "$T"/events-*
+printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.S2/d()\n' > "$T/list"
+known() { printf '◇ Test run started.\n━ Test run with %s tests in 1 suite %s after 1.0 seconds with 1 known issue%s.\n' "$1" "$2" "${3:-}"; }
+# (a) passed with a known issue, N as given: the shard passes and the run exits 0
+ok; known 3 passed > "$T/out-A.S1"
+run; [ "$rc" = 0 ] || fail "━ passed with a known issue must pass: $(cat "$T/err")"
+grep -q "shard 0 ok: 3 testes" "$T/stdout" || fail "━ shard ok: $(cat "$T/stdout")"
+# (b) failed with a known issue: still fails
+ok; known 3 failed ' and 2 issues' > "$T/out-A.S1"
+run; [ "$rc" = 1 ] || fail "━ failed must fail"; grep -qF "━ Test run with 3 tests in 1 suite failed" "$T/err" || fail "names the failed line: $(cat "$T/err")"
+# (c) ━ with N other than given: fails
+ok; known 2 passed > "$T/out-A.S1"
+run; [ "$rc" = 1 ] || fail "━ with the wrong count must fail"; grep -q "ran 2 tests, expected 3" "$T/err" || fail "names the counts: $(cat "$T/err")"
+# the quarantine lane reads ━ too: a test that passed with a known issue "passou na 1a"
+printf '^A\\.S1/a\\(\\)  # run 444: known\n' > "$T/flaky"
+printf '━ Test a() passed after 0.1 seconds with 1 known issue.\n' > "$T/out-A.S1"
+CI_LANE=flaky run; grep -qF '| `A.S1/a()` | passou na 1a |' "$T/o/flaky-summary.md" || fail "━ in the quarantine lane: $(cat "$T/o/flaky-summary.md")"
+printf '# the quarantine, empty\n' > "$T/flaky"
+# (d) a big tests.tsv (5000 tests, well past the pipe buffer): summary.md is written, no exit 2, no "Broken pipe"
+awk 'BEGIN { for (k = 1; k <= 5000; k++) {
+    printf "{\"kind\":\"event\",\"payload\":{\"instant\":{\"absolute\":1},\"kind\":\"testStarted\",\"testID\":\"A.S1\\/t%d()\\/x.swift:1:1\"}}\n", k
+    printf "{\"kind\":\"event\",\"payload\":{\"instant\":{\"absolute\":%d},\"kind\":\"testEnded\",\"testID\":\"A.S1\\/t%d()\\/x.swift:1:1\"}}\n", 1 + k, k } }' > "$T/events-A.S1"
+ok; run; rm -f "$T/events-A.S1"
+[ "$rc" = 0 ] || fail "a big run exits 0, not $rc: $(cat "$T/err")"
+! grep -q 'Broken pipe' "$T/err" || fail "Broken pipe: $(cat "$T/err")"
+[ "$(wc -l < "$T/o/tests.tsv")" -ge 200 ] || fail "tests.tsv is big: $(wc -l < "$T/o/tests.tsv")"
+[ "$(grep -c '^| [0-9.]* | `A.S1/t' "$T/o/summary.md")" = 30 ] || fail "summary has the 30 slowest: $(cat "$T/o/summary.md")"
+grep -qF '| 5000.0 | `A.S1/t5000()/x.swift:1:1` |' "$T/o/summary.md" || fail "slowest first: $(cat "$T/o/summary.md")"
+# (e) the report fails on purpose (no writable tests.tsv or summary.md): the shards passed, so the run still exits 0
+ok; rm -f "$T/args"; rm -rf "$T/o"; mkdir -p "$T/o/tests.tsv" "$T/o/summary.md"
+set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e
+[ "$rc" = 0 ] || fail "a failed report keeps the shards' verdict (0), got $rc: $(cat "$T/err")"
+grep -q "the report .* failed; the verdict above stands" "$T/err" || fail "warns about the report: $(cat "$T/err")"
+grep -q "all shards passed" "$T/stdout" || fail "still says all passed"
+# and a failing shard with a failed report still fails (1)
+echo 1 > "$T/rc-A.S2"; rm -rf "$T/o"; mkdir -p "$T/o/tests.tsv" "$T/o/summary.md"
+set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e; rm -f "$T/rc-A.S2"
+[ "$rc" = 1 ] || fail "a failed shard with a failed report exits 1, got $rc"
+
 # an empty list (the build or discovery broke) fails
 printf '' > "$T/skip"; : > "$T/list"
 run; [ "$rc" = 1 ] || fail "no tests must fail"

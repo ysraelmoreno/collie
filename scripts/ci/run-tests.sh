@@ -33,6 +33,11 @@ SECONDS_PER_UNKNOWN_TEST=0.7
 OUT="${OUT:-$(mktemp -d)}"
 mkdir -p "$OUT"
 fail() { echo "run-tests: $*" >&2; exit 1; }
+# the mark that starts swift-testing's final line (and a test's own result line): ✔ passed, ✘ failed, ━ (U+2501) passed
+# or failed with a known issue (withKnownIssue). Run 46311838106 read only ✔|✘ and failed a shard that had passed (p2-2)
+SUMMARY_MARK='✔|✘|━'
+# No pipe into a reader that stops early (head, sed -n Np, grep -q) in this script: with pipefail the writer dies on
+# SIGPIPE and its exit (2 from sort, run 46311838106) became the script's. Sort to a file, then read the first lines.
 
 # ci-skip.txt and ci-flaky.txt: "<regex over the test id>  # <reason>" per line; a pattern without a reason, or matching
 # no test, fails. readlist FILE leaves FILE's patterns in $list
@@ -129,7 +134,7 @@ if [ "$CI_LANE" = flaky ]; then
         pids=(); launch "flaky-$pass" "${args[@]}"; wait ${pids[@]+"${pids[@]}"}; reap
         : > "$OUT/next.txt"
         while IFS= read -r t; do
-            if grep -qF "✔ Test ${t##*/} passed" "$OUT/shard-flaky-$pass.log" 2>/dev/null; then
+            if grep -qE "($SUMMARY_MARK) Test $(esc "${t##*/}") passed" "$OUT/shard-flaky-$pass.log" 2>/dev/null; then
                 [ "$pass" = 1 ] && echo "$t	passou na 1a" >> "$OUT/verdicts.txt" || echo "$t	passou na repeticao" >> "$OUT/verdicts.txt"
             else echo "$t" >> "$OUT/next.txt"; fi
         done < "$OUT/todo.txt"
@@ -176,7 +181,8 @@ report() {
       done
       echo; echo "Soma: ${total} s em $SHARDS shards."; echo
       echo "### Os 30 testes mais lentos"; echo; echo "| segundos | teste |"; echo "|---|---|"
-      sort -t$'\t' -k2,2gr "$OUT/tests.tsv" | head -30 | awk -F'\t' '{ printf "| %.1f | `%s` |\n", $2, $1 }'; } > "$OUT/summary.md"
+      sort -t$'\t' -k2,2gr "$OUT/tests.tsv" > "$OUT/tests.sorted"
+      awk -F'\t' 'NR <= 30 { printf "| %.1f | `%s` |\n", $2, $1 }' "$OUT/tests.sorted"; } > "$OUT/summary.md"
 }
 
 bad=0
@@ -184,8 +190,8 @@ for ((i = 0; i < SHARDS; i++)); do
     [ -s "$OUT/suites-$i.txt" ] || continue
     log="$OUT/shard-$i.log"; want=$(cat "$OUT/count-$i.txt"); read -r rc secs timedout < "$OUT/rc-$i.txt"
     touch "$log"
-    last=$(grep -E '^(✔|✘) Test run with [0-9]+ tests? ' "$log" | tail -1 || true)
-    got=$(sed -E 's/^(✔|✘) Test run with ([0-9]+) .*/\2/' <<< "$last")
+    last=$(grep -E "^($SUMMARY_MARK) Test run with [0-9]+ tests? " "$log" | tail -1 || true)
+    got=$(sed -E "s/^($SUMMARY_MARK) Test run with ([0-9]+) .*/\\2/" <<< "$last")
     why=()
     if [ "$timedout" = 1 ]; then
         started=$(grep '"kind":"testStarted"' "$OUT/shard-$i.jsonl" 2>/dev/null | tail -1 \
@@ -207,12 +213,13 @@ for ((i = 0; i < SHARDS; i++)); do
     else
         bad=1
         echo "::group::shard $i FALHOU: $want testes, ${secs}s: $(IFS=';'; echo "${why[*]}")"
-        grep -E '^✘ |Fatal error' "$log" | head -200 || true
+        grep -E '^✘ |Fatal error' "$log" | awk 'NR <= 200' || true
         echo "--- last 40 lines of $log"; tail -40 "$log"
         echo "::endgroup::"
         echo "run-tests: shard $i FALHOU: $want testes, ${secs}s: $(IFS=';'; echo "${why[*]}")" >&2
     fi
 done
-report
+# the verdict is settled above; the report is informative: its failure is a warning, never the exit code
+( report ) || echo "run-tests: the report (summary.md, durations.tsv) failed; the verdict above stands" >&2
 [ "$bad" = 0 ] || { echo "run-tests: full logs in $OUT" >&2; exit 1; }
 echo "run-tests: all shards passed"

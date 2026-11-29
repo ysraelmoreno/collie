@@ -935,6 +935,11 @@ actor NetworkService {
         (hostDevice?.proxy ?? simulatorDevice as? SimulatorNetworkSetup).map { $0.readStage() != nil } ?? true
     }
 
+    /// The system proxy's stage on disk (nil: none, or a simulator side that keeps its own state, as in tests).
+    private var systemProxyStage: SimulatorNetworkSetup.Stage? {
+        (hostDevice?.proxy ?? simulatorDevice as? SimulatorNetworkSetup)?.readStage()
+    }
+
     /// n10: who else holds the Mac's one system proxy: a session, an attach under way, a pending detach, or the stage on
     /// disk of the other kind (a simulator's while `host` attaches, and the reverse).
     private func systemProxyHolder(besides serial: String) -> String? {
@@ -1027,6 +1032,15 @@ actor NetworkService {
                 if Self.systemProxy(serial), sessions[serial] != nil || attaching[serial] != nil {
                     if sessions[serial] == nil { pendingDetach.updateValue(port, forKey: serial); startPolling() }
                     return ["skipped: \(serial) is attached again"]
+                }
+                // d7-1: checked inside the turn; not the owner: the Mac and the stage are left alone, not an error
+                if Self.systemProxy(serial) {
+                    let st = systemProxyStage, live = Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)
+                    if !SystemProxyOwnership.mayDetach(stage: st, target: serial, liveTargets: live) {
+                        pendingDetach[serial] = nil   // nothing of its own to undo
+                        let who = SystemProxyOwnership.holder(stage: st, target: serial, liveTargets: live)
+                        return [tr("skipped: \(serial) não é dono do proxy do Mac (\(who))", "skipped: \(serial) does not own the Mac's proxy (\(who))")]
+                    }
                 }
                 let log = try await dev(serial).detach(serial: serial, port: port, purge: purge)
                 if sessions[serial] == nil { pendingDetach[serial] = nil }

@@ -513,3 +513,110 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         }
     }
 }
+
+/// d7-1: a detach undoes the Mac's system proxy only when its target owns the stage (the fakes above: file-private).
+@Suite(.serialized) struct SystemProxyOwnershipTests {
+    private typealias Stage = SimulatorNetworkSetup.Stage
+    private let off = SimulatorNetworkSetup.Proxy(enabled: false, host: "", port: 0)
+    private let charles = SimulatorNetworkSetup.Proxy(enabled: true, host: "10.0.0.2", port: 8888)
+    private func stage(sims: [String]) -> Stage { Stage(service: "Wi-Fi", port: 42001, web: off, secure: off, sims: sims) }
+    private func may(_ st: Stage?, _ target: String, _ live: [String] = []) -> Bool {
+        SystemProxyOwnership.mayDetach(stage: st, target: target, liveTargets: live)
+    }
+
+    // MARK: pure
+
+    @Test func aSimulatorsStageIsNotHosts() { #expect(!may(stage(sims: ["A"]), "host")) }
+    @Test func hostsStageIsNotASimulators() { #expect(!may(stage(sims: []), "sim:A")) }
+    @Test func theSimulatorThatOwnsItAloneMayDetach() { #expect(may(stage(sims: ["A"]), "sim:A")) }
+    @Test func hostAloneMayDetachItsOwn() { #expect(may(stage(sims: []), "host", ["emulator-5554", "term:x"])) }
+    @Test func anotherSimulatorWhileAIsLiveMayNot() { #expect(!may(stage(sims: ["A"]), "sim:B", ["sim:A"])) }
+    @Test func noStageNothingToUndo() { #expect(may(nil, "host", ["sim:A"]) && may(nil, "sim:A", ["host"])) }
+    @Test func theOwnerWithAnotherSystemTargetLiveMayNot() {
+        #expect(!may(stage(sims: ["A"]), "sim:A", ["sim:*"]))
+        #expect(!may(stage(sims: []), "host", ["sim:A"]))
+    }
+    @Test func itsOwnPendingDetachDoesNotCount() { #expect(may(stage(sims: ["A"]), "sim:A", ["sim:A"])) }
+    @Test func theHolderNamesTheLiveTargetElseTheStagesOwner() {
+        #expect(SystemProxyOwnership.holder(stage: stage(sims: ["A"]), target: "host", liveTargets: ["emulator-5554", "sim:A"]) == "sim:A")
+        #expect(SystemProxyOwnership.holder(stage: stage(sims: ["A"]), target: "host", liveTargets: []) == "sim:A")
+        #expect(SystemProxyOwnership.holder(stage: stage(sims: []), target: "sim:B", liveTargets: []) == "host")
+    }
+
+    // MARK: with NetworkService
+
+    private func service(_ mac: FakeMac) -> NetworkService {
+        let port = OSAllocatedUnfairLock(initialState: 42000), ca = mac.dir.appendingPathComponent("emu-ca.pem")
+        let rules = RuleStore(file: mac.dir.appendingPathComponent("rules/all.json"), active: mac.dir.appendingPathComponent("run/rules.json"))
+        return NetworkService(pollInterval: .seconds(3600), rules: rules,
+                              startProxy: { _ throws(ProtocolError) in
+                                  let p = DyingProxy(port: port.withLock { $0 += 1; return $0 }, ca: ca, mac: mac)
+                                  mac.proxies.withLock { $0.append(p) }
+                                  return p
+                              },
+                              device: { NoAdb() }, onlineEmulators: { [] }, simulatorDevice: mac.sim, hostDevice: mac.host,
+                              startHostProxy: { _ throws(ProtocolError) in
+                                  let p = DyingProxy(port: 40600, ca: mac.hostCA, mac: mac)
+                                  mac.proxies.withLock { $0.append(p) }
+                                  return p
+                              },
+                              emit: { _, _, _ in })
+    }
+
+    private func steps(_ v: JSONValue) -> [String] {
+        guard case .array(let a)? = obj(v)["steps"] else { return [] }
+        return a.compactMap { if case .string(let s) = $0 { s } else { nil } }
+    }
+
+    private func nsSets(_ mac: FakeMac) -> Int { mac.log.filter { $0.hasPrefix("ns -set") }.count }
+
+    @Test func detachHostWithASimulatorAttachedLeavesTheMacAlone() async throws {
+        let mac = FakeMac(), s = service(mac)
+        mac.set { $0.web["Wi-Fi"] = self.charles }
+        _ = try await s.attach("sim:SIM-A")
+        let before = nsSets(mac), st = mac.sim.readStage()
+        let out = try await s.detachHost(removeCA: false)
+        #expect(nsSets(mac) == before)
+        #expect(mac.sim.readStage() == st && st != nil)
+        #expect(await s.isAttached("sim:SIM-A"))
+        #expect(steps(out).contains { $0.hasPrefix("skipped: host") && $0.contains("sim:SIM-A") }, "\(steps(out))")
+        #expect(mac.proxy(false) == SimulatorNetworkSetup.ours(42001))
+    }
+
+    @Test func aSimulatorsDetachWithHostAttachedLeavesTheMacAlone() async throws {
+        let mac = FakeMac(), s = service(mac)
+        mac.set { $0.web["Wi-Fi"] = self.charles }
+        _ = try await s.attachHost(only: ["api.x.com"])
+        let before = nsSets(mac), st = mac.sim.readStage()
+        let out = try await s.detach("sim:SIM-A")
+        #expect(nsSets(mac) == before)
+        #expect(mac.sim.readStage() == st && st?.owner == "host")
+        #expect(await s.isAttached("host"))
+        #expect(steps(out).contains { $0.hasPrefix("skipped: sim:SIM-A") && $0.contains("host") }, "\(steps(out))")
+        #expect(obj(await s.status("sim:SIM-A"))["pendingDetach"] == nil)
+        _ = try await s.detachHost(removeCA: false)
+        #expect(mac.proxy(false) == charles && mac.sim.readStage() == nil)
+    }
+
+    @Test func theSimulatorAloneRestoresAndRemovesAsBefore() async throws {
+        let mac = FakeMac(), s = service(mac)
+        mac.set { $0.web["Wi-Fi"] = self.charles }
+        _ = try await s.attach("sim:SIM-A")
+        let out = try await s.detach("sim:SIM-A")
+        #expect(steps(out).contains("stage: removed"), "\(steps(out))")
+        #expect(mac.proxy(false) == charles && mac.sim.readStage() == nil)
+    }
+
+    @Test func twoRacingDetachesOnlyTheOwnerTouchesTheStage() async throws {
+        let mac = FakeMac(), s = service(mac)
+        mac.set { $0.web["Wi-Fi"] = self.charles }
+        _ = try await s.attachHost(only: ["api.x.com"])
+        async let h = s.detachHost(removeCA: false)
+        async let sim = s.detach("sim:SIM-A")
+        let (ho, so) = try await (h, sim)
+        #expect(steps(ho).contains("stage: removed"), "\(steps(ho))")
+        #expect(!steps(so).contains { $0.contains("restored") || $0 == "stage: removed" }, "\(steps(so))")
+        #expect(mac.proxy(false) == charles && mac.sim.readStage() == nil)
+        #expect(mac.log.filter { $0 == "ns -setwebproxy Wi-Fi 10.0.0.2 8888" }.count == 1)
+    }
+}

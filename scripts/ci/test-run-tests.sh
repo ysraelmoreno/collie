@@ -174,7 +174,7 @@ grep -qF -- '--skip ^A\.S1/a\(\)' "$T/args" && grep -qF -- '--skip ^A\.S2/d\(\)'
 CI_LANE=flaky run; [ "$rc" = 0 ] || fail "quarantine lane passes: $(cat "$T/err")"
 [ "$(wc -l < "$T/args")" -eq 1 ] || fail "one process when all pass: $(cat "$T/args")"
 grep -qF -- '--filter ^A\.S1/a\(\)' "$T/args" && grep -qF -- '--filter ^A\.S2/d\(\)' "$T/args" || fail "quarantine lane filters its entries: $(cat "$T/args")"
-! grep -qF -- '--filter ^A\.S1/b' "$T/args" && ! grep -qF -- '--filter ^A\.S1/ ' "$T/args" && ! grep -qF -- '--skip' "$T/args" || fail "only the entries run: $(cat "$T/args")"
+! grep -qF -- '--filter ^A\.S1/b' "$T/args" && ! grep -qF -- '--filter ^A\.S1/ ' "$T/args" && ! grep -qF -- '--skip ' "$T/args" || fail "only the entries run: $(cat "$T/args")"
 grep -q -- '--no-parallel' "$T/args" || fail "the quarantine lane is serial"
 grep -qF '| `A.S1/a()` | passou na 1a |' "$T/o/flaky-summary.md" || fail "summary per test: $(cat "$T/o/flaky-summary.md")"
 # (c) a() fails on the 1st run and passes on the 2nd: "passou na repeticao", exit 0; the re-run filters only a()
@@ -191,7 +191,7 @@ CI_LANE=flaky run; rm -f "$T"/out-*.[0-9]
 [ "$(wc -l < "$T/args")" -eq 3 ] || fail "1st run and 2 re-runs: $(cat "$T/args")"
 grep -qF '| `A.S2/d()` | falhou sempre |' "$T/o/flaky-summary.md" || fail "always failed reported: $(cat "$T/o/flaky-summary.md")"
 # a hang in the lane is killed by the watchdog and counts as a failure, still exit 0
-touch "$T/hang-A.S2"; CI_SHARD_TIMEOUT=1 CI_LANE=flaky run; rm -f "$T/hang-A.S2"
+: > "$T/out-A.S2"; touch "$T/hang-A.S2"; CI_SHARD_TIMEOUT=1 CI_LANE=flaky run; rm -f "$T/hang-A.S2"
 [ "$rc" = 0 ] && grep -qF '| `A.S1/a()` | falhou sempre |' "$T/o/flaky-summary.md" || fail "hung lane: rc $rc $(cat "$T/o/flaky-summary.md" 2>/dev/null)"
 # (e) an entry matching no test, or with no reason, fails in either lane, before running anything
 printf '^A\\.S9/x\\(\\)  # run 333: gone\n' > "$T/flaky"

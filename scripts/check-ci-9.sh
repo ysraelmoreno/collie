@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the CI repair wave 9 (docs/superpowers/specs/ci-9/c9-*.md): scripts/check-ci-9.sh c9-1
+# Checks of the CI repair wave 9 (docs/superpowers/specs/ci-9/c9-*.md): scripts/check-ci-9.sh c9-1|c9-2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?c9-1}"
@@ -14,5 +14,8 @@ case "$ID" in
   c9-1) suite CIGreenFixesTests
         scripts/ci/test-run-tests.sh >/dev/null
         swift_min 8 --filter CIGreenFixesTests --filter FactoryModelsTests --filter BayWordSweepTests ;;
+  c9-2) suite CIStaleTestsGuardTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec c9-2: so testes)" >&2; exit 1; }
+        swift_min 6 --filter CIStaleTestsGuardTests --filter HarnessGitHooksTests --filter HybridSearchTests --filter LoopNitsTests --filter MemoryFlagTests --filter MemoryRetractionTests --filter PromptDeliveryTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

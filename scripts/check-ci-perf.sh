@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4
+# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4|p2-1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?p1-1}"
@@ -22,5 +22,10 @@ case "$ID" in
         swift_min 8 --filter CILoadToleranceTests --filter 'DesignSystemTests/newFileWarnsWhenScopeLockIsHeld' --filter 'DesignSystemTests/createAndPublishKeepOneDeadline' --filter 'DesignCommandTests/timedOutEditDropsItsClient' --filter 'WorkChatCommandTests/rerailInjectsIntoPTY' --filter 'ArtifactImportTests/agentHTMLBecomesScreen' --filter 'MemoryCaptureTests/scrubIsLinearOnBigText' --filter 'ClaudeImportTests/unclosedTagsStayLinear' --filter PushOutputPerfTests --filter 'HybridSearchTests/vectorsFillInBackground' --filter 'ArtifactTests/systemTokensShareTheExportDeadline' ;;
   p1-4) suite CITestSeamsTests
         swift_min 6 --filter CITestSeamsTests --filter 'ArtifactImportTests/agentHTMLBecomesScreen' --filter 'HybridSearchTests/hybridSearchFast' --filter FigcraftServerTests ;;
+  p2-1) suite CIQuarantineTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p2-1: so CI e guardas)" >&2; exit 1; }
+        [ -s scripts/ci/ci-flaky.txt ] || { echo "falta scripts/ci/ci-flaky.txt (spec p2-1)" >&2; exit 1; }
+        scripts/ci/test-run-tests.sh >/dev/null
+        swift_min 8 --filter CIQuarantineTests --filter CIShardBalanceTests --filter CIShardGuardTests --filter CIGreenFixesTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

@@ -13,7 +13,8 @@ import Foundation
     @Test func withNoTimingTheEngineHasProductionsWaits() async throws {
         try await withDaemon { d, _ in
             let e = await d.router.loopEngine(host: LoopFakeHost(dir: URL(fileURLWithPath: "/tmp/c10-3-\(UUID().uuidString.prefix(8))")))
-            #expect(e.poll == .seconds(15) && e.promptRetryWait == .seconds(20))
+            let (poll, w) = (await e.poll, await e.promptRetryWait)
+            #expect(poll == .seconds(15) && w == .seconds(20))
         }
     }
 
@@ -21,7 +22,8 @@ import Foundation
         try await withDaemon { d, _ in
             await d.router.setTiming((.milliseconds(50), .zero))
             let e = await d.router.loopEngine(host: LoopFakeHost(dir: URL(fileURLWithPath: "/tmp/c10-3-\(UUID().uuidString.prefix(8))")))
-            #expect(e.poll == .milliseconds(50) && e.promptRetryWait == .zero)
+            let (poll, w) = (await e.poll, await e.promptRetryWait)
+            #expect(poll == .milliseconds(50) && w == .zero)
         }
     }
 

@@ -49,8 +49,8 @@ actor CommandRouter {
     nonisolated let checkGate = CheckGate()
     /// w3-9: the tests' window: what runs the checks of the loops this router starts (nil: `RouterLoopHost.runCheck`).
     var loopCheckRunner: CheckRunner?
-    /// F3: `field land` requests in flight, per Shepherd: a wait like an `ask` (`fieldShepherdOnlyWaits`).
-    var fieldLandHolds: [UUID: Int] = [:]
+    /// d7-2: the tests' window into a `field land`: runs inside the call's hold, just before the land (nil: nothing).
+    var fieldLandProbe: (@Sendable () async -> Void)?
     /// F5: `ask --check`s in flight per field agent (its turn's end makes it `ready` only with none).
     var fieldChecks: [UUID: Int] = [:]
     /// F5: the last field notices sent to Shepherds. ponytail: 20 lines, read by the tests only for now.

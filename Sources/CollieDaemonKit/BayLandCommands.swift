@@ -293,7 +293,7 @@ extension CommandRouter {
             // r5-6: the calling Shepherd is in its own turn (this request) while the land waits for the paddock to be free:
             // a hold, so `fieldPaddockBusy` leaves it out (only it, never another terminal), released on any exit (error or
             // cancel included). Only the caller's own id: with no caller, nobody's turn is ours.
-            // r5-7: not `fieldLandHolds` (the `field land`'s, a bare count: debt kept), but a wait as `ownWaits`' with the
+            // r5-7: not a bare count (d7-2: the `field land` holds the same way now), but a wait as `ownWaits`' with the
             // client's pid and the activity `seq`: `shepherdSkip`'s filter drops it once the client is gone (MCP timeout,
             // Ctrl-C: this `Task` goes on) or the Shepherd called another tool since (a real turn). Its `work` is the bay's
             // id, never a work's, so the loop's `liveWaits(on:)` never counts it.

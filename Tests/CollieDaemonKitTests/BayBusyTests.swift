@@ -14,7 +14,7 @@ private extension CommandRouter {
         if let field { ws.terminals[i].field = field }
     }
     /// The Shepherd `id` has one request open and it is a `field land`: it only waits (`fieldShepherdOnlyWaits`).
-    func bayBusyOnlyWaits(_ id: UUID) { openRequests[id] = 1; fieldLandHolds[id] = 1 }
+    func bayBusyOnlyWaits(_ id: UUID) { openRequests[id] = 1; _ = ownWaitBegan(id, on: UUID(), pid: getpid()) }
 }
 
 /// The `FieldCommandsTests` rig without the sandbox: a daemon over a fake home with a real git repository, the paddock

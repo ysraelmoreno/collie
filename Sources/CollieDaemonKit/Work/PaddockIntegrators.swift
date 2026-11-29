@@ -192,12 +192,19 @@ extension CommandRouter {
         case .failure(let e): return .conflict(reason: tr("collie-work.json do HEAD: \(e.message)", "collie-work.json at HEAD: \(e.message)"), patch: nil)
         }
         let integrator = await integrators.integrator(paddock: pid) { LaneIntegrator(host: host, dir: dir) }
-        if asRequest, let by { fieldLandHolds[by, default: 0] += 1 }
         let before = rec.field?.state
         setFieldState(terminal, .landing)
-        let out = await FieldLand.land(lane, dir: dir, integrators: integrators, integrator: integrator, host: host, gate: gate,
+        let out: FieldLand.Outcome
+        do {
+            // d7-2: `by` blocked in this call holds a wait as `bay.land`'s (r5-7): one of `ownWaits`, with the client's pid
+            // and the activity `seq`, so `shepherdSkip` drops it once the client is gone or `by` called another tool since.
+            // Its `work` is the field's terminal, never a work's, so the loop's `liveWaits(on:)` never counts it.
+            let hold = asRequest ? by.map { ($0, ownWaitBegan($0, on: terminal, pid: Self.requestPeer)) } : nil
+            defer { if let hold { ownWaitEnded(hold.0, hold.1) } }
+            await fieldLandProbe?()
+            out = await FieldLand.land(lane, dir: dir, integrators: integrators, integrator: integrator, host: host, gate: gate,
                                        gateTimeout: WorkLoop.defaultCheckTimeout, patches: host.patchDir(UUID()), tip: tip)
-        if asRequest, let by { fieldLandHolds[by, default: 1] -= 1; if fieldLandHolds[by] ?? 0 <= 0 { fieldLandHolds[by] = nil } }
+        }
         switch out {
         case .landed: setFieldState(terminal, .landed)
         case .conflict: setFieldState(terminal, .conflict)
@@ -238,7 +245,7 @@ extension CommandRouter {
     private func shepherdSkip(_ shepherd: UUID?) async -> UUID? {
         guard let s = shepherd else { return nil }
         let live = (ownWaits[s]?.values.map { $0 } ?? []).filter { (lastToolCall[s] ?? -1) < $0.seq && Self.clientAlive($0.pid) }.count
-        let waits = live + (await asks.blocking(from: s)) + (fieldLandHolds[s] ?? 0)
+        let waits = live + (await asks.blocking(from: s))
         return Self.fieldShepherdOnlyWaits(open: openRequests[s] ?? 0, waits: waits) ? s : nil
     }
 

@@ -15,7 +15,7 @@ private extension CommandRouter {
         if let i = ws.terminals.firstIndex(where: { $0.id == id }) { ws.terminals[i].isShepherd = on }
     }
     /// `id` has one request open and it is a `field land`: it only waits (`fieldShepherdOnlyWaits`).
-    func lshOnlyWaits(_ id: UUID) { openRequests[id] = 1; fieldLandHolds[id] = 1 }
+    func lshOnlyWaits(_ id: UUID) { openRequests[id] = 1; _ = ownWaitBegan(id, on: UUID(), pid: getpid()) }
 }
 
 private struct OkRunner: BayCheckRunner {

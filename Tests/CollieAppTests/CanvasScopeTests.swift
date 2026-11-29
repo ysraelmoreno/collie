@@ -83,7 +83,7 @@ private struct World {
         #expect(s.frames[w.y.id] != s.frames[w.x.id])   // within the tab shown, frames still block
     }
 
-    @Test func tabViewportRestoresEachTabAndFitsOnFirstAndarVisit() {
+    @Test func tabViewportRestoresEachTabAndFitsOnFirstBayVisit() {
         let w = World(), s = CanvasState(), tabs = TabViewport(defaults: UserDefaults(suiteName: "CanvasScopeTests.\(UUID())")!)
         s.frames[w.x.id] = CGRect(x: 5000, y: 5000, width: 640, height: 400)
         s.offset = CGPoint(x: 10, y: 20); s.zoom = 1.5

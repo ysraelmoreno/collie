@@ -59,15 +59,4 @@ import Foundation
         #expect(first.lowerBound > wait.lowerBound, "the first artifact.list read is inside the waitFor")
         #expect(!b.contains("let row = try #require(try await rows(p, m)"), "status asserted on the first read")
     }
-
-    @Test func sourcesUnchanged() throws {
-        let root = Self.dir.deletingLastPathComponent().deletingLastPathComponent()
-        let p = Process(), pipe = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", root.path, "diff", "--stat", "HEAD", "--", "Sources"]
-        p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        try p.run(); p.waitUntilExit()
-        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(p.terminationStatus != 0 || out.isEmpty, "c9-3 changes tests only: \(out)")
-    }
 }

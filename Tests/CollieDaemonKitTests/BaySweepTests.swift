@@ -10,8 +10,10 @@ import CollieProtocol
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     // ponytail: the old name in pieces, so this file is not on the list below
     private static let old = "and" + "ar"
-    // b4: lowercase after a lowercase letter is a Portuguese word ("mandar", "comandar"), never the old name
-    private static let pattern = try! NSRegularExpression(pattern: "(?<![Ss]t)(?:(?<![a-zà-ÿ])and" + "ar|And" + "ar)")
+    // b4: lowercase after a lowercase letter is a Portuguese word ("mandar", "comandar"), never the old name.
+    // c10-4: no `(?<![Ss]t)` guard on the capital: it let `first`/`last` + capital through in test names ("Standard" is
+    // already spared, its lowercase follows a "t")
+    private static let pattern = try! NSRegularExpression(pattern: "(?<![a-zà-ÿ])and" + "ar|And" + "ar")
     /// Closed list, by full path: the b1 reader, its suites, and the b3 check script (fixed by the spec, it names the rename).
     private static let allowed: Set<String> = [
         "Sources/CollieCore/BayLegacy.swift",
@@ -52,6 +54,13 @@ import CollieProtocol
     @Test func thePatternSparesPortugueseWordsButNotIdentifiers() {
         #expect(!Self.hit("Nada para m" + Self.old + " depois; com" + Self.old + "; Standard"))
         #expect(Self.hit(Self.old) && Self.hit("make" + "A" + Self.old.dropFirst()) && Self.hit("\"" + Self.old + "Id\""))
+    }
+
+    /// c10-4: the three test names the rename missed, a capital after "st"; caught now.
+    @Test func thePatternCatchesTheCapitalAfterSt() {
+        let cap = "A" + Self.old.dropFirst()
+        #expect(Self.hit("fitsOnFirst" + cap + "Visit") && Self.hit("last" + cap + "Dropped") && Self.hit("first" + cap + "Refused"))
+        #expect(!Self.hit("Standard; STANDARD; standard"))
     }
 
     @Test func noFileNorFolderHasTheOldName() {

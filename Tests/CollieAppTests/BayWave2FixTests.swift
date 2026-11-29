@@ -51,7 +51,7 @@ private func defaults() -> UserDefaults { UserDefaults(suiteName: "BayWave2FixTe
         return (a, client)
     }
 
-    @Test func lastAndarDroppedInFullscreenStillAlertsThePatch() async {
+    @Test func lastBayDroppedInFullscreenStillAlertsThePatch() async {
         let (a, client) = actions()
         let x = bay("x")
         client.apply(.bay(x))
@@ -66,7 +66,7 @@ private func defaults() -> UserDefaults { UserDefaults(suiteName: "BayWave2FixTe
         #expect(a.message == nil && !a.alertShown)
     }
 
-    @Test func firstAndarRefusedWithNoBayIsAnAlert() async {
+    @Test func firstBayRefusedWithNoBayIsAnAlert() async {
         let (a, client) = actions()
         await a.create(NewBayForm(name: "x"), paddock: p)?.value
         #expect(client.bays.isEmpty)

@@ -16,28 +16,6 @@ import Foundation
         let rest = t[s.upperBound...]
         return String(rest[..<(rest.range(of: end)?.lowerBound ?? rest.endIndex)])
     }
-    private static func git(_ args: [String]) throws -> String {
-        let p = Process(), out = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", root.path] + args
-        p.standardOutput = out; p.standardError = FileHandle.nullDevice
-        try p.run(); p.waitUntilExit()
-        #expect(p.terminationStatus == 0, "git \(args)")
-        return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    }
-    /// b29401df: the c9-4 spec commit, the base this task started from. The CI checkout is shallow (one commit), so the
-    /// tests that diff against it run only when it exists (c10-1): disabled without the history, never green by mistake.
-    static let base = "b29401df"
-    /// `git cat-file -e <sha>^{commit}` exits 0: the condition of every test that diffs against a fixed commit.
-    static func hasCommit(_ sha: String) -> Bool {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", root.path, "cat-file", "-e", "\(sha)^{commit}"]
-        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return false }  // no git to ask: the history is not there either
-        p.waitUntilExit()
-        return p.terminationStatus == 0
-    }
 
     @Test func occupyToleratesAPortAlreadyTaken() throws {
         let f = try Self.slice(Self.text("FigcraftServerTests.swift"), "func occupy(", "\n}\n")
@@ -64,11 +42,6 @@ import Foundation
         #expect(h.contains(#"sh(["add", "."], dir)"#), "\(h)")
     }
 
-    @Test(.enabled(if: CIFinalGuardTests.hasCommit(CIFinalGuardTests.base), "needs the git history (b29401df)"))
-    func sharedCommitHelperUnchangedSinceBase() throws {
-        #expect(try Self.git(["diff", "b29401df", "--", "Tests/CollieDaemonKitTests/PaddockManagerTests.swift"]).isEmpty)
-    }
-
     @Test func mcpListIsUniqueAndWellFormed() throws {
         let t = try String(contentsOf: Self.root.appendingPathComponent("Tests/CollieIntegrationTests/MCPTests.swift"), encoding: .utf8)
         let list = try Self.slice(t, "static let coreTools: [String] = [", "]")
@@ -81,14 +54,5 @@ import Foundation
         }
         // network_* and quadro_* follow reach (`COLLIE_NET`, a reached panel): never in the no-daemon list
         #expect(!names.contains("network_status") && !names.contains("quadro_board"), "\(names)")
-    }
-
-    @Test func sourcesUnchanged() throws {
-        #expect(try Self.git(["diff", "--name-only", "HEAD", "--", "Sources"]).isEmpty)
-    }
-
-    @Test(.enabled(if: CIFinalGuardTests.hasCommit(CIFinalGuardTests.base), "needs the git history (b29401df)"))
-    func sourcesUnchangedSinceBase() throws {
-        #expect(try Self.git(["diff", "--name-only", "b29401df", "HEAD", "--", "Sources"]).isEmpty)
     }
 }

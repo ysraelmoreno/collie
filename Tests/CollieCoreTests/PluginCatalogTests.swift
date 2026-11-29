@@ -59,7 +59,7 @@ private func refusal(_ data: Data, last: Int? = nil) -> ProtocolError? {
         let data = catalog(), sig = try PluginCatalog.sign(data, privateKey: priv)
         let other = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
         #expect(throws: ProtocolError.self) { try PluginCatalog.accept(data, signature: sig, keys: [other], lastSequence: nil) }
-        // the shipped placeholder accepts nothing; a rotated list accepts the signing key among others
+        // the shipped catalog key is real, but not this test's key, so it accepts nothing here; a rotated list accepts the signing key among others
         #expect(throws: ProtocolError.self) { try PluginCatalog.accept(data, signature: sig, lastSequence: nil) }
         #expect(try PluginCatalog.accept(data, signature: sig, keys: [other, pub], lastSequence: nil).sequence == 42)
     }

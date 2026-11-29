@@ -535,6 +535,8 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             let b = try await spawn(d, p, "B", preset: "claude", command: "echo up; exec sleep 999")
             try await connect(d, p, "A", "B")
             let bid = UUID(uuidString: b.id)!
+            // the 1 s budget must not pay for B's boot (c10-4): it timed out before typing on a slow runner
+            guard await waitFor(10, { await d.scrollbackText(bid).contains("up") }) else { Issue.record("B never printed up"); return }
             let first = Task { try await ask(p, a, "B", "first-prompt", timeout: 1) }
             #expect(await waitFor(15) { await d.scrollbackText(bid).contains("first-prompt") })   // delivered
             let second = Task { try await ask(p, a, "B", "second-prompt", timeout: 2) }

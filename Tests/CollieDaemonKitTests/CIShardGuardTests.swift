@@ -57,11 +57,4 @@ import Foundation
         #expect(Self.ungatedFixedShas(gated).isEmpty)
         #expect(Self.ungatedFixedShas("    @Test func a() { _ = git([\"diff\", \"HEAD\"]) }").isEmpty)
     }
-
-    /// The shallow checkout, simulated: the same condition the gated tests use is false for a sha that is not there, so
-    /// they are disabled instead of red; and true for one that is.
-    @Test func withoutTheCommitTheGuardsAreDisabled() {
-        #expect(!CIFinalGuardTests.hasCommit("ffffffffffffffffffffffffffffffffffffffff"))
-        #expect(CIFinalGuardTests.hasCommit("HEAD"))
-    }
 }

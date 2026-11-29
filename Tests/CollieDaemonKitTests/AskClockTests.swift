@@ -91,6 +91,8 @@ private let ceiling: Duration = .seconds(limit * 80)
             let b = try await spawn(d, p, "B", preset: "claude", command: "echo up; exec sleep 999")
             try await connect(d, p, "A", "B")
             let bid = try #require(UUID(uuidString: b.id))
+            // the 2 s budget must not pay for B's boot (c10-4): it timed out before typing on a slow runner
+            guard await waitFor(10, { await d.scrollbackText(bid).contains("up") }) else { Issue.record("B never printed up"); return }
             let first = try await ask(p, a, "B", "first-prompt", timeout: 2)   // delivered, never answered: held
             #expect(first.error?.code == .timeout, "\(first)")
             #expect(await d.scrollbackText(bid).contains("first-prompt"))
@@ -117,7 +119,7 @@ private let ceiling: Duration = .seconds(limit * 80)
             #expect(q2.error?.code == .timeout, "\(q2)")
             var failures = 0
             for n in 3...5 {
-                let r = try await ask(p, a, "B", "q\(n)", timeout: 2)   // a turn ≈ 0.1 s; the lost one costs this
+                let r = try await ask(p, a, "B", "q\(n)", timeout: 10)   // a turn ≈ 0.1 s; only q2 needs the short budget (c10-4)
                 if r.error != nil { failures += 1; continue }
                 #expect(output(r) == "answer:q\(n)", "ask \(n): \(r)")
             }

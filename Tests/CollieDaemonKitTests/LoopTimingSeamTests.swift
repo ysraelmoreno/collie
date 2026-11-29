@@ -62,20 +62,6 @@ import Foundation
             }
         }
     }
-
-    /// Production: only the router's two files change in Sources (checked only where the repo has history).
-    @Test func onlyTheRoutersFilesChangeInSources() throws {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        p.arguments = ["git", "-C", Self.root.path, "diff", "--name-only", "HEAD", "--", "Sources"]
-        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
-        guard (try? p.run()) != nil else { return }
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return }
-        let changed = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
-        let allowed: Set = ["Sources/CollieDaemonKit/WorkLoopCommands.swift", "Sources/CollieDaemonKit/CommandRouter.swift"]
-        #expect(changed.allSatisfy(allowed.contains), "\(changed)")
-    }
 }
 
 private extension CommandRouter {

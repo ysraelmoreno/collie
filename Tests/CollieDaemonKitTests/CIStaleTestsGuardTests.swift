@@ -39,7 +39,7 @@ import Foundation
     @Test func cursorInjectTestReadsTheWriteNotTheConfirmation() throws {
         let b = try Self.body("PromptDeliveryTests.swift", "cursorInjectHasNoInstruction")
         #expect(b.contains("t.cancel()") && b.contains("firstChunk(w)"))
-        #expect(!b.contains("try await asks.inject(to: b"), "awaiting the inject waits for a confirmation `cat` never gives")
+        #expect(!b.contains("\n        try await asks.inject("), "awaiting the inject waits for a confirmation `cat` never gives")
     }
 
     @Test func askCheckFailureShowsResultAndScrollback() throws {

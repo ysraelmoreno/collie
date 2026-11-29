@@ -86,11 +86,13 @@ public final class PTYProcess: @unchecked Sendable {
 
     /// ENXIO/EAGAIN from the pty layer: no pty slot usable at that instant (CI run 45059804734 lost 1 of 3,200 spawns
     /// in immediateExitNeverLosesOutput and an AskTests terminal with errno 6 while other shards churned ptys). Each
-    /// try allocates a fresh pty, so it is retried at once; any other error fails at once.
+    /// try allocates a fresh pty, so it is retried at once. A negative code is an XNU-internal errno leaking from
+    /// posix_spawn's addopen of the replica (CI run 46234065509: -6, EREDRIVEOPEN, "redo the open, the vnode changed"),
+    /// also transient. Any other (positive) error fails at once.
     // ponytail: immediate retries, no pause (the kernel signals nothing when a slot frees); add a backoff if a soak shows 8 is not enough
     static func retryingTransient<T>(tries: Int = 8, _ body: () throws -> T) throws -> T {
         for _ in 1..<tries {
-            do { return try body() } catch PTYError.spawnFailed(let e) where e == ENXIO || e == EAGAIN {}
+            do { return try body() } catch PTYError.spawnFailed(let e) where e == ENXIO || e == EAGAIN || e < 0 {}
         }
         return try body()
     }

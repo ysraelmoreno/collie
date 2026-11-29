@@ -452,12 +452,15 @@ private func activeRules(_ data: Data) -> [String] {
         await s.keychainSettled()
         mac.set { $0.blocked = true }
         defer { mac.gate.open() }
+        let n0 = mac.log.count
         let r = obj(try await s.detachHost(removeCA: true))
         #expect(r["attached"] == .bool(false) && mac.proxy(false) == charles && mac.proxy(true)?.enabled == false)
         let st = obj(await s.hostStatus())   // never waits on the stuck keychain either
         #expect(st["keychain"] == .string("pending"))
-        let restore = mac.log.firstIndex { $0.hasPrefix("ns -setwebproxy Wi-Fi 10.0.0.2") }, kc = mac.log.lastIndex { $0.hasPrefix("security") }
-        #expect(restore != nil && kc != nil && restore! < kc!)
+        // no keychain call of the detach before the restore (its keychain task may not have started yet)
+        let log = mac.log
+        let restore = try #require(log[n0...].firstIndex { $0.hasPrefix("ns -setwebproxy Wi-Fi 10.0.0.2") })
+        #expect(!log[n0..<restore].contains { $0.hasPrefix("security") })
     }
 
     @Test func reconcileAtStartRestoresTheProxyBeforeAStuckMigration() async throws {

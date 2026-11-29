@@ -113,6 +113,10 @@ private func curated(_ out: CuratorOutput? = nil) -> (FakeCurator, (inout Daemon
             let prompt = "não, use SQLite em vez do Postgres pool no índice local da memória"
             _ = try await typed(d, p, a, prompt)
             #expect(await waitFor(10) { (try? await all(store))?.first { $0.id == x.id }?.status == .superseded })
+            // the job leaves the queue only after its handler returned, pushRule included
+            let drained = await waitFor(10) { await d.router.curator.queued(kind: .correction).isEmpty }
+            #expect(drained)
+            guard drained else { return }
             let recs = try await all(store)
             let old = try #require(recs.first { $0.id == x.id })
             let rule = try #require(recs.first { $0.kind == .feedback && $0.status == .active })

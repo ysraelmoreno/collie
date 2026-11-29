@@ -152,7 +152,7 @@ mkdir -p "$T/logs"; printf '%s\n' \
  '{"kind":"event","payload":{"instant":{"absolute":1},"kind":"testStarted","testID":"M.B\/g()\/x.swift:1:1"}}' \
  '{"kind":"event","payload":{"instant":{"absolute":9},"kind":"testEnded","testID":"M.B\/g()\/x.swift:1:1"}}' > "$T/logs/shard-0.jsonl"
 DEST="$T/new.tsv" scripts/ci/update-durations.sh "$T/logs" > /dev/null || fail "update-durations.sh"
-[ "$(grep -v '^#' "$T/new.tsv" | tr '\t\n' ', ')" = "M.B,8.0,1,M.A,2.0,1," ] || fail "update-durations output: $(cat "$T/new.tsv")"
+[ "$(grep -v '^#' "$T/new.tsv" | tr '\t\n' ', ')" = "M.B,8.0,1 M.A,2.0,1 " ] || fail "update-durations output: $(cat "$T/new.tsv")"
 
 # an empty list (the build or discovery broke) fails
 printf '' > "$T/skip"; : > "$T/list"

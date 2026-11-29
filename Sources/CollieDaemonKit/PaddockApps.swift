@@ -744,7 +744,7 @@ extension CommandRouter {
         }
     }
 
-    private func flushAppNotices(_ t: UUID) async {
+    func flushAppNotices(_ t: UUID) async {   // cd2-2: card notices take the same batch
         if let last = appNoticeAt[t] { try? await Task.sleep(until: last + PaddockApps.noticeGap, clock: .continuous) }
         while await hub.currentBadges[t] == .working { try? await Task.sleep(for: .milliseconds(500)) }
         guard let lines = appNotices.removeValue(forKey: t), !lines.isEmpty else { return }

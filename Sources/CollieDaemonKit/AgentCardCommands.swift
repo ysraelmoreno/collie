@@ -54,9 +54,43 @@ extension CommandRouter {
             }
         case "card.list":
             return .array(agentCards.cards(of: caller?.id).map(Self.cardRow))
+        case "card.act":
+            guard caller == nil else { throw ProtocolError(code: .unauthorized, message: tr("só o usuário clica num card", "only the user clicks a card")) }
+            let id = try cardID()
+            let values: JSONValue?
+            switch r.args["values"] {
+            case nil, .null?: values = nil
+            case .string(let s)?:
+                guard let v = try? JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) else {
+                    throw AgentCards.badValues("values", "JSON inválido", "invalid JSON").protocolError
+                }
+                values = v
+            case let v?: values = v
+            }
+            switch agentCards.act(id: id, node: str(r, "node"), action: try need(r, "action"), button: str(r, "button"), values: values) {
+            case .failure(let f): throw f.protocolError
+            case .success(.none): return .object(["ok": .bool(true)])
+            case .success(.notice(let e, let closed)):
+                if closed { await hub.emit(.agentCardRemoved(e.card)) }
+                cardNotice(e)
+                return .object(["ok": .bool(true), "seq": .number(Double(e.seq))])
+            }
+        case "card.event":
+            guard let n = try num(r, "seq", max: 1e15), let seq = Int(exactly: n), let e = agentCards.event(seq, by: caller?.id) else {
+                throw ProtocolError(code: .notFound, message: "card: no card event #\(AgentCardText.clean(r.args["seq"].map { "\($0)" } ?? "", limit: 20, lines: 1))")
+            }
+            return e.body
         default:
             throw ProtocolError(code: .notFound, message: "\(ErrorTag.unknownCommand): \(r.command)")
         }
+    }
+
+    /// cd2-2: the `ui.action` notice, only to the card's creator (an agent; a shell would run the line), by the app
+    /// events' batch (at most one notice per `PaddockApps.noticeGap`).
+    func cardNotice(_ e: AgentCards.Event) {
+        guard let t = ws.terminals.first(where: { $0.id == e.creator }), CommandRouter.isAgent(t) else { return }
+        appNotices[t.id, default: []].append(AgentCards.noticeLine(e))
+        if appNotices[t.id]?.count == 1 { Task { await flushAppNotices(t.id) } }
     }
 
     static func cardRow(_ c: AgentCards.Card) -> JSONValue {

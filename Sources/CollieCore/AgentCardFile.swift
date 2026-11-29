@@ -6,9 +6,9 @@ import CollieProtocol
 /// file (no symlink followed, no FIFO, never blocking), at most the limit + 1 byte (the daemon then says
 /// `card.too_large`). The daemon never gets a path.
 public enum AgentCardFile {
-    static let cardWords: Set<String> = ["show", "update", "close", "list"]
+    static let cardWords: Set<String> = ["show", "update", "close", "list", "event"]   // cd2-2: + event
 
-    /// `["ui", "show", …]` → `["card", "show", …]`, only for show/update/close/list; anything else as it is.
+    /// `["ui", "show", …]` → `["card", "show", …]`, only for show/update/close/list/event; anything else as it is.
     public static func cliArgv(_ argv: [String]) -> [String] {
         guard argv.count >= 2, argv[0] == "ui", cardWords.contains(argv[1]) else { return argv }
         return ["card"] + argv.dropFirst()

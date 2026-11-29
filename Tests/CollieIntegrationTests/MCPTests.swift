@@ -161,6 +161,7 @@ private func lines(_ s: String) -> [[String: Any]] {
         "card_update",
         "card_close",
         "card_list",
+        "card_event",
         "design_files",
         "design_new",
         "design_help",

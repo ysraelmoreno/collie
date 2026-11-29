@@ -1131,6 +1131,7 @@ actor CommandRouter {
         await inbox.drop(terminal: t.id)
         SandboxLaunch.remove(t.id, root: config.paths.root)
         await sandboxGone(t.id)
+        for c in agentCards.closeAll(terminal: t.id) { await hub.emit(.agentCardRemoved(c.id)) }   // cd2-2: its cards end with it
         await dropLeashRequests(t.id)
         ws.terminals.removeAll { $0.id == t.id }
         let gone = ws.connections.filter { $0.a == t.id || $0.b == t.id }

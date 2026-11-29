@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the CI repair wave 10 (docs/superpowers/specs/ci-10/c10-*.md): scripts/check-ci-10.sh c10-1
+# Checks of the CI repair wave 10 (docs/superpowers/specs/ci-10/c10-*.md): scripts/check-ci-10.sh c10-1|c10-2|c10-3
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?c10-1}"
@@ -15,5 +15,9 @@ case "$ID" in
         [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec c10-1: so testes e scripts de CI)" >&2; exit 1; }
         scripts/ci/test-run-tests.sh >/dev/null
         swift_min 4 --filter CIShardGuardTests --filter CIFinalGuardTests --filter CIGreenFixesTests --filter CIStaleTestsGuardTests ;;
+  c10-2) suite CIRaceFixesTests
+        swift_min 6 --filter CIRaceFixesTests --filter 'PTYProcessTests/immediateExitNeverLosesOutput' --filter 'PTYProcessTests/spawnRetriesTransientPTYErrors' --filter 'NetworkHostMigrationTests/detachHostWithABlockedKeychainReturnsWithTheProxyRestored' --filter 'CorrectionTests/digestRecordsCorrection' ;;
+  c10-3) suite LoopTimingSeamTests
+        swift_min 6 --filter LoopTimingSeamTests --filter 'WorkLoopCommandTests/(stopEndsARunningLoop|secondRunIsRefused|concurrentRunsStartOneLoop|aCheckThatAlreadyPassesStopsTheLoopInItsPreCheck|aCancelledWorkRunNeverLeavesThePaddockReserved)' ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

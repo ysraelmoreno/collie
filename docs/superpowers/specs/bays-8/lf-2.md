@@ -18,4 +18,10 @@ O app segue **um unico** `Work`: `WorkFeed.work` (`Sources/CollieClient/WorkFeed
 - Os itens de uma aba onde o terminal dono esta visivel seguem ancorados a ele (lado e `leash` como hoje).
 - Producao: `Sources/CollieClient/WorkFeed.swift`, `Sources/CollieApp/LoopFloat.swift`, `CanvasViewport.swift` (e, so se faltar, um campo aditivo do `Work`); `scripts/ci/lint.sh` passa; nenhum comando novo do protocolo.
 ## Resultado
-(o laco preenche)
+Causa confirmada: `CanvasViewport.sync` passava `client.workFeed.work` (um só work, sem contexto) a `LoopFloat.make` em toda aba; sem dono visível o item caía na pílula da base.
+- `WorkFeed.running`: todos os works do cercado com laço rodando (base e baias), por `openedAt` e id (`WorkFeed.runningLoops`); fonte é o `work.status --all` que o feed já lia (nenhum comando nem campo novo: `Work.bayId` já existia). `work` segue igual.
+- `LoopFloat.make(works:terminals:context:)` filtra com `ContextTab.holds(bayId)`, a mesma regra do canvas (`CanvasScope.shownIds`); laço da base primeiro. `make(work:terminals:)` virou atalho (contexto `.todos`).
+- `LoopFloat.frames(nodes:sides:sizes:viewport:)` empilha: ancorado ao lado do próprio dono (dois no mesmo nó, um abaixo do outro); pílulas no canto, uma abaixo da outra, a primeira (base) no topo. `syncLoopFloats` posiciona a pilha junta.
+- Decisões: work de baia que sumiu não aparece na base (`holds` estrito, como os terminais); "o primeiro ancorado, os demais seguem" lido como cada um ancorado ao seu dono visível.
+- Testes: `LoopFloatContextTests` (10) + `WorkFeedFollowTests.runningFollowsLoopsEnteringAndLeaving`; `scripts/check-bays-8.sh lf-2`, lint e arquitetura passam.
+- Memória: 32C0D741 (lf-2 pendente; nada de implementação nela).

@@ -19,6 +19,6 @@ case "$ID" in
         swift_min 6 --filter CIStaleTestsGuardTests --filter HarnessGitHooksTests --filter HybridSearchTests --filter LoopNitsTests --filter MemoryFlagTests --filter MemoryRetractionTests --filter PromptDeliveryTests ;;
   c9-3) suite CIWrapGuardTests
         [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec c9-3: so testes)" >&2; exit 1; }
-        swift_min 6 --filter CIWrapGuardTests --filter WorkLoopCommandTests --filter AskCheckTests --filter ShepherdTests --filter TwoBayLoopsTests --filter SandboxGrantTests --filter ArtifactTests ;;
+        swift_min 6 --filter CIWrapGuardTests --filter WorkLoopCommandTests --filter AskCheckTests --filter ShepherdTests --filter TwoBayLoopsTests --filter ArtifactTests ;;  # SandboxGrantTests fica de fora: sandbox-exec real nao aninha no sandbox do agente (o item 5 e coberto pelo teste de forma (d))
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

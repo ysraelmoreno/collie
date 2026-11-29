@@ -175,7 +175,8 @@ private func tempRoot() throws -> URL {
         let hits = v2.search("como", vector: e.embed(prompt), limit: 10)   // no word match: vectors only
         #expect(hits.map(\.record.title) == ["Suíte: só swift test --filter"])
         #expect(v2.search("postgres", limit: 10).map(\.record.id) == [other.id])
-        #expect(v2.stats(suite.id)?.reads == 1)
+        // c9-2: the mg3 v4 migration zeroes `reads` once in an index below v4: the stats row survives, reset by design
+        #expect(v2.stats(suite.id)?.reads == 0 && v2.stats(suite.id)?.lastReadAt != nil)
     }
 
     /// A vector-only hit is filtered like a word hit: `visible`, `present`, and only the caller's own lot.
@@ -367,6 +368,7 @@ private func tempRoot() throws -> URL {
         try v3.refresh()
         #expect(v3.search("qual suíte?", limit: 10).map(\.record.id) == [m.id])
         #expect(v3.search("suite", limit: 10).map(\.record.id) == [m.id])   // diacritics folded, like the other columns
-        #expect(v3.stats(m.id)?.reads == 1)   // stats kept
+        // c9-2: stats kept, but the mg3 v4 migration zeroes `reads` once in an index below v4 (by design)
+        #expect(v3.stats(m.id)?.reads == 0 && v3.stats(m.id)?.lastReadAt != nil)
     }
 }

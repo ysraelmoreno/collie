@@ -186,7 +186,14 @@ import CollieTerminal
             #expect(await !d.scrollbackText(UUID(uuidString: b.id)!).contains("crie o slugify"), "the target was typed to")
             let ok = try await ask(d, p, from: ta, ["no-wait": .bool(true), "green-ok": .bool(true)])
             #expect(ok.ok, "\(ok)")
-            #expect(await waitFor(20) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("crie o slugify") })
+            let sent = await waitFor(20) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("crie o slugify") }
+            if !sent {   // c9-2: cause not found yet (fails on every CI run since 25/11): show the ask's result and B's screen
+                var askId = ""
+                if case .object(let o)? = ok.result, case .string(let s)? = o["askId"] { askId = s }
+                let result = try await send(p, Request(id: "r", terminalId: ta.id, token: ta.token, command: "ask.result", args: ["id": .string(askId)]))
+                let scrollback = String(await d.scrollbackText(UUID(uuidString: b.id)!).suffix(400))
+                #expect(sent, "ask.result(\(askId)): \(result) | scrollback de B: \(scrollback)")
+            }
             // without --check, --green-ok means nothing
             let bare = try await ask(d, p, from: ta, ["green-ok": .bool(true)], drop: "check")
             #expect(bare.error?.code == .invalidArgs, "\(bare)")

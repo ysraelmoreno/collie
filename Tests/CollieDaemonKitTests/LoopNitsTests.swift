@@ -32,7 +32,7 @@ private func call(_ d: Daemon, _ p: Paths, _ t: Term, _ cmd: String, _ args: [St
             let s = try await spawnIn(d, p, "S", cwd: repo, shepherd: true, paddock: "feat")
             #expect(try await call(d, p, s, "work.start", ["title": .string("Loop work")]).ok)
             let id = try #require(try await d.router.work.active(terminal: s.uuid)).id
-            #expect(try await call(d, p, s, "work.task.add", ["title": .string("A"), "check": .string("true")]).ok)
+            #expect(try await call(d, p, s, "work.task.add", ["title": .string("A"), "check": .string("true"), "green-ok": .bool(true)]).ok)   // c9-2: else greenPreCheck stops the loop first
             // an agent that never ends its turn nor commits: the loop is in the attempt when the daemon stops
             let run = try await call(d, p, s, "work.run", ["max": .number(3), "command": .string("bash -c 'read l; cat'"), "timeout": .number(600)])
             #expect(run.ok, "\(run)")

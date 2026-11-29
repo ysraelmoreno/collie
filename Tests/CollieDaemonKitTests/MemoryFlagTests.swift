@@ -29,6 +29,7 @@ private struct Term { var id: String; var token: String; var uuid: UUID { UUID(u
         }
         let mem = d.router.memory
         await mem.noteSession(t.uuid, transcript: "/x/\(session).jsonl")
+        await mem.resolvePending(for: t.uuid, correction: false, user: true)   // c9-2 (mg1): `--useful` counts only after a user prompt
         await mem.lifecycle.noteInjected(session: session, ids: ids, now: Date())
         return (t, ids, await mem.repo(for: repo.path))
     }

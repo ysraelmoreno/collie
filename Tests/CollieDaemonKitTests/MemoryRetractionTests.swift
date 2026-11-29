@@ -62,8 +62,11 @@ private func rec(_ title: String, kind: MemoryKind = .decision, subject: String?
         let store = await mem.repo(for: repo.path)
         _ = try await store.run { try $0.store.save(rec("Old cache rule", subject: "cache", body: "redis cache ttl", pinned: true)) }
         let a = UUID(), late = UUID()
+        await mem.noteSession(a, transcript: "/x/s1.jsonl")
         _ = await mem.context(for: a, cwd: repo.path)
         _ = try await store.run { try $0.store.save(rec("New cache rule", subject: "cache", body: "redis cache ttl", pinned: true)) }
+        // c9-2 (ma1 3a): `context` adds to what the session got; only another session (`noteSession`) starts a new set
+        await mem.noteSession(a, transcript: "/x/s2.jsonl")
         _ = await mem.context(for: a, cwd: repo.path)   // A restarted its session: a new set
         _ = await mem.context(for: late, cwd: repo.path)
         #expect(await mem.retractions(for: a, limit: 2048).isEmpty)

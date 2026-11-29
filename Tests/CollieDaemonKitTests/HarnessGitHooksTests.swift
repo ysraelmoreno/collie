@@ -206,7 +206,8 @@ private func git(_ args: [String], in dir: URL, env: [String: String] = [:]) thr
         let repo = try await makeRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
         try await commit("collie-work.json", #"{ "version": 1, "gate": "false", "harness": { "commit": { "run": "gate", "mode": "block" } } }"#, in: repo)
-        try await withDaemon { d, p in
+        // c9-2: since w3-1 the daemon makes the hooks only for an executable `collieExecutable`; testConfig's /tmp/collie is not one
+        try await withDaemon(configure: { $0.collieExecutable = URL(fileURLWithPath: "/usr/bin/true") }) { d, p in
             let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
                                               args: ["name": .string("T"), "preset": .string("shell"), "cwd": .string(repo.path)]))
             guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { Issue.record("\(r)"); return }

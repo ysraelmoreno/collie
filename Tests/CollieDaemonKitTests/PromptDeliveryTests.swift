@@ -247,7 +247,9 @@ import CollieTerminal
     @Test func cursorInjectHasNoInstruction() async throws {
         let asks = AskCoordinator(idleQuietSeconds: 15)
         let (_, b, w) = try await pair(asks, preset: .cursor, command: "cat")
-        try await asks.inject(to: b, prompt: "implemente o painel", hold: .seconds(5))
-        #expect(w.chunks.first == "implemente o painel")
+        // c9-2: a Cursor inject is confirmed only after ~6 s (f2312053) and `cat` never confirms: the test reads the write
+        let t = Task { try await asks.inject(to: b, prompt: "implemente o painel", hold: .seconds(5)) }
+        defer { t.cancel() }
+        #expect(await firstChunk(w) == "implemente o painel")
     }
 }

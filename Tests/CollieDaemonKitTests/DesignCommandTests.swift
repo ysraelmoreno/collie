@@ -815,7 +815,8 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
             defer { if held >= 0 { close(held) } }
             #expect(try await call(p, m, "design.run", ["command": "align.left", "params": #"{"ids":[1]}"#]).ok)
             let now = try await serverPort(d)
-            #expect(now != before && fx.calls.last { $0.hasPrefix("join ") } == "join 127.0.0.1:\(now)", "\(now) \(fx.calls)")
+            // c9-4: a port someone else held (held < 0) may be free again by the restart: the move is only owed when we hold it
+            #expect((held < 0 || now != before) && fx.calls.last { $0.hasPrefix("join ") } == "join 127.0.0.1:\(now)", "\(held) \(now) \(fx.calls)")
             let link = try await admin(d, p, "design.link", ["panel": "design-1"])
             guard case .string(let l)? = field(link, "editLink") else { Issue.record("\(link)"); return }
             #expect(l == "figcraft://join?host=127.0.0.1:\(now)&file=f1&token=fakeToken", "\(l)")

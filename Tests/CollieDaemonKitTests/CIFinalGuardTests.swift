@@ -35,7 +35,7 @@ import Foundation
             #expect(!t.contains("defer { close(held) }") && !t.contains("        close(held)"), "\(file) closes an invalid fd")
         }
         let s = try Self.slice(Self.text("DesignCommandTests.swift"), "func storedLinkFollowsServerPort(", "@Test")
-        #expect(s.contains("now != before"))
+        #expect(s.contains("(held < 0 || now != before)"), "the move stays asserted whenever the port was held")
     }
 
     @Test func attributesTestAddsOnlyTheAttributesFile() throws {

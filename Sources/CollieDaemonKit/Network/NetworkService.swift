@@ -84,7 +84,7 @@ actor NetworkService {
     /// serial → port of a detach whose device side failed: retried by the poller until the device is clean.
     private var pendingDetach: [String: Int?] = [:]
     private var poller: Task<Void, Never>?
-    let startProxy: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy
+    nonisolated let startProxy: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy
     private let device: @Sendable () async throws(ProtocolError) -> any NetworkDevice
     private let onlineEmulators: @Sendable () async -> [String]
     private let simulators: SimulatorLister
@@ -92,7 +92,7 @@ actor NetworkService {
     private let simulatorDevice: (any NetworkDevice)?
     /// n5: the whole Mac (`host`): its device side and its proxy (`startHostProxy(allowHostsRegex)`); nil: not offered.
     let hostDevice: HostNetworkSetup?
-    let startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
+    nonisolated let startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
     /// The `host` session's allowlist (`--only`), set by `attachHost`, cleared by `detachHost`.
     private var hostAllow: (globs: [String], regex: String)?
     /// n10: the keychain's queue (`security` may wait up to 180 s on a macOS prompt): every trust removal and the legacy

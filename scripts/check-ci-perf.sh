@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1
+# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?p1-1}"
@@ -15,5 +15,7 @@ case "$ID" in
         [ -x scripts/ci/update-durations.sh ] || { echo "falta scripts/ci/update-durations.sh executavel (spec p1-1)" >&2; exit 1; }
         scripts/ci/test-run-tests.sh >/dev/null
         swift_min 8 --filter CIShardBalanceTests --filter CIShardGuardTests ;;
+  p1-2) suite CILoadFixesTests
+        swift_min 6 --filter CILoadFixesTests --filter PushOutputPerfTests --filter 'MemoryCaptureTests/scrubIsLinearOnBigText' --filter 'FigcraftServerTests/restartKeepsItsPort' --filter 'DeviceHelperTests/uiAndScreenReadThroughTheHelperWithItsStates' ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

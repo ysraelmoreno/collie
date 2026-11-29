@@ -24,11 +24,12 @@ fi
 exit "$(cat "$FAKE/rc-$f" 2>/dev/null || echo 0)"
 EOF
 chmod +x "$T/swift"; cp /bin/sleep "$T/adb"
-export SWIFT="$T/swift" FAKE="$T" SKIP_FILE="$T/skip" SHARDS=2
+export SWIFT="$T/swift" FAKE="$T" SKIP_FILE="$T/skip" SHARDS=2 DURATIONS_FILE="$T/dur"
+: > "$T/dur"
 printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.S2/d()\nA.S2/e()\n' > "$T/list"
 printf '# comment\n\n^A\\.S2/e\\(\\)  # needs a GPU\n' > "$T/skip"
 pass() { printf '◇ Test run started.\n✔ Test run with %s tests in 1 suite passed after 1.0 seconds.\n' "$1"; }
-run() { rm -f "$T/args"; set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e; rm -rf "$T/o"; }
+run() { rm -f "$T/args"; rm -rf "$T/o"; set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e; }
 ok() { pass 3 > "$T/out-A.S1"; pass 1 > "$T/out-A.S2"; rm -f "$T"/rc-* "$T"/hang-*; }
 alive() { [ -s "$T/$1" ] && kill -0 "$(cat "$T/$1")" 2>/dev/null; }
 
@@ -98,6 +99,60 @@ printf '' > "$T/skip"; printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.f()\n' > "$T/list
 SHARDS=1 run; [ "$rc" = 0 ] || fail "a free test function must run: $(cat "$T/err")"
 grep -qF -- '--filter ^A\.f\(\)' "$T/args" || fail "free function filtered by its escaped id: $(cat "$T/args")"
 ! grep -qF -- 'A\.f\(\)/' "$T/args" || fail "no trailing / on a free function: $(cat "$T/args")"
+
+# p1-1 (a) LPT by DURATIONS_FILE: a giant suite goes alone, the rest share the other shard
+printf '' > "$T/skip"; rm -f "$T"/rc-* "$T"/hang-*
+printf 'B.Big/t()\nB.a/t()\nB.b/t()\nB.c/t()\nB.d/t()\n' > "$T/list"
+printf '# suite\tseconds\ttests\nB.Big\t100\t1\nB.a\t10\t1\nB.b\t10\t1\nB.c\t10\t1\nB.d\t10\t1\n' > "$T/dur"
+pass 1 > "$T/out-B.Big"; pass 4 > "$T/out-B.a"
+run; [ "$rc" = 0 ] || fail "LPT run should pass: $(cat "$T/err")"
+[ "$(cat "$T/o/suites-0.txt")" = "B.Big" ] || fail "the giant suite goes alone: $(cat "$T/o/suites-0.txt")"
+[ "$(tr '\n' ' ' < "$T/o/suites-1.txt")" = "B.a B.b B.c B.d " ] || fail "the rest by name on the other shard: $(cat "$T/o/suites-1.txt")"
+[ "$(cat "$T/o/weight-0.txt") $(cat "$T/o/weight-1.txt")" = "100.0 40.0" ] || fail "weights per shard"
+# (c) count-N.txt is the number of tests, and they add up to the run
+[ "$(cat "$T/o/count-0.txt") $(cat "$T/o/count-1.txt")" = "1 4" ] || fail "count-N is tests, not weight"
+[ $(( $(cat "$T/o/count-0.txt") + $(cat "$T/o/count-1.txt") )) = "$(wc -l < "$T/o/run.txt" | tr -d ' ')" ] || fail "counts add up"
+# balanced: with 12 equal suites of 1 s and 5 of 3 s on 3 shards, the heaviest is at most one biggest suite over the mean
+: > "$T/list"; : > "$T/dur"
+for k in $(seq 10 21); do echo "E.s$k/t()" >> "$T/list"; printf 'E.s%s\t1\t1\n' "$k" >> "$T/dur"; done
+for k in 1 2 3 4 5; do echo "E.g$k/t()" >> "$T/list"; printf 'E.g%s\t3\t1\n' "$k" >> "$T/dur"; done
+SHARDS=3 run
+max=$(cat "$T"/o/weight-*.txt | sort -g | tail -1); [ "$(awk -v m="$max" 'BEGIN { print (m <= 27 / 3 + 3) }')" = 1 ] || fail "LPT within one suite of the mean: $max"
+
+# (b) a suite missing from DURATIONS_FILE weighs max(1, tests * 0.7)
+printf 'C.x/t%s()\n' $(seq 1 30) > "$T/list"; printf 'C.y/t()\nC.z/t()\n' >> "$T/list"
+printf 'C.y\t20\t1\n' > "$T/dur"
+SHARDS=3 run
+[ "$(cat "$T"/o/weight-*.txt | sort -g | tr '\n' ' ')" = "1.0 20.0 21.0 " ] || fail "unknown suite weight: $(cat "$T"/o/weight-*.txt)"
+grep -qx C.x "$T/o/suites-0.txt" || fail "30 unknown tests (21 s) outweigh 20 s"
+
+# (d) SHARDS defaults to 6
+printf 'D.s%s/t()\n' 1 2 3 4 5 6 7 > "$T/list"; : > "$T/dur"
+(unset SHARDS; run; ls "$T"/o/count-*.txt | wc -l | tr -d ' ' > "$T/nshards")
+[ "$(cat "$T/nshards")" = 6 ] || fail "SHARDS defaults to 6: $(cat "$T/nshards")"
+
+# (e) durations.tsv and summary.md are written, also when a shard fails; (f) CI_TEST_PARALLEL=1 drops --no-parallel
+printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.S2/d()\n' > "$T/list"; ok
+printf '{"kind":"event","payload":{"instant":{"absolute":10.0},"kind":"testStarted","testID":"A.S1\\/a()\\/x.swift:1:1"}}\n{"kind":"event","payload":{"instant":{"absolute":10.0},"kind":"testStarted","testID":"A.S1"}}\n{"kind":"event","payload":{"instant":{"absolute":15.5},"kind":"testEnded","testID":"A.S1\\/a()\\/x.swift:1:1"}}\n' > "$T/events-A.S1"
+echo 1 > "$T/rc-A.S2"
+CI_TEST_PARALLEL=1 run; rm -f "$T/events-A.S1"
+[ "$rc" = 1 ] || fail "the failing shard still fails"
+grep -qx $'A.S1\t5.5\t1' "$T/o/durations.tsv" || fail "durations.tsv per suite: $(cat "$T/o/durations.tsv")"
+grep -q '^#' "$T/o/durations.tsv" || fail "durations.tsv has the comment line"
+grep -qF '| 5.5 | `A.S1/a()/x.swift:1:1` |' "$T/o/summary.md" || fail "summary lists the slowest: $(cat "$T/o/summary.md")"
+grep -q '^| 0 | 3 | ' "$T/o/summary.md" && grep -q 'Soma: ' "$T/o/summary.md" || fail "summary has the shards and the sum"
+! grep -q -- '--no-parallel' "$T/args" || fail "CI_TEST_PARALLEL=1 drops --no-parallel"
+ok; run; grep -q -- '--no-parallel' "$T/args" || fail "without CI_TEST_PARALLEL it stays serial"
+[ -s "$T/o/summary.md" ] && [ -e "$T/o/durations.tsv" ] || fail "report on a passing run"
+
+# update-durations.sh: from the event streams, sorted by seconds desc
+mkdir -p "$T/logs"; printf '%s\n' \
+ '{"kind":"event","payload":{"instant":{"absolute":1},"kind":"testStarted","testID":"M.A\/f()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":3},"kind":"testEnded","testID":"M.A\/f()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":1},"kind":"testStarted","testID":"M.B\/g()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":9},"kind":"testEnded","testID":"M.B\/g()\/x.swift:1:1"}}' > "$T/logs/shard-0.jsonl"
+DEST="$T/new.tsv" scripts/ci/update-durations.sh "$T/logs" > /dev/null || fail "update-durations.sh"
+[ "$(grep -v '^#' "$T/new.tsv" | tr '\t\n' ', ')" = "M.B,8.0,1,M.A,2.0,1," ] || fail "update-durations output: $(cat "$T/new.tsv")"
 
 # an empty list (the build or discovery broke) fails
 printf '' > "$T/skip"; : > "$T/list"

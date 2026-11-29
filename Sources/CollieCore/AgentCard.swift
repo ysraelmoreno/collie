@@ -41,16 +41,16 @@ public struct AgentCardNode: Sendable, Equatable {
     /// The node's JSON as received: an update replaces fields here and validates the whole node again.
     let raw: [String: JSONValue]
 
-    public enum TextStyle: String, Sendable { case body, caption, heading }
-    public enum StatusState: String, Sendable { case idle, running, ok, warn, fail }
-    public enum ChartStyle: String, Sendable { case line, bar }
+    public enum TextStyle: String, Sendable, CaseIterable { case body, caption, heading }
+    public enum StatusState: String, Sendable, CaseIterable { case idle, running, ok, warn, fail }
+    public enum ChartStyle: String, Sendable, CaseIterable { case line, bar }
     public struct Series: Sendable, Equatable {
         public let name: String
         public let points: [Double]
         public init(name: String, points: [Double]) { self.name = name; self.points = points }
     }
     public struct FormField: Sendable, Equatable {
-        public enum Kind: String, Sendable { case text, multiline, number, bool, choice }
+        public enum Kind: String, Sendable, CaseIterable { case text, multiline, number, bool, choice }
         public let id: String
         public let label: String
         public let kind: Kind
@@ -258,13 +258,16 @@ private struct Fields {
         guard let v = o[k] else { return nil }
         return try Self.at(v, p(k))
     }
-    func oneOf(_ k: String, _ allowed: [String], default d: String?) throws(E) -> String {
+    /// One case of `T`, by its raw value; the error lists `T.allCases` in declaration order.
+    func oneOf<T: RawRepresentable & CaseIterable>(_ k: String, default d: T?) throws(E) -> T where T.RawValue == String {
         guard let s = try string(k) else {
             if let d { return d }
             throw .missing(p(k))
         }
-        guard allowed.contains(s) else { throw .badValue(p(k), AgentCardText.clean(s, limit: 40, lines: 1), allowed.joined(separator: ", ")) }
-        return s
+        guard let v = T(rawValue: s) else {
+            throw .badValue(p(k), AgentCardText.clean(s, limit: 40, lines: 1), T.allCases.map(\.rawValue).joined(separator: ", "))
+        }
+        return v
     }
 
     static func at(_ v: JSONValue, _ path: String) throws(E) -> Fields {
@@ -280,9 +283,17 @@ private func elementString(_ v: JSONValue, _ path: String) throws(E) -> String {
 
 /// A label or identifier text: over the limit is an error (the agent must know).
 private func label(_ raw: String, _ path: String, max: Int) throws(E) -> String {
-    let s = AgentCardText.clean(raw, limit: 0, lines: 1)
+    let s = AgentCardText.clean(raw, lines: 1)
     guard !s.isEmpty else { throw .missing(path) }
     guard s.count <= max else { throw .tooLong(path, max) }
+    return s
+}
+
+/// A required body text (cut at `limit`, not refused): empty **after** cleaning (only zero-width, bidi or control
+/// scalars) is `card.missing_field`, as in `label`.
+private func bodyText(_ raw: String, _ path: String, limit: Int = .max, lines: Int) throws(E) -> String {
+    let s = AgentCardText.clean(raw, limit: limit, lines: lines)
+    guard !s.isEmpty else { throw .missing(path) }
     return s
 }
 
@@ -431,8 +442,7 @@ fileprivate enum AgentCardParser {
         }
         let logLines = try top.int("logLines") ?? 20
         guard (0...200).contains(logLines) else { throw .badValue("logLines", "\(logLines)", "0–200") }
-        let allowed: [(String, AgentCardAction)] = [("process.start", .processStart), ("process.stop", .processStop),
-                                                    ("process.restart", .processRestart), ("open-url", .openAppURL), ("dismiss", .dismiss)]
+        let allowed = AgentCardAction.table.compactMap { e in e.inProcess.map { (e.name, $0) } }
         var actions = allowed.map(\.1)
         if let list = try top.array("actions") {
             actions = []
@@ -461,22 +471,23 @@ fileprivate enum AgentCardParser {
         switch type {
         case "text":
             try f.only(["id", "type", "text", "style"])
-            let text = AgentCardText.clean(try f.required("text"), limit: 2000, lines: 40)
-            let style = try f.oneOf("style", ["body", "caption", "heading"], default: "body")
-            body = .text(text, style: AgentCardNode.TextStyle(rawValue: style) ?? .body)
+            let text = try bodyText(try f.required("text"), f.p("text"), limit: 2000, lines: 40)
+            let style: AgentCardNode.TextStyle = try f.oneOf("style", default: .body)
+            body = .text(text, style: style)
         case "status":
             try f.only(["id", "type", "label", "state", "detail"])
             let l = try label(try f.required("label"), f.p("label"), max: 120)
-            let state = try f.oneOf("state", ["idle", "running", "ok", "warn", "fail"], default: nil)
+            let state: AgentCardNode.StatusState = try f.oneOf("state", default: nil)
             let detail = try f.string("detail").map { AgentCardText.clean($0, limit: 300, lines: 3) }
-            body = .status(label: l, state: AgentCardNode.StatusState(rawValue: state) ?? .idle, detail: detail)
+            body = .status(label: l, state: state, detail: detail)
         case "list":
             try f.only(["id", "type", "items", "ordered"])
             guard let list = try f.array("items") else { throw .missing(f.p("items")) }
             guard list.count <= 100 else { throw .tooManyItems(f.p("items"), list.count, 100) }
             var items: [String] = []
             for (i, v) in list.enumerated() {
-                items.append(AgentCardText.clean(try elementString(v, f.p("items[\(i)]")), limit: 300, lines: 3))
+                let p = f.p("items[\(i)]")
+                items.append(try bodyText(try elementString(v, p), p, limit: 300, lines: 3))
             }
             body = .list(items: items, ordered: try f.bool("ordered") ?? false)
         case "table": body = try table(f)
@@ -528,7 +539,8 @@ fileprivate enum AgentCardParser {
         guard raw.utf8.count <= 16384 else { throw .tooLong(f.p("code"), 16384) }
         let unified = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         guard AgentCardText.lineCount(unified) <= 200 else { throw .tooLong(f.p("code"), 200) }
-        let cleaned = AgentCardText.clean(unified, limit: 0, lines: 200, collapseBlank: false)
+        let cleaned = AgentCardText.clean(unified, lines: 200, collapseBlank: false)
+        guard !cleaned.isEmpty else { throw .missing(f.p("code")) }
         let lines = cleaned.split(separator: "\n", omittingEmptySubsequences: false).map { line in
             line.count > 400 ? String(line.prefix(399)) + String(AgentCardText.ellipsis) : String(line)
         }
@@ -542,7 +554,7 @@ fileprivate enum AgentCardParser {
 
     static func chart(_ f: Fields) throws(AgentCardError) -> AgentCardNode.Body {
         try f.only(["id", "type", "style", "series", "labels"])
-        let style = try f.oneOf("style", ["line", "bar"], default: nil)
+        let style: AgentCardNode.ChartStyle = try f.oneOf("style", default: nil)
         guard let list = try f.array("series"), !list.isEmpty else { throw .missing(f.p("series")) }
         guard list.count <= 4 else { throw .tooManyItems(f.p("series"), list.count, 4) }
         var series: [AgentCardNode.Series] = [], total = 0
@@ -569,7 +581,7 @@ fileprivate enum AgentCardParser {
                 labels.append(AgentCardText.clean(try elementString(v, f.p("labels[\(i)]")), limit: 30, lines: 1))
             }
         }
-        return .chart(style: AgentCardNode.ChartStyle(rawValue: style) ?? .line, series: series, labels: labels)
+        return .chart(style: style, series: series, labels: labels)
     }
 
     static func form(_ f: Fields) throws(AgentCardError) -> AgentCardNode.Body {
@@ -583,8 +595,7 @@ fileprivate enum AgentCardParser {
             let id = try readID(ff)
             guard seen.insert(id).inserted else { throw .duplicateID(ff.p("id"), id) }
             let l = try label(try ff.required("label"), ff.p("label"), max: 120)
-            let kindText = try ff.oneOf("kind", ["text", "multiline", "number", "bool", "choice"], default: nil)
-            let kind = AgentCardNode.FormField.Kind(rawValue: kindText) ?? .text
+            let kind: AgentCardNode.FormField.Kind = try ff.oneOf("kind", default: nil)
             let required = try ff.bool("required") ?? false
             var options: [String] = []
             if kind == .choice {
@@ -597,7 +608,7 @@ fileprivate enum AgentCardParser {
                     options.append(o)
                 }
             } else if ff.has("options") {
-                throw .notAllowed(ff.p("options"), kindText)
+                throw .notAllowed(ff.p("options"), kind.rawValue)
             }
             let placeholder = try ff.string("placeholder").map { AgentCardText.clean($0, limit: 120, lines: 1) }
             fields.append(.init(id: id, label: l, kind: kind, required: required, options: options, placeholder: placeholder))
@@ -621,8 +632,8 @@ fileprivate enum AgentCardParser {
             let l = try label(try b.required("label"), b.p("label"), max: 40)
             let name = try b.required("do")
             let shown = AgentCardText.clean(name, limit: 40, lines: 1)
-            guard AgentCardAction.names.contains(name) else { throw .unknownAction(b.p("do"), shown) }
-            if name.hasPrefix("process.") { throw .actionNotAllowed(b.p("do"), shown) }
+            guard let entry = AgentCardAction.table.first(where: { $0.name == name }) else { throw .unknownAction(b.p("do"), shown) }
+            guard entry.inCard else { throw .actionNotAllowed(b.p("do"), shown) }
             if name != "open-url", b.has("url") { throw .unknownField(b.p("url")) }
             if name != "copy", b.has("text") { throw .unknownField(b.p("text")) }
             let action: AgentCardAction
@@ -634,7 +645,7 @@ fileprivate enum AgentCardParser {
                 }
                 action = .openURL(url)
             case "copy":
-                let t = AgentCardText.clean(try b.required("text"), limit: 0, lines: Int.max)
+                let t = try bodyText(try b.required("text"), b.p("text"), lines: Int.max)
                 guard t.count <= 4096 else { throw .tooLong(b.p("text"), 4096) }
                 guard AgentCardText.lineCount(t) <= 100 else { throw .tooLong(b.p("text"), 100) }
                 action = .copy(t)
@@ -656,8 +667,7 @@ fileprivate enum AgentCardParser {
             try c.only(["id", "label", "checked"])
             let id = try readID(c)
             guard seen.insert(id).inserted else { throw .duplicateID(c.p("id"), id) }
-            let l = AgentCardText.clean(try c.required("label"), limit: 300, lines: 2)
-            guard !l.isEmpty else { throw .missing(c.p("label")) }
+            let l = try bodyText(try c.required("label"), c.p("label"), limit: 300, lines: 2)
             items.append(.init(id: id, label: l, checked: try c.bool("checked") ?? false))
         }
         return .checklist(items)
@@ -672,12 +682,12 @@ fileprivate enum AgentCardParser {
         guard spec.kind == .card else { throw .badUpdate("update") }
         guard let changes = try top.object("nodes") else { throw .missing(top.p("nodes")) }
         var nodes = spec.nodes
-        for id in changes.o.keys.sorted() {
+        for (id, value) in changes.o.sorted(by: { $0.key < $1.key }) {
             let p = changes.p(id)
             guard let i = nodes.firstIndex(where: { $0.id == id }) else {
                 throw .unknownID(validID(id) ? p : changes.p(AgentCardText.clean(id, limit: 40, lines: 1)))
             }
-            let change = try Fields.at(changes.o[id] ?? .null, p)
+            let change = try Fields.at(value, p)
             for k in ["id", "type"] where change.has(k) { throw .badUpdate(change.p(k)) }
             var raw = nodes[i].raw
             for (k, v) in change.o { raw[k] = v }

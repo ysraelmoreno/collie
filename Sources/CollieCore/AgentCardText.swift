@@ -3,8 +3,9 @@ import Foundation
 /// cd1-1: the one cleaning of every text an agent puts in a card (hostile input: the agent may be under prompt
 /// injection). Pure; the value that leaves it is drawn verbatim by the app (no link, markdown or HTML).
 public enum AgentCardText {
-    /// Cleans `s` and limits it to `lines` lines and `limit` `Character`s; a cut ends in `…`. Blank-line runs collapse.
-    public static func clean(_ s: String, limit: Int, lines: Int) -> String {
+    /// Cleans `s` and limits it to `lines` lines and `limit` `Character`s (no limit when left out); a cut ends in `…`.
+    /// Blank-line runs collapse.
+    public static func clean(_ s: String, limit: Int = .max, lines: Int) -> String {
         clean(s, limit: limit, lines: lines, collapseBlank: true)
     }
 
@@ -24,7 +25,7 @@ public enum AgentCardText {
     }
 
     /// `collapseBlank: false` is `code` (its blank lines are content).
-    static func clean(_ s: String, limit: Int, lines: Int, collapseBlank: Bool) -> String {
+    static func clean(_ s: String, limit: Int = .max, lines: Int, collapseBlank: Bool) -> String {
         let multi = lines > 1
         let scalars = Array(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").unicodeScalars)
         var out = String.UnicodeScalarView()
@@ -58,7 +59,7 @@ public enum AgentCardText {
             rows[rows.count - 1].append(ellipsis)
         }
         text = rows.joined(separator: "\n")
-        if limit > 0, text.count > limit { text = String(text.prefix(limit - 1)) + String(ellipsis) }
+        if text.count > limit { text = String(text.prefix(max(limit - 1, 0))) + String(ellipsis) }
         return text
     }
 

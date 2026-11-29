@@ -15,14 +15,39 @@ public enum AgentCardAction: Sendable, Equatable {
     case copy(String)
     case dismiss
 
+    /// One row of the action list: the wire name, whether a `buttons` node of `kind: "card"` takes it, and its case in
+    /// the top-level `actions` of `kind: "process"` (nil: not valid there).
+    public struct Entry: Sendable, Equatable {
+        public let name: String
+        public let inCard: Bool
+        public let inProcess: AgentCardAction?
+    }
+
+    /// The one list of actions, in the order of the spec. `names`, the process defaults and `buttons()` derive from it.
+    /// A card case that carries data (`openURL`, `copy`) is built by `buttons()` from the node's fields.
+    public static let table: [Entry] = [
+        Entry(name: "notify-agent", inCard: true, inProcess: nil),
+        Entry(name: "process.start", inCard: false, inProcess: .processStart),
+        Entry(name: "process.stop", inCard: false, inProcess: .processStop),
+        Entry(name: "process.restart", inCard: false, inProcess: .processRestart),
+        Entry(name: "open-url", inCard: true, inProcess: .openAppURL),
+        Entry(name: "copy", inCard: true, inProcess: nil),
+        Entry(name: "dismiss", inCard: true, inProcess: .dismiss),
+    ]
+
     /// The wire names, in the order they are listed in the spec.
-    static let names = ["notify-agent", "process.start", "process.stop", "process.restart", "open-url", "copy", "dismiss"]
+    public static let names = table.map(\.name)
+
+    /// The loopback hosts as written in a URL authority (IPv6 in brackets).
+    static let loopbackHosts = ["127.0.0.1", "localhost", "[::1]"]
+    static func validPort(_ n: Int) -> Bool { (1...65535).contains(n) }
 
     static let maxURL = 2048
 
     /// The URL only when it is http(s) to 127.0.0.1, localhost or [::1], with no user, a port 1–65535 (or none) and no
-    /// dot segment; nil for anything else. The rigor of `PushOutput.acceptedURL`: the text is checked before and after
-    /// `URLComponents`, so `127.0.0.1@evil.com`, `localhost.evil.com`, `127.1` and `2130706433` never pass.
+    /// dot segment; nil for anything else. The rigor of `PushOutput.acceptedURL`: the authority text is checked before
+    /// `URLComponents` (that is what refuses `127.0.0.1@evil.com`), then the parsed scheme, user, password and host
+    /// agree with it, so `localhost.evil.com`, `127.1` and `2130706433` never pass.
     public static func loopbackURL(_ s: String) -> URL? {
         guard s.count <= maxURL,
               !s.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F
@@ -45,15 +70,17 @@ public enum AgentCardAction: Sendable, Equatable {
             hostText = authority
             portText = nil
         }
-        guard ["127.0.0.1", "localhost", "[::1]"].contains(hostText.lowercased()) else { return nil }
+        guard loopbackHosts.contains(hostText.lowercased()) else { return nil }
         if let p = portText {
-            guard !p.isEmpty, p.count <= 5, p.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(p), (1...65535).contains(n)
+            guard !p.isEmpty, p.count <= 5, p.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(p), validPort(n)
             else { return nil }
         }
         guard let c = URLComponents(string: s), c.scheme == scheme, c.user == nil, c.password == nil,
-              let host = c.host?.lowercased(), ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host),
-              c.port.map({ (1...65535).contains($0) }) ?? true
+              let host = c.host?.lowercased()
         else { return nil }
+        // Foundation may give the IPv6 host with or without its brackets.
+        let bracketed = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        guard loopbackHosts.contains(bracketed) else { return nil }
         let dotDot = c.percentEncodedPath.split(separator: "/")
             .contains { [".", "..", "%2e", "%2e%2e", ".%2e", "%2e."].contains($0.lowercased()) }
         guard !dotDot else { return nil }

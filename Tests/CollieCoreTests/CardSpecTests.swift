@@ -237,7 +237,7 @@ private func updateErr(_ spec: AgentCardSpec, _ u: String) -> AgentCardError? {
         #expect(s.title == "ABCDEF[31mGHI")
         #expect(AgentCardText.clean("a\tb\r\nc\rd\u{2028}e", limit: 100, lines: 1) == "a bcd e")
         #expect(AgentCardText.clean("a\r\nb\u{2029}c", limit: 100, lines: 5) == "a\nb\nc")
-        #expect(AgentCardText.clean("e\u{301}", limit: 10, lines: 1) == "é")
+        #expect(Array(AgentCardText.clean("e\u{301}", limit: 10, lines: 1).unicodeScalars.map(\.value)) == [0xE9])
     }
 
     @Test func multilineKeepsNewlinesAndCutsAt40Lines() {

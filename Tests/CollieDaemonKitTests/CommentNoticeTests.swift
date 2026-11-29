@@ -43,7 +43,7 @@ private actor Gate {
 }
 
 extension CommandRouter {
-    func fakeNotices(_ gate: Gate, _ sink: Sink) {
+    fileprivate func fakeNotices(_ gate: Gate, _ sink: Sink) {
         noticeWait = { _ in await gate.wait() }
         noticeSend = { t, text in try await sink.put(t, text) }
     }
@@ -159,7 +159,8 @@ private func inject(_ e: Env) async -> String { await e.d.router.commentsInject(
         try await withAgent(agent: false, open: false) { e in
             _ = try await add(e)
             #expect(await e.d.router.queuedNotices(e.a.uuid).isEmpty)
-            #expect(!(await inject(e)).isEmpty)   // still pending for its prompt
+            let pending = await inject(e)
+            #expect(!pending.isEmpty)   // still pending for its prompt
         }
         try await withAgent(open: false) { e in
             let sh = short(try await add(e))
@@ -168,7 +169,8 @@ private func inject(_ e: Env) async -> String { await e.d.router.commentsInject(
             await e.sink.next(1)
             let r = try await admin(e.d, e.p, "comment.message", ["id": .string(sh), "body": .string("ainda aí?")])
             #expect(r.ok, "\(r)")
-            #expect(await e.d.router.queuedNotices(e.a.uuid).isEmpty && (await e.sink.sent.count) == 1)
+            let queued = await e.d.router.queuedNotices(e.a.uuid), count = await e.sink.sent.count
+            #expect(queued.isEmpty && count == 1)
         }
     }
 

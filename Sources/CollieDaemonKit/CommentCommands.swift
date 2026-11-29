@@ -74,9 +74,9 @@ extension CommandRouter {
         let line = tr("[collie] Comentário #\(c.short) na página \"\(page)\": \(body). Responda com: collie comment reply \(c.short) \"<texto>\" (lista: collie comment list --open)",
                       "[collie] Comment #\(c.short) on page \"\(page)\": \(body). Reply with: collie comment reply \(c.short) \"<text>\" (list: collie comment list --open)")
         let store = comments, cid = c.id, mid = m.id
+        let unclaim: (@Sendable () async -> Void)? = fit ? { @Sendable in await store.unclaim(cid, mid) } : nil
         terminalNotice(to, PaddockApps.TerminalNotice(kind: .comment, line: line,
-                                                      claim: { await store.claim(cid, mid, mark: fit) },
-                                                      unclaim: fit ? { await store.unclaim(cid, mid) } : nil))
+                                                      claim: { await store.claim(cid, mid, mark: fit) }, unclaim: unclaim))
     }
 
     /// The comment's terminal: the Prévia's creator if it still exists, else the single terminal leashed to it, else none.

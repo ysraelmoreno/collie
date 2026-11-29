@@ -16,5 +16,12 @@ case "$ID" in
           [ -f "$f" ] || { echo "falta $f (spec cd1-1)" >&2; exit 1; }
         done
         swift_min 30 --filter CardSpecTests ;;
+  cd1-2) suite CardSpecPolishTests
+        ! grep -q 'clean("e\\u{301}", limit: 10, lines: 1) == "é"' Tests/CollieCoreTests/CardSpecTests.swift || { echo "o teste de NFC ainda compara String (spec cd1-2, item 3)" >&2; exit 1; }
+        r=$(sed -n '/^## Resultado/,$p' docs/superpowers/specs/cards-1/cd1-1.md | sed 1d | tr -d '[:space:]')
+        [ -n "$r" ] && [ "$r" != "(olaçopreenche)" ] || { echo "falta a ## Resultado de cd1-1.md (spec cd1-2, item 2)" >&2; exit 1; }
+        grep -q 'openAppURL' docs/superpowers/specs/cards-1/cd1-1.md || { echo "cd1-1.md não documenta openAppURL (spec cd1-2, item 2)" >&2; exit 1; }
+        grep -qiE 'ZWJ|U\+200D[^\n]*emoji' docs/superpowers/specs/cards-1/cd1-1.md && grep -qi 'emoji' docs/superpowers/specs/cards-1/cd1-1.md || { echo "cd1-1.md não documenta a exceção do ZWJ de emoji (spec cd1-2, item 2)" >&2; exit 1; }
+        swift_min 44 --filter CardSpecTests --filter CardSpecPolishTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

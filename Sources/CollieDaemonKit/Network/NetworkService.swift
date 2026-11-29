@@ -84,7 +84,7 @@ actor NetworkService {
     /// serial → port of a detach whose device side failed: retried by the poller until the device is clean.
     private var pendingDetach: [String: Int?] = [:]
     private var poller: Task<Void, Never>?
-    private let startProxy: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy
+    let startProxy: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy
     private let device: @Sendable () async throws(ProtocolError) -> any NetworkDevice
     private let onlineEmulators: @Sendable () async -> [String]
     private let simulators: SimulatorLister
@@ -92,7 +92,7 @@ actor NetworkService {
     private let simulatorDevice: (any NetworkDevice)?
     /// n5: the whole Mac (`host`): its device side and its proxy (`startHostProxy(allowHostsRegex)`); nil: not offered.
     let hostDevice: HostNetworkSetup?
-    private let startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
+    let startHostProxy: (@Sendable (String) async throws(ProtocolError) -> any NetworkProxy)?
     /// The `host` session's allowlist (`--only`), set by `attachHost`, cleared by `detachHost`.
     private var hostAllow: (globs: [String], regex: String)?
     /// n10: the keychain's queue (`security` may wait up to 180 s on a macOS prompt): every trust removal and the legacy
@@ -173,16 +173,21 @@ actor NetworkService {
         SimulatorNetworkSetup.mergeLegacy(root.appendingPathComponent("network/host-stage.json"), into: stage)
         let rules = RuleStore(file: root.appendingPathComponent("network/rules.json"), active: runDir.appendingPathComponent("network/rules.json"))
         let bundle = root.appendingPathComponent("network/upstream-ca.pem")
+        // c8-1: typed locals, never a typed-throws closure literal inside `??` or the argument list (Swift 6.3.3's SILGen crashed on it)
+        let upstreamCA: @Sendable () -> UpstreamCA = {
+            UpstreamTrust.resolve(confdir: confdir, out: bundle, snapshot: UpstreamTrust.systemSnapshot,
+                                  log: { FileHandle.standardError.write(Data(("collied: " + $0 + "\n").utf8)) })
+        }
+        let startMitm: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy = { target throws(ProtocolError) in
+            try await NetworkService.startMitmdump(target: target, mitmdump: mitmdump, confdir: confdir, runDir: runDir, rules: rules, upstreamCA: upstreamCA)
+        }
+        let startHostMitm: @Sendable (String) async throws(ProtocolError) -> any NetworkProxy = { allow throws(ProtocolError) in
+            try await NetworkService.startHostMitmdump(allow: allow, mitmdump: mitmdump, hostConfdir: hostConfdir, runDir: runDir, rules: rules,
+                                                       upstreamCA: upstreamCA)
+        }
         self.init(
             rules: rules,
-            startProxy: proxy ?? { target throws(ProtocolError) in
-                guard let u = mitmdump() else { throw MitmTool.missing }
-                return try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: confdir, runDir: runDir,
-                                                   rules: await rules.active(for: target), target: target, upstreamCA: {
-                    UpstreamTrust.resolve(confdir: confdir, out: bundle, snapshot: UpstreamTrust.systemSnapshot,
-                                          log: { FileHandle.standardError.write(Data(("collied: " + $0 + "\n").utf8)) })
-                })
-            },
+            startProxy: proxy ?? startMitm,
             device: { () throws(ProtocolError) in DeviceNetworkSetup(adb: try await devices.tool()) },
             onlineEmulators: { ((try? await devices.devices()) ?? []).filter { $0.state == "device" && $0.serial.hasPrefix("emulator-") }.map(\.serial) },
             simulators: { ((try? await devices.simulators()) ?? []).filter { $0.state == "booted" } },
@@ -198,19 +203,30 @@ actor NetworkService {
                 security: { a throws(ProtocolError) in try await HostNetworkSetup.system(a) },
                 keychain: HostNetworkSetup.loginKeychain(), ca: MitmProcess.caCert(in: hostConfdir),
                 confdir: hostConfdir, legacyCA: MitmProcess.caCert(in: confdir)),
-            startHostProxy: proxy ?? { allow throws(ProtocolError) in
-                guard let u = mitmdump() else { throw MitmTool.missing }
-                let target = NetTarget.host.id
-                // n10: its own confdir, so its own CA; the upstream trust still reads the user's config in the shared one
-                let p = try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: hostConfdir, runDir: runDir,
-                                                    rules: await rules.active(for: target), target: target, allowHosts: allow, upstreamCA: {
-                    UpstreamTrust.resolve(confdir: confdir, out: bundle, snapshot: UpstreamTrust.systemSnapshot,
-                                          log: { FileHandle.standardError.write(Data(("collied: " + $0 + "\n").utf8)) })
-                })
-                HostNetworkSetup.lockDown(hostConfdir)
-                return p
-            },
+            startHostProxy: proxy ?? startHostMitm,
             emit: emit)
+    }
+
+    /// The daemon's proxy for `target`: mitmdump from `mitmdump()` (missing: `MitmTool.missing`), with `target`'s rules.
+    static func startMitmdump(target: String, mitmdump: @Sendable () -> URL?, confdir: URL, runDir: URL, rules: RuleStore,
+                              upstreamCA: @escaping @Sendable () -> UpstreamCA) async throws(ProtocolError) -> any NetworkProxy {
+        guard let u = mitmdump() else { throw MitmTool.missing }
+        let file = await rules.active(for: target)
+        return try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: confdir, runDir: runDir,
+                                           rules: file, target: target, upstreamCA: upstreamCA)
+    }
+
+    /// The daemon's `host` proxy: TLS opened only for `allow`; n10: its own confdir, so its own CA (the upstream trust
+    /// still reads the user's config in the shared one), locked down once listening.
+    static func startHostMitmdump(allow: String, mitmdump: @Sendable () -> URL?, hostConfdir: URL, runDir: URL, rules: RuleStore,
+                                  upstreamCA: @escaping @Sendable () -> UpstreamCA) async throws(ProtocolError) -> any NetworkProxy {
+        guard let u = mitmdump() else { throw MitmTool.missing }
+        let target = NetTarget.host.id
+        let file = await rules.active(for: target)
+        let p = try await MitmProcess.start(tool: MitmTool(url: u), addonSource: AddonScript.source, confdir: hostConfdir, runDir: runDir,
+                                            rules: file, target: target, allowHosts: allow, upstreamCA: upstreamCA)
+        HostNetworkSetup.lockDown(hostConfdir)
+        return p
     }
 
     static let cancelled = ProtocolError(code: .internal, message: "attach cancelled by a detach")

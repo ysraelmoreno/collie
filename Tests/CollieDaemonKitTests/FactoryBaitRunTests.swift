@@ -52,12 +52,14 @@ private struct Rig {
     /// The fake gate: exits 1 when the copy's src.txt has the bait's defect (`breaks`), else 0.
     func run(_ id: String, timeout: Int = 30, breaks: Bool = true, seen: Seen = Seen(),
              gate: FactoryBaitRun.Gate? = nil) async throws(ProtocolError) -> FactoryBaitRun.Outcome {
-        try await FactoryBaitRun.run(id: id, root: root, collieRoot: collie, timeout: timeout, now: Clock().now, git: git,
-                                     gate: gate ?? { (c, d, _) async throws(ProtocolError) in
+        // c8-2: a typed local, not a closure literal right of `??` (Swift 6.3.3's SILGen crashed on that)
+        let fake: FactoryBaitRun.Gate = { (c, d, _) async throws(ProtocolError) in
             seen.dirs.append(d); seen.commands.append(c)
             let bad = (try? String(contentsOf: d.appendingPathComponent("src.txt"), encoding: .utf8))?.contains("ruim") == true
             return ok(breaks && bad ? 1 : 0)
-        })
+        }
+        return try await FactoryBaitRun.run(id: id, root: root, collieRoot: collie, timeout: timeout, now: Clock().now, git: git,
+                                            gate: gate ?? fake)
     }
 
     func state() async throws -> String {

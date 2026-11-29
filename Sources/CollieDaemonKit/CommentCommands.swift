@@ -29,6 +29,7 @@ extension CommandRouter {
             let title = LotBoards.scrub(try need(r, "title"), secrets: secrets)
             let c = try await comments.add(page: page, title: title, anchor: anchor, body: try await scrubbed("body"), to: to?.id, toName: to?.name)
             await commentChanged(page, c)
+            commentNotice(title: title, c)
             return commentJSON(page, title, c)
         case "comment.message", "comment.resolve", "comment.unresolve":
             try appOnly()
@@ -36,7 +37,9 @@ extension CommandRouter {
             let c = r.command == "comment.message" ? try await comments.message(found.id, body: try await scrubbed("body"))
                 : try await comments.setResolved(found.id, r.command == "comment.resolve")
             await commentChanged(page, c)
-            return commentJSON(page, await commentTitle(page), c)
+            let title = await commentTitle(page)
+            if r.command == "comment.message" { commentNotice(title: title, c) }   // resolve/unresolve wake nobody
+            return commentJSON(page, title, c)
         case "comment.reply":
             guard let me = caller else { throw ProtocolError(code: .unauthorized, message: "'comment.reply' is for the comment's terminal") }
             let (page, found) = try await comments.find(try need(r, "id"))
@@ -55,6 +58,25 @@ extension CommandRouter {
             return .array(rows.sorted { $0.0 > $1.0 }.map(\.1))   // newest first
         default: throw ProtocolError(code: .internal, message: "'\(r.command)' not implemented yet")
         }
+    }
+
+    static let noticeBodyMax = 400, noticeTitleMax = 80
+
+    /// cm-1: the user's newest message of `c` typed into its addressee (`terminalNotice`), if that terminal still exists,
+    /// is an agent and "Avisar o agente quando eu comentar" is on. Only what the user typed and the page title: the anchor
+    /// (selector, page text: the page's DOM) stays behind `comment list`. A body that fit whole is marked delivered when
+    /// typed, so the next prompt doesn't repeat it; a cut one is left for the inject (the whole text).
+    private func commentNotice(title: String, _ c: PageComment) {
+        guard commentsNotifyAgent, let to = c.to, let t = ws.terminals.first(where: { $0.id == to }), CommandRouter.isAgent(t),
+              let m = c.messages.last, m.byTerminal == nil else { return }
+        let whole = LotBoards.clean(m.body, max: .max), body = LotBoards.clean(m.body, max: Self.noticeBodyMax)
+        let fit = whole == body, page = LotBoards.clean(LotBoards.scrub(title), max: Self.noticeTitleMax)
+        let line = tr("[collie] Comentário #\(c.short) na página \"\(page)\": \(body). Responda com: collie comment reply \(c.short) \"<texto>\" (lista: collie comment list --open)",
+                      "[collie] Comment #\(c.short) on page \"\(page)\": \(body). Reply with: collie comment reply \(c.short) \"<text>\" (list: collie comment list --open)")
+        let store = comments, cid = c.id, mid = m.id
+        terminalNotice(to, PaddockApps.TerminalNotice(kind: .comment, line: line,
+                                                      claim: { await store.claim(cid, mid, mark: fit) },
+                                                      unclaim: fit ? { await store.unclaim(cid, mid) } : nil))
     }
 
     /// The comment's terminal: the Prévia's creator if it still exists, else the single terminal leashed to it, else none.
@@ -130,6 +152,17 @@ extension CommandRouter {
             "undeliverable": .bool(c.to.map { id in !ws.terminals.contains { $0.id == id } } ?? false),
             "resolved": .bool(c.resolved), "messages": .array(c.messages.map(messageJSON)),
         ])
+    }
+
+    /// `admin.comments`: nil reads; on|off saves "Avisar o agente quando eu comentar" (Collie-wide).
+    func setCommentsNotify(_ v: String?) throws -> JSONValue {
+        if let v {
+            guard let on = ["on": true, "off": false][v] else { throw ProtocolError(code: .invalidArgs, message: "notify must be on or off") }
+            var s = CollieSettings.load(config.paths.root); s.commentsNotifyAgent = on
+            try s.save(config.paths.root)
+            commentsNotifyAgent = on
+        }
+        return .object(["notify": .bool(commentsNotifyAgent)])
     }
 
     /// The user's comments for `terminal`'s next prompt (`CommentStore.inject`).

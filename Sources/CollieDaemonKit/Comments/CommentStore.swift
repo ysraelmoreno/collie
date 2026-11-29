@@ -216,6 +216,24 @@ actor CommentStore {
         for k in touched { if let p = pages?[k] { try save(p) } }
     }
 
+    /// cm-1, just before a notice types user message `m` of comment `c`: false when it is no longer pending (gone,
+    /// resolved, already injected). `mark`: delivered from now on (the notice carries it whole), in this actor turn.
+    func claim(_ c: UUID, _ m: UUID, mark: Bool) -> Bool {
+        _ = all()
+        guard let key = index[c], let pc = pages?[key]?.comments.first(where: { $0.id == c }), !pc.resolved, !pc.delivered.contains(m),
+              pc.messages.contains(where: { $0.id == m }) else { return false }
+        if mark { do { try markDelivered([(c, m)]) } catch { memoryLog("comments delivered: \(error.message)") } }
+        return true
+    }
+
+    /// Undoes `claim(mark: true)` when the notice was not typed: the next prompt's inject delivers it.
+    func unclaim(_ c: UUID, _ m: UUID) {
+        _ = all()
+        guard let key = index[c], let i = pages?[key]?.comments.firstIndex(where: { $0.id == c }) else { return }
+        pages?[key]?.comments[i].delivered.remove(m)
+        if let p = pages?[key] { do { try save(p) } catch { memoryLog("comments delivered: \(error.message)") } }
+    }
+
     /// The full id or a prefix of at least 8 hex characters: `notFound` when none matches, `invalidArgs` when several do.
     func find(_ idOrPrefix: String) throws(ProtocolError) -> (PageRef, PageComment) {
         let q = idOrPrefix.lowercased()

@@ -213,6 +213,8 @@ struct CollieSettings: Codable {
     var terminalSandbox: SandboxMode?
     /// "Baixar fontes do Google Fonts"; nil: on.
     var googleFonts: Bool?
+    /// cm-1 "Avisar o agente quando eu comentar"; nil: on.
+    var commentsNotifyAgent: Bool?
     /// "Acesso pelo iPhone" (remote API); nil: off.
     var remote: RemoteSettings?
     /// Preferences › Atualizações (spec 2026-11-17 §3); nil: both on.

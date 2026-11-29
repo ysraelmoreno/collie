@@ -59,7 +59,12 @@ import Foundation
         let names = list.split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
         #expect(names.count > 50 && Set(names).count == names.count)
         #expect(names.allSatisfy { $0.range(of: #"^[a-z]+(_[a-z-]+)*$"#, options: .regularExpression) != nil }, "\(names)")
-        #expect(names.contains("network_status") && names.contains("quadro_board"), "\(names)")
+        // what the product gained since the list was last written (c9-4, run 46228510739)
+        for n in ["device_flow", "device_run", "harness_check", "harness_explain", "work_plan_lint", "work_prd_show"] {
+            #expect(names.contains(n), "\(n)")
+        }
+        // network_* and quadro_* follow reach (`COLLIE_NET`, a reached panel): never in the no-daemon list
+        #expect(!names.contains("network_status") && !names.contains("quadro_board"), "\(names)")
     }
 
     @Test func sourcesUnchanged() throws {

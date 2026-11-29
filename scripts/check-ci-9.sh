@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the CI repair wave 9 (docs/superpowers/specs/ci-9/c9-*.md): scripts/check-ci-9.sh c9-1|c9-2
+# Checks of the CI repair wave 9 (docs/superpowers/specs/ci-9/c9-*.md): scripts/check-ci-9.sh c9-1|c9-2|c9-3
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?c9-1}"
@@ -17,5 +17,8 @@ case "$ID" in
   c9-2) suite CIStaleTestsGuardTests
         [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec c9-2: so testes)" >&2; exit 1; }
         swift_min 6 --filter CIStaleTestsGuardTests --filter HarnessGitHooksTests --filter HybridSearchTests --filter LoopNitsTests --filter MemoryFlagTests --filter MemoryRetractionTests --filter PromptDeliveryTests ;;
+  c9-3) suite CIWrapGuardTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec c9-3: so testes)" >&2; exit 1; }
+        swift_min 6 --filter CIWrapGuardTests --filter WorkLoopCommandTests --filter AskCheckTests --filter ShepherdTests --filter TwoBayLoopsTests --filter SandboxGrantTests --filter ArtifactTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

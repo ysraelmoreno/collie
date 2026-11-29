@@ -269,7 +269,9 @@ struct CanvasView: NSViewRepresentable {
             v.frame = id == fs ? full : CGRect(origin: canvas.toScreen(f.origin), size: CGSize(width: f.width * zoom, height: f.height * zoom))
             v.setInteractive(interactive)
         }
-        syncLoopFloats(fs == nil ? LoopFloat.make(work: client.workFeed.work, terminals: client.terminals.filter { shown.contains($0.id) }) : [])
+        // lf-2: only this tab's loops (the base, one bay, or all), never another context's
+        syncLoopFloats(fs == nil ? LoopFloat.make(works: client.workFeed.running, terminals: client.terminals.filter { shown.contains($0.id) },
+                                                  context: tab) : [])
         syncFullscreenChrome(fs)
         if (canvas.offset, zoom) != lastGrid { lastGrid = (canvas.offset, zoom); needsDisplay = true }
         minimap.viewport = size
@@ -281,9 +283,11 @@ struct CanvasView: NSViewRepresentable {
     // MARK: laço flutuante (L5)
 
     /// Places each float beside its owner's screen frame (it follows the node's moves and zoom); none in fullscreen.
+    /// lf-2: a tab's floats are placed together (`LoopFloat.frames`), so they stack without overlapping.
     private func syncLoopFloats(_ items: [LoopFloat.Item]) {
         let keep = Set(items.map(\.id))
         for (id, h) in loopFloats where !keep.contains(id) { h.removeFromSuperview(); loopFloats[id] = nil }
+        var placed: [(node: CGRect?, side: LoopFloat.Side, id: UUID)] = []
         for item in items {
             let node = item.anchor.flatMap { canvas.displayed($0) }.map {
                 CGRect(origin: canvas.toScreen($0.origin), size: CGSize(width: $0.width * canvas.zoom, height: $0.height * canvas.zoom))
@@ -298,14 +302,18 @@ struct CanvasView: NSViewRepresentable {
                 return h
             }()
             if h.rootView.item != item || h.rootView.side != side { h.rootView = view }
-            let place = { [weak self, weak h] in
-                guard let self, let h else { return }
-                let f = LoopFloat.frame(node: node, side: side, size: h.intrinsicContentSize, viewport: self.bounds.size)
-                if h.frame != f { h.frame = f }
-            }
-            h.onResize = place
-            place()
+            placed.append((node, side, item.id))
         }
+        let place = { [weak self] in
+            guard let self else { return }
+            let hosts = placed.compactMap { self.loopFloats[$0.id] }
+            guard hosts.count == placed.count else { return }   // a float left: the next sync places the rest
+            let fs = LoopFloat.frames(nodes: placed.map(\.node), sides: placed.map(\.side),
+                                      sizes: hosts.map(\.intrinsicContentSize), viewport: self.bounds.size)
+            for (h, f) in zip(hosts, fs) where h.frame != f { h.frame = f }
+        }
+        for p in placed { loopFloats[p.id]?.onResize = place }
+        place()
     }
 
     // MARK: tela cheia

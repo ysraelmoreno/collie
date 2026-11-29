@@ -39,6 +39,9 @@ public struct HistoryEntry: Decodable, Sendable, Equatable {
 /// `follow` (a paddock switch) starts over. A daemon that fails leaves it empty, never throws.
 @MainActor @Observable public final class WorkFeed {
     public private(set) var work: Work?
+    /// lf-2: every work of the paddock (its base and its bays) with a running loop, by opening (then id): the loop
+    /// floats of each canvas tab are cut from it. `work` stays the one the panels show.
+    public private(set) var running: [Work] = []
     public private(set) var history: [HistoryEntry] = []
     public nonisolated static let historyLimit = 20
     /// What is asked and kept: one more than shown, so the panel knows older works exist ("mais antigos no Work").
@@ -54,7 +57,7 @@ public struct HistoryEntry: Decodable, Sendable, Equatable {
     @ObservationIgnored private var needHistory = false
     /// The paddock's active works and those with a running loop, at the last read (what tells a close or a loop's end).
     @ObservationIgnored private var active: Set<UUID> = []
-    @ObservationIgnored private var running: Set<UUID> = []
+    @ObservationIgnored private var runningIds: Set<UUID> = []
     /// Works the daemon told about since the last read (M7.3: one not active after it means a closed work changed).
     @ObservationIgnored private var touched: Set<UUID> = []
     @ObservationIgnored private var idle: [CheckedContinuation<Void, Never>] = []
@@ -64,7 +67,7 @@ public struct HistoryEntry: Decodable, Sendable, Equatable {
     /// Follows `paddock` (nil: the Pasto, which has no work to show): drops what the last one left and loads again.
     public func follow(paddock: UUID?, name: String?) {
         followed = (paddock, name); generation += 1
-        work = nil; history = []; active = []; running = []; touched = []
+        work = nil; running = []; history = []; active = []; runningIds = []; touched = []
         needHistory = true
         refresh()
     }
@@ -103,9 +106,10 @@ public struct HistoryEntry: Decodable, Sendable, Equatable {
             let works = st.flatMap { Self.decode(Status.self, $0) }?.works.filter { $0.paddockId == paddock && $0.closedAt == nil } ?? []
             let ids = Set(works.map(\.id)), runs = Set(works.filter { $0.loop?.state == .running }.map(\.id))
             // closed, a loop ended, or a closed work changed (its loop ran on and its summary is now written)
-            if !active.subtracting(ids).isEmpty || !running.subtracting(runs).isEmpty || !seen.subtracting(ids).isEmpty { needHistory = true }
-            active = ids; running = runs
+            if !active.subtracting(ids).isEmpty || !runningIds.subtracting(runs).isEmpty || !seen.subtracting(ids).isEmpty { needHistory = true }
+            active = ids; runningIds = runs
             work = Self.pick(works)
+            running = Self.runningLoops(works)
             if needHistory {
                 needHistory = false
                 await loadHistory(gen, name)
@@ -118,6 +122,12 @@ public struct HistoryEntry: Decodable, Sendable, Equatable {
         works.first { $0.loop?.state == .running }
             ?? works.filter { $0.loop != nil }.max { $0.openedAt < $1.openedAt }
             ?? works.first
+    }
+
+    /// The works with a running loop, in a stable order: by opening, then by id.
+    nonisolated static func runningLoops(_ works: [Work]) -> [Work] {
+        works.filter { $0.loop?.state == .running }
+            .sorted { ($0.openedAt, $0.id.uuidString) < ($1.openedAt, $1.id.uuidString) }
     }
 
     private func loadHistory(_ gen: Int, _ name: String) async {

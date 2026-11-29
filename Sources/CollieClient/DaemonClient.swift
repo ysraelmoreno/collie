@@ -23,6 +23,8 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     public private(set) var leashRequests: [LeashRequest] = []
     /// Apps do cercado waiting for the user: approvals and confirm calls (oldest first).
     public private(set) var appCards: [AppCard] = []
+    /// cd2-1: the cards agents showed (creation order; `agentCard` upserts, `agentCardRemoved` drops). Ephemeral.
+    public private(set) var agentCards: [AgentCardFrame] = []
     /// l4-18: warnings of landing markers whose bay is gone (one per bay id); never bays.
     public private(set) var bayWarnings: [BayOrphanWarning] = []
     /// A phone waits for the Mac's click (remote API pairing): the confirmation dialog; nil when none.
@@ -245,6 +247,8 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         case .leashRequestRemoved(let id): leashRequests.removeAll { $0.id == id }
         case .appCard(let c): if !appCards.contains(where: { $0.id == c.id }) { appCards.append(c) }
         case .appCardRemoved(let id): appCards.removeAll { $0.id == id }
+        case .agentCard(let c): if let i = agentCards.firstIndex(where: { $0.id == c.id }) { agentCards[i] = c } else { agentCards.append(c) }
+        case .agentCardRemoved(let id): agentCards.removeAll { $0.id == id }
         case .remotePairing(let r): remotePairing = r
         case .remoteReveal(let t, let a, _): onRemoteReveal?(t, a)
         case .work(let id, let paddock): workFeed.workChanged(paddock: paddock, work: id)
@@ -404,6 +408,7 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         if case .string(let s)? = o["detectionReason"], detection == false { detectionReason = s } else { detectionReason = nil }
         if let r = try? await admin("admin.leash.requests", [:]) { leashRequests = decode(r) ?? [] }
         if let r = try? await admin("admin.app.cards", [:]) { appCards = decode(r) ?? [] }
+        if let r = try? await admin("card.list", [:]) { agentCards = decode(r) ?? [] }
     }
     /// **Aprovar** / **Permitir** (`allow`), **Permitir nesta sessão** (`allow` + `session`), **Sempre neste cercado**
     /// (`allow` + `always`, the loop card only) or **Negar** an app card.

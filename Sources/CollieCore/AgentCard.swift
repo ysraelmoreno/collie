@@ -114,6 +114,9 @@ public struct AgentCardError: Error, Sendable, Equatable {
         self.code = code; self.path = path; self.message = tr(pt, en)
     }
 
+    /// cd2-1: an error the daemon's card registry raises (`card.too_many_cards`), in the same shape as the parser's.
+    public init(code: String, path: String = "", pt: String, en: String) { self.init(code, path, pt, en) }
+
     static func tooLarge(_ n: Int, _ max: Int) -> Self {
         let kib = max / 1024
         return .init("card.too_large", "", "card: a spec tem \(n) bytes; o máximo é \(max) (\(kib) KiB)",

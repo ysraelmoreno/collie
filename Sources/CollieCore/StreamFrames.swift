@@ -167,6 +167,8 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
          remoteReveal(terminal: UUID?, artifact: UUID?, device: String),
          /// An app do cercado waits for the user: its approval, or a `confirm` call (`AppCard`); removed once answered.
          appCard(AppCard), appCardRemoved(UUID),
+         /// cd2-1: a card an agent showed (upsert: show and each applied update), or that card closed.
+         agentCard(AgentCardFrame), agentCardRemoved(UUID),
          /// A work was added, changed or removed (`paddock`: its paddock; nil: unknown, a work gone): re-read `work.status`.
          work(UUID, paddock: UUID?),
          /// A bay was made or changed (upsert), or dropped (bays, wave 2).
@@ -209,6 +211,8 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
         case "leashRequestRemoved": self = .leashRequestRemoved(try id())
         case "appCard": self = .appCard(try c.decode(AppCard.self, forKey: .d))
         case "appCardRemoved": self = .appCardRemoved(try id())
+        case "agentCard": self = .agentCard(try c.decode(AgentCardFrame.self, forKey: .d))
+        case "agentCardRemoved": self = .agentCardRemoved(try id())
         case "bay": self = .bay(try c.decode(Bay.self, forKey: .d))
         case "bayRemoved": self = .bayRemoved(try id())
         case "bayWarning": self = .bayWarning(try c.decode(BayOrphanWarning.self, forKey: .d))
@@ -256,6 +260,8 @@ public enum WorkspaceEvent: Codable, Sendable, Equatable {
         case .leashRequestRemoved(let id): try c.encode("leashRequestRemoved", forKey: .t); try c.encode(id, forKey: .id)
         case .appCard(let x): try c.encode("appCard", forKey: .t); try c.encode(x, forKey: .d)
         case .appCardRemoved(let id): try c.encode("appCardRemoved", forKey: .t); try c.encode(id, forKey: .id)
+        case .agentCard(let x): try c.encode("agentCard", forKey: .t); try c.encode(x, forKey: .d)
+        case .agentCardRemoved(let id): try c.encode("agentCardRemoved", forKey: .t); try c.encode(id, forKey: .id)
         case .bay(let a): try c.encode("bay", forKey: .t); try c.encode(a, forKey: .d)
         case .bayRemoved(let id): try c.encode("bayRemoved", forKey: .t); try c.encode(id, forKey: .id)
         case .bayWarning(let w): try c.encode("bayWarning", forKey: .t); try c.encode(w, forKey: .d)

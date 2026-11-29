@@ -104,7 +104,7 @@ grep -qF -- '--filter ^A\.f\(\)' "$T/args" || fail "free function filtered by it
 printf '' > "$T/skip"; rm -f "$T"/rc-* "$T"/hang-*
 printf 'B.Big/t()\nB.a/t()\nB.b/t()\nB.c/t()\nB.d/t()\n' > "$T/list"
 printf '# suite\tseconds\ttests\nB.Big\t100\t1\nB.a\t10\t1\nB.b\t10\t1\nB.c\t10\t1\nB.d\t10\t1\n' > "$T/dur"
-pass 1 > "$T/out-B.Big"; pass 4 > "$T/out-B.a"
+pass 1 > "$T/out-B.Big"; pass 4 > "$T/out-B.d"  # the fake answers by the last suite filtered
 run; [ "$rc" = 0 ] || fail "LPT run should pass: $(cat "$T/err")"
 [ "$(cat "$T/o/suites-0.txt")" = "B.Big" ] || fail "the giant suite goes alone: $(cat "$T/o/suites-0.txt")"
 [ "$(tr '\n' ' ' < "$T/o/suites-1.txt")" = "B.a B.b B.c B.d " ] || fail "the rest by name on the other shard: $(cat "$T/o/suites-1.txt")"

@@ -104,6 +104,17 @@ private func until(_ p: Paths, _ t: Term, _ id: String, _ status: String) async 
     #expect(ok, "never \(status): \(String(describing: last))")
     return last ?? [:]
 }
+/// Polls until the import is over (status no longer `importing`), within the product's own deadline (~178 s,
+/// `Plugins.swift`): the background import starts the engine and runs the whole pipeline (ci-perf p1-3). Its row then.
+private func settled(_ p: Paths, _ t: Term, _ id: String) async throws -> [String: JSONValue] {
+    var last: [String: JSONValue]?
+    let ok = await waitFor(120) {
+        last = try? await row(p, t, id)
+        return last?["status"].map { $0 != .string("importing") } ?? false
+    }
+    #expect(ok, "still importing: \(String(describing: last))")
+    return last ?? [:]
+}
 private func withImport(_ fig: Fig, _ body: (Daemon, Paths) async throws -> Void) async throws {
     try await withDaemon(configure: { $0.figcraftDir = fig.dir }, body)
 }
@@ -115,7 +126,8 @@ extension DesignCommandTests { @Suite(.serialized) struct ArtifactImportTests {
             let app = FakeApp(), h = try await app.start(d, p); defer { h.stop() }
             let m = try await term(d, p, "M")
             let id = try await addLanding(p, m)
-            let r = try await until(p, m, id, "current")
+            let r = try await settled(p, m, id)
+            try #require(r["status"] == .string("current"), "\(r)")
             #expect(r["kind"] == .string("export") && r["file"] == .string(landingFile) && r["version"] == .number(1), "\(r)")
             #expect(r["source"] == .string("collie-artifact://app/\(id)/source/index.html"), "\(r)")
             let dir = p.root.appendingPathComponent("artifacts/\(id)")

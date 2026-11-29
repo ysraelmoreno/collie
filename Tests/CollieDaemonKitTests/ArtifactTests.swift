@@ -357,12 +357,13 @@ extension DesignCommandTests { @Suite(.serialized) struct ArtifactExportTests {
             #expect(try await admin(d, p, "design.system.create", ["name": "Brand", "reason": "base"]).ok)
             #expect(try await admin(d, p, "design.system.use", ["name": "Brand", "reason": "r"]).ok)
         }) { _, p, m in
-            // the snapshot takes ~4.5 s of the 6: the system's 2 s variable.list no longer fits
-            try fx.set("slow-inspect.assets", "2.5"); try fx.set("slow-variable.list", "2")
+            // the snapshot takes ~4.5 s of the 6: the system's 20 s variable.list no longer fits; waiting for it would take
+            // ~25 s, respecting the deadline ~6 s: 15 s apart, so load does not blur them (ci-perf p1-3)
+            try fx.set("slow-inspect.assets", "2.5"); try fx.set("slow-variable.list", "20")
             let t0 = ContinuousClock.now
             let r = try await html(p, m)
             #expect(out(r) != nil && "\(r.result ?? .null)".contains("design system tokens unavailable"), "\(r)")
-            #expect(ContinuousClock.now - t0 < .seconds(7))
+            #expect(ContinuousClock.now - t0 < .seconds(15))
         }
     }
 

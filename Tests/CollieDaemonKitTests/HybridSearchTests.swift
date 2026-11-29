@@ -201,15 +201,37 @@ private func tempRoot() throws -> URL {
     }
 
     /// Review Focus 5 (R7: 500 memories, run alone): every one a word and a vector candidate (dimension 512).
+    /// p1-3: growth, not speed: 62 to 500 memories by `expectLinear` (the 300 ms budget: `hybridSearchBudget`, COLLIE_PERF=1).
     @Test func hybridSearchFast() async throws {
         let root = try tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
-        let dir = root.appendingPathComponent("memory")
+        let mems = [62: try await Self.filled(62, root.appendingPathComponent("memory-62")),
+                    496: try await Self.filled(496, root.appendingPathComponent("memory-496"))]
+        let v = ConceptEmbedder(dim: 512).embed(prompt)
+        try await expectLinear(small: 62) { n in
+            for _ in 0..<5 {   // several, so the small store is above the 5 ms floor more often than not
+                _ = try await mems[n]!.global.run { m in try m.requireIndex().search("rodo testes", vector: v, limit: 50) }
+            }
+        }
+        #expect(!(await mems[496]!.relevant(for: UUID(), cwd: root.appendingPathComponent("memory-496").path, prompt: prompt)).isEmpty)
+    }
+
+    /// `n` memories, every one a word and a vector candidate (dimension 512), index built and vectors in.
+    private static func filled(_ n: Int, _ dir: URL) async throws -> MemoryService {
         let mem = MemoryService(globalDir: dir, embedder: ConceptEmbedder(dim: 512))
         try await mem.global.run { m in
-            for i in 0..<500 { try m.store.write(rec("Memória \(i) sobre testes", body: "rodar testes item\(i) " + String(repeating: "detalhe\(i % 37) ", count: 30))) }
+            for i in 0..<n { try m.store.write(rec("Memória \(i) sobre testes", body: "rodar testes item\(i) " + String(repeating: "detalhe\(i % 37) ", count: 30))) }
         }
-        _ = await mem.relevant(for: UUID(), cwd: dir.path, prompt: prompt)   // first open: index built
+        _ = await mem.relevant(for: UUID(), cwd: dir.path, prompt: "como rodo os testes?")   // first open: index built
         await mem.global.fillVectors()
+        return mem
+    }
+
+    /// Review Focus 5 (R7: 500 memories, run alone): the absolute budget, for who measures (off in CI and in the loop).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["COLLIE_PERF"] == "1"))
+    func hybridSearchBudget() async throws {
+        let root = try tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent("memory")
+        let mem = try await Self.filled(500, dir)
         let clock = ContinuousClock()
         let t = try await clock.measure {
             _ = try await mem.global.run { m in try m.requireIndex().search("rodo testes", vector: ConceptEmbedder(dim: 512).embed(prompt), limit: 50) }
@@ -235,11 +257,18 @@ private func tempRoot() throws -> URL {
 
     /// R6: the first prompt after a (re)build never waits on embedding: word search works at once, vectors come after.
     @Test func vectorsFillInBackground() async throws {
+        // p1-3: no timing. A record's embed (title + "\n" + body) blocks until the test opens the gate, after `relevant`
+        // answered; the prompt's embed passes. `embed` is synchronous, so the gate is a semaphore waited on the backfill's
+        // thread only (the test thread never waits on it).
         final class Slow: MemoryEmbedder, @unchecked Sendable {
-            let lock = NSLock(); var calls = 0
+            let lock = NSLock(); var calls = 0, opened = false
+            let gate = DispatchSemaphore(value: 0)
+            func open() {
+                let first = lock.withLock { () -> Bool in let f = !opened; opened = true; return f }
+                if first { gate.signal() }
+            }
             func embed(_ text: String) -> (lang: String, vector: [Float])? {
-                lock.withLock { calls += 1 }
-                Thread.sleep(forTimeInterval: 0.05)
+                if text.contains("\n") { lock.withLock { calls += 1 }; gate.wait(); gate.signal() }   // one through, the next one too
                 return ConceptEmbedder().embed(text)
             }
         }
@@ -251,10 +280,11 @@ private func tempRoot() throws -> URL {
             try m.store.write(target)
             for i in 0..<60 { try m.store.write(rec("Item \(i) qualquer")) }
         }
-        let clock = ContinuousClock()
-        var text = ""
-        let first = await clock.measure { text = await mem.relevant(for: UUID(), cwd: dir.path, prompt: "item qualquer") }
-        #expect(first < .seconds(1), "\(first)")   // 61 embeds × 50 ms would be 3 s
+        // had `relevant` waited for the embeddings it would hang: after 30 s the gate opens anyway and the test fails
+        let guardTask = Task { try await Task.sleep(for: .seconds(30)); slow.open() }
+        let text = await mem.relevant(for: UUID(), cwd: dir.path, prompt: "item qualquer")
+        #expect(!slow.lock.withLock { slow.opened }, "relevant waited for the embeddings")
+        guardTask.cancel(); slow.open()
         #expect(text.contains("qualquer"))
         #expect(slow.lock.withLock { slow.calls } < 61)
         await mem.global.fillVectors()

@@ -104,14 +104,13 @@ private let codeLink = "https://claude.ai/code/artifact/0f8fad5b-d9cb-469f-a165-
     }
 
     /// Tags that never close (and one tag of many unclosed attributes) cost linear time, not quadratic.
-    @Test func unclosedTagsStayLinear() {
-        for s in ["<a ", "<link ", "<script ", "<img src=\"", "url(//"].map({ String(repeating: $0, count: 8000) })
-                 + ["<img" + String(repeating: " src=\"", count: 8000) + ">"] {
-            let t0 = ContinuousClock.now
-            _ = OfflineRewrite.html(s, libs: libs)
-            // ~80 ms each in a debug build on a dev Mac and 200-750 ms on a loaded CI runner: 200 ms failed there with linear
-            // code. 1 s keeps the guard against a scan that grows with the square of these 24-48 KB inputs.
-            #expect(ContinuousClock.now - t0 < .seconds(1), "\(s.prefix(12)): \(ContinuousClock.now - t0)")
+    @Test func unclosedTagsStayLinear() async {
+        // p1-3: growth, not speed (a loaded CI runner took 200-750 ms for linear code): 1 000 to 8 000 repeats by `expectLinear`
+        let make: [(Int) -> String] = ["<a ", "<link ", "<script ", "<img src=\"", "url(//"].map { p in { String(repeating: p, count: $0) } }
+            + [{ "<img" + String(repeating: " src=\"", count: $0) + ">" }]
+        for m in make {
+            let inputs = [1_000: m(1_000), 8_000: m(8_000)]
+            await expectLinear(small: 1_000) { n in _ = OfflineRewrite.html(inputs[n]!, libs: libs) }
         }
     }
 

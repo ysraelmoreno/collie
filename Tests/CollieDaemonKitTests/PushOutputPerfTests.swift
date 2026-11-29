@@ -15,20 +15,16 @@ import CollieCore
         ("a:// no cut", 1_900, { String(repeating: "a://", count: $0) }),
     ]
 
-    /// p1-2: what this proves is "not quadratic" (the old regex took 110 s for 64 K chars, 280 s for 128 K), not a speed
-    /// that 6 CI shards on 3 cores cannot keep: a loose absolute bound (quadratic would be > 100 s) and a linear ratio,
-    /// 4x the size in at most ~12x the time (the smaller time floored at 5 ms, so noise is never divided by).
+    /// p1-2/p1-3: what this proves is "not quadratic" (the old regex took 110 s for 64 K chars, 280 s for 128 K), not a
+    /// speed that 6 CI shards on 3 cores cannot keep: 1/8 of the size to the full size by `expectLinear`.
     @Test(arguments: hostile.map(\.0))
-    func hostileInputStaysLinear(_ name: String) {
+    func hostileInputStaysLinear(_ name: String) async {
         let (_, n, make) = Self.hostile.first { $0.0 == name }!
-        let input = make(n), quarter = make(n / 4)
+        let small = n / 8, inputs = [small: make(small), small * 8: make(small * 8)]
+        await expectLinear(small: small) { k in _ = PushOutput.shown(inputs[k]!, limit: 100_000) }
+        let input = make(n)
+        #expect(!PushOutput.shown(input, limit: 100_000).contains("tok@"))
         let clock = ContinuousClock()
-        var s = ""
-        let took = clock.measure { s = PushOutput.shown(input, limit: 100_000) }
-        let tookQuarter = clock.measure { _ = PushOutput.shown(quarter, limit: 100_000) }
-        #expect(took < .seconds(10), "\(name): \(took)")
-        #expect(took / max(tookQuarter, .milliseconds(5)) <= 12, "\(name): 4x the size took \(took) vs \(tookQuarter)")
-        #expect(!s.contains("tok@"))
         let took2000 = clock.measure { _ = PushOutput.shown(input) }
         #expect(took2000 < .seconds(5), "\(name) (limit 2000): \(took2000)")
     }

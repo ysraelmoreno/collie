@@ -825,10 +825,12 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
 
     @Test func timedOutEditDropsItsClient() async throws {
         let fx = try Fx(); defer { fx.cleanup() }
-        try await withDesign(fx, timeoutCap: .milliseconds(1500)) { d, p in
+        try await withDesign(fx) { d, p in   // setup uncapped: a cold start under load passes 1.5 s (ci-perf p1-3)
             let m = try await shepherdWithPanel(d, p)
             #expect(try await call(p, m, "design.run", ["command": "align.left", "params": #"{"ids":[1]}"#]).ok)
+            d.router.design.setTimeoutCap(.milliseconds(1500))
             let r = try await call(p, m, "design.run", ["command": "node.slow"])   // answers after 2 s
+            d.router.design.setTimeoutCap(nil)   // the reconnect below runs uncapped
             #expect(r.error?.code == .timeout && r.error?.message.contains("may still have been applied") == true, "\(r)")
             #expect(await d.router.design.liveClients == 0)   // not reused: it may still be applying the edit
             #expect(try await call(p, m, "design.run", ["command": "align.left", "params": #"{"ids":[1]}"#]).ok)

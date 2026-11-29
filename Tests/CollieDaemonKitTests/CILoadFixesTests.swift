@@ -22,14 +22,14 @@ import CollieProtocol
     @Test func pushOutputPerfHasARatioAndLooseBounds() throws {
         let b = Self.body(try Self.read("Tests/CollieDaemonKitTests/PushOutputPerfTests.swift"), "hostileInputStaysLinear")
         #expect(!b.isEmpty, "hostileInputStaysLinear is gone")
-        #expect(!b.contains(".seconds(1)") && b.contains("< .seconds(10)") && b.contains("< .seconds(5)"))
-        #expect(b.contains("max(tookQuarter, .milliseconds(5))") && b.contains("<= 12"))
+        // p1-3: the ratio is `expectLinear`'s (8x, floored at 5 ms); the limit-2000 bound stays
+        #expect(!b.contains(".seconds(1)") && b.contains("< .seconds(5)") && b.contains("expectLinear(small:"))
     }
 
     @Test func scrubPerfHasARatioAndALooseBound() throws {
         let b = Self.body(try Self.read("Tests/CollieDaemonKitTests/MemoryCaptureTests.swift"), "scrubIsLinearOnBigText")
-        #expect(!b.contains("< .seconds(5)") && b.contains("< .seconds(30)"))
-        #expect(b.contains("max(tookSmall, .milliseconds(5))") && b.contains("<= 12"))
+        // p1-3: the ratio is `expectLinear`'s (8x, floored at 5 ms), no absolute bound
+        #expect(!b.contains("< .seconds(") && b.contains("expectLinear(small:"))
         #expect(b.contains("hasSuffix(\" [hidden]\")"))   // the content checks stay
     }
 

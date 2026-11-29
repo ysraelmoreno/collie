@@ -364,19 +364,15 @@ private func proposals(_ store: RepoMemory, count: Int = 1) async throws -> [Mem
     }
 
     /// A long alphanumeric run (base64 blob, minified text) used to cost O(n²): 2 MB of text must finish fast, same result as small input.
-    @Test func scrubIsLinearOnBigText() {
-        // p1-2: "not O(n²)", not a speed: a loose bound plus 4x the text (2 M vs 500 K chars) in at most ~12x the time
+    @Test func scrubIsLinearOnBigText() async {
+        // p1-3: "not O(n²)", not a speed: 8x the text (2 MB vs 250 KB in all) by `expectLinear`, no absolute bound
         let text = { (n: Int) -> String in
             let blob = String(repeating: "aB3_", count: n)                   // one run; two of them in the text
             return blob + " token=abc123 " + blob + " secretkey=zzz"
         }
-        let big = text(250_000), small = text(62_500)                       // 2 MB and 500 KB of text in all
-        let clock = ContinuousClock()
-        var out = ""
-        let took = clock.measure { out = LotBoards.scrub(big) }
-        let tookSmall = clock.measure { _ = LotBoards.scrub(small) }
-        #expect(took < .seconds(30), "\(took)")
-        #expect(took / max(tookSmall, .milliseconds(5)) <= 12, "4x the text took \(took) vs \(tookSmall)")
+        let texts = [31_250: text(31_250), 250_000: text(250_000)]
+        await expectLinear(small: 31_250) { n in _ = LotBoards.scrub(texts[n]!) }
+        let out = LotBoards.scrub(texts[31_250]!)
         #expect(out.hasSuffix(" [hidden]") && !out.contains("abc123") && !out.contains("zzz") && out.contains(" [hidden] "))
         #expect(LotBoards.scrub("xtoken=1 a_key=2 MY_EDIT=3 (token=4) no=5") == "[hidden] [hidden] [hidden] ([hidden]) no=5")
     }

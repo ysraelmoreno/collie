@@ -1,5 +1,7 @@
 # Modelo do pacote de plano
 
+- **Dono:** Ysrael Moreno (repositório Collie). Mudança no modelo passa por revisão como código.
+
 Um pacote é uma pasta com `waves.md` e `tasks/<id>.md`. `collie work plan lint <pasta>` o lê; este modelo passa.
 
 Campos do cartão (linhas `chave: valor` no começo da linha, fora de bloco de código; o resto é texto livre e vira a spec

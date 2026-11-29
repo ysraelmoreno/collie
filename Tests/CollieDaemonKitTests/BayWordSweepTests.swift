@@ -11,7 +11,7 @@ import CollieProtocol
 @Suite struct BayWordSweepTests {
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     // ponytail: the broken words in pieces, so this file does not match itself
-    private static let broken = ["m", "com", "des", "dem"].map { $0 + "bay" } + ["bay" + "ilho"]
+    static let broken = ["m", "com", "des", "dem"].map { $0 + "bay" } + ["bay" + "ilho"]
     /// Closed list of words glued after `bay` that are no word of the rename: a name the paddock validator must accept.
     private static let allowedWords: Set<String> = ["bay" + "foo"]
     /// A lowercase `bay`/`baia` right after a letter (`\b` in a regex literal is not a letter: `\bbaias`).
@@ -53,9 +53,17 @@ import CollieProtocol
         #expect(Self.words(Self.after, "bay" + "ment Baia" + "do") == ["bay" + "ment", "Baia" + "do"])
     }
 
+    /// c9-1: a bay's branch `collie/bay/<name>` (and its percent-encoded form in GitLab URLs) is an identifier, not a word.
+    private static let branch = try! NSRegularExpression(pattern: #"collie(?:/|%2[Ff])bay(?:/|%2[Ff])"#)
+    /// The words the sweep flags in one line: `bay`/`baia` glued to a letter, outside the identifiers.
+    static func flagged(_ line: String) -> [String] {
+        let s = branch.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: " ")
+        return words(before, s) + words(after, s).filter { !allowedWords.contains($0) }
+    }
+
     @Test func noBayGluedToALetterOutsideTheIdentifiers() {
         #expect(Self.swept.count > 500, "swept \(Self.swept.count) files")
-        let bad = Self.sweep { Self.words(Self.before, $0) + Self.words(Self.after, $0).filter { !Self.allowedWords.contains($0) } }
+        let bad = Self.sweep(Self.flagged)
         #expect(bad.isEmpty, "\(bad)")
     }
 

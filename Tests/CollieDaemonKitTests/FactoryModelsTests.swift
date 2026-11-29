@@ -90,8 +90,10 @@ private func snapshot(_ stack: String) throws -> FactoryDoctor.Snapshot {
 }
 
 @Suite struct FactoryModelsTests {
+    /// c9-1: a stack is a model folder with a `profile.json`; `plano/` (the plan package model) is not a stack.
     @Test func theThreeStacksHaveAModel() throws {
-        let stacks = try FileManager.default.contentsOfDirectory(atPath: modelos.path).filter { !$0.hasPrefix(".") }.sorted()
+        let stacks = try FileManager.default.contentsOfDirectory(atPath: modelos.path).filter { !$0.hasPrefix(".") }
+            .filter { FileManager.default.fileExists(atPath: modelos.appendingPathComponent("\($0)/profile.json").path) }.sorted()
         #expect(stacks == ["node", "python", "swift"])
         for s in stacks {
             for f in ["profile.json", "ci.yml", "README.md", "scripts/check-feature.sh", "scripts/gate.sh"] {
@@ -99,6 +101,15 @@ private func snapshot(_ stack: String) throws -> FactoryDoctor.Snapshot {
             }
             #expect(try text(modelos.appendingPathComponent("\(s)/README.md")).contains("Dono"), "\(s): README sem dono")
         }
+    }
+
+    /// c9-1: the plan package model has an owner, `waves.md` and at least one task card.
+    @Test func thePlanModelIsAPlanPackage() throws {
+        let plano = modelos.appendingPathComponent("plano")
+        #expect(try text(plano.appendingPathComponent("README.md")).contains("Dono"), "plano: README sem dono")
+        #expect(FileManager.default.fileExists(atPath: plano.appendingPathComponent("waves.md").path))
+        let cards = try FileManager.default.contentsOfDirectory(atPath: plano.appendingPathComponent("tasks").path).filter { $0.hasSuffix(".md") }
+        #expect(!cards.isEmpty, "plano/tasks sem cartão")
     }
 
     @Test(arguments: ["swift", "node", "python"])

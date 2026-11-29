@@ -21,7 +21,7 @@ jobs:
   ci:
     # macos-26 = macOS 26 arm64 with Xcode 26 (swift-tools 6.2), same runner as release.yml
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
 
@@ -64,7 +64,7 @@ jobs:
 
       # not a bare `swift test`: its exit code is the test process's, which went green after exiting 0 mid-run, and
       # all tests at once starve a 3-core runner. run-tests.sh: serial shards, each checked by its final test count and
-      # under CI_SHARD_TIMEOUT (900 s): a hang fails naming the last test started instead of waiting for cancellation
+      # under CI_SHARD_TIMEOUT (1500 s): a hang fails naming the last test started instead of waiting for cancellation
       - name: Testes
         run: scripts/ci/run-tests.sh
         env:

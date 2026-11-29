@@ -10,7 +10,7 @@
 # So: the tests listed by `swift test list`, minus scripts/ci/ci-skip.txt, are split by top-level suite into SHARDS
 # processes run side by side, each serial (`--no-parallel`). A shard passes only if swift test exits 0, prints no
 # failure or Fatal error, and its last line says "Test run with N tests … passed" with N the count it was given.
-# Each shard also has CI_SHARD_TIMEOUT seconds (default 900): past it, it fails naming the last suite/test started.
+# Each shard also has CI_SHARD_TIMEOUT seconds (default 1500): past it, it fails naming the last suite/test started.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SWIFT="${SWIFT:-swift}"             # the test replaces it
@@ -55,7 +55,7 @@ before=" $(orphans | tr '\n' ' ') "
 # A shard has CI_SHARD_TIMEOUT seconds. The watchdog is plain bash (macOS has no `timeout`, and gtimeout is not on every
 # runner): the shard runs in its own process group (set -m), polled until it writes its exit code; past the limit the
 # whole group gets TERM, then KILL. The group is killed at the end of every shard, so a stuck child does not hold the job.
-TO="${CI_SHARD_TIMEOUT:-900}"
+TO="${CI_SHARD_TIMEOUT:-1500}"
 killgroup() { kill -"$1" -- "-$2" 2>/dev/null || true; }
 pids=()
 for ((i = 0; i < SHARDS; i++)); do

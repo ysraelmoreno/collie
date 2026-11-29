@@ -875,6 +875,12 @@ actor NetworkService {
         for serial in Array(pendingDetach.keys) where sessions[serial] == nil && attaching[serial] == nil {
             _ = try? await onTarget(serial) { () throws(ProtocolError) in   // n12: checked again inside the turn
                 guard sessions[serial] == nil, attaching[serial] == nil, pendingDetach[serial] != nil else { return }
+                // d7-3: another system proxy target holds the Mac: its session owns the stage now (no longer ours, the
+                // Mac untouched); its attach under way: wait for its outcome
+                if Self.systemProxy(serial), let other = (Array(sessions.keys) + Array(attaching.keys)).first(where: { $0 != serial && Self.systemProxy($0) }) {
+                    if sessions[other] != nil { pendingDetach[serial] = nil }
+                    return
+                }
                 _ = try await dev(serial).reconcile(serial: serial, activePort: nil, caCert: nil)
                 pendingDetach[serial] = nil
             }
@@ -1033,11 +1039,16 @@ actor NetworkService {
                     if sessions[serial] == nil { pendingDetach.updateValue(port, forKey: serial); startPolling() }
                     return ["skipped: \(serial) is attached again"]
                 }
-                // d7-1: checked inside the turn; not the owner: the Mac and the stage are left alone, not an error
+                // d7-1: checked inside the turn; another target holds the Mac: the Mac and the stage are left alone, not an error
+                // d7-3: a skip never drops a pending detach and never leaves the poller off; skipped for another's attach under
+                // way, it becomes pending: the retry undoes the stage if that attach fails without taking it
                 if Self.systemProxy(serial) {
-                    let st = systemProxyStage, live = Array(sessions.keys) + Array(attaching.keys) + Array(pendingDetach.keys)
+                    let st = systemProxyStage, live = Array(sessions.keys) + Array(attaching.keys)
                     if !SystemProxyOwnership.mayDetach(stage: st, target: serial, liveTargets: live) {
-                        pendingDetach[serial] = nil   // nothing of its own to undo
+                        if attaching.keys.contains(where: { $0 != serial && Self.systemProxy($0) }), pendingDetach[serial] == nil {
+                            pendingDetach.updateValue(port, forKey: serial)
+                        }
+                        startPolling()
                         let who = SystemProxyOwnership.holder(stage: st, target: serial, liveTargets: live)
                         return [tr("skipped: \(serial) não é dono do proxy do Mac (\(who))", "skipped: \(serial) does not own the Mac's proxy (\(who))")]
                     }
@@ -1060,8 +1071,11 @@ actor NetworkService {
     }
 
     private func stopPollingIfIdle() {
-        if sessions.isEmpty && pendingDetach.isEmpty && !forgetRetryable { poller?.cancel(); poller = nil }
+        if sessions.isEmpty && pendingDetach.isEmpty && !forgetRetryable && !orphanStage { poller?.cancel(); poller = nil }
     }
+
+    /// d7-3: the system proxy's stage on disk with no simulator nor `host` session: the poller's orphan reconcile restores it.
+    private var orphanStage: Bool { !sessions.keys.contains(where: Self.systemProxy) && systemProxyStage != nil }
 
     /// n18: a pending CA removal the poller still tries (not refused, tries left).
     private var forgetRetryable: Bool { pendingForget && !forgetStalled }

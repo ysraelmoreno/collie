@@ -29,6 +29,8 @@ private final class FakeMac: @unchecked Sendable {
         /// security calls parked until `keychainGate` opens: those with this prefix, or all.
         var blockOn: String?, blocked = false
         var failRestart = false
+        /// d7-3: simctl calls that fail once each (prefix); `thenFailAll`: such a failure also fails every networksetup after.
+        var failSimctl: [String] = [], thenFailAll = false
         var log: [String] = []
     }
     let state = OSAllocatedUnfairLock(initialState: State())
@@ -58,7 +60,7 @@ private final class FakeMac: @unchecked Sendable {
 
     var sim: SimulatorNetworkSetup {
         SimulatorNetworkSetup(networksetup: { a throws(ProtocolError) in try await self.networksetup(a) },
-                              simctl: { a throws(ProtocolError) in self.simctl(a) }, stage: stage)
+                              simctl: { a throws(ProtocolError) in try self.simctl(a) }, stage: stage)
     }
     var host: HostNetworkSetup {
         HostNetworkSetup(
@@ -108,8 +110,14 @@ private final class FakeMac: @unchecked Sendable {
         }
     }
 
-    private func simctl(_ a: [String]) -> String {
-        note("simctl " + a.joined(separator: " "))
+    private func simctl(_ a: [String]) throws(ProtocolError) -> String {
+        let joined = a.joined(separator: " ")
+        note("simctl " + joined)
+        let fails = state.withLock { s -> Bool in
+            guard let i = s.failSimctl.firstIndex(where: { joined.hasPrefix($0) }) else { return false }
+            s.failSimctl.remove(at: i); if s.thenFailAll { s.failAll = true }; return true
+        }
+        if fails { throw ProtocolError(code: .unavailable, message: "simctl: \(joined) failed") }
         if a.starts(with: ["list", "devices", "booted", "-j"]) {
             return #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-0":[{"udid":"SIM-A","name":"iPhone SIM-A","state":"Booted","isAvailable":true}]}}"#
         }
@@ -526,8 +534,9 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
 
     // MARK: pure
 
-    @Test func aSimulatorsStageIsNotHosts() { #expect(!may(stage(sims: ["A"]), "host")) }
-    @Test func hostsStageIsNotASimulators() { #expect(!may(stage(sims: []), "sim:A")) }
+    // d7-3: the stage's owner is no longer asked: alone, either kind undoes it
+    @Test func aSimulatorsStageHostAloneMayUndo() { #expect(may(stage(sims: ["A"]), "host")) }
+    @Test func hostsStageASimulatorAloneMayUndo() { #expect(may(stage(sims: []), "sim:A")) }
     @Test func theSimulatorThatOwnsItAloneMayDetach() { #expect(may(stage(sims: ["A"]), "sim:A")) }
     @Test func hostAloneMayDetachItsOwn() { #expect(may(stage(sims: []), "host", ["emulator-5554", "term:x"])) }
     @Test func anotherSimulatorWhileAIsLiveMayNot() { #expect(!may(stage(sims: ["A"]), "sim:B", ["sim:A"])) }
@@ -614,9 +623,149 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         async let h = s.detachHost(removeCA: false)
         async let sim = s.detach("sim:SIM-A")
         let (ho, so) = try await (h, sim)
-        #expect(steps(ho).contains("stage: removed"), "\(steps(ho))")
-        #expect(!steps(so).contains { $0.contains("restored") || $0 == "stage: removed" }, "\(steps(so))")
+        // d7-3: no owner asked: whichever runs with nobody else live restores, the other finds the stage gone or skips
+        #expect([steps(ho), steps(so)].filter { $0.contains("stage: removed") }.count == 1, "\(steps(ho)) \(steps(so))")
         #expect(mac.proxy(false) == charles && mac.sim.readStage() == nil)
         #expect(mac.log.filter { $0 == "ns -setwebproxy Wi-Fi 10.0.0.2 8888" }.count == 1)
+    }
+}
+
+/// d7-3: a skipped detach never leaves the Mac on a dead proxy: no owner inferred from the stage, a pending detach never
+/// dropped by a skip, a skip for another's attach under way pending itself, and the poller kept (the fakes above).
+@Suite(.serialized) struct SystemProxyOwnershipRecoveryTests {
+    private typealias Stage = SimulatorNetworkSetup.Stage
+    private let off = SimulatorNetworkSetup.Proxy(enabled: false, host: "", port: 0)
+    private let charles = SimulatorNetworkSetup.Proxy(enabled: true, host: "10.0.0.2", port: 8888)
+    private func may(_ sims: [String], _ target: String, _ live: [String] = []) -> Bool {
+        SystemProxyOwnership.mayDetach(stage: Stage(service: "Wi-Fi", port: 42001, web: off, secure: off, sims: sims), target: target, liveTargets: live)
+    }
+
+    // MARK: pure
+
+    @Test func aStageInferredAsHostsASimulatorAloneMayUndo() { #expect(may([], "sim:A")) }
+    @Test func aSimulatorWithHostLiveMayNot() { #expect(!may([], "sim:A", ["host"])) }
+    @Test func hostWithASimulatorLiveMayNot() { #expect(!may(["A"], "host", ["sim:A"])) }
+    @Test func aSimulatorWithAnotherAttachingMayNot() { #expect(!may(["A"], "sim:A", ["sim:B"])) }
+
+    // MARK: with NetworkService
+
+    /// `sim:SIM-B`'s mitmdump start parks on `gate` (after opening `reached`), then fails.
+    private func service(_ mac: FakeMac, gate: Gate = Gate(), reached: Gate = Gate()) -> NetworkService {
+        let port = OSAllocatedUnfairLock(initialState: 42000), ca = mac.dir.appendingPathComponent("emu-ca.pem")
+        let rules = RuleStore(file: mac.dir.appendingPathComponent("rules/all.json"), active: mac.dir.appendingPathComponent("run/rules.json"))
+        return NetworkService(pollInterval: .seconds(3600), rules: rules,
+                              startProxy: { target throws(ProtocolError) in
+                                  if target == "sim:SIM-B" {
+                                      reached.open(); await gate.wait()
+                                      throw ProtocolError(code: .internal, message: "mitmdump exited")
+                                  }
+                                  let p = DyingProxy(port: port.withLock { $0 += 1; return $0 }, ca: ca, mac: mac)
+                                  mac.proxies.withLock { $0.append(p) }
+                                  return p
+                              },
+                              device: { NoAdb() }, onlineEmulators: { [] }, simulatorDevice: mac.sim, hostDevice: mac.host,
+                              startHostProxy: { _ throws(ProtocolError) in
+                                  let p = DyingProxy(port: 40600, ca: mac.hostCA, mac: mac)
+                                  mac.proxies.withLock { $0.append(p) }
+                                  return p
+                              },
+                              emit: { _, _, _ in })
+    }
+
+    private func queued(_ s: NetworkService) async throws {
+        var n = 0
+        for _ in 0..<2000 { n = await s.systemProxyQueued; if n > 0 { break }; try await Task.sleep(for: .milliseconds(1)) }
+        #expect(n > 0)
+    }
+
+    private func steps(_ v: JSONValue) -> [String] {
+        guard case .array(let a)? = obj(v)["steps"] else { return [] }
+        return a.compactMap { if case .string(let s) = $0 { s } else { nil } }
+    }
+
+    private func pending(_ s: NetworkService, _ t: String) async -> Bool { obj(await s.status(t))["pendingDetach"] == .bool(true) }
+
+    @Test func aHalfAttachedSimulatorsDetachRestoresTheMacThoughTheStageLooksHosts() async throws {
+        let mac = FakeMac(), s = service(mac)
+        mac.set { $0.web["Wi-Fi"] = self.charles; $0.failSimctl = ["keychain SIM-A add-root-cert"]; $0.thenFailAll = true }
+        await #expect(throws: ProtocolError.self) { try await s.attach("sim:SIM-A") }   // -set done, cert and both undos fail
+        #expect(await pending(s, "sim:SIM-A"))
+        #expect(mac.sim.readStage()?.sims == [])   // "host's" by inference
+        mac.set { $0.failAll = false; $0.thenFailAll = false }
+        let out = try await s.detach("sim:SIM-A")
+        #expect(!steps(out).contains { $0.hasPrefix("skipped") }, "\(steps(out))")
+        #expect(steps(out).contains("stage: removed"), "\(steps(out))")
+        #expect(mac.proxy(false) == charles && mac.sim.readStage() == nil)
+        #expect(!(await pending(s, "sim:SIM-A")))
+        _ = try await s.attach("sim:SIM-A")
+        #expect(await s.isAttached("sim:SIM-A"))
+    }
+
+    /// A's reconcile holds the queue, A's detach waits behind it, B's attach starts and parks in its mitmdump start.
+    private func raceWithB(_ mac: FakeMac, _ s: NetworkService, reached: Gate) async throws -> Task<JSONValue, any Error> {
+        mac.set { $0.web["Wi-Fi"] = self.charles }
+        _ = try await s.attach("sim:SIM-A")
+        mac.set { $0.pauseOn = "-getwebproxy" }
+        let poll = Task { await s.reconcileSessions() }
+        await mac.paused.wait()
+        let detach = Task { () throws(ProtocolError) -> JSONValue in try await s.detach("sim:SIM-A") }
+        try await queued(s)
+        let b = Task { () throws(ProtocolError) -> JSONValue in try await s.attach("sim:SIM-B") }
+        await reached.wait()   // attaching[B] posted
+        mac.pauseGate.open()
+        await poll.value
+        let out = try await detach.value
+        #expect(steps(out).contains { $0.hasPrefix("skipped: sim:SIM-A") && $0.contains("sim:SIM-B") }, "\(steps(out))")
+        return Task { try await b.value }
+    }
+
+    @Test func aDetachSkippedForAnAttachThatFailsIsRestoredByThePoller() async throws {
+        let mac = FakeMac(), gate = Gate(), reached = Gate(), s = service(mac, gate: gate, reached: reached)
+        let b = try await raceWithB(mac, s, reached: reached)
+        #expect(await pending(s, "sim:SIM-A"))
+        #expect(await s.polling)
+        gate.open()
+        await #expect(throws: ProtocolError.self) { try await b.value }
+        #expect(mac.proxy(false) == SimulatorNetworkSetup.ours(42001))   // still on A's dead port
+        await s.reconcileSessions()   // the poller's pass
+        #expect(mac.proxy(false) == charles && mac.sim.readStage() == nil)
+        #expect(!(await pending(s, "sim:SIM-A")))
+        #expect(!(await s.polling))
+    }
+
+    @Test func aSkipNeverDropsAPendingDetachAndKeepsThePoller() async throws {
+        let mac = FakeMac(), gate = Gate(), reached = Gate(), s = service(mac, gate: gate, reached: reached)
+        let b = try await raceWithB(mac, s, reached: reached)
+        let again = try await s.detach("sim:SIM-A")   // B still attaching: skipped again
+        #expect(steps(again).contains { $0.hasPrefix("skipped") }, "\(steps(again))")
+        #expect(await pending(s, "sim:SIM-A"))
+        #expect(await s.polling)
+        await s.reconcileSessions()   // B still under way: the pending waits, the Mac untouched
+        #expect(await pending(s, "sim:SIM-A") && mac.sim.readStage() != nil)
+        gate.open()
+        await #expect(throws: ProtocolError.self) { try await b.value }
+        await s.reconcileSessions()
+        #expect(mac.proxy(false) == charles && mac.sim.readStage() == nil)
+    }
+
+    @Test func detachHostWithASimulatorLiveIsSkippedAndPendsNothing() async throws {
+        let mac = FakeMac(), s = service(mac)
+        mac.set { $0.web["Wi-Fi"] = self.charles }
+        _ = try await s.attach("sim:SIM-A")
+        let st = mac.sim.readStage()
+        let out = try await s.detachHost(removeCA: false)
+        #expect(steps(out).contains { $0.hasPrefix("skipped: host") }, "\(steps(out))")
+        #expect(mac.sim.readStage() == st && st != nil && (await s.isAttached("sim:SIM-A")))
+        #expect(!(await pending(s, "host")) && !(await pending(s, "sim:SIM-A")))
+    }
+
+    @Test func aNeverAttachedSimulatorsDetachWithHostLiveIsSkipped() async throws {
+        let mac = FakeMac(), s = service(mac)
+        mac.set { $0.web["Wi-Fi"] = self.charles }
+        _ = try await s.attachHost(only: ["api.x.com"])
+        let out = try await s.detach("sim:SIM-A")
+        #expect(steps(out).contains { $0.hasPrefix("skipped: sim:SIM-A") }, "\(steps(out))")
+        #expect(await s.isAttached("host") && mac.sim.readStage()?.owner == "host")
+        #expect(!(await pending(s, "sim:SIM-A")))
     }
 }

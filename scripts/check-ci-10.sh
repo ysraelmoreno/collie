@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the CI repair wave 10 (docs/superpowers/specs/ci-10/c10-*.md): scripts/check-ci-10.sh c10-1|c10-2|c10-3
+# Checks of the CI repair wave 10 (docs/superpowers/specs/ci-10/c10-*.md): scripts/check-ci-10.sh c10-1|c10-2|c10-3|c10-4
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?c10-1}"
@@ -19,5 +19,7 @@ case "$ID" in
         swift_min 6 --filter CIRaceFixesTests --filter 'PTYProcessTests/immediateExitNeverLosesOutput' --filter 'PTYProcessTests/spawnRetriesTransientPTYErrors' --filter 'NetworkHostMigrationTests/detachHostWithABlockedKeychainReturnsWithTheProxyRestored' --filter 'CorrectionTests/digestRecordsCorrection' ;;
   c10-3) suite LoopTimingSeamTests
         swift_min 6 --filter LoopTimingSeamTests --filter 'WorkLoopCommandTests/(stopEndsARunningLoop|secondRunIsRefused|concurrentRunsStartOneLoop|aCheckThatAlreadyPassesStopsTheLoopInItsPreCheck|aCancelledWorkRunNeverLeavesThePaddockReserved)' ;;
+  c10-4) suite CIAuditFixesTests
+        swift_min 6 --filter CIAuditFixesTests --filter 'CorrectionTests/duplicateLeavesOneProposal' --filter 'AskClockTests/injectedHeldCapFreesTheSlot' --filter 'AskClockTests/injectedCapRecoversFromALostHook' --filter 'AskTests/timedOutTurnHoldsSlotForNextQueued' --filter 'RemoteAttachTests/outputIsCoalescedNothingDropped' --filter BaySweepTests --filter BayWordSweepTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

@@ -462,6 +462,11 @@ extension CommandRouter {
         await checkGate.setCapacity(n)
     }
 
+    /// c10-3: the engine `runEngine` starts: with `loopTiming` (tests only) its poll and prompt-retry wait, else the defaults.
+    func loopEngine(host: any LoopHost) -> WorkLoop {
+        loopTiming.map { WorkLoop(store: work, host: host, poll: $0.poll, promptRetryWait: $0.promptRetryWait) } ?? WorkLoop(store: work, host: host)
+    }
+
     /// The engine of `id`'s loop, registered in `workLoops` before this returns (no await in between). `ready` (A5, a
     /// chained work): the engine runs only once it yields true, after the router made the loop `running`; false: it
     /// never runs (the caller undoes the entry).
@@ -469,7 +474,7 @@ extension CommandRouter {
         var host = RouterLoopHost(router: self, starter: starter, root: config.paths.root, work: id, paddock: pid, dir: dir,
                                   sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) }, bay: bay)
         if let loopCheckRunner { host.runCheck = loopCheckRunner }
-        let engine = WorkLoop(store: work, host: host)
+        let engine = loopEngine(host: host)
         let task = Task { [weak self] in
             if let ready {
                 var go = false

@@ -49,6 +49,9 @@ actor CommandRouter {
     nonisolated let checkGate = CheckGate()
     /// w3-9: the tests' window: what runs the checks of the loops this router starts (nil: `RouterLoopHost.runCheck`).
     var loopCheckRunner: CheckRunner?
+    /// c10-3: the tests' window: the poll and prompt-retry wait of the engines this router starts (nil: the engine's
+    /// defaults, 15 s and 20 s, as in production).
+    var loopTiming: (poll: Duration, promptRetryWait: Duration)?
     /// d7-2: the tests' window into a `field land`: runs inside the call's hold, just before the land (nil: nothing).
     var fieldLandProbe: (@Sendable () async -> Void)?
     /// F5: `ask --check`s in flight per field agent (its turn's end makes it `ready` only with none).

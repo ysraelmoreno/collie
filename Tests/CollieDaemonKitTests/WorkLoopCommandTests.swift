@@ -21,6 +21,8 @@ private func work(_ d: Daemon, _ p: Paths, _ t: Term?, _ cmd: String, _ args: [S
 }
 
 private extension CommandRouter {
+    /// c10-3: the loops this router starts poll every 50 ms and retry a prompt at once (no 15 s / 20 s fixed naps).
+    func set(loopTiming t: (poll: Duration, promptRetryWait: Duration)?) { loopTiming = t }
     func setField(_ id: UUID, _ f: FieldRef?) {
         if let i = ws.terminals.firstIndex(where: { $0.id == id }) { ws.terminals[i].field = f }
     }
@@ -224,6 +226,7 @@ private extension CommandRouter {
     /// with `checkAlreadyGreen`, no attempt, the same words in the note; the paddock is free again.
     @Test func aCheckThatAlreadyPassesStopsTheLoopInItsPreCheck() async throws {
         try await withDaemon { d, p in
+            await d.router.set(loopTiming: (.milliseconds(50), .zero))
             let x = try await pad(d, p)
             try await addTask(d, p, x.s, "Trivial", check: "true")
             try await addTask(d, p, x.s, "Real", check: "false")
@@ -238,7 +241,7 @@ private extension CommandRouter {
             let fixed = try await work(d, p, x.s, "work.task.drop", ["task": .string("Trivial"), "reason": .string("trivial")])
             #expect(fixed.ok, "\(fixed)")
             let first = try #require(w.loop?.startedAt)
-            #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(3), "tries": .number(1)]).ok)
+            #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(1), "tries": .number(1)]).ok)
             // the new loop (not the first one, still on record until the engine starts) ran and ended
             #expect(await waitFor(60) { (try? await d.router.work.get(x.work))?.loop.map { $0.startedAt > first && $0.state != .running } ?? false })
             let again = try await d.router.work.get(x.work)?.loop
@@ -274,6 +277,7 @@ private extension CommandRouter {
     /// free again with no `work stop`. Without the `defer` that frees the reservation, `loopContexts` keeps it.
     @Test func aCancelledWorkRunNeverLeavesThePaddockReserved() async throws {
         try await withDaemon { d, p in
+            await d.router.set(loopTiming: (.milliseconds(50), .zero))
             let x = try await pad(d, p)
             try await addTask(d, p, x.s, "Slow", check: "false")
             #expect(try await trust(d, p).ok)
@@ -293,7 +297,7 @@ private extension CommandRouter {
             #expect(try await d.router.work.get(x.work)?.loop == nil)
             // and the paddock takes a new run at once
             await d.router.c5cHold(nil)
-            #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(3), "tries": .number(1)], approve: false).ok)
+            #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(1), "tries": .number(1)], approve: false).ok)
             #expect(await loopEnded(d, x.work))
             #expect(await waitFor(20) { await d.router.loopContexts.isEmpty })
         }
@@ -428,9 +432,10 @@ private extension CommandRouter {
 
     @Test func secondRunIsRefused() async throws {
         try await withDaemon { d, p in
+            await d.router.set(loopTiming: (.milliseconds(50), .zero))
             let x = try await pad(d, p)
             try await addTask(d, p, x.s, "A", check: "false")
-            #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(3), "tries": .number(1)]).ok)
+            #expect(try await run(d, p, x.s, ["command": .string("cat"), "timeout": .number(1), "tries": .number(1)]).ok)
             let r = try await run(d, p, x.s, ["command": .string("cat")], approve: false)
             #expect(r.error?.code == .invalidArgs && r.error?.message.contains("already") == true, "\(r)")
             #expect(await loopEnded(d, x.work))
@@ -590,10 +595,11 @@ private extension CommandRouter {
     /// Finding 3: two concurrent runs never both pass the guard (the actor's awaits come after the reservation).
     @Test func concurrentRunsStartOneLoop() async throws {
         try await withDaemon { d, p in
+            await d.router.set(loopTiming: (.milliseconds(50), .zero))
             let x = try await pad(d, p)
             try await addTask(d, p, x.s, "A", check: "false")
-            async let r1 = run(d, p, x.s, ["command": .string("cat"), "timeout": .number(3), "tries": .number(1)], approve: false)
-            async let r2 = run(d, p, x.s, ["command": .string("cat"), "timeout": .number(3), "tries": .number(1)], approve: false)
+            async let r1 = run(d, p, x.s, ["command": .string("cat"), "timeout": .number(1), "tries": .number(1)], approve: false)
+            async let r2 = run(d, p, x.s, ["command": .string("cat"), "timeout": .number(1), "tries": .number(1)], approve: false)
             let rs = try await [r1, r2]
             #expect(try await answerCard(d, p, allow: true) != nil)
             #expect(rs.filter(\.ok).count == 1, "\(rs)")
@@ -605,6 +611,7 @@ private extension CommandRouter {
 
     @Test func stopEndsARunningLoop() async throws {
         try await withDaemon { d, p in
+            await d.router.set(loopTiming: (.milliseconds(50), .zero))
             let x = try await pad(d, p)
             try await addTask(d, p, x.s, "A", check: "false")
             try await addTask(d, p, x.s, "B", check: "false")

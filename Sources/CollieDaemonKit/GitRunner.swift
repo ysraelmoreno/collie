@@ -26,6 +26,8 @@ enum GitRunner {
         env["GIT_TERMINAL_PROMPT"] = "0"; env["GIT_EDITOR"] = "true"; env["GIT_PAGER"] = "cat"
         // a planted promisor remote (partial clone) would fetch, and run its transport, on any missing object
         env["GIT_NO_LAZY_FETCH"] = "1"
+        // c11-1: a `status` here must not take index.lock (an optional lock) under an agent's concurrent `git add`
+        env["GIT_OPTIONAL_LOCKS"] = "0"
         // F2 U2 (reviewNoReplace): `refs/replace` and the commit-graph sit in the (agent-writable) common dir: a judged
         // agent's `git replace C C2` would make every git here (the reviewer's copy and diff, the integrator) read C2
         // while the check ran on C's files. The daemon reads the objects as they are, never a replacement.

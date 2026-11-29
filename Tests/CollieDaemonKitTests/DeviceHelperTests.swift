@@ -25,6 +25,9 @@ final class FakeHelper: @unchecked Sendable {
     /// The `nodes` array `dump` answers with (JSON), when set.
     private var dumpNodes: String?
     private var pushes: [Int] = [], drop = false
+    /// c11-1: set by `stop()`; the accept loop ends then, never re-accepting on a descriptor number a later fake reuses.
+    private var stopped = false
+    private var isStopped: Bool { lock.withLock { stopped } }
     var ops: [String] { lock.withLock { log } }
 
     init(installed: Bool, version: Int = HelperProtocol.version, mute: Bool = false, emptyDumps: Int = 0) throws {
@@ -42,8 +45,8 @@ final class FakeHelper: @unchecked Sendable {
             while true {
                 let c = accept(lfd, nil, nil)
                 // under load accept can be interrupted or see an aborted connection: only a closed listener ends it
-                if c < 0 && (errno == EINTR || errno == ECONNABORTED) { continue }
-                guard c >= 0 else { return }
+                if c < 0 && (errno == EINTR || errno == ECONNABORTED) && !isStopped { continue }
+                guard c >= 0, !isStopped else { if c >= 0 { close(c) }; return }
                 Thread { [self] in serve(c) }.start()
             }
         }.start()
@@ -130,7 +133,11 @@ final class FakeHelper: @unchecked Sendable {
         close(c)
     }
 
-    func stop() { close(lfd); lock.withLock { held.forEach { close($0) }; held = [] } }
+    func stop() {
+        lock.withLock { stopped = true }
+        shutdown(lfd, SHUT_RDWR); close(lfd)
+        lock.withLock { held.forEach { close($0) }; held = [] }
+    }
 }
 
 /// adb stand-in: logs each call, keeps `enabled_accessibility_services` and prints `port` for `forward tcp:0`.
@@ -598,11 +605,12 @@ extension DeviceHelperTests {
         let srv = try FakeHelper(installed: true); defer { srv.stop() }
         srv.set(nodes: tabsAndPassword)
         let fx = try Svc(srv)
-        _ = await fx.ready()
+        let h = await fx.ready()
         let ui = obj(try await fx.run("device.ui", ["timing": .bool(true)]))
-        guard case .string(let tree)? = ui["tree"] else { Issue.record("\(ui)"); await fx.cleanup(); return }
+        let why = await h.status   // c11-1: the fallback's reason, should the helper not be read
+        guard case .string(let tree)? = ui["tree"] else { Issue.record("\(ui) \(why)"); await fx.cleanup(); return }
         #expect(tree.contains("[e1] TextView \"Combos\" id=combos (250,1050) clickable"), "\(tree)")   // the empty root dropped, as uiautomator
-        #expect(obj(ui["timingMs"])["source"] == .string("helper"))
+        #expect(obj(ui["timingMs"])["source"] == .string("helper"), "helper status: \(why); adb: \(fx.adb)")
         let screen = obj(try await fx.run("device.screen", ["timing": .bool(true)]))
         #expect(obj(screen["timingMs"])["source"] == .string("helper"))
         guard case .array(let tabs)? = screen["tabs"], case .array(let fields)? = screen["fields"] else { Issue.record("\(screen)"); await fx.cleanup(); return }

@@ -5,7 +5,11 @@ import CollieProtocol
 @testable import CollieDaemonKit
 
 private func sh(_ args: [String], _ dir: URL) async throws -> String {
-    let r = try await GitRunner.run(args, in: dir)
+    var r = try await GitRunner.run(args, in: dir)
+    // c11-1: a daemon `git status` (a terminal event's refresh) may hold index.lock for a moment: retry, never fail on it
+    for _ in 0..<20 where r.status == 128 && r.stderr.contains("index.lock") {
+        try await Task.sleep(for: .milliseconds(100)); r = try await GitRunner.run(args, in: dir)
+    }
     #expect(r.status == 0, "git \(args) failed: \(r.stderr)")
     return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
 }

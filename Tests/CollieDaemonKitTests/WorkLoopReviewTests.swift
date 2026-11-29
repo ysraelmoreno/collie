@@ -895,7 +895,8 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
         let kid = try #require(kids.first)
         #expect(getpgid(kid) != getpgid(p.processIdentifier))
         WorkLoop.reap(leader: p.processIdentifier, running: true, known: kids)
-        p.waitUntilExit()
+        var st: Int32 = 0   // c11-1: not waitUntilExit (the run loop of run()'s thread, left behind at the await above)
+        while waitpid(p.processIdentifier, &st, 0) < 0 && errno == EINTR {}
         var gone = false
         for _ in 0..<200 where !gone { gone = kill(kid, 0) != 0; try await Task.sleep(for: .milliseconds(10)) }
         #expect(gone, "the descendant survived")

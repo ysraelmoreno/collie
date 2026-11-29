@@ -48,7 +48,7 @@ private let canSandbox: Bool = {
         p.arguments = ["--root", root.path, "--no-terminal-sandbox"]
         p.environment = ["PATH": "/usr/bin:/bin", "SHELL": shell.path, "HOME": NSHomeDirectory(), "COLLIE_USER_ENV": "off"]
         try p.run()
-        defer { if p.isRunning { kill(p.processIdentifier, SIGTERM); p.waitUntilExit() } }
+        defer { reap(p, grace: .seconds(5)) }
         let sock = root.appendingPathComponent("run/collied.sock"), tf = root.appendingPathComponent("admin.token")
         try #require(await waitFor(5) { fm.fileExists(atPath: sock.path) && fm.fileExists(atPath: tf.path) })
         let admin = try String(contentsOf: tf, encoding: .utf8)

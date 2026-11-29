@@ -32,7 +32,7 @@ struct SoakTests {
         proc.environment = ProcessInfo.processInfo.environment.merging(["COLLIE_USER_ENV": "off"]) { $1 }
         try proc.run()
         defer {
-            if proc.isRunning { kill(proc.processIdentifier, SIGTERM); proc.waitUntilExit() }
+            reap(proc, grace: .seconds(10))
             try? FileManager.default.removeItem(at: root)
         }
         let sock = root.appendingPathComponent("run/collied.sock"), tf = root.appendingPathComponent("admin.token")
@@ -87,7 +87,7 @@ struct SoakTests {
         #expect(rss[2]! > 0 && rss[10]! <= rss[2]! + 20 * 1_048_576)
 
         // Stop the daemon and make sure no agent outlives it.
-        kill(proc.processIdentifier, SIGTERM); proc.waitUntilExit()
+        reap(proc, grace: .seconds(10))
         let pg = Process(); pg.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); pg.arguments = ["-f", root.path]
         pg.standardOutput = FileHandle.nullDevice
         try pg.run(); pg.waitUntilExit()

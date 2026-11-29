@@ -22,6 +22,23 @@ func waitFor(_ seconds: Double, _ cond: () -> Bool) async -> Bool {
 /// thread after an `await`, and the wait never returns (ColliedProcessTests hung there in a CI run and locally).
 func reap(_ p: Process) { var s: Int32 = 0; while waitpid(p.processIdentifier, &s, 0) < 0 && errno == EINTR {} }
 
+/// c11-1: ends `p` from any thread (a `defer` in an async test): SIGTERM, up to `grace` for it to exit (a kqueue wait
+/// on its exit, no polling), then SIGKILL, and reaped. Returns at once when it was reaped already (here or by Foundation).
+func reap(_ p: Process, grace: Duration) {
+    let pid = p.processIdentifier
+    var s: Int32 = 0
+    guard pid > 0, waitpid(pid, &s, WNOHANG) == 0 else { return }
+    kill(pid, SIGTERM)
+    let kq = kqueue(); defer { close(kq) }
+    var ev = kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT), fflags: UInt32(NOTE_EXIT), data: 0, udata: nil)
+    var out = kevent()
+    let (sec, atto) = grace.components
+    var ts = timespec(tv_sec: Int(sec), tv_nsec: Int(atto / 1_000_000_000))
+    let n = kevent(kq, &ev, 1, &out, 1, &ts)
+    if n <= 0 || out.flags & UInt16(EV_ERROR) != 0 { kill(pid, SIGKILL) }   // timed out (or no watch): SIGKILL a zombie is harmless
+    while waitpid(pid, &s, 0) < 0 && errno == EINTR {}
+}
+
 private final class Box: @unchecked Sendable { var d = Data() }
 struct Run { var status: Int32; var out: String; var err: String }
 

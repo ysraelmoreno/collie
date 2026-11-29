@@ -376,7 +376,15 @@ extension DesignCommandTests { @Suite(.serialized) struct ArtifactExportTests {
             try Data("<h1>made by M</h1>".utf8).write(to: cwd.appendingPathComponent("site/index.html"))
             let r = try await call(p, m, "artifact.add", ["path": "site/index.html"], cwd: cwd.path)
             guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { Issue.record("\(r)"); return }
-            let row = try #require(try await rows(p, m).first { $0["id"] == .string(id) })
+            // c9-3: artifact.list snapshots the rows before it reads `importingArtifacts`, so a read racing the failed import
+            // can say "pending"; wait for the status, then check the row
+            var row: [String: JSONValue] = [:]
+            let settled = await waitFor(20) {
+                guard let r = try? await rows(p, m).first(where: { $0["id"] == .string(id) }) else { return false }
+                row = r
+                return [.string("importing"), .string("failed")].contains(r["status"])
+            }
+            #expect(settled, "\(row)")
             #expect(o["importing"] == .bool(true), "\(r)")
             // its import started at once (and fails without the app)
             #expect(row["kind"] == .string("agent") && [.string("importing"), .string("failed")].contains(row["status"]) && row["title"] == .string("site"), "\(row)")   // an index page without <title>: its folder

@@ -26,7 +26,7 @@ private extension CommandRouter {
     }
 }
 
-@Suite(.serialized) struct WorkLoopCommandTests {
+@Suite(.serialized, .timeLimit(.minutes(5))) struct WorkLoopCommandTests {
     @Test func taskAddStoresSpecAndCheck() async throws {
         let repo = try await makeRepo()
         try "# Spec\n".write(to: repo.appendingPathComponent("spec.md"), atomically: true, encoding: .utf8)
@@ -152,7 +152,7 @@ private extension CommandRouter {
     /// a readiness gate). Delivery is fire-and-forget, so there is no event to await: 90 s absorbs a loaded CI runner
     /// (the old 20 s did not, run 45073169794) and costs nothing when it passes; a miss says what S's screen held.
     private func expectNotice(_ d: Daemon, _ s: Term, _ text: String) async {
-        let seen = await waitFor(90) { await d.scrollbackText(s.uuid).contains(text) }
+        let seen = await waitFor(90) { flat(await d.scrollbackText(s.uuid)).contains(flat(text)) }   // c9-3: the line wraps on CI
         let tail = String((await d.scrollbackText(s.uuid)).suffix(600)), queued = await d.router.asks.queued(s.uuid)
         #expect(seen, "no notice «\(text)» in S's scrollback after 90 s; queued asks: \(queued); tail: \(tail)")
     }

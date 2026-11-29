@@ -185,7 +185,8 @@ private func snapshot(_ d: Daemon, _ p: Paths) async throws -> WorkspaceSnapshot
             // prefix is a syntax error), and that echo is where ASK-OUT shows, as it always was
             let r = try await call(p, m, "ask", ["target": "w", "prompt": "echo ASK-OUT <<COLLIE_STOP>>"])
             guard case .object(let o)? = r.result, case .string(let out)? = o["output"] else { Issue.record("\(r)"); return }
-            #expect(out.contains("ASK-OUT") && !out.contains("INJ-DONE"), "ask output should hold ASK-OUT and not the injected turn's INJ-DONE: \(out)")
+            let f = flat(out)   // c9-3: the runner wraps the echo ("ASK- OUT")
+            #expect(f.contains("ASK-OUT") && !f.contains("INJ-DONE"), "ask output should hold ASK-OUT and not the injected turn's INJ-DONE: \(out)")
         }
     }
 

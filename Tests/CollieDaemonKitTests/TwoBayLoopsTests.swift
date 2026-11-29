@@ -157,8 +157,8 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
 
             let all = try await call(x.d, x.p, nil, "work.status", ["all": .bool(true)])
             let out = output(all)
-            #expect(out.contains("Bay a work — P-a, bay a, branch \(a.branch)"), "\(out)")
-            #expect(out.contains("Bay b work — P-b, bay b, branch \(b.branch)"), "\(out)")
+            #expect(out.contains("Bay a work — P-a, baia a, branch \(a.branch)"), "\(out)")   // c9-3: the daemon in this process speaks pt (L10n's default)
+            #expect(out.contains("Bay b work — P-b, baia b, branch \(b.branch)"), "\(out)")
             #expect(out.contains("Paddock work — S, branch collie/feat"), "no bay: the title as before: \(out)")
             guard case .object(let o)? = all.result, case .array(let works)? = o["works"] else { Issue.record("\(all)"); return }
             let ids = works.compactMap { w -> String? in
@@ -184,8 +184,10 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
         let plain = Work(title: "W", terminalId: UUID(), paddockId: pid)
         #expect(WorkStatusText.bayTag(plain, name: "x") == nil, "no bayId: the title is today's")
         let mine = Work(title: "W", terminalId: UUID(), paddockId: pid, bayId: UUID())
-        #expect(WorkStatusText.bayTag(mine, name: "a") == "bay a")
-        #expect(WorkStatusText.bayTag(mine, name: nil) == "bay ?", "the bay is gone")
+        L10n.$override.withValue(.pt) {   // c9-3: tr() follows the language, pinned here
+            #expect(WorkStatusText.bayTag(mine, name: "a") == "baia a")
+            #expect(WorkStatusText.bayTag(mine, name: nil) == "baia ?", "the bay is gone")
+        }
         #expect(WorkStatusText.bayTag(mine, name: "a\nb")?.contains("\n") == false, "one line")
     }
 
@@ -390,7 +392,7 @@ private let committer = "bash -c 'read l; echo ok >> done.txt; git add done.txt;
             #expect(decide("emulator-5554", meA) == .granted, "a's own device")
             guard case .heldBy(let h) = decide("emulator-5554", meB) else { Issue.record("b gets a's device"); return }
             #expect(h.name == "a" && h.isBay)
-            #expect(DeviceLease.refusal("emulator-5554", h).message.contains("bay a"))
+            #expect(L10n.$override.withValue(.pt) { DeviceLease.refusal("emulator-5554", h).message }.contains("baia a"))   // c9-3
             #expect(decide("emulator-5556", meB) == .granted)
         }
     }

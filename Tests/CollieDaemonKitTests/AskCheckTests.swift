@@ -183,10 +183,10 @@ import CollieTerminal
             _ = try await send(p, Request(id: "c", token: d.adminToken, command: "admin.leash", args: ["a": .string("A"), "b": .string("B")]))
             let refused = try await ask(d, p, from: ta, ["no-wait": .bool(true)])
             #expect(refused.error?.code == .invalidArgs && refused.error?.message.contains("já passa antes da tarefa") == true, "\(refused)")
-            #expect(await !d.scrollbackText(UUID(uuidString: b.id)!).contains("crie o slugify"), "the target was typed to")
+            #expect(await !flat(d.scrollbackText(UUID(uuidString: b.id)!)).contains(flat("crie o slugify")), "the target was typed to")
             let ok = try await ask(d, p, from: ta, ["no-wait": .bool(true), "green-ok": .bool(true)])
             #expect(ok.ok, "\(ok)")
-            let sent = await waitFor(20) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("crie o slugify") }
+            let sent = await waitFor(20) { flat(await d.scrollbackText(UUID(uuidString: b.id)!)).contains(flat("crie o slugify")) }   // c9-3: wraps on CI
             if !sent {   // c9-2: cause not found yet (fails on every CI run since 25/11): show the ask's result and B's screen
                 var askId = ""
                 if case .object(let o)? = ok.result, case .string(let s)? = o["askId"] { askId = s }

@@ -716,7 +716,7 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         await poll.value
         let out = try await detach.value
         #expect(steps(out).contains { $0.hasPrefix("skipped: sim:SIM-A") && $0.contains("sim:SIM-B") }, "\(steps(out))")
-        return Task { try await b.value }
+        return b
     }
 
     @Test func aDetachSkippedForAnAttachThatFailsIsRestoredByThePoller() async throws {

@@ -217,7 +217,8 @@ private func tempRoot() throws -> URL {
 
     /// `n` memories, every one a word and a vector candidate (dimension 512), index built and vectors in.
     private static func filled(_ n: Int, _ dir: URL) async throws -> MemoryService {
-        let mem = MemoryService(globalDir: dir, embedder: ConceptEmbedder(dim: 512))
+        // p1-4: a fill longer than 5 s under load never makes the measured `relevant()` refresh the index
+        let mem = MemoryService(globalDir: dir, embedder: ConceptEmbedder(dim: 512), refreshEvery: .seconds(1_000_000))
         try await mem.global.run { m in
             for i in 0..<n { try m.store.write(rec("Memória \(i) sobre testes", body: "rodar testes item\(i) " + String(repeating: "detalhe\(i % 37) ", count: 30))) }
         }

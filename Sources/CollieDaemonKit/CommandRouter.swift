@@ -298,7 +298,8 @@ actor CommandRouter {
             return ["figcraft-server", "figcraft-cli"].allSatisfy { signed(e.dir.appendingPathComponent("bin/\($0)"), $0, pin.teamId) }
         }
         let figcraft = FigcraftServer(engine: resolve, state: engineState, verify: verify,
-            dataDir: config.paths.root.appendingPathComponent("design/server"), runDir: config.paths.runDir)
+            dataDir: config.paths.root.appendingPathComponent("design/server"), runDir: config.paths.runDir,
+            port: config.figcraftPort ?? 47900)   // FigcraftServer's default
         self.figcraft = figcraft
         self.design = DesignService(server: figcraft, root: config.paths.root,
                                     runDir: config.paths.runDir, idle: config.designIdle,

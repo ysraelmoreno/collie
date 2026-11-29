@@ -19,13 +19,16 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
     private(set) var refreshes = 0   // tests
     private var lastRefresh: Date?, lastSignature: [String] = []
     private var backfilling = false
-    /// The longest a prompt trusts an unchanged store folder (an in-place edit or a map's repo path don't touch it).
-    static let refreshEvery: TimeInterval = 5
+    /// The longest a prompt trusts an unchanged store folder (an in-place edit or a map's repo path don't touch it);
+    /// `now`: its clock (p1-4: tests pass a huge `refreshEvery` or a fake clock, production 5 s of wall clock).
+    private let refreshEvery: TimeInterval, now: @Sendable () -> Date
     static let vectorBatch = 16
 
     init(root: URL?, storeDir: URL, dbFile: URL, commonDir: URL?, lotId: UUID? = nil, secureRoot: URL? = nil, embedder: (any MemoryEmbedder)? = nil,
-         provenance: MemoryProvenance? = nil) {
+         provenance: MemoryProvenance? = nil, refreshEvery: Duration = .seconds(5), now: @escaping @Sendable () -> Date = Date.init) {
         self.root = root; self.dbFile = dbFile; self.commonDir = commonDir; self.lotId = lotId; self.embedder = embedder
+        self.refreshEvery = Double(refreshEvery.components.seconds) + Double(refreshEvery.components.attoseconds) / 1e18
+        self.now = now
         store = MemoryStore(dir: storeDir, secureRoot: secureRoot, provenance: provenance)
         queue = DispatchQueue(label: "collie.memory.\(storeDir.path)")
     }
@@ -76,8 +79,8 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
         }
         guard let idx else { return nil }
         // a write through the store renames into a kind folder: its mtime moves; anything else waits ≤ refreshEvery
-        let sig = signature(), now = Date()
-        if sig != lastSignature || lastRefresh.map({ now.timeIntervalSince($0) >= Self.refreshEvery }) ?? true {
+        let sig = signature(), now = now()
+        if sig != lastSignature || lastRefresh.map({ now.timeIntervalSince($0) >= refreshEvery }) ?? true {
             lastSignature = sig; lastRefresh = now; refreshes += 1
             do { try idx.refresh() } catch { memoryLog("refresh \(path): \(error)") }   // stale but usable
             startBackfill(idx)
@@ -189,6 +192,7 @@ actor MemoryService {
     static var retractedHeader: String { tr("Memória retirada (Collie):", "Retracted memory (Collie):") }
 
     nonisolated let embedder: (any MemoryEmbedder)?
+    private let refreshEvery: Duration, now: @Sendable () -> Date
     /// Who wrote each memory (`<root>/learning/provenance.json`, P1): every store of this service writes into it.
     nonisolated let provenance: MemoryProvenance
     /// Outcome scores (`<root>/learning/scores.json`, beside `memory/`): multiply relevance, feed cleanup.
@@ -257,8 +261,11 @@ actor MemoryService {
     /// only bays share their paddock's memory (design decision), so a field keeps its own store, as before.
     nonisolated let bayHome: @Sendable (_ toplevel: String) -> String?
 
-    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil, bayHome: @escaping @Sendable (_ toplevel: String) -> String? = { _ in nil }) {
+    /// `refreshEvery`/`now`: how long each store trusts an unchanged folder, and its clock (`RepoMemory.index`).
+    init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil, bayHome: @escaping @Sendable (_ toplevel: String) -> String? = { _ in nil },
+         refreshEvery: Duration = .seconds(5), now: @escaping @Sendable () -> Date = Date.init) {
         self.globalDir = globalDir; self.embedder = embedder; self.bayHome = bayHome
+        self.refreshEvery = refreshEvery; self.now = now
         scores = ScoreStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/scores.json"))
         lifecycle = LifecycleStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/lifecycle.json"))
         events = MemoryEventLog(dir: globalDir.deletingLastPathComponent().appendingPathComponent("metrics"))
@@ -266,7 +273,7 @@ actor MemoryService {
         lotsDir = globalDir.deletingLastPathComponent().appendingPathComponent("lots")   // beside `work/`
         global = RepoMemory(root: nil, storeDir: globalDir,
                             dbFile: globalDir.deletingLastPathComponent().appendingPathComponent("cache/memory.sqlite"), commonDir: nil,
-                            embedder: embedder, provenance: provenance)
+                            embedder: embedder, provenance: provenance, refreshEvery: refreshEvery, now: now)
     }
 
     /// A query's vector: its first 1 000 characters (the prompt hook's 5 s budget); nil without a model for its language.
@@ -304,7 +311,8 @@ actor MemoryService {
         let dir = LegacyOrq.repoDirName(repoRoot: common.lastPathComponent == ".git" ? common.deletingLastPathComponent() : top)
         let r = byRoot[top.path] ?? RepoMemory(root: top, storeDir: top.appendingPathComponent("\(dir)/memory"),
                                                dbFile: top.appendingPathComponent("\(dir)/cache/memory.sqlite"),
-                                               commonDir: common, embedder: embedder, provenance: provenance)
+                                               commonDir: common, embedder: embedder, provenance: provenance,
+                                               refreshEvery: refreshEvery, now: now)
         byRoot[top.path] = r
         byCwd[cwd] = r
         return r
@@ -317,7 +325,7 @@ actor MemoryService {
         let dir = lotsDir.appendingPathComponent(id.uuidString.lowercased())
         let r = RepoMemory(root: nil, storeDir: dir.appendingPathComponent("memory"),
                            dbFile: dir.appendingPathComponent("cache/memory.sqlite"), commonDir: nil, lotId: id, secureRoot: lotsDir,
-                           embedder: embedder, provenance: provenance)
+                           embedder: embedder, provenance: provenance, refreshEvery: refreshEvery, now: now)
         byLot[id] = r
         return r
     }

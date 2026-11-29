@@ -95,6 +95,9 @@ public struct DaemonConfig: Sendable {
     public var figcraftVendorDir: URL?
     /// The pin (`Contents/Resources/figcraft-engine.json`); nil/unreadable: no downloaded engine can run.
     public var figcraftPinFile: URL?
+    /// The design engine's base port (it takes the first free one up to +99); nil: 47900. Tests pass one per daemon
+    /// (p1-4: shards starting engines at once raced for 47900).
+    public var figcraftPort: UInt16?
     /// Tests: the engine download (default `AndroidDownload.fetch`) and the signature check of a downloaded engine's
     /// binaries `(binary, identifier, teamId)` (default: Developer ID Application of the pin's team).
     public var figcraftFetch: AndroidFetch?

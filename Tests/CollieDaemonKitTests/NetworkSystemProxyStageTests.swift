@@ -741,7 +741,8 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         #expect(await pending(s, "sim:SIM-A"))
         #expect(await s.polling)
         await s.reconcileSessions()   // B still under way: the pending waits, the Mac untouched
-        #expect(await pending(s, "sim:SIM-A") && mac.sim.readStage() != nil)
+        let still = await pending(s, "sim:SIM-A")
+        #expect(still && mac.sim.readStage() != nil)
         gate.open()
         await #expect(throws: ProtocolError.self) { try await b.value }
         await s.reconcileSessions()
@@ -755,8 +756,9 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         let st = mac.sim.readStage()
         let out = try await s.detachHost(removeCA: false)
         #expect(steps(out).contains { $0.hasPrefix("skipped: host") }, "\(steps(out))")
-        #expect(mac.sim.readStage() == st && st != nil && (await s.isAttached("sim:SIM-A")))
-        #expect(!(await pending(s, "host")) && !(await pending(s, "sim:SIM-A")))
+        let on = await s.isAttached("sim:SIM-A"), ph = await pending(s, "host"), pa = await pending(s, "sim:SIM-A")
+        #expect(mac.sim.readStage() == st && st != nil && on)
+        #expect(!ph && !pa)
     }
 
     @Test func aNeverAttachedSimulatorsDetachWithHostLiveIsSkipped() async throws {
@@ -765,7 +767,8 @@ private func obj(_ v: JSONValue) -> [String: JSONValue] { if case .object(let o)
         _ = try await s.attachHost(only: ["api.x.com"])
         let out = try await s.detach("sim:SIM-A")
         #expect(steps(out).contains { $0.hasPrefix("skipped: sim:SIM-A") }, "\(steps(out))")
-        #expect(await s.isAttached("host") && mac.sim.readStage()?.owner == "host")
+        let on = await s.isAttached("host")
+        #expect(on && mac.sim.readStage()?.owner == "host")
         #expect(!(await pending(s, "sim:SIM-A")))
     }
 }

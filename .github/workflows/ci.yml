@@ -7,7 +7,17 @@ on:
   push:
     branches: [main]
   # run the suite on any branch on demand (gh workflow run ci.yml --ref <branch>), without opening a pull request
+  # inputs.parallel / inputs.shards: measure the test run with parallel shards or another shard count (P2); off by default
   workflow_dispatch:
+    inputs:
+      parallel:
+        description: "CI_TEST_PARALLEL: shards without --no-parallel"
+        type: boolean
+        default: false
+      shards:
+        description: "SHARDS (empty = run-tests.sh default, 6)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -63,17 +73,37 @@ jobs:
         run: scripts/build-vizinho-plugin.sh
 
       # not a bare `swift test`: its exit code is the test process's, which went green after exiting 0 mid-run, and
-      # all tests at once starve a 3-core runner. run-tests.sh: serial shards, each checked by its final test count and
-      # under CI_SHARD_TIMEOUT (1500 s): a hang fails naming the last test started instead of waiting for cancellation
+      # all tests at once starve a 3-core runner. run-tests.sh: serial shards balanced by measured duration (LPT over
+      # scripts/ci/test-durations.tsv), each checked by its final test count and under CI_SHARD_TIMEOUT (1500 s): a hang
+      # fails naming the last test started instead of waiting for cancellation. summary.md goes to the step summary
       - name: Testes
-        run: scripts/ci/run-tests.sh
+        run: |
+          [ -n "$SHARDS" ] || unset SHARDS
+          set +e; scripts/ci/run-tests.sh; rc=$?; set -e
+          [ ! -f "$OUT/summary.md" ] || cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
         env:
           OUT: ${{ runner.temp }}/tests
+          CI_TEST_PARALLEL: ${{ inputs.parallel && '1' || '0' }}
+          SHARDS: ${{ inputs.shards }}
 
       - name: Logs dos testes
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-logs
           path: ${{ runner.temp }}/tests
-          retention-days: 7
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # small: refresh the baseline from it with scripts/ci/update-durations.sh (or from test-logs, which has the jsonl)
+      - name: Duracoes dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-durations
+          path: |
+            ${{ runner.temp }}/tests/durations.tsv
+            ${{ runner.temp }}/tests/summary.md
+          retention-days: 14
+          if-no-files-found: ignore

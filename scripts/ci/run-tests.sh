@@ -1,6 +1,9 @@
 #!/bin/bash
 # The CI test run, with a verdict that depends on the code only. Run after `swift build --build-tests`:
-#   scripts/ci/run-tests.sh            (SHARDS=4, logs in $OUT, default a temp dir)
+#   scripts/ci/run-tests.sh            (SHARDS=6, logs in $OUT, default a temp dir)
+# Knobs: DURATIONS_FILE (per-suite seconds, default scripts/ci/test-durations.tsv), CI_TEST_PARALLEL=1 (no --no-parallel).
+# At the end, pass or fail, it writes $OUT/durations.tsv (same format as the baseline; refresh it with
+# scripts/ci/update-durations.sh) and $OUT/summary.md (time per shard, the 30 slowest tests).
 #
 # Why not a bare `swift test`: its exit code is the test process's, and that process can end early. Run 44660112287
 # went green with 237 recorded issues because the process exited 0 mid-run (no "Test run with N tests" line), and
@@ -8,14 +11,17 @@
 # 43 s for tests that take 0.1 s), so timeouts failed at random.
 #
 # So: the tests listed by `swift test list`, minus scripts/ci/ci-skip.txt, are split by top-level suite into SHARDS
-# processes run side by side, each serial (`--no-parallel`). A shard passes only if swift test exits 0, prints no
+# processes balanced by measured duration (LPT over DURATIONS_FILE) and run side by side, each serial (`--no-parallel`). A shard passes only if swift test exits 0, prints no
 # failure or Fatal error, and its last line says "Test run with N tests … passed" with N the count it was given.
 # Each shard also has CI_SHARD_TIMEOUT seconds (default 1500): past it, it fails naming the last suite/test started.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SWIFT="${SWIFT:-swift}"             # the test replaces it
 SKIP_FILE="${SKIP_FILE:-scripts/ci/ci-skip.txt}"
-SHARDS="${SHARDS:-4}"
+SHARDS="${SHARDS:-6}"
+DURATIONS_FILE="${DURATIONS_FILE:-scripts/ci/test-durations.tsv}"
+# a suite missing from DURATIONS_FILE weighs max(1, tests * this): the baseline mean (4495 s / ~6600 tests)
+SECONDS_PER_UNKNOWN_TEST=0.7
 OUT="${OUT:-$(mktemp -d)}"
 mkdir -p "$OUT"
 fail() { echo "run-tests: $*" >&2; exit 1; }
@@ -41,11 +47,20 @@ for p in ${patterns[@]+"${patterns[@]}"}; do
 done
 echo "run-tests: $(wc -l < "$OUT/all.txt" | tr -d ' ') tests, $(wc -l < "$OUT/run.txt" | tr -d ' ') to run, ${#patterns[@]} skip patterns"
 
-# shards: suites (the id up to its first "/") biggest first, each to the shard with the fewest tests so far
-cut -d/ -f1 "$OUT/run.txt" | sort | uniq -c | sort -k1,1nr -k2 | awk -v n="$SHARDS" -v out="$OUT" '
-    { best = 0; for (i = 1; i < n; i++) if (c[i] < c[best]) best = i
-      c[best] += $1; print $2 > (out "/suites-" best ".txt") }
-    END { for (i = 0; i < n; i++) print c[i] + 0 > (out "/count-" i ".txt") }'
+# shards (LPT): suites (the id up to its first "/") heaviest first, each to the shard with the least weight so far; the
+# weight is the suite's seconds in DURATIONS_FILE, else max(1, tests * SECONDS_PER_UNKNOWN_TEST); ties by name.
+# count-N.txt stays the number of tests of shard N (the final check compares it with what ran)
+[ -r "$DURATIONS_FILE" ] || : > "$OUT/no-durations.tsv"
+cut -d/ -f1 "$OUT/run.txt" | sort | uniq -c \
+    | awk -v per="$SECONDS_PER_UNKNOWN_TEST" -F'\t' -v d="$( [ -r "$DURATIONS_FILE" ] && echo "$DURATIONS_FILE" || echo "$OUT/no-durations.tsv")" '
+        BEGIN { while ((getline l < d) > 0) { if (l ~ /^#/) continue; split(l, f, "\t"); w[f[1]] = f[2] + 0 } }
+        { split($0, a, " "); n = a[1]; s = a[2]
+          x = (s in w) ? w[s] : n * per; if (!(s in w) && x < 1) x = 1
+          printf "%.3f %d %s\n", x, n, s }' \
+    | sort -k1,1gr -k3,3 | awk -v n="$SHARDS" -v out="$OUT" '
+    { best = 0; for (i = 1; i < n; i++) if (w[i] < w[best]) best = i
+      w[best] += $1; c[best] += $2; print $3 > (out "/suites-" best ".txt") }
+    END { for (i = 0; i < n; i++) { print c[i] + 0 > (out "/count-" i ".txt"); printf "%.1f\n", w[i] > (out "/weight-" i ".txt") } }'
 
 # Every process the shards leave behind with no parent (a hung swiftpm-testing-helper, an adb server) is killed at the
 # end; those already running before this script are left alone.
@@ -70,11 +85,12 @@ for ((i = 0; i < SHARDS; i++)); do
     for p in ${patterns[@]+"${patterns[@]}"}; do args+=(--skip "$p"); done
     rm -f "$OUT/exit-$i" "$OUT/exit-$i.tmp"
     # --ignore-lock: the shards only read the built .build (--skip-build); without it they would wait for each other
-    # ponytail: --no-parallel stays until the hang (P2/P3 of aval-suite-report.md) is found; then try parallel shards
+    # CI_TEST_PARALLEL=1 drops --no-parallel (swift-testing then runs in parallel): off by default until P2 measures it
+    par=(--no-parallel); [ "${CI_TEST_PARALLEL:-0}" = 1 ] && par=()
     ( start=$SECONDS; set +e; set -m
       # the event stream (one JSON line per event) survives a KILL; the console log is block-buffered to the file and
       # lost its last 4 KB in run 44969188276, so on a timeout the test named comes from the stream
-      ( "$SWIFT" test --skip-build --ignore-lock --disable-sandbox --no-parallel "${args[@]}" \
+      ( "$SWIFT" test --skip-build --ignore-lock --disable-sandbox ${par[@]+"${par[@]}"} "${args[@]}" \
             --event-stream-output-path "$OUT/shard-$i.jsonl" --event-stream-version 0 > "$OUT/shard-$i.log" 2>&1
         echo $? > "$OUT/exit-$i.tmp"; mv "$OUT/exit-$i.tmp" "$OUT/exit-$i" ) &
       g=$!
@@ -88,6 +104,25 @@ for ((i = 0; i < SHARDS; i++)); do
 done
 wait ${pids[@]+"${pids[@]}"}
 for p in $(orphans); do [[ "$before" == *" $p "* ]] || kill -KILL "$p" 2>/dev/null || true; done
+
+# the report, pass or fail: per test function (ids "Mod.Suite/f()/file.swift:L:C"), testStarted→testEnded by testID
+report() {
+    cat "$OUT"/shard-*.jsonl 2>/dev/null | scripts/ci/durations-from-events.awk > "$OUT/tests.tsv" || true
+    { echo "# suite	seconds	tests  (from run-tests.sh; refresh the baseline with scripts/ci/update-durations.sh)"
+      awk -F'\t' '{ s = $1; sub(/\/.*/, "", s); t[s] += $2; n[s]++ } END { for (s in t) printf "%s\t%.1f\t%d\n", s, t[s], n[s] }' \
+          "$OUT/tests.tsv" | sort -t$'\t' -k2,2gr -k1,1; } > "$OUT/durations.tsv"
+    { echo "## Testes: tempo por shard"; echo; echo "| shard | testes | segundos | peso previsto |"; echo "|---|---|---|---|"
+      total=0
+      for ((i = 0; i < SHARDS; i++)); do
+          [ -s "$OUT/suites-$i.txt" ] || continue
+          secs=?; [ -r "$OUT/rc-$i.txt" ] && read -r _ secs _ < "$OUT/rc-$i.txt"
+          [ "$secs" = "?" ] || total=$((total + secs))
+          echo "| $i | $(cat "$OUT/count-$i.txt") | $secs | $(cat "$OUT/weight-$i.txt" 2>/dev/null) |"
+      done
+      echo; echo "Soma: ${total} s em $SHARDS shards."; echo
+      echo "### Os 30 testes mais lentos"; echo; echo "| segundos | teste |"; echo "|---|---|"
+      sort -t$'\t' -k2,2gr "$OUT/tests.tsv" | head -30 | awk -F'\t' '{ printf "| %.1f | `%s` |\n", $2, $1 }'; } > "$OUT/summary.md"
+}
 
 bad=0
 for ((i = 0; i < SHARDS; i++)); do
@@ -123,5 +158,6 @@ for ((i = 0; i < SHARDS; i++)); do
         echo "run-tests: shard $i FALHOU: $want testes, ${secs}s: $(IFS=';'; echo "${why[*]}")" >&2
     fi
 done
+report
 [ "$bad" = 0 ] || { echo "run-tests: full logs in $OUT" >&2; exit 1; }
 echo "run-tests: all shards passed"

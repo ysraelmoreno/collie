@@ -15,17 +15,20 @@ private struct Fixture {
     let port = UInt16.random(in: 52000...58000)
     var log: URL { dir.appendingPathComponent("server.log") }
     var dataDir: URL { dir.appendingPathComponent("data") }
+    /// p1-2: the fake engine (a script) may take longer than production's 10 s to answer when 6 shards share 3 cores.
+    static let startTimeout: Duration = .seconds(60)
     init() { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
     func server(_ env: [String: String] = [:], binary: URL = fakeServer) -> FigcraftServer {
         let e = engineDir(binary, in: dir)
         return FigcraftServer(engine: { FigcraftEngine(dir: e, version: nil, source: .env) }, dataDir: dataDir,
                               runDir: dir.appendingPathComponent("run"), port: port,
-                              env: env.merging(["COLLIE_FAKE_FIG_LOG": log.path]) { a, _ in a })
+                              env: env.merging(["COLLIE_FAKE_FIG_LOG": log.path]) { a, _ in a }, startTimeout: Self.startTimeout)
     }
     /// A server whose engine, state and signature check the test controls through `box`.
     func server(_ box: EngineBox) -> FigcraftServer {
         FigcraftServer(engine: { box.engine }, state: { box.state }, verify: { _ in box.signed }, dataDir: dataDir,
-                       runDir: dir.appendingPathComponent("run"), port: port, env: ["COLLIE_FAKE_FIG_LOG": log.path])
+                       runDir: dir.appendingPathComponent("run"), port: port, env: ["COLLIE_FAKE_FIG_LOG": log.path],
+                       startTimeout: Self.startTimeout)
     }
     /// One line per server start: "<pid> <args>".
     var starts: [[String]] {

@@ -92,7 +92,7 @@ enum OnboardingPrefs {
     }
 
     /// Call from the view's `.task`: ends when the task is cancelled (the screen went away). Ticks come from a 1 s
-    /// main-run-loop `Timer` (no `Task.sleep`: the lint ratchet); a refresh every tick while a job runs, every 3rd otherwise.
+    /// main-run-loop `Timer` (no sleeping: the lint ratchet); a refresh every tick while a job runs, every 3rd otherwise.
     func run() async {
         await refresh()
         var since = 0

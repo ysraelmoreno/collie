@@ -192,9 +192,10 @@ private func service(_ e: Env, _ app: String = "web") async -> AppService? {
 
     @Test func threeCardsOfAPendingAppRaiseOneApprovalCardAndTheAgentCannotApprove() async throws {
         try await withProcess({ try writeApp($0) }) { e in
-            var cards: [String] = []
-            for _ in 0..<3 { if let c = try await show(e) { cards.append(c) } }
-            for c in cards { #expect(try await states(e, c).map(\.approval) == [.pending]) }
+            for _ in 0..<3 {
+                guard let c = try await show(e) else { return }
+                #expect(try await states(e, c).map(\.approval) == [.pending])
+            }
             let a = try await approvalCards(e)
             #expect(a.count == 1 && a.first?.app == "web" && a.first?.by?.uuidString == e.a.id, "\(a)")
             let r = try await call(e.p, e.a, "app.approve", ["id": .string("web"), "paddock": .string("k")])

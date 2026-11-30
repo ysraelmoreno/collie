@@ -102,7 +102,8 @@ import CollieTerminal
         }
         try await asks.inject(to: id, prompt: "hi")
         #expect(enters(w).count == 3 && retries(ev) == 2)
-        #expect(await asks.isBusy(id) && (await asks.submitRetried(id)))
+        #expect(await asks.isBusy(id))
+        #expect(await asks.submitRetried(id))
     }
 
     /// The fake ignores every Enter: "did not submit" after 3 retries, inside the ask's timeout, and the failure says

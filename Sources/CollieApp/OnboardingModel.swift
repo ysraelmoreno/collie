@@ -105,12 +105,12 @@ enum OnboardingPrefs {
                 error = tr("agents.status: resposta inesperada", "agents.status: unexpected reply"); return
             }
             status = s; error = nil
-        } catch { self.error = error.message }
+        } catch { self.error = (error as? ProtocolError)?.message ?? "\(error)" }
     }
 
     func install(_ id: String) {
         Task {
-            do { _ = try await client.adminCall("agents.install", ["id": .string(id)]) } catch { self.error = error.message }
+            do { _ = try await client.adminCall("agents.install", ["id": .string(id)]) } catch { self.error = (error as? ProtocolError)?.message ?? "\(error)" }
             await refresh()
         }
     }

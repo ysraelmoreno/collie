@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the AI onboarding (docs/superpowers/specs/onboarding/ob-*.md): scripts/check-onboarding.sh ob-1|ob-2|ob-3
+# Checks of the AI onboarding (docs/superpowers/specs/onboarding/ob-*.md): scripts/check-onboarding.sh ob-1|ob-2|ob-3|ob-4
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?ob-1}"
@@ -35,5 +35,14 @@ case "$ID" in
   ob-3) pinned Tests/CollieAppTests/OnboardingModelTests.swift 5583d3354c809814f471bc5b1889e2b96f325bd394df1d622202b9558191f1ab
         [ -f Sources/CollieApp/OnboardingModel.swift ] || { echo "falta Sources/CollieApp/OnboardingModel.swift" >&2; exit 1; }
         swift_min 8 --filter OnboardingModelTests ;;
+  ob-4) pinned Tests/CollieAppTests/OnboardingFlowTests.swift f22edce84af4e1d6bfb9791e933499404f4afc28a93b04f2d9e33a5c734b35d4
+        S=Sources/CollieApp/OnboardingSheet.swift A=Sources/CollieApp/CollieApp.swift
+        [ -f "$S" ] || { echo "falta $S" >&2; exit 1; }
+        grep -q "struct OnboardingSheet" "$S" && grep -q "client.spawn" "$S" && grep -qE "\.finish\(" "$S" && grep -qE "\.skip\(" "$S" \
+          || { echo "$S sem OnboardingSheet, client.spawn, finish ou skip" >&2; exit 1; }
+        grep -qE "case .*\bonboarding\b" "$A" && grep -q "OnboardingFlow.presentation" "$A" && grep -q "OnboardingSheet(" "$A" \
+          || { echo "$A não apresenta o onboarding (case onboarding, OnboardingFlow.presentation, OnboardingSheet)" >&2; exit 1; }
+        out=$(swift build --disable-sandbox --product CollieApp 2>&1) || { echo "$out" | grep -E "error:" | head -20 >&2; exit 1; }
+        swift_min 6 --filter OnboardingFlowTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

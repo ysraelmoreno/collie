@@ -36,7 +36,7 @@ import Foundation
     @Test func theJobTimeoutIs75Minutes() throws {
         let ci = try Self.read(".github/workflows/ci.yml")
         #expect(ci.contains("timeout-minutes: 75"))
-        #expect(ci.contains("CI_SHARD_TIMEOUT (1500 s)"))
+        #expect(ci.contains("CI_SHARD_TIMEOUT (1800 s here, the"))   // ci-perf p2-3: the job gives 1800, the script default stays 1500
     }
 
     @Test func no900LeftInTheCIFiles() throws {

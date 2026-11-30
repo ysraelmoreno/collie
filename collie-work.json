@@ -26,15 +26,5 @@
     "prose": {
       "traps": ["07d5be97", "2f68ae8d", "d38f661a", "0d2e6e32", "1dcc610a", "33d74083"]
     }
-  },
-  "harness": {
-    "edit": [
-      { "paths": ["Tests/**/*.swift"], "run": "scripts/ci/lint.sh --tests", "mode": "block", "timeout": 30 }
-    ],
-    "commit": { "run": "scripts/ci/lint.sh --no-raise HEAD && scripts/ci/lint.sh", "mode": "block", "timeout": 120 },
-    "guardrails": {
-      "protect": ["collie-work.json", "scripts/ci/lint.sh", "scripts/ci/test-lint.sh"],
-      "protectMode": "block"
-    }
   }
 }

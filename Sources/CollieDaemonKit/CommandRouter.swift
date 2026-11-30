@@ -189,6 +189,8 @@ actor CommandRouter {
     var appCards: [AppCard] = []
     /// cd2-1: the cards agents show (`card.*`). ponytail: memory only, as appCards; a restart drops them.
     var agentCards = AgentCards(now: { Date() })
+    /// cd2-4: the scheduled flush of each card (at most one, `claimFlush`), until it wakes (`cardFlushesSettled`).
+    var cardFlushes: [UUID: Task<Void, Never>] = [:]
     var appWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     var appManifests: [UUID: [String: PluginManifest]] = [:]
     /// "Permitir nesta sessão": a confirm command allowed without a card, per caller, app, command and pin (`AppSessionAllow`).
@@ -199,6 +201,10 @@ actor CommandRouter {
     /// `since=last` of app reads: per terminal, paddock, app and command, the last item of each list it read (memory only).
     var appReadCursors: [String: [String: JSONValue]] = [:]
     var appNoticeAt: [UUID: ContinuousClock.Instant] = [:]
+    /// cd2-4: this router's minimum time between two notices to one terminal (state, not a global: a test sets its own
+    /// daemon's with `setNoticeGap`, never another suite's).
+    private(set) var noticeGap: Duration = PaddockApps.defaultNoticeGap
+    func setNoticeGap(_ gap: Duration) { noticeGap = gap }
     /// Slice 3: what the user is looking at in each app panel (`collie.context`), and when the page set it.
     var appContexts: [UUID: (value: JSONValue, at: Date)] = [:]
     /// Slice 5: the services the daemon runs for approved apps (by paddock/app), and their idle sweep.

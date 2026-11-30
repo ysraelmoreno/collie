@@ -198,8 +198,8 @@ enum PaddockApps {
     }
 
     /// Slice 2: minimum time between two app-event notices typed into one terminal (the rate limit); the events
-    /// meanwhile join the next notice, its last `noticeLines` shown.
-    nonisolated(unsafe) static var noticeGap: Duration = .seconds(20)
+    /// meanwhile join the next notice, its last `noticeLines` shown. cd2-4: each router's own `noticeGap` starts here.
+    static let defaultNoticeGap: Duration = .seconds(20)
     static let noticeLines = 10
 
     /// One connection to `m.eventStream` (SSE): each event named in `m.events` (no `event:` field: `message`) goes to
@@ -731,7 +731,7 @@ extension CommandRouter {
     }
 
     /// Slice 2: an app event (page `emit` or SSE) recorded as `#seq`: a notice to the agents leashed to its panel, the
-    /// body left behind `collie app event <seq>`. Batched per terminal, at most one notice per `PaddockApps.noticeGap`.
+    /// body left behind `collie app event <seq>`. Batched per terminal, at most one notice per the router's `noticeGap`.
     /// `notify: false` (consult mode): recorded only, no notice.
     func appEventNotice(panel id: UUID, name: String, seq: Int) {
         guard let p = ws.panels.first(where: { $0.id == id }), let pid = p.paddockId, let m = appManifests[pid]?[p.pluginId],
@@ -745,7 +745,7 @@ extension CommandRouter {
     }
 
     func flushAppNotices(_ t: UUID) async {   // cd2-2: card notices take the same batch
-        if let last = appNoticeAt[t] { try? await Task.sleep(until: last + PaddockApps.noticeGap, clock: .continuous) }
+        if let last = appNoticeAt[t] { try? await Task.sleep(until: last + noticeGap, clock: .continuous) }
         while await hub.currentBadges[t] == .working { try? await Task.sleep(for: .milliseconds(500)) }
         guard let lines = appNotices.removeValue(forKey: t), !lines.isEmpty else { return }
         appNoticeAt[t] = .now

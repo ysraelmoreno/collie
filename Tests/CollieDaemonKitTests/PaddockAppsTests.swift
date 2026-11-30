@@ -251,11 +251,9 @@ private final class EventService: @unchecked Sendable {
                 try JSONSerialization.data(withJSONObject: m).write(to: app.appendingPathComponent("collie-plugin.json"))
             }
             try write(name: "Kube")
-            let gap = PaddockApps.noticeGap
-            PaddockApps.noticeGap = .seconds(2)
-            defer { PaddockApps.noticeGap = gap }
 
             try await withDaemon { d, p in
+                await d.router.setNoticeGap(.seconds(2))   // cd2-4: this daemon's own gap, not a global
                 #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
                 func spawn(_ name: String, _ args: [String: JSONValue]) async throws -> Term {
                     let s = try await admin(d, p, "admin.spawn", args.merging(["name": .string(name), "paddock": .string("k")]) { a, _ in a })
@@ -327,15 +325,13 @@ private final class EventService: @unchecked Sendable {
             var m = try JSONSerialization.jsonObject(with: manifest(base: svc.base)) as! [String: Any]
             m["eventStream"] = "/api/stream"; m["eventDiff"] = "analyticsEvents"; m["events"] = ["kube.event"]
             try JSONSerialization.data(withJSONObject: m).write(to: app.appendingPathComponent("collie-plugin.json"))
-            let gap = PaddockApps.noticeGap
-            PaddockApps.noticeGap = .seconds(1)
-            defer { PaddockApps.noticeGap = gap }
             func document(_ n: Int) -> String {
                 let items = (1...n).map { #"{"n":\#($0)}"# }.joined(separator: ",")
                 return "event: document\ndata: {\"padding\":\"\(String(repeating: "x", count: 100 * 1024))\",\"analyticsEvents\":[\(items)]}\n\n"
             }
 
             try await withDaemon { d, p in
+                await d.router.setNoticeGap(.seconds(1))   // cd2-4: this daemon's own gap, not a global
                 #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
                 let s = try await admin(d, p, "admin.spawn", ["name": .string("B"), "preset": .string("cursor"), "paddock": .string("k"),
                                                               "command": .string("echo T=$COLLIE_TOKEN; exec cat")])
@@ -378,11 +374,9 @@ private final class EventService: @unchecked Sendable {
             var m = try JSONSerialization.jsonObject(with: manifest(base: svc.base)) as! [String: Any]
             m["notify"] = false
             try JSONSerialization.data(withJSONObject: m).write(to: app.appendingPathComponent("collie-plugin.json"))
-            let gap = PaddockApps.noticeGap
-            PaddockApps.noticeGap = .seconds(1)
-            defer { PaddockApps.noticeGap = gap }
 
             try await withDaemon { d, p in
+                await d.router.setNoticeGap(.seconds(1))   // cd2-4: this daemon's own gap, not a global
                 #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
                 let s = try await admin(d, p, "admin.spawn", ["name": .string("B"), "preset": .string("cursor"), "paddock": .string("k"),
                                                               "command": .string("echo T=$COLLIE_TOKEN; exec cat")])

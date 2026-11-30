@@ -97,13 +97,14 @@ extension CommandRouter {
     func scheduleCardFlush(_ id: UUID) {
         guard let delay = agentCards.claimFlush(id) else { return }
         let wait = agentCards.wait
-        Task { [weak self] in
+        cardFlushes[id] = Task { [weak self] in
             await wait(delay)
             await self?.cardFlushWoke(id)
         }
     }
 
     func cardFlushWoke(_ id: UUID) async {
+        cardFlushes[id] = nil
         agentCards.unclaim(id)
         if let c = agentCards.flush(id) { await hub.emit(.agentCard(c.frame)) }
         scheduleCardFlush(id)   // still kept (the window filled again): once more
@@ -112,8 +113,14 @@ extension CommandRouter {
     /// cd2-3 (tests): the registry with its clock and schedule (`AgentCards(now:wait:)`), before any card is shown.
     func useAgentCards(_ cards: AgentCards) { agentCards = cards }
 
+    /// cd2-4 (tests): returns once every scheduled flush woke and ran (its frame, if any, already emitted), so a test
+    /// can check that no late frame came without a real-time deadline. Hangs while a flush's `wait` is still parked.
+    func cardFlushesSettled() async {
+        while let t = cardFlushes.values.first { await t.value }
+    }
+
     /// cd2-2: the `ui.action` notice, only to the card's creator (an agent; a shell would run the line), by the app
-    /// events' batch (at most one notice per `PaddockApps.noticeGap`).
+    /// events' batch (at most one notice per the router's `noticeGap`).
     func cardNotice(_ e: AgentCards.Event) {
         guard let t = ws.terminals.first(where: { $0.id == e.creator }), CommandRouter.isAgent(t) else { return }
         appNotices[t.id, default: []].append(AgentCards.noticeLine(e))

@@ -172,6 +172,7 @@ private func texts(_ events: [WorkspaceEvent]) -> [String?] {
             #expect(try await call(p, a, "card.close", ["id": .string(card)]).ok)
             clock.advance(1)
             await gate.release()
+            await d.router.cardFlushesSettled()   // cd2-4: the woken flush ran; a late frame would be before the mark
             let frames = try await cardFrames(d, ev, card)
             #expect(texts(frames) == ["v0"] + (1...10).map { "u\($0)" })   // never u11
             #expect(frames.last.map { if case .agentCardRemoved = $0 { true } else { false } } == true)
@@ -209,6 +210,8 @@ private func texts(_ events: [WorkspaceEvent]) -> [String?] {
             #expect(o["dropped"] == nil, "\(o)")
             #expect(texts(try await cardFrames(d, ev, card)) == ["v0"] + (1...12).map { "w\($0)" })   // w11 and w12, each framed
             await gate.release()   // the parked flush wakes to nothing
+            await d.router.cardFlushesSettled()   // cd2-4: it ran before the check, so a late frame would show
+            #expect(await gate.asked.count == 1)
             #expect(try await cardFrames(d, ev, card).isEmpty)
         }
     }

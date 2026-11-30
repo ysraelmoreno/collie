@@ -223,12 +223,10 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cardact-\(UUID().uuidString)").resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        // cd2-3: the batch never depends on the real 20 s gap: an hour here, so the first notice goes at once (no notice
-        // before it) and the next ones stay queued for this whole test (restored at the end; the suite is serialized)
-        let gap = PaddockApps.noticeGap
-        PaddockApps.noticeGap = .seconds(3600)
-        defer { PaddockApps.noticeGap = gap }
         try await withDaemon { d, p in
+            // cd2-3: the batch never depends on the real 20 s gap: an hour here, so the first notice goes at once (no
+            // notice before it) and the next ones stay queued for this whole test. cd2-4: this daemon's own, not a global.
+            await d.router.setNoticeGap(.seconds(3600))
             let stream = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
             defer { stream.close() }
             #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)

@@ -26,5 +26,8 @@ case "$ID" in
         ! grep -q 'notYet' Sources/CollieApp/AgentCardFloat.swift || { echo "o app ainda recusa process.* com 'fatia 4' (spec cd4-2)" >&2; exit 1; }
         need Sources/CollieApp/AgentCardView.swift 'approval'
         swift_min $((8 + 20 + 12 + 8 + 6)) --filter AgentCardProcessViewTests --filter AgentCardStackTests --filter AgentCardViewTests --filter AgentCardFixUITests --filter LoopFloatTests ;;
+  cd4-3) suite AgentCardProcessFixTests; loop_untouched
+        grep -rq 'struct AgentCardProcessFixTests' Tests/CollieDaemonKitTests || { echo "falta a suíte AgentCardProcessFixTests no daemon (spec cd4-3)" >&2; exit 1; }
+        swift_min $((4 + 16 + 20 + 14 + 10)) --filter AgentCardProcessFixTests --filter AgentCardProcessTests --filter AgentCardsTests --filter AgentCardActTests --filter AgentCardFixTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

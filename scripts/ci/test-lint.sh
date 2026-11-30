@@ -85,7 +85,7 @@ grep -q "Tests/X/Novo.swift:2:" "$T/err" || fail "names file:line"
 grep -q "injete o relógio" "$T/err" || fail "names the root cause"
 # (b) each rule fires on its own pattern
 for c in 'waitFor(:test-poll' 'until(:test-poll' '.timeLimit(:test-timelimit' 'addingTimeInterval(:test-date'; do
-  printf 'let x = a%s1)\n' "${c%%:*}" > "$T/Tests/X/Novo.swift"
+  printf 'let x = %s1)\n' "${c%%:*}" > "$T/Tests/X/Novo.swift"
   run --tests; [ "$rc" = 1 ] || fail "${c%%:*} should fail"
   grep -q "regra '${c#*:}' em Tests/X/Novo.swift" "$T/err" || fail "${c%%:*} names ${c#*:}: $(cat "$T/err")"
 done

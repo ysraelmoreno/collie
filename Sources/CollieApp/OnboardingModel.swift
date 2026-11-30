@@ -105,9 +105,9 @@ enum OnboardingPrefs {
 
     private static func ticks(every seconds: TimeInterval) -> AsyncStream<Void> {
         AsyncStream { c in
-            let t = Timer(timeInterval: seconds, repeats: true) { _ in c.yield() }
+            // the timer stops itself on the first tick after the stream ends (Timer is not Sendable: no onTermination capture)
+            let t = Timer(timeInterval: seconds, repeats: true) { timer in if case .terminated = c.yield() { timer.invalidate() } }
             RunLoop.main.add(t, forMode: .common)
-            c.onTermination = { _ in DispatchQueue.main.async { t.invalidate() } }
         }
     }
 

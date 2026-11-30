@@ -122,13 +122,13 @@ private let processActions: [AgentCardAction] = [.processStart, .processStop, .p
     @Test func logWithBidiAndControlIsDrawnClean() throws {
         let raw = AgentCardProcessStatus(approval: .approved, phase: .running,
                                          log: ["ok \u{202E}gnp.exe\u{202C}", "a\u{0007}b\u{001B}[31mred", "x\ny", "last"])
-        let text = AgentCardFloat.logText(raw, lines: 20)
+        let text = AgentCardFloat.logBlock(raw, lines: 20)
         for bad in ["\u{202E}", "\u{202C}", "\u{0007}", "\u{001B}"] { #expect(!text.contains(bad)) }
         #expect(text.split(separator: "\n").count == 4)
         // at most logLines
-        #expect(AgentCardFloat.logText(raw, lines: 2).split(separator: "\n").map(String.init).last == "last")
-        #expect(AgentCardFloat.logText(raw, lines: 2).split(separator: "\n").count == 2)
-        #expect(AgentCardFloat.logText(raw, lines: 0).isEmpty)
+        #expect(AgentCardFloat.logBlock(raw, lines: 2).split(separator: "\n").map(String.init).last == "last")
+        #expect(AgentCardFloat.logBlock(raw, lines: 2).split(separator: "\n").count == 2)
+        #expect(AgentCardFloat.logBlock(raw, lines: 0).isEmpty)
         #expect(render(try item(raw)).height > 0)
     }
 
@@ -143,7 +143,7 @@ private let processActions: [AgentCardAction] = [.processStart, .processStop, .p
             #expect(size.width > 0 && size.height > 0, "\(String(describing: s))")
             #expect(render(try item(s, collapsed: true)).height > 0)
         }
-        #expect(AgentCardCodeNode.usesTextView(AgentCardFloat.logText(big, lines: 50)))
+        #expect(AgentCardCodeNode.usesTextView(AgentCardFloat.logBlock(big, lines: 50)))
     }
 
     @Test func pillShowsThePhase() throws {

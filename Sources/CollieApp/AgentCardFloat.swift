@@ -263,7 +263,7 @@ enum AgentCardFloat {
     }
 
     /// The log lines the card shows (at most `logLines`), each cleaned again (one line, ≤ 300), joined for the mono block.
-    static func logText(_ s: AgentCardProcessStatus?, lines: Int) -> String {
+    static func logBlock(_ s: AgentCardProcessStatus?, lines: Int) -> String {
         (s?.log ?? []).suffix(max(0, lines))
             .map { AgentCardText.clean($0, limit: AgentCardProcessStatus.maxLogLine, lines: 1) }
             .joined(separator: "\n")

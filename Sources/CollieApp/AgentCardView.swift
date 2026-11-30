@@ -676,7 +676,7 @@ struct AgentCardProcessView: View {
 
     private var line: String { AgentCardFloat.statusLine(status, app: process.app) }
     private var approved: Bool { status?.approval == .approved }
-    private var log: String { AgentCardFloat.logText(status, lines: process.logLines) }
+    private var log: String { AgentCardFloat.logBlock(status, lines: process.logLines) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

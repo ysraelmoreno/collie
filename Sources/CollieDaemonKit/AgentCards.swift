@@ -60,13 +60,23 @@ struct AgentCards: Sendable {
     /// cd2-3: the cards whose kept update has a flush scheduled (at most one each).
     private(set) var scheduled: Set<UUID> = []
     let now: @Sendable () -> Date
-    /// Sleeps the given seconds (real by default; a test's own schedule otherwise).
+    /// Returns once the given seconds pass (by default a one-shot timer, the event the window opening is; a test's own
+    /// schedule otherwise).
     let wait: @Sendable (TimeInterval) async -> Void
 
-    init(now: @escaping @Sendable () -> Date,
-         wait: @escaping @Sendable (TimeInterval) async -> Void = { s in try? await Task.sleep(for: .seconds(max(0, s))) }) {
+    init(now: @escaping @Sendable () -> Date, wait: @escaping @Sendable (TimeInterval) async -> Void = AgentCards.timer) {
         self.now = now
         self.wait = wait
+    }
+
+    /// A one-shot timer `s` seconds from now (no polling), as `work.wait`'s.
+    static func timer(_ s: TimeInterval) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let t = DispatchSource.makeTimerSource(queue: .global())
+            t.schedule(deadline: .now() + max(0, s))
+            t.setEventHandler { t.cancel(); c.resume() }
+            t.resume()
+        }
     }
 
     static func tooMany(_ pt: String, _ en: String) -> AgentCardError {

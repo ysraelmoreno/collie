@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the harness adopt fix (docs/superpowers/specs/harness-adopt/ha-*.md): scripts/check-harness-adopt.sh ha-1
+# Checks of the harness adopt UI (docs/superpowers/specs/harness-adopt/ha-*.md): scripts/check-harness-adopt.sh ha-1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?ha-1}"
@@ -11,8 +11,8 @@ swift_min() {
   [ "${n:-0}" -ge "$min" ] || { echo "${n:-0} testes, a spec pede pelo menos $min" >&2; exit 1; }
 }
 case "$ID" in
-  ha-1) suite AdminRoutingTests
-        grep -rq 'harness.adopt' Sources/collie Sources/CollieClient Sources/CollieCore || { echo "harness.adopt nao esta na lista de admin do CLI (spec ha-1)" >&2; exit 1; }
-        swift_min 8 --filter AdminRoutingTests ;;
+  ha-1) suite HarnessAdoptFlowTests
+        grep -rq 'harness.adopt' Sources/CollieApp || { echo "nenhuma tela do app chama harness.adopt (spec ha-1)" >&2; exit 1; }
+        swift_min 8 --filter HarnessAdoptFlowTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

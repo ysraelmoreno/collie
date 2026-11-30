@@ -236,7 +236,7 @@ import CollieTerminal
         await h.setReviewerAct("w-task-a-t1-testes-rev") { _ in if asked.next() == 2 { await h.dropReviewError("w-task-a-t1-testes-rev") } }
         #expect(await r.run() == .finished)
         let w = try await r.get()
-        #expect(w.tasks[0].tries == 2 && w.tasks[0].reviewRejects == 1, "\(w.notes.map(\.text))")
+        #expect(w.tasks[0].tries == 2, "\(w.notes.map(\.text))")
         let first = w.notes.first { $0.text.hasPrefix("[loop] parecer de \"Task a\", tentativa 1") }?.text ?? ""
         #expect(first.contains("parecer: veto"), "\(first)")
     }

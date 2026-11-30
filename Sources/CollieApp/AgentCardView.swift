@@ -28,13 +28,16 @@ enum AgentCardCanvas {
     struct Placement: Equatable {
         var side: LoopFloat.Side
         var frame: CGRect
+        /// The card did not fit the viewport vertically: drawn as a pill whatever the user chose (cd3-3).
+        var collapsed = false
     }
 
     /// Each card's screen frame: per creating terminal (`anchor`; nil: the lower-left corner), the stack of
     /// `AgentCardFloat.stack`, with the loop's float (`loop`: its anchor and real size) on top of its own terminal's.
-    /// `sizes`: each card's content size (unknown: a pill's). `node`: a terminal's screen frame.
-    static func place(items: [AgentCardFloat.Item], sizes: [UUID: CGSize], loop: (anchor: UUID?, size: CGSize)?,
-                      node: (UUID) -> CGRect?, viewport: CGSize) -> [UUID: Placement] {
+    /// `sizes`: each card's content size as the model wants it (open or pill; unknown: a pill's). `pills`: the pill size
+    /// the view measured, for a card that has to become one. `node`: a terminal's screen frame.
+    static func place(items: [AgentCardFloat.Item], sizes: [UUID: CGSize], pills: [UUID: CGSize] = [:],
+                      loop: (anchor: UUID?, size: CGSize)?, node: (UUID) -> CGRect?, viewport: CGSize) -> [UUID: Placement] {
         var groups: [UUID?: [AgentCardFloat.Item]] = [:]
         var order: [UUID?] = []
         for i in items {
@@ -48,13 +51,15 @@ enum AgentCardCanvas {
             let loopSize = loop.flatMap { $0.anchor == anchor ? $0.size : nil }
             let stacked = AgentCardFloat.stack(node: rect, loop: loopSize,
                                                cards: cards.map { sizes[$0.id] ?? defaultSize },
-                                               viewport: viewport)
-            for (c, f) in zip(cards, stacked.frames) { out[c.id] = Placement(side: stacked.side, frame: f) }
+                                               viewport: viewport, pills: cards.map { pills[$0.id] })
+            for (k, (c, f)) in zip(cards, stacked.frames).enumerated() {
+                out[c.id] = Placement(side: stacked.side, frame: f, collapsed: stacked.collapsed.contains(k))
+            }
         }
         return out
     }
 
-    static let defaultSize = CGSize(width: AgentCardFloat.width, height: 30)
+    static let defaultSize = AgentCardFloat.pillSize
 }
 
 /// A form's values as the view holds them (number fields as the typed text; `AgentCardFloat.act` types them).
@@ -63,6 +68,15 @@ struct AgentCardFormState: Equatable {
 
     init(fields: [AgentCardNode.FormField]) {
         for f in fields { values[f.id] = f.kind == .bool ? .bool(false) : .text("") }
+    }
+    /// The state for a card update that changed the form's fields (cd3-3): a new field starts at its default, a field
+    /// that stayed (same `id` and `kind` in `old`) keeps the typed value, a removed one is dropped.
+    func updated(from old: [AgentCardNode.FormField], to new: [AgentCardNode.FormField]) -> AgentCardFormState {
+        var next = AgentCardFormState(fields: new)
+        for f in new where old.contains(where: { $0.id == f.id && $0.kind == f.kind }) {
+            if let v = values[f.id] { next.values[f.id] = v }
+        }
+        return next
     }
     func text(_ id: String) -> String { if case .text(let s)? = values[id] { s } else { "" } }
     func bool(_ id: String) -> Bool { if case .bool(let b)? = values[id] { b } else { false } }
@@ -83,6 +97,10 @@ struct AgentCardChecklistState: Equatable {
 /// The card's hosting view: tells the canvas when its content changed size so the stack is placed again.
 @MainActor final class AgentCardHost: NSHostingView<AgentCardView> {
     var onResize: () -> Void = {}
+    /// The last measured sizes, open and as a pill: a card the viewport forces to a pill is placed again with its open
+    /// size, so it opens once there is room (no flip-flop between the two).
+    var openSize: CGSize?
+    var pillSize: CGSize?
     override func invalidateIntrinsicContentSize() { super.invalidateIntrinsicContentSize(); onResize() }
 }
 
@@ -370,18 +388,72 @@ struct AgentCardCodeNode: View {
     let code: String
     let language: String?
 
+    /// Above this many bytes the code is drawn by `AgentCardCodeTextView`: a SwiftUI `Text` of tens of KB froze a debug
+    /// snapshot for ~104 s (the Rede panel), an `NSTextView` took 2.4 s. The node takes up to 16 KiB.
+    static let textViewThreshold = 2048
+    static func usesTextView(_ code: String) -> Bool { code.utf8.count > textViewThreshold }
+
     var body: some View {
         // mono, scrolling, no highlighting
-        ScrollView([.horizontal, .vertical]) {
-            Text(verbatim: code).font(.collieMono(11)).foregroundStyle(Color.collieText).textSelection(.enabled)
-                .fixedSize().padding(6)
+        Group {
+            if Self.usesTextView(code) {
+                AgentCardCodeTextView(code: code).frame(height: 160)
+            } else {
+                ScrollView([.horizontal, .vertical]) {
+                    Text(verbatim: code).font(.collieMono(11)).foregroundStyle(Color.collieText).textSelection(.enabled)
+                        .fixedSize().padding(6)
+                }
+                .frame(maxHeight: 160)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .frame(maxHeight: 160)
-        .fixedSize(horizontal: false, vertical: true)
         .background(Color.collieSunken, in: .rect(cornerRadius: 6))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("código \(language ?? "")", "code \(language ?? "")"))
         .accessibilityValue(code)
+    }
+}
+
+/// A large `code` node: a read-only, plain-text `NSTextView` (no rich text, no link or data detection), mono, scrolling.
+struct AgentCardCodeTextView: NSViewRepresentable {
+    let code: String
+
+    static func makeScrollView(_ code: String) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = true
+        if let tv = scroll.documentView as? NSTextView { configure(tv); set(tv, code) }
+        return scroll
+    }
+    static func configure(_ tv: NSTextView) {
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.isAutomaticLinkDetectionEnabled = false
+        tv.isAutomaticDataDetectionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.drawsBackground = false
+        tv.textContainerInset = NSSize(width: 4, height: 6)
+        tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        tv.textColor = .labelColor
+        // no wrapping: long lines scroll sideways, like the small code
+        tv.isHorizontallyResizable = true
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.textContainer?.widthTracksTextView = false
+        tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    }
+    /// The text as a plain string: the storage never gets attributes from the agent.
+    static func set(_ tv: NSTextView, _ code: String) {
+        guard tv.string != code else { return }
+        tv.string = code
+    }
+
+    func makeNSView(context: Context) -> NSScrollView { Self.makeScrollView(code) }
+    func updateNSView(_ v: NSScrollView, context: Context) {
+        if let tv = v.documentView as? NSTextView { Self.set(tv, code) }
     }
 }
 
@@ -420,17 +492,24 @@ struct AgentCardChartNode: View {
         var series: Int
         var name: String
         var index: Int
-        var x: String
+        /// The category's identity on the axis: the index, never the label (repeated labels or a label equal to the
+        /// fallback must not merge categories, cd3-3).
+        var x: String { String(index) }
+        /// The axis text only.
+        var label: String
         var y: Double
     }
 
-    private var points: [Point] {
+    static func points(series: [AgentCardNode.Series], labels: [String]) -> [Point] {
         series.enumerated().flatMap { si, s in
             s.points.enumerated().map { i, y in
-                Point(series: si, name: s.name, index: i, x: i < labels.count ? labels[i] : "\(i + 1)", y: y)
+                Point(series: si, name: s.name, index: i, label: axisLabel(i, labels: labels), y: y)
             }
         }
     }
+    static func axisLabel(_ i: Int, labels: [String]) -> String { i < labels.count ? labels[i] : String(i + 1) }
+
+    private var points: [Point] { Self.points(series: series, labels: labels) }
 
     var body: some View {
         Chart(points) { p in
@@ -439,6 +518,13 @@ struct AgentCardChartNode: View {
             } else {
                 BarMark(x: .value("x", p.x), y: .value("y", p.y)).foregroundStyle(by: .value("s", p.name))
                     .position(by: .value("s", p.name))
+            }
+        }
+        .chartXAxis {
+            AxisMarks { value in
+                AxisValueLabel {
+                    Text(verbatim: value.as(String.self).flatMap(Int.init).map { Self.axisLabel($0, labels: labels) } ?? "")
+                }
             }
         }
         .frame(height: 120)
@@ -471,6 +557,8 @@ struct AgentCardFormNode: View {
                     .accessibilityLabel(submit)
             }
         }
+        // a card update that changes the fields rebuilds the state (kept: the fields with the same id and kind)
+        .onChange(of: fields) { old, new in state = state.updated(from: old, to: new) }
     }
 
     @ViewBuilder private func field(_ f: AgentCardNode.FormField) -> some View {

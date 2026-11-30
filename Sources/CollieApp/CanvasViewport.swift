@@ -611,10 +611,18 @@ struct CanvasView: NSViewRepresentable {
         // the hit may be a SwiftTerm subview (e.g. its scroller): find the enclosing terminal
         let chain = sequence(first: hit, next: { $0.superview })
         let term = chain.first { $0 is NodeTerminal }
-        if !e.modifierFlags.contains(.command), let term, window?.firstResponder === term { return false }
-        if chain.contains(where: { $0 is PanelBody }) { return false }   // a page scrolls (and ⌘-zooms) itself
+        let focused = term != nil && window?.firstResponder === term
+        guard Self.scrollsCanvas(hit: hit, terminalFocused: focused, command: e.modifierFlags.contains(.command)) else { return false }
         scrollWheel(with: e)
         return true
+    }
+
+    /// Whether a scroll over `hit` pans (⌘: zooms) the canvas. A page (`PanelBody`) and an agent card (`AgentCardHost`:
+    /// its own `ScrollView`, a tall `code`, a wide `table`) scroll themselves, with or without ⌘; a focused terminal
+    /// scrolls itself unless ⌘ is held; the rest is the canvas's.
+    static func scrollsCanvas(hit: NSView?, terminalFocused: Bool, command: Bool) -> Bool {
+        if sequence(first: hit, next: { $0?.superview }).contains(where: { $0 is PanelBody || $0 is AgentCardHost }) { return false }
+        return command || !terminalFocused
     }
 
     override func scrollWheel(with e: NSEvent) {

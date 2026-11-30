@@ -34,68 +34,100 @@ enum AgentCardFloat {
         }
     }
 
-    /// How many cards of one terminal stay open; the older ones become pills.
+    /// How many cards of one anchor group stay open (a terminal on the canvas, or all the cards off it together); the
+    /// older ones become pills.
     static let openPerTerminal = 2
     static let width: CGFloat = 280
+    /// A pill's size when the view has not measured one yet.
+    static let pillSize = CGSize(width: width, height: 30)
 
     static func cut(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n - 1)) + "…" : s }
 
-    /// One item per card, in creation order (`createdAt`, then `id`). Per terminal, at most 2 open: those the user opened
+    /// One item per card, in creation order (`createdAt`, then `id`). Per anchor group (the creating terminal when it is
+    /// on the canvas; every card off the canvas together, whatever its creator), at most 2 open: those the user opened
     /// (`expanded`, the newest 2 of them), then the newest others. `terminals`: those on the canvas (`visibleTerminals`).
     static func make(frames: [AgentCardFrame], terminals: [TerminalRecord], expanded: Set<UUID>) -> [Item] {
         let sorted = frames.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+        let onCanvas = Set(terminals.map(\.id))
+        func anchor(_ f: AgentCardFrame) -> UUID? { onCanvas.contains(f.createdBy) ? f.createdBy : nil }
         var open: Set<UUID> = []
-        for creator in Set(sorted.map(\.createdBy)) {
-            let newestFirst = sorted.filter { $0.createdBy == creator }.reversed().map(\.id)
+        for group in Set(sorted.map(anchor)) {
+            let newestFirst = sorted.filter { anchor($0) == group }.reversed().map(\.id)
             var mine = Array(newestFirst.filter(expanded.contains).prefix(openPerTerminal))
             for id in newestFirst where mine.count < openPerTerminal && !mine.contains(id) { mine.append(id) }
             open.formUnion(mine)
         }
-        let onCanvas = Set(terminals.map(\.id))
         return sorted.map { f in
             var spec: AgentCardSpec?, invalid: String?
             switch AgentCardSpec.parse(Data(f.spec.utf8)) {
             case .success(let s): spec = s
             case .failure(let e): invalid = e.code.hasPrefix("card.") ? AgentCardText.clean(e.code, limit: 40, lines: 1) : "card.invalid"
             }
-            return Item(id: f.id, anchor: onCanvas.contains(f.createdBy) ? f.createdBy : nil,
-                        creator: AgentCardText.clean(f.creatorName, limit: 60, lines: 1), createdAt: f.createdAt,
-                        spec: spec, invalid: invalid, collapsed: !open.contains(f.id))
+            return Item(id: f.id, anchor: anchor(f), creator: AgentCardText.clean(f.creatorName, limit: 60, lines: 1),
+                        createdAt: f.createdAt, spec: spec, invalid: invalid, collapsed: !open.contains(f.id))
         }
     }
 
     // MARK: the stack
 
+    /// The side of `node` for a whole stack (the loop's float and the cards beside the same terminal): decided with the
+    /// widest panel of the stack (the loop's `LoopFloat.width`, a card's `width`), so loop and cards always share it and
+    /// a card near the edge never covers the node. Only the loop: the same as `LoopFloat.side`.
+    static func side(node: CGRect?, loop: Bool, cards: Bool, viewport: CGSize) -> LoopFloat.Side {
+        guard let n = node else { return .none }
+        let w = max(LoopFloat.width, cards ? width : 0) + LoopFloat.gap
+        return n.maxX + w <= viewport.width || n.minX - w < 0 ? .right : .left
+    }
+
     /// The cards' screen frames (`cards`: their content sizes, in creation order), with the loop's float (`loop`, its
-    /// size; nil: no running loop) always on top: beside `node` on `LoopFloat.side`, the loop at the node's top
-    /// (`LoopFloat.frame`) and the cards under it, `LoopFloat.gap` apart; no node: from the lower-left corner up, above the
-    /// loop's pill. No frame leaves the viewport horizontally. The loop's own frame stays `LoopFloat.frame`'s.
-    static func stack(node: CGRect?, loop: CGSize?, cards: [CGSize], viewport: CGSize) -> (side: LoopFloat.Side, frames: [CGRect]) {
-        let side = LoopFloat.side(node: node, viewport: viewport)
+    /// size; nil: no running loop) always on top: beside `node` on `side(node:loop:cards:viewport:)`, the loop at the
+    /// node's top (`LoopFloat.frame`) and the cards under it, `LoopFloat.gap` apart; no node: from the lower-left corner
+    /// up, above the loop's pill. No frame leaves the viewport: a card that does not fit vertically (past the bottom of an
+    /// anchored stack, past the top of the corner one) becomes a pill (`pills[i]`, else `pillSize`; its index in
+    /// `collapsed`), and a pill that still does not fit is moved inside. The loop's own frame stays `LoopFloat.frame`'s.
+    static func stack(node: CGRect?, loop: CGSize?, cards: [CGSize], viewport: CGSize,
+                      pills: [CGSize?] = []) -> (side: LoopFloat.Side, frames: [CGRect], collapsed: Set<Int>) {
+        let side = side(node: node, loop: loop != nil, cards: !cards.isEmpty, viewport: viewport)
         let loopFrame = loop.map { LoopFloat.frame(node: node, side: side, size: $0, viewport: viewport) }
         func fit(_ r: CGRect) -> CGRect {
             var r = r
             r.origin.x = max(0, min(r.origin.x, viewport.width - r.width))
             return r
         }
-        var frames: [CGRect] = []
-        if node != nil, side != .none {
-            var y = loopFrame.map { $0.maxY + LoopFloat.gap } ?? (node?.minY ?? 0)
-            for size in cards {
-                var r = LoopFloat.frame(node: node, side: side, size: size, viewport: viewport)
-                r.origin.y = y
-                frames.append(fit(r))
-                y = r.maxY + LoopFloat.gap
+        func layout(_ sizes: [CGSize]) -> [CGRect] {
+            var frames: [CGRect] = []
+            if node != nil, side != .none {
+                var y = loopFrame.map { $0.maxY + LoopFloat.gap } ?? (node?.minY ?? 0)
+                for size in sizes {
+                    var r = LoopFloat.frame(node: node, side: side, size: size, viewport: viewport)
+                    r.origin.y = y
+                    frames.append(fit(r))
+                    y = r.maxY + LoopFloat.gap
+                }
+            } else {
+                var bottom = loopFrame.map { $0.minY - LoopFloat.gap } ?? (viewport.height - LoopFloat.margin)
+                for size in sizes {
+                    let r = CGRect(x: LoopFloat.margin, y: bottom - size.height, width: size.width, height: size.height)
+                    frames.append(fit(r))
+                    bottom = r.minY - LoopFloat.gap
+                }
             }
-        } else {
-            var bottom = loopFrame.map { $0.minY - LoopFloat.gap } ?? (viewport.height - LoopFloat.margin)
-            for size in cards {
-                let r = CGRect(x: LoopFloat.margin, y: bottom - size.height, width: size.width, height: size.height)
-                frames.append(fit(r))
-                bottom = r.minY - LoopFloat.gap
-            }
+            return frames
         }
-        return (side, frames)
+        func outside(_ r: CGRect) -> Bool { r.minY < 0 || r.maxY > viewport.height }
+        var sizes = cards, collapsed: Set<Int> = []
+        var frames = layout(sizes)
+        while let i = frames.indices.first(where: { !collapsed.contains($0) && outside(frames[$0]) }) {
+            collapsed.insert(i)
+            sizes[i] = (i < pills.count ? pills[i] : nil) ?? pillSize
+            frames = layout(sizes)
+        }
+        frames = frames.map { r in
+            var r = r
+            r.origin.y = max(0, min(r.origin.y, viewport.height - r.height))
+            return r
+        }
+        return (side, frames, collapsed)
     }
 
     // MARK: actions

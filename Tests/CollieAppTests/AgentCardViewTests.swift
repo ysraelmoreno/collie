@@ -71,6 +71,21 @@ private let allNodes = [
         #expect(count(s, "Text(") == count(s, "Text(verbatim:"))
     }
 
+    /// cd3-3: no `Text(`/`Text.init(` without `verbatim:`, no `Button("`/`Toggle("`/`Label("` interpolating agent
+    /// text, no `NSAttributedString(string:` with link attributes.
+    @Test func noTextPathCanInterpretAgentText() throws {
+        let s = try source("AgentCardView.swift")
+        let lines = s.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        let text = try Regex(#"Text\s*(\.init)?\((?!verbatim:)"#)
+        let titled = try Regex(#"(Button|Toggle|Label)\("[^"]*\\\("#)
+        let linked = try Regex(#"NSAttributedString\(string:.*\.link"#)
+        for l in lines {
+            #expect(l.firstMatch(of: text) == nil, "Text sem verbatim: \(l)")
+            #expect(l.firstMatch(of: titled) == nil, "título interpolado: \(l)")
+            #expect(l.firstMatch(of: linked) == nil, "texto com link: \(l)")
+        }
+    }
+
     @Test func loopFloatDoesNotKnowTheCards() throws {
         #expect(!(try source("LoopFloat.swift")).contains("AgentCard"))
     }

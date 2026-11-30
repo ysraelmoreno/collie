@@ -27,5 +27,11 @@ case "$ID" in
         grep -rq 'card.not_yet' Sources || { echo "falta o código card.not_yet (spec cd2-2)" >&2; exit 1; }
         grep -q 'closeAll(terminal' Sources/CollieDaemonKit/CommandRouter.swift || { echo "remove() não fecha os cards do terminal (spec cd2-2)" >&2; exit 1; }
         swift_min 32 --filter AgentCardActTests --filter AgentCardsTests ;;
+  cd2-3) suite AgentCardFixTests
+        ! grep -q '_ = flushOne(id)' Sources/CollieDaemonKit/AgentCards.swift || { echo "update ainda descarta o flushOne (spec cd2-3, item 2)" >&2; exit 1; }
+        ! grep -q 'eventos de app anteriores' Sources/CollieDaemonKit/PaddockApps.swift || { echo "linha do excedente ainda fala só de app (spec cd2-3, item 4)" >&2; exit 1; }
+        ! grep -q 'waitFor(10)' Tests/CollieDaemonKitTests/AgentCardActTests.swift || { echo "AgentCardActTests ainda espera com waitFor(10) (spec cd2-3, item 3)" >&2; exit 1; }
+        grep -q 'u{202E}' Tests/CollieDaemonKitTests/AgentCardsTests.swift || { echo "o teste do título limpo não põe bidi na entrada (spec cd2-3, item 3)" >&2; exit 1; }
+        swift_min 42 --filter AgentCardFixTests --filter AgentCardsTests --filter AgentCardActTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

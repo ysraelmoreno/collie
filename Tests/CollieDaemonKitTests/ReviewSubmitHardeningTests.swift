@@ -198,7 +198,8 @@ import CollieTerminal
         #expect(await r.run() == .finished)
         let w = try await r.get()
         let name = "w-task-a-t1-testes-rev"
-        #expect(await h.reviewers.filter { $0 == name }.count == 2, "\(await h.reviewers)")
+        let reviewers = await h.reviewers
+        #expect(reviewers.filter { $0 == name }.count == 2, "\(reviewers)")
         #expect(await h.reviewers.filter { $0.contains("correcao") }.count == 1)
         #expect(await h.dismissed.filter { $0 == name }.count == 2)   // the discarded one, then the redo at the round's end
         #expect(await h.liveReviewers.isEmpty)

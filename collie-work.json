@@ -10,30 +10,70 @@
   "factory": {
     "version": 1,
     "static": {
-      "architecture": ["scripts/ci/check-architecture.sh"]
+      "architecture": [
+        "scripts/ci/check-architecture.sh"
+      ]
     },
     "review": {
-      "personas": ["correcao", "motor-concorrencia", "seguranca", "simplicidade", "testes"],
+      "personas": [
+        "correcao",
+        "motor-concorrencia",
+        "seguranca",
+        "simplicidade",
+        "testes"
+      ],
       "threshold": "major",
       "callOwner": true
     },
     "guardrails": {
       "budgetSeconds": 14400,
       "maxTries": 3,
-      "destructive": ["git push", "git reset --hard", "git clean", "rm -rf", "paddock land"],
+      "destructive": [
+        "git push",
+        "git reset --hard",
+        "git clean",
+        "rm -rf",
+        "paddock land"
+      ],
       "land": "manual"
     },
     "prose": {
-      "traps": ["07d5be97", "2f68ae8d", "d38f661a", "0d2e6e32", "1dcc610a", "33d74083"]
+      "traps": [
+        "07d5be97",
+        "2f68ae8d",
+        "d38f661a",
+        "0d2e6e32",
+        "1dcc610a",
+        "33d74083"
+      ]
+    },
+    "land": {
+      "tests": "smoke",
+      "mode": "merge"
     }
   },
   "harness": {
     "edit": [
-      { "paths": ["Tests/**/*.swift"], "run": "scripts/ci/lint.sh --tests", "mode": "block", "timeout": 30 }
+      {
+        "paths": [
+          "Tests/**/*.swift"
+        ],
+        "run": "scripts/ci/lint.sh --tests",
+        "mode": "block",
+        "timeout": 30
+      }
     ],
-    "commit": { "run": "scripts/ci/lint.sh --no-raise HEAD && scripts/ci/lint.sh", "mode": "block", "timeout": 120 },
+    "commit": {
+      "run": "scripts/ci/lint.sh --no-raise HEAD && scripts/ci/lint.sh",
+      "mode": "block",
+      "timeout": 120
+    },
     "guardrails": {
-      "protect": ["collie-work.json", "scripts/ci/lint.sh", "scripts/ci/test-lint.sh"],
+      "protect": [
+        "collie-work.json",
+        "scripts/ci/lint.sh",
+        "scripts/ci/test-lint.sh"
+      ],
       "protectMode": "block"
     }
   }

@@ -12,7 +12,7 @@ A `batch` with a `node.big` step answers 17 MiB (its log line ends with its labe
 exists that command fails (isError); with `<dir>/named-links`, each `variable.list` also logs
 `variables <file name>`, and while `<dir>/black-dark@<file name>` exists that file's first variable is black in
 its second mode; while `<dir>/white-bg` exists the first variable is white in its first mode; while `<dir>/slow-<command id>`
-exists it answers after the seconds it holds; while `<dir>/fail-batch-<command id>` exists a batch with that step fails
+exists it answers after the seconds it holds (with named-links, `<dir>/slow-<command id>@<file name>`: only on that file); while `<dir>/fail-batch-<command id>` exists a batch with that step fails
 (echoing the share link). `library.list {assets: true}` lists one library at the view link publishing the fixture's variables.
 Each `library.bindVariable` step of a batch logs `bind <variable> <field> <ids>`.
 The document is a list of node ids: each `node.create` in a successful `batch` adds one; a failed batch adds none.
@@ -138,6 +138,8 @@ def tool(name, args):
             return text(r)
         if flags and os.path.exists(os.path.join(flags, "slow-" + cmd)):
             time.sleep(float(open(os.path.join(flags, "slow-" + cmd)).read() or "1"))
+        if named and FILE[0] and os.path.exists(os.path.join(flags, "slow-%s@%s" % (cmd, FILE[0]))):
+            time.sleep(float(open(os.path.join(flags, "slow-%s@%s" % (cmd, FILE[0]))).read() or "1"))
         if flags and os.path.exists(os.path.join(flags, "fail-" + cmd)):
             return text("command `%s` failed (fake)" % cmd, error=True)
         if cmd == "text.fonts" and args.get("params", {}).get("family"):

@@ -88,6 +88,6 @@ import Foundation
 
     @Test func tokenDeadlineScenariosAreFarApart() throws {
         let b = try Self.body("ArtifactTests.swift", "systemTokensShareTheExportDeadline")
-        #expect(b.contains(#"fx.set("slow-variable.list", "60")"#) && b.contains("< .seconds(40)") && b.contains("design system tokens unavailable"))
+        #expect(b.contains(#"fx.set("slow-variable.list@Brand", "60")"#) && b.contains("< .seconds(40)") && b.contains("design system tokens unavailable"))
     }
 }

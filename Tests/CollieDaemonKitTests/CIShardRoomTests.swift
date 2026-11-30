@@ -53,7 +53,7 @@ import Foundation
     @Test func tokensTestSeparatesByRatio() throws {
         let b = try Self.tokensTest()
         let cap = try #require(Self.number(b, #"timeoutCap: \.seconds\(([0-9.]+)\)"#))
-        let list = try #require(Self.number(b, #"fx\.set\("slow-variable\.list", "([0-9.]+)"\)"#))
+        let list = try #require(Self.number(b, #"fx\.set\("slow-variable\.list@Brand", "([0-9.]+)"\)"#))
         let limit = try #require(Self.number(b, #"ContinuousClock\.now - t0 < \.seconds\(([0-9.]+)\)"#))
         #expect(list / cap >= 2, "list \(list) cap \(cap)")
         #expect(limit < 2 * cap && limit > cap, "limit \(limit) cap \(cap)")

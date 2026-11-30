@@ -43,6 +43,8 @@ actor FigcraftServer {
     private let verify: @Sendable (FigcraftEngine) -> Bool
     private let dataDir: URL, runDir: URL, basePort: UInt16
     private let env: [String: String]
+    /// How long a started server has to answer /healthz before the start gives up (p1-2: tests under CI load pass more).
+    private let startTimeout: Duration
     /// The engine the server in `proc` was started from (nil: none up); clients use its CLI, never a newer resolve's.
     private(set) var runningEngine: FigcraftEngine?
     private var proc: LongProcess?
@@ -63,11 +65,11 @@ actor FigcraftServer {
 
     /// `engine`: resolved at each start. `state`: why none runs (picks the error's words). `verify`: the signature check
     /// of an App Support engine, at each start. `env` is added to the daemon's environment for the server (tests: the
-    /// fake's knobs).
+    /// fake's knobs). `startTimeout`: the /healthz wait of each start.
     init(engine: @escaping @Sendable () -> FigcraftEngine?, state: @escaping @Sendable () -> EngineState = { .absent },
          verify: @escaping @Sendable (FigcraftEngine) -> Bool = { _ in true },
-         dataDir: URL, runDir: URL, port: UInt16 = 47900, env: [String: String] = [:]) {
-        self.resolveEngine = engine; self.engineState = state; self.verify = verify
+         dataDir: URL, runDir: URL, port: UInt16 = 47900, env: [String: String] = [:], startTimeout: Duration = .seconds(10)) {
+        self.resolveEngine = engine; self.engineState = state; self.verify = verify; self.startTimeout = startTimeout
         self.dataDir = dataDir; self.runDir = runDir; self.basePort = port
         self.env = ProcessInfo.processInfo.environment.merging(env) { _, new in new }
     }
@@ -179,7 +181,7 @@ actor FigcraftServer {
                                     env: env, runDir: runDir, onLine: { _ in },
                                     onExit: { [weak self] _ in Task { await self?.exited(gen) } })
             proc = p; startedAt = .now
-            let up = await Self.healthy(port, within: .seconds(10))
+            let up = await Self.healthy(port, within: startTimeout)
             guard gen == generation else { p.terminate(); throw Self.stopped }
             guard up else {
                 p.terminate(); exited(gen)

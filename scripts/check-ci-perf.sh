@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4|p2-1|p2-2|p2-3
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ID="${1:?p1-1}"
+suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
+swift_min() {
+  local min=$1; shift
+  local out; out=$(swift test --disable-sandbox --skip MemoryEventEmissionTests "$@" 2>&1) || { echo "$out" | tail -40 >&2; exit 1; }
+  local n; n=$(echo "$out" | sed -nE 's/.*Test run with ([0-9]+) tests.*passed.*/\1/p' | tail -1)
+  [ "${n:-0}" -ge "$min" ] || { echo "${n:-0} testes, a spec pede pelo menos $min" >&2; exit 1; }
+}
+case "$ID" in
+  p1-1) suite CIShardBalanceTests
+        [ -x scripts/ci/update-durations.sh ] || { echo "falta scripts/ci/update-durations.sh executavel (spec p1-1)" >&2; exit 1; }
+        scripts/ci/test-run-tests.sh >/dev/null
+        swift_min 8 --filter CIShardBalanceTests --filter CIShardGuardTests ;;
+  p1-2) suite CILoadFixesTests
+        swift_min 6 --filter CILoadFixesTests --filter PushOutputPerfTests --filter 'MemoryCaptureTests/scrubIsLinearOnBigText' --filter 'FigcraftServerTests/restartKeepsItsPort' --filter 'DeviceHelperTests/uiAndScreenReadThroughTheHelperWithItsStates' ;;
+  p1-3) suite CILoadToleranceTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p1-3: so testes)" >&2; exit 1; }
+        swift_min 8 --filter CILoadToleranceTests --filter 'DesignSystemTests/newFileWarnsWhenScopeLockIsHeld' --filter 'DesignSystemTests/createAndPublishKeepOneDeadline' --filter 'DesignCommandTests/timedOutEditDropsItsClient' --filter 'WorkChatCommandTests/rerailInjectsIntoPTY' --filter 'ArtifactImportTests/agentHTMLBecomesScreen' --filter 'MemoryCaptureTests/scrubIsLinearOnBigText' --filter 'ClaudeImportTests/unclosedTagsStayLinear' --filter PushOutputPerfTests --filter 'HybridSearchTests/vectorsFillInBackground' --filter 'ArtifactTests/systemTokensShareTheExportDeadline' ;;
+  p1-4) suite CITestSeamsTests
+        swift_min 6 --filter CITestSeamsTests --filter 'ArtifactImportTests/agentHTMLBecomesScreen' --filter 'HybridSearchTests/hybridSearchFast' --filter FigcraftServerTests ;;
+  p2-1) suite CIQuarantineTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p2-1: so CI e guardas)" >&2; exit 1; }
+        [ -s scripts/ci/ci-flaky.txt ] || { echo "falta scripts/ci/ci-flaky.txt (spec p2-1)" >&2; exit 1; }
+        scripts/ci/test-run-tests.sh >/dev/null
+        swift_min 8 --filter CIQuarantineTests --filter CIShardBalanceTests --filter CIShardGuardTests --filter CIGreenFixesTests ;;
+  p2-2) suite CIRunnerVerdictTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p2-2: so CI e guardas)" >&2; exit 1; }
+        scripts/ci/test-run-tests.sh >/dev/null
+        swift_min 6 --filter CIRunnerVerdictTests --filter CIQuarantineTests --filter CIShardBalanceTests --filter CIShardGuardTests ;;
+  p2-3) suite CIShardRoomTests
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p2-3: so CI e teste)" >&2; exit 1; }
+        scripts/ci/test-run-tests.sh >/dev/null
+        swift_min 5 --filter CIShardRoomTests --filter 'ArtifactTests/systemTokensShareTheExportDeadline' --filter CIQuarantineTests --filter CIRunnerVerdictTests --filter CIShardBalanceTests --filter CIShardGuardTests --filter CIGreenFixesTests ;;
+  *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
+esac

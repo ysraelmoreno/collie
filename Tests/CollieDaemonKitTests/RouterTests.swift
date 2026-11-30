@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import Darwin
+import Synchronization
 import CollieCore
 import CollieProtocol
 import CollieTerminal
@@ -23,8 +24,29 @@ func testConfig(_ paths: Paths, _ ws: UUID = UUID()) -> DaemonConfig {
     c.curatorRunner = curator   // never the real claude (tests that want a curator set one)
     c.claudePluginDir = { _ in false }   // never probes the real claude (tests that want skills set it)
     c.embedder = ConceptEmbedder(lang: nil)   // nor the real embeddings: search stays bm25 (tests that want vectors set one)
+    c.figcraftPort = ephemeralPort()   // p1-4: never the shared 47900 (shards starting engines at once raced for it)
     return c
 }
+/// A port the OS gave a loopback `bind(0)` (then closed), never one this process already handed out, and with room
+/// for the engine's +99 scan below 65535.
+/// ponytail: another process can still take it before the engine binds; the engine then scans on (up to +99).
+func ephemeralPort() -> UInt16 {
+    while true {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        precondition(fd >= 0, "socket: \(errno)")
+        var a = sockaddr_in()
+        a.sin_family = sa_family_t(AF_INET); a.sin_port = 0; a.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let ok = withUnsafeMutablePointer(to: &a) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) == 0 && getsockname(fd, $0, &len) == 0 }
+        }
+        close(fd)
+        precondition(ok, "bind(0): \(errno)")
+        let port = UInt16(bigEndian: a.sin_port)
+        if port <= UInt16.max - 99, handedOutPorts.withLock({ $0.insert(port).inserted }) { return port }
+    }
+}
+private let handedOutPorts = Mutex<Set<UInt16>>([])
 private func makeDaemon(_ configure: (inout DaemonConfig) -> Void = { _ in }) throws -> (Daemon, Paths) {
     let paths = Paths(root: URL(fileURLWithPath: "/tmp/collie-\(UUID().uuidString.prefix(8))"))
     var c = testConfig(paths); configure(&c)

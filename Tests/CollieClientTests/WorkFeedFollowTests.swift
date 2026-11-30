@@ -127,6 +127,26 @@ import CollieProtocol
         #expect(WorkFeed.pick([]) == nil)
     }
 
+    /// lf-2: `running` holds every running loop of the paddock (the base's and the bays'), in opening order; one that
+    /// ends leaves it, a new one enters.
+    @Test func runningFollowsLoopsEnteringAndLeaving() async {
+        let d = FakeDaemon(), f = feed(d)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        var bay = work("baia", loop: .running, opened: t0); bay.bayId = UUID()
+        var base = work("base", loop: .running, opened: t0 + 1)
+        d.works = [base, bay, work("outro cercado", paddock: UUID(), loop: .running)]
+        f.follow(paddock: paddock, name: "collie")
+        await f.settled(); #expect(f.running.map(\.id) == [bay.id, base.id])
+
+        base.loop?.state = .finished; d.works = [base, bay]
+        f.workChanged(paddock: paddock, work: base.id)
+        await f.settled(); #expect(f.running.map(\.id) == [bay.id])
+
+        let new = work("nova", loop: .running, opened: t0 + 2); d.works = [base, bay, new]
+        f.workChanged(paddock: paddock, work: new.id)
+        await f.settled(); #expect(f.running.map(\.id) == [bay.id, new.id])
+    }
+
     @Test func switchingPaddockClearsAndIgnoresTheOld() async {
         let d = FakeDaemon(), f = feed(d)
         let other = UUID()

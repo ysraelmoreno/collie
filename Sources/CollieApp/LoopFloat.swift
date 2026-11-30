@@ -50,16 +50,28 @@ enum LoopFloat {
         switch s { case .done: "✔"; case .running: "●"; case .open: "◌"; case .deferred: "–" }
     }
 
-    /// One item per running loop (`WorkFeed` follows one work, so at most one); a finished or stopped loop: none.
-    /// `terminals`: the paddock's terminals on the canvas (`visibleTerminals`).
+    /// One item per running loop of `context` (lf-2): the base tab takes the works outside any bay, a bay's tab that
+    /// bay's, `.todos` all of them (`ContextTab.holds`, the canvas's own rule); a loop of another context is never
+    /// shown, not even as the corner pill. The base's loop comes first (the top of the stack), then `works`' order
+    /// (`WorkFeed.running`: by opening). A finished or stopped loop: none. `terminals`: the tab's terminals on the canvas.
+    static func make(works: [Work], terminals: [TerminalRecord], context: ContextTab) -> [Item] {
+        let mine = works.filter { context.holds($0.bayId) }
+        return (mine.filter { $0.bayId == nil } + mine.filter { $0.bayId != nil }).compactMap { item($0, terminals) }
+    }
+
+    /// One work's item (L5); nil when its loop does not run.
     static func make(work: Work?, terminals: [TerminalRecord]) -> [Item] {
-        guard let w = work, let loop = w.loop, let card = LoopCard.make(work: w, paddock: w.paddockId) else { return [] }
+        make(works: work.map { [$0] } ?? [], terminals: terminals, context: .todos)
+    }
+
+    private static func item(_ w: Work, _ terminals: [TerminalRecord]) -> Item? {
+        guard let loop = w.loop, let card = LoopCard.make(work: w, paddock: w.paddockId) else { return nil }
         let rows = LoopSection.make(work: w, paddock: w.paddockId).rows
         let running = rows.first { $0.state == .running }
         let owner = terminals.first { $0.id == w.terminalId }
-        return [Item(id: w.id, anchor: owner?.id, owner: owner?.name, title: w.title, done: card.done, total: card.total,
-                     current: running?.title, currentId: running?.id, attempt: card.attempt, tries: loop.tries,
-                     phase: card.phase, tasks: rows.map { TaskLine(row: $0) })]
+        return Item(id: w.id, anchor: owner?.id, owner: owner?.name, title: w.title, done: card.done, total: card.total,
+                    current: running?.title, currentId: running?.id, attempt: card.attempt, tries: loop.tries,
+                    phase: card.phase, tasks: rows.map { TaskLine(row: $0) })
     }
 
     static let width: CGFloat = 260
@@ -80,6 +92,24 @@ enum LoopFloat {
             return CGRect(x: margin, y: viewport.height - size.height - margin, width: size.width, height: size.height)
         }
         return CGRect(x: side == .right ? n.maxX : n.minX - size.width, y: n.minY, width: size.width, height: size.height)
+    }
+    /// The space between two stacked floats.
+    static let spacing: CGFloat = 8
+    /// lf-2: the frames of a tab's floats, in `make`'s order (`nodes[i]`, `sides[i]`, `sizes[i]` of item i). Anchored:
+    /// beside its node, below the float placed before at the same node; unanchored: the corner pills, one below the
+    /// other in that order, the last one at the lower-left margin (the first, the base's, on top). None overlap.
+    static func frames(nodes: [CGRect?], sides: [Side], sizes: [CGSize], viewport: CGSize) -> [CGRect] {
+        var out = (0..<sizes.count).map { frame(node: nodes[$0], side: sides[$0], size: sizes[$0], viewport: viewport) }
+        var below: [(node: CGRect, y: CGFloat)] = []   // a node's next free y
+        for i in out.indices {
+            guard let n = nodes[i], sides[i] != .none else { continue }
+            if let k = below.firstIndex(where: { $0.node == n }) { out[i].origin.y = below[k].y; below[k].y = out[i].maxY + spacing }
+            else { below.append((n, out[i].maxY + spacing)) }
+        }
+        let corner = out.indices.filter { nodes[$0] == nil || sides[$0] == .none }
+        var y = viewport.height - margin
+        for i in corner.reversed() { y -= sizes[i].height; out[i].origin.y = y; y -= spacing }
+        return out
     }
     /// The node's side of the float (where the leash is drawn); none: not anchored.
     enum Side: Equatable { case right, left, none }

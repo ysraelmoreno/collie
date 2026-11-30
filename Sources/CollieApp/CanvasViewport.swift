@@ -70,7 +70,7 @@ struct CanvasView: NSViewRepresentable {
     /// choices live in this window's memory only (ephemeral, like the cards).
     private var agentCardHosts: [UUID: AgentCardHost] = [:]
     private var agentCardItems: [AgentCardFloat.Item] = []
-    private var agentCardLoop: LoopFloat.Item?
+    private var agentCardLoops: [LoopFloat.Item] = []
     private var agentCardsExpanded: Set<UUID> = []
     private var agentCardsCollapsed: Set<UUID> = []
     private let minimap: Minimap
@@ -276,10 +276,12 @@ struct CanvasView: NSViewRepresentable {
             v.frame = id == fs ? full : CGRect(origin: canvas.toScreen(f.origin), size: CGSize(width: f.width * zoom, height: f.height * zoom))
             v.setInteractive(interactive)
         }
+        // lf-2: only this tab's loops (the base, one bay, or all), never another context's
         let shownTerminals = client.terminals.filter { shown.contains($0.id) }
-        let loops = fs == nil ? LoopFloat.make(work: client.workFeed.work, terminals: shownTerminals) : []
+        let loops = fs == nil ? LoopFloat.make(works: client.workFeed.running, terminals: shownTerminals, context: tab) : []
         syncLoopFloats(loops)
-        syncAgentCards(fs == nil ? agentCardItems(paddock: current, terminals: shownTerminals) : [], loop: loops.first)
+        // cd3-2: the cards go under the loop floats of their terminal (the loops stay on top)
+        syncAgentCards(fs == nil ? agentCardItems(paddock: current, terminals: shownTerminals) : [], loops: loops)
         syncFullscreenChrome(fs)
         if (canvas.offset, zoom) != lastGrid { lastGrid = (canvas.offset, zoom); needsDisplay = true }
         minimap.viewport = size
@@ -291,9 +293,11 @@ struct CanvasView: NSViewRepresentable {
     // MARK: laço flutuante (L5)
 
     /// Places each float beside its owner's screen frame (it follows the node's moves and zoom); none in fullscreen.
+    /// lf-2: a tab's floats are placed together (`LoopFloat.frames`), so they stack without overlapping.
     private func syncLoopFloats(_ items: [LoopFloat.Item]) {
         let keep = Set(items.map(\.id))
         for (id, h) in loopFloats where !keep.contains(id) { h.removeFromSuperview(); loopFloats[id] = nil }
+        var placed: [(node: CGRect?, side: LoopFloat.Side, id: UUID)] = []
         for item in items {
             let node = item.anchor.flatMap { canvas.displayed($0) }.map {
                 CGRect(origin: canvas.toScreen($0.origin), size: CGSize(width: $0.width * canvas.zoom, height: $0.height * canvas.zoom))
@@ -308,15 +312,19 @@ struct CanvasView: NSViewRepresentable {
                 return h
             }()
             if h.rootView.item != item || h.rootView.side != side { h.rootView = view }
-            let place = { [weak self, weak h] in
-                guard let self, let h else { return }
-                let f = LoopFloat.frame(node: node, side: side, size: h.intrinsicContentSize, viewport: self.bounds.size)
-                if h.frame != f { h.frame = f }
-                self.placeAgentCards()
-            }
-            h.onResize = place
-            place()
+            placed.append((node, side, item.id))
         }
+        let place = { [weak self] in
+            guard let self else { return }
+            let hosts = placed.compactMap { self.loopFloats[$0.id] }
+            guard hosts.count == placed.count else { return }   // a float left: the next sync places the rest
+            let fs = LoopFloat.frames(nodes: placed.map(\.node), sides: placed.map(\.side),
+                                      sizes: hosts.map(\.intrinsicContentSize), viewport: self.bounds.size)
+            for (h, f) in zip(hosts, fs) where h.frame != f { h.frame = f }
+            self.placeAgentCards()   // cd3-2: the cards follow the loops' real frames
+        }
+        for p in placed { loopFloats[p.id]?.onResize = place }
+        place()
     }
 
     // MARK: cards dos agentes (cd3-2)
@@ -331,8 +339,8 @@ struct CanvasView: NSViewRepresentable {
 
     /// Hosts each card beside its creator, under the loop's float of the same terminal (`AgentCardCanvas.place`, with
     /// the float's real size); none in fullscreen.
-    private func syncAgentCards(_ items: [AgentCardFloat.Item], loop: LoopFloat.Item?) {
-        agentCardItems = items; agentCardLoop = loop
+    private func syncAgentCards(_ items: [AgentCardFloat.Item], loops: [LoopFloat.Item]) {
+        agentCardItems = items; agentCardLoops = loops
         let keep = Set(items.map(\.id))
         for (id, h) in agentCardHosts where !keep.contains(id) { h.removeFromSuperview(); agentCardHosts[id] = nil }
         for item in items {
@@ -353,10 +361,18 @@ struct CanvasView: NSViewRepresentable {
 
     private func placeAgentCards() {
         guard !agentCardItems.isEmpty else { return }
-        let loop = agentCardLoop.flatMap { l in loopFloats[l.id].map { (anchor: l.anchor, size: $0.intrinsicContentSize) } }
+        // lf-2: a terminal may have several loop floats stacked (one per running loop of the tab): the cards start under
+        // all of them, so each anchor's loop extent adds up its floats (with the gap between them)
+        var loops: [UUID?: CGSize] = [:]
+        for l in agentCardLoops {
+            guard let h = loopFloats[l.id] else { continue }
+            let s = h.intrinsicContentSize
+            if let prev = loops[l.anchor] { loops[l.anchor] = CGSize(width: max(prev.width, s.width), height: prev.height + LoopFloat.gap + s.height) }
+            else { loops[l.anchor] = s }
+        }
         var sizes: [UUID: CGSize] = [:]
         for (id, h) in agentCardHosts { sizes[id] = h.intrinsicContentSize }
-        let placed = AgentCardCanvas.place(items: agentCardItems, sizes: sizes, loop: loop, node: screenFrame, viewport: bounds.size)
+        let placed = AgentCardCanvas.place(items: agentCardItems, sizes: sizes, loops: loops, node: screenFrame, viewport: bounds.size)
         for (id, p) in placed { if let h = agentCardHosts[id], h.frame != p.frame { h.frame = p.frame } }
     }
 

@@ -9,7 +9,10 @@ import CollieTerminal
 @Suite struct PromptDeliveryTests {
     private final class Writes: @unchecked Sendable {
         private let lock = NSLock(); private var all: [Data] = []
-        func add(_ d: Data) { lock.withLock { all.append(d) } }
+        private var hook: (@Sendable (Data) -> Void)?
+        /// rv-1: called with each write (a test's fake hook answers the Enter).
+        func onAdd(_ f: @escaping @Sendable (Data) -> Void) { lock.withLock { hook = f } }
+        func add(_ d: Data) { lock.withLock { all.append(d); return hook }?(d) }
         var chunks: [String] { lock.withLock { all.map { String(decoding: $0, as: UTF8.self) } } }
     }
 
@@ -34,6 +37,8 @@ import CollieTerminal
         let asks = AskCoordinator(idleQuietSeconds: 1, submitConfirmSeconds: 0.1)
         // a pause in the boot longer than the readiness quiet, then paste mode
         let (id, w) = try await start(asks, preset: .claude, script: "printf booting; sleep 1; printf '\\033[?2004h'; exec cat")
+        // rv-1: no SessionStart is no proof of a submit any more: the fake's UserPromptSubmit answers the Enter
+        w.onAdd { d in if d == Data("\r".utf8) { Task { await asks.promptSubmitted(id) } } }
         let t = Task { try await asks.inject(to: id, prompt: "hi") }
         try await Task.sleep(for: .milliseconds(800))
         #expect(w.chunks.isEmpty)
@@ -75,12 +80,7 @@ import CollieTerminal
         #expect(try await t.value.output == "the answer")
     }
 
-    @Test func withoutHooksNothingIsReportedAsStuck() async throws {
-        let asks = AskCoordinator(idleQuietSeconds: 1, submitConfirmSeconds: 0.2)
-        let (id, _) = try await start(asks, preset: .claude, script: "printf '\\033[?2004h'; exec cat")
-        try await asks.inject(to: id, prompt: "hi")   // no SessionStart seen: can't tell, as written
-        #expect(await asks.isBusy(id))
-    }
+    // rv-1: no SessionStart is no longer taken for a submitted prompt (ReviewSubmitHardeningTests.unhookedPastReadyMaxIsNotTakenForSent)
 
     @Test func taskToAFreshAgentDoesNotAnswerItsDialog() async throws {
         let asks = AskCoordinator(idleQuietSeconds: 1)

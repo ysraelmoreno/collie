@@ -38,6 +38,12 @@ enum AgentCardCanvas {
     /// the view measured, for a card that has to become one. `node`: a terminal's screen frame.
     static func place(items: [AgentCardFloat.Item], sizes: [UUID: CGSize], pills: [UUID: CGSize] = [:],
                       loop: (anchor: UUID?, size: CGSize)?, node: (UUID) -> CGRect?, viewport: CGSize) -> [UUID: Placement] {
+        place(items: items, sizes: sizes, pills: pills, loops: loop.map { [$0.anchor: $0.size] } ?? [:], node: node, viewport: viewport)
+    }
+
+    /// lf-2: each anchor's loop extent (several loop floats of one terminal stack; the cards go under all of them).
+    static func place(items: [AgentCardFloat.Item], sizes: [UUID: CGSize], pills: [UUID: CGSize] = [:],
+                      loops: [UUID?: CGSize], node: (UUID) -> CGRect?, viewport: CGSize) -> [UUID: Placement] {
         var groups: [UUID?: [AgentCardFloat.Item]] = [:]
         var order: [UUID?] = []
         for i in items {
@@ -48,7 +54,7 @@ enum AgentCardCanvas {
         for anchor in order {
             let cards = groups[anchor] ?? []
             let rect = anchor.flatMap(node)
-            let loopSize = loop.flatMap { $0.anchor == anchor ? $0.size : nil }
+            let loopSize = loops[anchor]
             let stacked = AgentCardFloat.stack(node: rect, loop: loopSize,
                                                cards: cards.map { sizes[$0.id] ?? defaultSize },
                                                viewport: viewport, pills: cards.map { pills[$0.id] })

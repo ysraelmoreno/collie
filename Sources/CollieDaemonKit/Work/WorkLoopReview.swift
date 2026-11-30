@@ -526,6 +526,10 @@ extension WorkLoop {
     }
 
     /// P1: the journal detail of the retry when every persona was mute.
+    /// rv-1: the journal detail of one persona's reviewer summoned again because its prompt was not delivered.
+    static func reviewRedoNote(_ persona: String) -> String {
+        tr("persona \(persona): prompt não entregue, revisor refeito uma vez", "persona \(persona): prompt not delivered, reviewer redone once")
+    }
     static var reviewRetryNote: String { tr("todas as personas mudas: revisão repetida uma vez", "all personas mute: review repeated once") }
 
     /// The personas at `before`: the `.md` files of `CommandRouter.personasDir` as committed there.
@@ -580,7 +584,7 @@ extension WorkLoop {
     /// them all. `turn`: seconds each reviewer has, asked once the line counts are read (F2 Y2b: what they took is not
     /// the reviewers') and again once the commit's copy is made (T1 f2fix8: nor is the copy's).
     func review(work: Work, loop: WorkLoopState, task: WorkTask, n: Int, agent: String, before: String, judged: String,
-                evidence: String, configSilenced: String? = nil, agentOpen: Bool = false, turn: @Sendable () async -> Int, _ dir: URL) async -> Reviewed {
+                evidence: String, configSilenced: String? = nil, agentOpen: Bool = false, turn: @escaping @Sendable () async -> Int, _ dir: URL) async -> Reviewed {
         let personas: [Persona]
         let diff = (try? await host.git(["diff", before, judged], in: dir)).flatMap { $0.status == 0 ? $0.stdout : nil } ?? ""
         let paths = (try? await host.git(["diff", "--name-only", "-z", "--no-renames", before, judged], in: dir))
@@ -602,7 +606,7 @@ extension WorkLoop {
         let spec = await specText(task.spec, at: before, dir)
         let budgetOut = Reviewed(outcome: .init(approved: false, reason: Self.reviewBudgetNote, notes: []), line: "", note: "", budgetOut: true)
         let specShown = spec.isEmpty ? tr("(\(Self.noSpec); só o título da tarefa) ", "(\(Self.noSpec); only the task's title) ") + task.title : spec
-        let host = host, check = task.check ?? ""
+        let host = host, check = task.check ?? "", budget = turn
         // F2 Z2: an agent's config the judged agent may write where a reviewer loads it: every reviewer mute, the path said
         let opened = await host.strictWrites()
         let planted = agentOpen ? nil : Self.plantedConfig(above: host.reviewRoot, home: opened.home, opened: opened.paths)
@@ -610,7 +614,7 @@ extension WorkLoop {
         let silenced = configSilenced ?? planted.map { tr("\($0) existe e o agente do laço pode gravá-lo", "\($0) exists and the loop's agent can write it") }
         /// One round of reviewers: fresh folders, one copy, one terminal per persona, all dismissed and their folders gone.
         /// nil: the budget is too short for it (no reviewer summoned).
-        func round() async -> (runs: [(Int, PersonaRun, UUID?)], skipped: [String])? {
+        func round() async -> (runs: [(Int, PersonaRun, UUID?)], skipped: [String], redone: [String])? {
             let before_ = await turn()
             // F2 Z3a: the counts and the spec ate the budget: mute reviewers would be a refusal that is not one (X3)
             if before_ < Swift.min(Self.reviewMinTurn, loop.timeout) { return nil }
@@ -636,7 +640,7 @@ extension WorkLoop {
                 for case let s? in scratch { Self.dropScratch(s) }
                 return nil
             }
-            let runs = await withTaskGroup(of: (Int, PersonaRun, UUID?).self) { g in
+            let ran = await withTaskGroup(of: (Int, PersonaRun, UUID?, Bool).self) { g in
                 for (i, p) in personas.enumerated() {
                     let model = loop.reviewerModel ?? p.model ?? loop.model
                     let as_ = { var l = loop; l.model = model; return l }()
@@ -647,41 +651,57 @@ extension WorkLoop {
                                                     snapshot: snapshot?.path)
                     let name = Self.reviewerName(agent, persona: p.name), cwd = snapshot == nil ? nil : scratch[i]
                     g.addTask {
-                        var id: UUID?
+                        var id: UUID?, redone = false
                         var verdict = Self.mute(p.name, .summonRefused(tr("pasta do revisor não criada", "reviewer folder not created")))
                         if let silenced { verdict.invalid = tr("revisor \(p.name) mudo: \(silenced)", "reviewer \(p.name) mute: \(silenced)") }
                         if let why = snapshotFailed { verdict.invalid = tr("revisor \(p.name) mudo: \(why)", "reviewer \(p.name) mute: \(why)") }
-                        // P1: which of the four ways the reviewer said nothing
-                        do throws(ProtocolError) {
-                            guard let cwd else { throw ProtocolError(code: .internal, message: "no scratch folder") }   // fail closed: mute
-                            // F2 X5: no time left to answer in: mute, and no terminal summoned for nothing
-                            guard turn > 0 else { verdict = Self.mute(p.name, .timedOut(turn)); throw ProtocolError(code: .timeout, message: "no turn left") }
-                            let t: UUID
+                        var turn = turn
+                        // rv-1: a reviewer the prompt never reached is dismissed and summoned again, once, this persona only
+                        for again in [false, true] {
+                            var undelivered = false
+                            // P1: which of the four ways the reviewer said nothing
                             do throws(ProtocolError) {
-                                t = try await AgentNaming.summon(name, taskId: task.id, taken: await host.namesTaken()) { (x: String) async throws(ProtocolError) -> UUID in
-                                    try await host.summonReviewer(name: x, for: work, loop: as_, cwd: cwd)
+                                guard let cwd else { throw ProtocolError(code: .internal, message: "no scratch folder") }   // fail closed: mute
+                                // F2 X5: no time left to answer in: mute, and no terminal summoned for nothing
+                                guard turn > 0 else { verdict = Self.mute(p.name, .timedOut(turn)); throw ProtocolError(code: .timeout, message: "no turn left") }
+                                let t: UUID
+                                do throws(ProtocolError) {
+                                    t = try await AgentNaming.summon(name, taskId: task.id, taken: await host.namesTaken()) { (x: String) async throws(ProtocolError) -> UUID in
+                                        try await host.summonReviewer(name: x, for: work, loop: as_, cwd: cwd)
+                                    }
+                                } catch { verdict = Self.mute(p.name, .summonRefused(error.message)); throw error }
+                                id = t
+                                let text: String
+                                do throws(ProtocolError) { text = try await host.askText(t, prompt: prompt, timeout: .seconds(turn)) } catch {
+                                    verdict = Self.mute(p.name, .of(error, turn: turn))
+                                    undelivered = ReviewMuteCause.of(error, turn: turn) == .promptNotDelivered
+                                    if undelivered, let d = error.message.range(of: "diagnosis:") { verdict.invalid? += " — " + error.message[d.lowerBound...] }
+                                    throw error
                                 }
-                            } catch { verdict = Self.mute(p.name, .summonRefused(error.message)); throw error }
-                            id = t
-                            let text: String
-                            do throws(ProtocolError) { text = try await host.askText(t, prompt: prompt, timeout: .seconds(turn)) } catch {
-                                verdict = Self.mute(p.name, .of(error, turn: turn)); throw error
-                            }
-                            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { verdict = Self.mute(p.name, .emptyText) }
-                            else { verdict = ReviewVerdict.parse(text, persona: p.name, nonce: nonce, lineCounts: lineCounts) }
-                        } catch {}
-                        return (i, PersonaRun(persona: p.name, model: model, approved: verdict.approved, invalid: verdict.invalid, findings: verdict.findings), id)
+                                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { verdict = Self.mute(p.name, .emptyText) }
+                                else { verdict = ReviewVerdict.parse(text, persona: p.name, nonce: nonce, lineCounts: lineCounts) }
+                            } catch {}
+                            // the redo is inside the round's budget: none when too little of it is left
+                            guard !again, undelivered, let old = id, !Task.isCancelled else { break }
+                            let rest = await budget()
+                            guard rest >= Swift.min(Self.reviewMinTurn, loop.timeout) else { break }
+                            await host.dismiss(old)
+                            id = nil; redone = true; turn = rest
+                        }
+                        return (i, PersonaRun(persona: p.name, model: model, approved: verdict.approved, invalid: verdict.invalid, findings: verdict.findings), id, redone)
                     }
                 }
-                var all: [(Int, PersonaRun, UUID?)] = []
+                var all: [(Int, PersonaRun, UUID?, Bool)] = []
                 for await r in g { all.append(r) }
                 return all.sorted { $0.0 < $1.0 }
             }
+            let redone = ran.filter(\.3).map(\.1.persona)
+            let runs = ran.map { ($0.0, $0.1, $0.2) }
             // every reviewer goes, whatever it answered, before the machine moves on
             for case let (_, _, id?) in runs { await host.dismiss(id) }
             // nothing above throws: the folders go whatever happened, a cancelled loop included
             for case let s? in scratch { Self.dropScratch(s) }
-            return (runs, skipped)
+            return (runs, skipped, redone)
         }
         guard let first = await round() else { return budgetOut }
         var runs = first.runs, skipped = first.skipped
@@ -690,6 +710,10 @@ extension WorkLoop {
         func journal(_ rs: [(Int, PersonaRun, UUID?)]) {
             for r in rs { if let why = r.1.invalid { events.append(entry(.reviewerMute, task: task.id, attempt: n, detail: why)) } }
         }
+        func redone(_ personas: [String]) {
+            for p in personas { events.append(entry(.reviewRetried, task: task.id, attempt: n, detail: Self.reviewRedoNote(p))) }
+        }
+        redone(first.redone)
         journal(runs)
         // P1: every persona mute (none deliberately silenced: a retry would be mute the same way) is asked again, once,
         // with fresh reviewers and folders, inside the budget; some mute is a note per persona, no retry
@@ -697,7 +721,7 @@ extension WorkLoop {
         if silenced == nil, !runs.isEmpty, runs.allSatisfy({ $0.1.invalid != nil }), !Task.isCancelled {
             events.append(entry(.reviewRetried, task: task.id, attempt: n, detail: Self.reviewRetryNote))
             firstRound = tr("\n1ª rodada (\(Self.reviewRetryNote)): ", "\n1st round (\(Self.reviewRetryNote)): ") + runs.compactMap(\.1.invalid).joined(separator: "; ")
-            if let again = await round() { (runs, skipped) = again; journal(runs) }
+            if let again = await round() { (runs, skipped) = (again.runs, again.skipped); redone(again.redone); journal(runs) }
             else { firstRound += tr(" (repetição sem orçamento)", " (repeat without budget)") }
         }
         let verdicts = runs.map { PersonaVerdict(persona: $0.1.persona, approved: $0.1.approved, findings: $0.1.findings, invalid: $0.1.invalid) }

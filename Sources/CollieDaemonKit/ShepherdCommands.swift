@@ -112,7 +112,9 @@ extension CommandRouter {
     /// as its folder and its project: never the worktree, so nothing the judged agent committed loads there.
     /// `loopBay` (w3-1, the loop's own; no request carries it): a bay loop's agent, born in that bay's worktree
     /// with its `bayId`, as `summon --bay` puts one (claimed the same: never into a bay being dropped).
-    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil, loopBay: Bay? = nil) async throws -> JSONValue {
+    /// `reviewerBayId` (lf-1, the loop's own; no request carries it): a bay loop's reviewer stands in that bay's context
+    /// (`bayId`) and nothing else: still born in `scratch`, never in the bay's worktree, so the bay is not claimed.
+    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil, loopBay: Bay? = nil, reviewerBayId: UUID? = nil) async throws -> JSONValue {
         let name = try need(r, "name")
         try refuseFree(r)
         try refuseFreeSummoner(me)
@@ -223,7 +225,7 @@ extension CommandRouter {
         var rec = TerminalRecord(id: id, name: name, preset: preset, command: command,
                                  cwd: cwd, isShepherd: false, paddockId: paddockId, projectRoot: root.path)
         if let fl = fieldLane { rec.field = FieldRef(name: name, branch: fl.branch, base: fl.base, path: cwd) }
-        rec.bayId = bayPick?.bay.id
+        rec.bayId = bayPick?.bay.id ?? (scratch != nil ? reviewerBayId : nil)   // lf-1: a bay loop's reviewer in its bay
         rec.model = model
         rec.isShepherd = asShepherd   // before the launch: COLLIE_SHEPHERD and the Shepherd orientation come with the first session
         rec.summonedBy = me.id

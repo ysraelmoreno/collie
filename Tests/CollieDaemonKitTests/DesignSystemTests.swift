@@ -379,8 +379,9 @@ extension DesignCommandTests { @Suite(.serialized) struct DesignSystemTests {
 
     @Test func createAndPublishKeepOneDeadline() async throws {
         let fx = try Fake(); defer { fx.cleanup() }
-        try await withFake(fx, timeoutCap: .seconds(4)) { d, p in
+        try await withFake(fx) { d, p in   // setup uncapped: the first create includes the cold engine start (ci-perf p1-3)
             #expect(try await admin(d, p, "design.system.create", ["name": "Brand", "reason": "base"]).ok)
+            d.router.design.setTimeoutCap(.seconds(4))
             // each step alone fits in 4 s, all together they don't
             try fx.set("slow-library.publishToServer", "2"); try fx.set("slow-file.save", "2.5")
             let t0 = ContinuousClock.now
@@ -818,9 +819,10 @@ extension DesignCommandTests { @Suite(.serialized) struct DesignSystemTests {
 
     @Test func newFileWarnsWhenScopeLockIsHeld() async throws {
         let fx = try Fake(); defer { fx.cleanup() }
-        try await withFake(fx, timeoutCap: .seconds(2)) { d, p in
+        try await withFake(fx) { d, p in   // setup uncapped: the first create includes the cold engine start (ci-perf p1-3)
             #expect(try await admin(d, p, "design.system.create", ["name": "A", "reason": "r"]).ok)
             #expect(try await use(d, p, "A").ok)
+            d.router.design.setTimeoutCap(.seconds(2))
             try await d.router.lockDesignScopes(.now + .seconds(1))   // a scope change in flight, held for the rest of the test
             let warning = JSONValue.string("design systems are changing; library not enabled — run design.system.use again or retry")
             let n = try await admin(d, p, "design.new", ["name": "N"])

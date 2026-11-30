@@ -16,7 +16,7 @@ private func term(_ id: UUID, _ name: String) -> TerminalRecord {
 private func spec(_ nodes: String, title: String = "T") -> String { #"{"v":1,"kind":"card","title":"\#(title)","nodes":[\#(nodes)]}"# }
 private let textNode = #"{"id":"t","type":"text","text":"oi"}"#
 private func frame(_ by: UUID, at s: Double, name: String = "agente", spec raw: String = spec(textNode), id: UUID = UUID()) -> AgentCardFrame {
-    AgentCardFrame(id: id, createdBy: by, creatorName: name, paddock: pad, createdAt: t0.addingTimeInterval(s), spec: raw)
+    AgentCardFrame(id: id, createdBy: by, creatorName: name, paddock: pad, createdAt: Date(timeIntervalSince1970: t0.timeIntervalSince1970 + s), spec: raw)
 }
 private func item(_ raw: String) throws -> AgentCardFloat.Item {
     try #require(AgentCardFloat.make(frames: [frame(alpha, at: 0, spec: raw)], terminals: [term(alpha, "a")], expanded: []).first)

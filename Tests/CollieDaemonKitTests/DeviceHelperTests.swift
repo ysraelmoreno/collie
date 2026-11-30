@@ -606,17 +606,22 @@ extension DeviceHelperTests {
         srv.set(nodes: tabsAndPassword)
         let fx = try Svc(srv)
         let h = await fx.ready()
+        // p1-2: under CI load the first `hello` can fail fast (not by timeout): `fallback`, and `recover` retries only
+        // after `retrySchedule[0]` (2 s). Wait for `ready` (each poll is the `recover` a device command does) before
+        // reading the screen; the status, with the fallback's reason, goes in every message.
+        let isReady = await waitFor(10) { await h.recover(); return await h.state == .ready }
+        let why = "\(await h.status)"
+        try #require(isReady, "helper never ready: \(why); adb: \(fx.adb)")
         let ui = obj(try await fx.run("device.ui", ["timing": .bool(true)]))
-        let why = await h.status   // c11-1: the fallback's reason, should the helper not be read
         guard case .string(let tree)? = ui["tree"] else { Issue.record("\(ui) \(why)"); await fx.cleanup(); return }
-        #expect(tree.contains("[e1] TextView \"Combos\" id=combos (250,1050) clickable"), "\(tree)")   // the empty root dropped, as uiautomator
+        #expect(tree.contains("[e1] TextView \"Combos\" id=combos (250,1050) clickable"), "\(tree) \(why)")   // the empty root dropped, as uiautomator
         #expect(obj(ui["timingMs"])["source"] == .string("helper"), "helper status: \(why); adb: \(fx.adb)")
         let screen = obj(try await fx.run("device.screen", ["timing": .bool(true)]))
-        #expect(obj(screen["timingMs"])["source"] == .string("helper"))
-        guard case .array(let tabs)? = screen["tabs"], case .array(let fields)? = screen["fields"] else { Issue.record("\(screen)"); await fx.cleanup(); return }
-        #expect(obj(tabs.first)["state"] == .array([.string("selected")]))
-        #expect(obj(fields.first)["state"] == .array([.string("focused"), .string("password")]))
-        #expect(!fx.adb.contains { $0.contains("uiautomator") }, "\(fx.adb)")
+        #expect(obj(screen["timingMs"])["source"] == .string("helper"), "\(why)")
+        guard case .array(let tabs)? = screen["tabs"], case .array(let fields)? = screen["fields"] else { Issue.record("\(screen) \(why)"); await fx.cleanup(); return }
+        #expect(obj(tabs.first)["state"] == .array([.string("selected")]), "\(why)")
+        #expect(obj(fields.first)["state"] == .array([.string("focused"), .string("password")]), "\(why)")
+        #expect(!fx.adb.contains { $0.contains("uiautomator") }, "\(fx.adb) \(why)")
         await fx.cleanup()
     }
 

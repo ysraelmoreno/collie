@@ -14,7 +14,7 @@ private func term(_ id: UUID, _ name: String) -> TerminalRecord {
     TerminalRecord(id: id, name: name, preset: .shell, command: nil, cwd: "/tmp", isShepherd: false)
 }
 private func frame(_ by: UUID, at s: Double) -> AgentCardFrame {
-    AgentCardFrame(id: UUID(), createdBy: by, creatorName: "agente", paddock: pad, createdAt: t0.addingTimeInterval(s),
+    AgentCardFrame(id: UUID(), createdBy: by, creatorName: "agente", paddock: pad, createdAt: Date(timeIntervalSince1970: t0.timeIntervalSince1970 + s),
                    spec: #"{"v":1,"kind":"card","title":"T","nodes":[{"id":"t","type":"text","text":"oi"}]}"#)
 }
 private func field(_ id: String, _ kind: AgentCardNode.FormField.Kind, required: Bool = false) -> AgentCardNode.FormField {

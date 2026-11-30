@@ -57,7 +57,7 @@ enum PreferencePage: String, CaseIterable {
         case .diagnostico: "diagnóstico conexão conectado desconectado ram rss processo painéis contadores status diagnostics connection connected disconnected process panels counters"
         case .terminal: "terminal fonte tamanho google fonts baixar família font size download family"
         case .atualizacoes: "atualização atualizar versão nova instalar pular github release dmg voltar anterior update upgrade version new install skip rollback previous"
-        case .desenho: "onde desenhar prévia figcraft perguntar sandbox aberto estrito pastor motor baixar instalar remover atualizar reinstalar where to draw preview ask open strict shepherd engine download install remove update reinstall"
+        case .desenho: "onde desenhar prévia figcraft perguntar sandbox aberto estrito pastor motor baixar instalar remover atualizar reinstalar where to draw preview ask open strict shepherd engine download install remove update reinstall comentários comentar avisar agente comments notify agent"
         case .lacos: "laço laços loop cartão aprovar aprovação confiar cercado revogar autônomo work run loops card approve approval trust paddock revoke autonomous"
         case .memoria: "memória aprendizado aviso notificação correção cursor consulta início confiar editada fora curador provedor claude modelo limite consentimento testar memory learning notice notification correction lookup start trust edited outside curator provider model limit consent test"
         case .plugins: "plug-ins extensões extensions"

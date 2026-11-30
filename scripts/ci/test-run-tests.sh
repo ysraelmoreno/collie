@@ -6,13 +6,15 @@ R="$PWD/scripts/ci/run-tests.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# the fake: `test list` prints $T/list; a run appends its args to $T/args and prints $T/out-<first suite filtered>
+# the fake: `test list` prints $T/list; a run appends its args to $T/args and prints $T/out-<last suite filtered>, or
+# $T/out-<suite>.<n> when there is one for this run's n-th process (the quarantine lane's re-runs)
 cat > "$T/swift" <<'EOF'
 #!/bin/bash
 [ "$2" = list ] && { cat "$FAKE/list"; exit 0; }
 echo "$*" >> "$FAKE/args"
 f=$(sed -E 's/.*--filter \^([^ /]*)\/.*/\1/; s/\\//g' <<< "$*")
-cat "$FAKE/out-$f"
+n=$(wc -l < "$FAKE/args" | tr -d ' ')
+if [ -e "$FAKE/out-$f.$n" ]; then cat "$FAKE/out-$f.$n"; else cat "$FAKE/out-$f"; fi
 ev=$(sed -nE 's/.*--event-stream-output-path ([^ ]*).*/\1/p' <<< "$*")
 [ -n "$ev" ] && [ -e "$FAKE/events-$f" ] && cp "$FAKE/events-$f" "$ev"
 # a hang: leaves a child in its group and an adb in a session of its own (as adb start-server does), then never ends
@@ -24,11 +26,12 @@ fi
 exit "$(cat "$FAKE/rc-$f" 2>/dev/null || echo 0)"
 EOF
 chmod +x "$T/swift"; cp /bin/sleep "$T/adb"
-export SWIFT="$T/swift" FAKE="$T" SKIP_FILE="$T/skip" SHARDS=2
+export SWIFT="$T/swift" FAKE="$T" SKIP_FILE="$T/skip" FLAKY_FILE="$T/flaky" SHARDS=2 DURATIONS_FILE="$T/dur"
+: > "$T/dur"; printf '# the quarantine, empty\n' > "$T/flaky"
 printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.S2/d()\nA.S2/e()\n' > "$T/list"
 printf '# comment\n\n^A\\.S2/e\\(\\)  # needs a GPU\n' > "$T/skip"
 pass() { printf '◇ Test run started.\n✔ Test run with %s tests in 1 suite passed after 1.0 seconds.\n' "$1"; }
-run() { rm -f "$T/args"; set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e; rm -rf "$T/o"; }
+run() { rm -f "$T/args"; rm -rf "$T/o"; set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e; }
 ok() { pass 3 > "$T/out-A.S1"; pass 1 > "$T/out-A.S2"; rm -f "$T"/rc-* "$T"/hang-*; }
 alive() { [ -s "$T/$1" ] && kill -0 "$(cat "$T/$1")" 2>/dev/null; }
 
@@ -98,6 +101,146 @@ printf '' > "$T/skip"; printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.f()\n' > "$T/list
 SHARDS=1 run; [ "$rc" = 0 ] || fail "a free test function must run: $(cat "$T/err")"
 grep -qF -- '--filter ^A\.f\(\)' "$T/args" || fail "free function filtered by its escaped id: $(cat "$T/args")"
 ! grep -qF -- 'A\.f\(\)/' "$T/args" || fail "no trailing / on a free function: $(cat "$T/args")"
+
+# p1-1 (a) LPT by DURATIONS_FILE: a giant suite goes alone, the rest share the other shard
+printf '' > "$T/skip"; rm -f "$T"/rc-* "$T"/hang-*
+printf 'B.Big/t()\nB.a/t()\nB.b/t()\nB.c/t()\nB.d/t()\n' > "$T/list"
+printf '# suite\tseconds\ttests\nB.Big\t100\t1\nB.a\t10\t1\nB.b\t10\t1\nB.c\t10\t1\nB.d\t10\t1\n' > "$T/dur"
+pass 1 > "$T/out-B.Big"; pass 4 > "$T/out-B.d"  # the fake answers by the last suite filtered
+run; [ "$rc" = 0 ] || fail "LPT run should pass: $(cat "$T/err")"
+[ "$(cat "$T/o/suites-0.txt")" = "B.Big" ] || fail "the giant suite goes alone: $(cat "$T/o/suites-0.txt")"
+[ "$(tr '\n' ' ' < "$T/o/suites-1.txt")" = "B.a B.b B.c B.d " ] || fail "the rest by name on the other shard: $(cat "$T/o/suites-1.txt")"
+[ "$(cat "$T/o/weight-0.txt") $(cat "$T/o/weight-1.txt")" = "100.0 40.0" ] || fail "weights per shard"
+# (c) count-N.txt is the number of tests, and they add up to the run
+[ "$(cat "$T/o/count-0.txt") $(cat "$T/o/count-1.txt")" = "1 4" ] || fail "count-N is tests, not weight"
+[ $(( $(cat "$T/o/count-0.txt") + $(cat "$T/o/count-1.txt") )) = "$(wc -l < "$T/o/run.txt" | tr -d ' ')" ] || fail "counts add up"
+# balanced: with 12 equal suites of 1 s and 5 of 3 s on 3 shards, the heaviest is at most one biggest suite over the mean
+: > "$T/list"; : > "$T/dur"
+for k in $(seq 10 21); do echo "E.s$k/t()" >> "$T/list"; printf 'E.s%s\t1\t1\n' "$k" >> "$T/dur"; done
+for k in 1 2 3 4 5; do echo "E.g$k/t()" >> "$T/list"; printf 'E.g%s\t3\t1\n' "$k" >> "$T/dur"; done
+SHARDS=3 run
+max=$(cat "$T"/o/weight-*.txt | sort -g | tail -1); [ "$(awk -v m="$max" 'BEGIN { print (m <= 27 / 3 + 3) }')" = 1 ] || fail "LPT within one suite of the mean: $max"
+
+# (b) a suite missing from DURATIONS_FILE weighs max(1, tests * 0.7)
+printf 'C.x/t%s()\n' $(seq 1 30) > "$T/list"; printf 'C.y/t()\nC.z/t()\n' >> "$T/list"
+printf 'C.y\t20\t1\n' > "$T/dur"
+SHARDS=3 run
+[ "$(cat "$T"/o/weight-*.txt | sort -g | tr '\n' ' ')" = "1.0 20.0 21.0 " ] || fail "unknown suite weight: $(cat "$T"/o/weight-*.txt)"
+grep -qx C.x "$T/o/suites-0.txt" || fail "30 unknown tests (21 s) outweigh 20 s"
+
+# (d) SHARDS defaults to 4 (p2-1)
+printf 'D.s%s/t()\n' 1 2 3 4 5 6 7 > "$T/list"; : > "$T/dur"
+(unset SHARDS; run; ls "$T"/o/count-*.txt | wc -l | tr -d ' ' > "$T/nshards")
+[ "$(cat "$T/nshards")" = 4 ] || fail "SHARDS defaults to 4: $(cat "$T/nshards")"
+
+# (e) durations.tsv and summary.md are written, also when a shard fails; (f) CI_TEST_PARALLEL=1 drops --no-parallel
+printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.S2/d()\n' > "$T/list"; ok
+printf '{"kind":"event","payload":{"instant":{"absolute":10.0},"kind":"testStarted","testID":"A.S1\\/a()\\/x.swift:1:1"}}\n{"kind":"event","payload":{"instant":{"absolute":10.0},"kind":"testStarted","testID":"A.S1"}}\n{"kind":"event","payload":{"instant":{"absolute":15.5},"kind":"testEnded","testID":"A.S1\\/a()\\/x.swift:1:1"}}\n' > "$T/events-A.S1"
+echo 1 > "$T/rc-A.S2"
+CI_TEST_PARALLEL=1 run; rm -f "$T/events-A.S1"
+[ "$rc" = 1 ] || fail "the failing shard still fails"
+grep -qx $'A.S1\t5.5\t1' "$T/o/durations.tsv" || fail "durations.tsv per suite: $(cat "$T/o/durations.tsv")"
+grep -q '^#' "$T/o/durations.tsv" || fail "durations.tsv has the comment line"
+grep -qF '| 5.5 | `A.S1/a()/x.swift:1:1` |' "$T/o/summary.md" || fail "summary lists the slowest: $(cat "$T/o/summary.md")"
+grep -q '^| 0 | 3 | ' "$T/o/summary.md" && grep -q 'Soma: ' "$T/o/summary.md" || fail "summary has the shards and the sum"
+! grep -q -- '--no-parallel' "$T/args" || fail "CI_TEST_PARALLEL=1 drops --no-parallel"
+ok; run; grep -q -- '--no-parallel' "$T/args" || fail "without CI_TEST_PARALLEL it stays serial"
+[ -s "$T/o/summary.md" ] && [ -e "$T/o/durations.tsv" ] || fail "report on a passing run"
+
+# update-durations.sh: from the event streams, sorted by seconds desc
+mkdir -p "$T/logs"; printf '%s\n' \
+ '{"kind":"event","payload":{"instant":{"absolute":1},"kind":"testStarted","testID":"M.A\/f()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":3},"kind":"testEnded","testID":"M.A\/f()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":1},"kind":"testStarted","testID":"M.B\/g()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":9},"kind":"testEnded","testID":"M.B\/g()\/x.swift:1:1"}}' > "$T/logs/shard-0.jsonl"
+DEST="$T/new.tsv" scripts/ci/update-durations.sh "$T/logs" > /dev/null || fail "update-durations.sh"
+[ "$(grep -v '^#' "$T/new.tsv" | tr '\t\n' ', ')" = "M.B,8.0,1 M.A,2.0,1 " ] || fail "update-durations output: $(cat "$T/new.tsv")"
+
+# p2-1 the quarantine (ci-flaky.txt): a() and d() are in it
+printf '' > "$T/skip"; : > "$T/dur"; rm -f "$T"/rc-* "$T"/hang-* "$T"/out-*
+printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.S2/d()\nA.S2/e()\n' > "$T/list"
+printf '# q\n^A\\.S1/a\\(\\)  # run 111: slow\n^A\\.S2/d\\(\\)  # run 222: order\n' > "$T/flaky"
+pt() { printf '✔ Test %s passed after 0.1 seconds.\n' "$@"; }
+ft() { printf '✘ Test %s recorded an issue at x.swift:1:1: boom\n' "$@"; }
+# (a) the required lane skips them: not in any --filter, passed as --skip, not counted
+pass 2 > "$T/out-A.S1"; pass 1 > "$T/out-A.S2"
+run; [ "$rc" = 0 ] || fail "required lane without the quarantine passes: $(cat "$T/err")"
+grep -qF -- '--skip ^A\.S1/a\(\)' "$T/args" && grep -qF -- '--skip ^A\.S2/d\(\)' "$T/args" || fail "quarantine passed as --skip: $(cat "$T/args")"
+! grep -qF -- '--filter ^A\.S1/a' "$T/args" && ! grep -qF -- '--filter ^A\.S2/d' "$T/args" || fail "no --filter for a quarantined test"
+! grep -qx 'A.S1/a()' "$T/o/run.txt" && ! grep -qx 'A.S2/d()' "$T/o/run.txt" || fail "quarantined tests not in run.txt"
+[ ! -e "$T/o/flaky-summary.md" ] || fail "the required lane writes no flaky summary"
+# (b) CI_LANE=flaky runs only the entries, in 1 process; all pass on the 1st run
+{ pt 'a()' 'd()'; pass 2; } > "$T/out-A.S2"
+CI_LANE=flaky run; [ "$rc" = 0 ] || fail "quarantine lane passes: $(cat "$T/err")"
+[ "$(wc -l < "$T/args")" -eq 1 ] || fail "one process when all pass: $(cat "$T/args")"
+grep -qF -- '--filter ^A\.S1/a\(\)' "$T/args" && grep -qF -- '--filter ^A\.S2/d\(\)' "$T/args" || fail "quarantine lane filters its entries: $(cat "$T/args")"
+! grep -qF -- '--filter ^A\.S1/b' "$T/args" && ! grep -qF -- '--filter ^A\.S1/ ' "$T/args" && ! grep -qF -- '--skip ' "$T/args" || fail "only the entries run: $(cat "$T/args")"
+grep -q -- '--no-parallel' "$T/args" || fail "the quarantine lane is serial"
+grep -qF '| `A.S1/a()` | passou na 1a |' "$T/o/flaky-summary.md" || fail "summary per test: $(cat "$T/o/flaky-summary.md")"
+# (c) a() fails on the 1st run and passes on the 2nd: "passou na repeticao", exit 0; the re-run filters only a()
+{ ft 'a()'; pt 'd()'; } > "$T/out-A.S2.1"; pt 'a()' > "$T/out-A.S1.2"
+CI_LANE=flaky run; rm -f "$T"/out-*.[0-9]
+[ "$rc" = 0 ] || fail "a retried pass exits 0: $(cat "$T/err")"
+[ "$(wc -l < "$T/args")" -eq 2 ] || fail "one re-run: $(cat "$T/args")"
+[ "$(sed -n 2p "$T/args" | grep -o -- '--filter [^ ]*' | tr '\n' ' ')" = '--filter ^A\.S1/a\(\) ' ] || fail "the re-run is only a(): $(cat "$T/args")"
+grep -qF '| `A.S1/a()` | passou na repeticao |' "$T/o/flaky-summary.md" && grep -qF '| `A.S2/d()` | passou na 1a |' "$T/o/flaky-summary.md" || fail "retry reported: $(cat "$T/o/flaky-summary.md")"
+# (d) d() fails every time: "falhou sempre", 3 runs, and the lane still exits 0
+{ pt 'a()'; ft 'd()'; } > "$T/out-A.S2"; ft 'd()' > "$T/out-A.S2.2"; ft 'd()' > "$T/out-A.S2.3"
+CI_LANE=flaky run; rm -f "$T"/out-*.[0-9]
+[ "$rc" = 0 ] || fail "always failing is informative, exit 0: $(cat "$T/err")"
+[ "$(wc -l < "$T/args")" -eq 3 ] || fail "1st run and 2 re-runs: $(cat "$T/args")"
+grep -qF '| `A.S2/d()` | falhou sempre |' "$T/o/flaky-summary.md" || fail "always failed reported: $(cat "$T/o/flaky-summary.md")"
+# a hang in the lane is killed by the watchdog and counts as a failure, still exit 0
+: > "$T/out-A.S2"; touch "$T/hang-A.S2"; CI_SHARD_TIMEOUT=1 CI_LANE=flaky run; rm -f "$T/hang-A.S2"
+[ "$rc" = 0 ] && grep -qF '| `A.S1/a()` | falhou sempre |' "$T/o/flaky-summary.md" || fail "hung lane: rc $rc $(cat "$T/o/flaky-summary.md" 2>/dev/null)"
+# (e) an entry matching no test, or with no reason, fails in either lane, before running anything
+printf '^A\\.S9/x\\(\\)  # run 333: gone\n' > "$T/flaky"
+run; [ "$rc" != 0 ] || fail "stale quarantine entry fails the required lane"; grep -q "flaky: .* matches no test" "$T/err" || fail "says stale: $(cat "$T/err")"
+[ ! -e "$T/args" ] || fail "nothing runs on a stale quarantine"
+CI_LANE=flaky run; [ "$rc" != 0 ] || fail "stale quarantine entry fails the quarantine lane"
+printf '^A\\.S1/a\\(\\)\n' > "$T/flaky"
+CI_LANE=flaky run; [ "$rc" != 0 ] || fail "entry without reason fails the quarantine lane"; grep -q "no reason" "$T/err" || fail "says no reason"
+printf '# the quarantine, empty\n' > "$T/flaky"
+
+# p2-2 the final line with ━ (U+2501), a run with a known issue (run 46311838106 failed a shard that had passed)
+printf '' > "$T/skip"; : > "$T/dur"; rm -f "$T"/rc-* "$T"/hang-* "$T"/out-* "$T"/events-*
+printf 'A.S1/a()\nA.S1/b()\nA.S1/c()\nA.S2/d()\n' > "$T/list"
+known() { printf '◇ Test run started.\n━ Test run with %s tests in 1 suite %s after 1.0 seconds with 1 known issue%s.\n' "$1" "$2" "${3:-}"; }
+# (a) passed with a known issue, N as given: the shard passes and the run exits 0
+ok; known 3 passed > "$T/out-A.S1"
+run; [ "$rc" = 0 ] || fail "━ passed with a known issue must pass: $(cat "$T/err")"
+grep -q "shard 0 ok: 3 testes" "$T/stdout" || fail "━ shard ok: $(cat "$T/stdout")"
+# (b) failed with a known issue: still fails
+ok; known 3 failed ' and 2 issues' > "$T/out-A.S1"
+run; [ "$rc" = 1 ] || fail "━ failed must fail"; grep -qF "━ Test run with 3 tests in 1 suite failed" "$T/err" || fail "names the failed line: $(cat "$T/err")"
+# (c) ━ with N other than given: fails
+ok; known 2 passed > "$T/out-A.S1"
+run; [ "$rc" = 1 ] || fail "━ with the wrong count must fail"; grep -q "ran 2 tests, expected 3" "$T/err" || fail "names the counts: $(cat "$T/err")"
+# the quarantine lane reads ━ too: a test that passed with a known issue "passou na 1a"
+printf '^A\\.S1/a\\(\\)  # run 444: known\n' > "$T/flaky"
+printf '━ Test a() passed after 0.1 seconds with 1 known issue.\n' > "$T/out-A.S1"
+CI_LANE=flaky run; grep -qF '| `A.S1/a()` | passou na 1a |' "$T/o/flaky-summary.md" || fail "━ in the quarantine lane: $(cat "$T/o/flaky-summary.md")"
+printf '# the quarantine, empty\n' > "$T/flaky"
+# (d) a big tests.tsv (5000 tests, well past the pipe buffer): summary.md is written, no exit 2, no "Broken pipe"
+awk 'BEGIN { for (k = 1; k <= 5000; k++) {
+    printf "{\"kind\":\"event\",\"payload\":{\"instant\":{\"absolute\":1},\"kind\":\"testStarted\",\"testID\":\"A.S1\\/t%d()\\/x.swift:1:1\"}}\n", k
+    printf "{\"kind\":\"event\",\"payload\":{\"instant\":{\"absolute\":%d},\"kind\":\"testEnded\",\"testID\":\"A.S1\\/t%d()\\/x.swift:1:1\"}}\n", 1 + k, k } }' > "$T/events-A.S1"
+ok; run; rm -f "$T/events-A.S1"
+[ "$rc" = 0 ] || fail "a big run exits 0, not $rc: $(cat "$T/err")"
+! grep -q 'Broken pipe' "$T/err" || fail "Broken pipe: $(cat "$T/err")"
+[ "$(wc -l < "$T/o/tests.tsv")" -ge 200 ] || fail "tests.tsv is big: $(wc -l < "$T/o/tests.tsv")"
+[ "$(grep -c '^| [0-9.]* | `A.S1/t' "$T/o/summary.md")" = 30 ] || fail "summary has the 30 slowest: $(cat "$T/o/summary.md")"
+grep -qF '| 5000.0 | `A.S1/t5000()/x.swift:1:1` |' "$T/o/summary.md" || fail "slowest first: $(cat "$T/o/summary.md")"
+# (e) the report fails on purpose (no writable tests.tsv or summary.md): the shards passed, so the run still exits 0
+ok; rm -f "$T/args"; rm -rf "$T/o"; mkdir -p "$T/o/tests.tsv" "$T/o/summary.md"
+set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e
+[ "$rc" = 0 ] || fail "a failed report keeps the shards' verdict (0), got $rc: $(cat "$T/err")"
+grep -q "the report .* failed; the verdict above stands" "$T/err" || fail "warns about the report: $(cat "$T/err")"
+grep -q "all shards passed" "$T/stdout" || fail "still says all passed"
+# and a failing shard with a failed report still fails (1)
+echo 1 > "$T/rc-A.S2"; rm -rf "$T/o"; mkdir -p "$T/o/tests.tsv" "$T/o/summary.md"
+set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e; rm -f "$T/rc-A.S2"
+[ "$rc" = 1 ] || fail "a failed shard with a failed report exits 1, got $rc"
 
 # an empty list (the build or discovery broke) fails
 printf '' > "$T/skip"; : > "$T/list"

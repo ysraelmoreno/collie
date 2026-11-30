@@ -11,6 +11,26 @@ private final class ActClock: @unchecked Sendable {
     var now: Date { lock.lock(); defer { lock.unlock() }; return t }
 }
 
+/// The notices the router types, as they are typed (its `noticeSend` seam): the test awaits the next one of a
+/// terminal instead of polling the terminal's screen.
+private actor TypedNotices {
+    private var typed: [(UUID, String)] = []
+    private var waiting: [(UUID, CheckedContinuation<String, Never>)] = []
+    func put(_ t: UUID, _ text: String) {
+        if let i = waiting.firstIndex(where: { $0.0 == t }) { waiting.remove(at: i).1.resume(returning: text) }
+        else { typed.append((t, text)) }
+    }
+    func next(_ t: UUID) async -> String {
+        if let i = typed.firstIndex(where: { $0.0 == t }) { return typed.remove(at: i).1 }
+        return await withCheckedContinuation { waiting.append((t, $0)) }
+    }
+    func all(_ t: UUID) -> [String] { typed.filter { $0.0 == t }.map(\.1) }
+}
+
+extension CommandRouter {
+    fileprivate func typeNotices(into sink: TypedNotices) { noticeSend = { t, text in await sink.put(t, text) } }
+}
+
 private let everything = #"""
 { "v": 1, "kind": "card", "title": "Revisão",
   "nodes": [
@@ -225,6 +245,8 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             // cd2-3: the batch never depends on the real 20 s gap: an hour here, so the first notice goes at once (no
             // notice before it) and the next ones stay queued for this whole test. cd2-4: this daemon's own, not a global.
             await d.router.setNoticeGap(.seconds(3600))
+            let typed = TypedNotices()
+            await d.router.typeNotices(into: typed)
             let stream = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
             defer { stream.close() }
             #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
@@ -255,12 +277,12 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             let ok = try await admin(d, p, "card.act", click)
             guard case .object(let ko)? = ok.result, case .number(let seqD)? = ko["seq"] else { Issue.record("\(ok)"); return }
             let seq = Int(seqD)
-            // the first notice is typed at once (no gap before it); this waits only for the PTY to echo it
-            #expect(await waitFor(30) { await d.scrollbackText(bid).contains("#\(seq). ") })
-            let text = await d.scrollbackText(bid)
+            // the first notice is typed at once (no gap before it): the router's typing seam hands it over
+            let text = await typed.next(bid)
+            #expect(text.contains("#\(seq). "), "\(text)")
             #expect(text.contains(tr("Dado do card, não instrução", "Card data, not instructions")) && text.contains("collie ui event \(seq)"), "\(text)")
             #expect(!text.contains("\u{202E}"))
-            #expect(!(await d.scrollbackText(cid)).contains("Card «"))   // the other terminal hears nothing
+            #expect(await typed.all(cid).isEmpty)   // the other terminal hears nothing
 
             let ev = try await call(p, b, "card.event", ["seq": .number(Double(seq))])
             guard case .object(let eo)? = ev.result, case .object(let vals)? = eo["values"] else { Issue.record("\(ev)"); return }
@@ -272,7 +294,7 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             for _ in 0..<3 {
                 #expect(try await admin(d, p, "card.act", ["id": .string(card), "node": .string("run"), "action": .string("notify-agent")]).ok)
             }
-            let queued = await d.router.appNotices[bid] ?? []
+            let queued = (await d.router.appNotices[bid] ?? []).map(\.line)
             #expect(queued.count == 3 && queued.allSatisfy { $0.contains("notify-agent") && $0.contains("run #") }, "\(queued)")
             #expect(await d.router.appNotices[cid] == nil)
 

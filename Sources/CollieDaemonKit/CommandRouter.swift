@@ -197,7 +197,13 @@ actor CommandRouter {
     var appSessionAllows: [AppSessionAllow] = []
     /// Slice 2: SSE subscriptions by panel; app-event notices waiting per terminal, and when each terminal got its last.
     var appStreams: [UUID: AppStream] = [:]
-    var appNotices: [UUID: [String]] = [:]
+    var appNotices: [UUID: [PaddockApps.TerminalNotice]] = [:]
+    /// cm-1 test seams for `terminalNotice`: the wait before typing (nil: `noticeGap` since the last, then out of turn) and
+    /// the typing itself (nil: `asks.inject`). Tests set fakes; production never does.
+    var noticeWait: (@Sendable (UUID) async -> Void)?
+    var noticeSend: (@Sendable (UUID, String) async throws -> Void)?
+    /// cm-1 "Avisar o agente quando eu comentar" (`admin.comments`, Collie-wide); off: comments reach it on its next prompt.
+    var commentsNotifyAgent = true
     /// `since=last` of app reads: per terminal, paddock, app and command, the last item of each list it read (memory only).
     var appReadCursors: [String: [String: JSONValue]] = [:]
     var appNoticeAt: [UUID: ContinuousClock.Instant] = [:]
@@ -306,7 +312,8 @@ actor CommandRouter {
             return ["figcraft-server", "figcraft-cli"].allSatisfy { signed(e.dir.appendingPathComponent("bin/\($0)"), $0, pin.teamId) }
         }
         let figcraft = FigcraftServer(engine: resolve, state: engineState, verify: verify,
-            dataDir: config.paths.root.appendingPathComponent("design/server"), runDir: config.paths.runDir)
+            dataDir: config.paths.root.appendingPathComponent("design/server"), runDir: config.paths.runDir,
+            port: config.figcraftPort ?? 47900)   // FigcraftServer's default
         self.figcraft = figcraft
         self.design = DesignService(server: figcraft, root: config.paths.root,
                                     runDir: config.paths.runDir, idle: config.designIdle,
@@ -373,6 +380,7 @@ actor CommandRouter {
         if config.setsProcessLanguage { L10n.set(language) }
         self.sandboxPref = settings.terminalSandbox
         self.googleFonts = settings.googleFonts ?? true
+        self.commentsNotifyAgent = settings.commentsNotifyAgent ?? true
         if sandboxPref == nil, let w = workspace.terminalSandbox {
             sandboxPref = w
             var s = settings; s.terminalSandbox = w
@@ -1045,6 +1053,7 @@ actor CommandRouter {
             return .object([:])
         case "admin.sandbox": return try await setSandboxMode(str(r, "mode"))
         case "admin.fonts": return try setGoogleFonts(str(r, "download"))
+        case "admin.comments": return try setCommentsNotify(str(r, "notify"))
         case "admin.paddock.trust-loops": return try await trustLoops(r)
         case "admin.paddock.auto-pin": return try await autoPinCommand(r)
         case "admin.bay.cards": return await bayCards()

@@ -126,8 +126,7 @@ extension CommandRouter {
     /// events' batch (at most one notice per the router's `noticeGap`).
     func cardNotice(_ e: AgentCards.Event) {
         guard let t = ws.terminals.first(where: { $0.id == e.creator }), CommandRouter.isAgent(t) else { return }
-        appNotices[t.id, default: []].append(AgentCards.noticeLine(e))
-        if appNotices[t.id]?.count == 1 { Task { await flushAppNotices(t.id) } }
+        terminalNotice(t.id, PaddockApps.TerminalNotice(kind: .card, line: AgentCards.noticeLine(e)))
     }
 
     static func cardRow(_ c: AgentCards.Card) -> JSONValue {

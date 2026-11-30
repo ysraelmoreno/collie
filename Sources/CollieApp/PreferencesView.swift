@@ -94,6 +94,7 @@ struct PreferencesView: View {
     @State private var designFirst = DesignFirst.artifact
     @State private var sandboxMode = SandboxMode.open
     @State private var googleFonts = true
+    @State private var notifyAgent = true
     @State private var loopModel = ""
     @State private var loopModelError: String?
     @State private var fonts: [FontRow] = []
@@ -141,7 +142,7 @@ struct PreferencesView: View {
         }   // a stale or hand-edited value would leave a picker blank
         .onChange(of: requestedPage) { showRequestedPage() }
         .onChange(of: page) { remembered?.wrappedValue = page }
-        .task(id: client.state == .connected) { await loadDesignFirst(); await loadSandboxMode(); await loadFonts(); await syncLanguage() }   // no workspace event: read when shown
+        .task(id: client.state == .connected) { await loadDesignFirst(); await loadSandboxMode(); await loadFonts(); await loadCommentsNotify(); await syncLanguage() }   // no workspace event: read when shown
         // ponytail: one `android.status` and one `design.engine.status` read every 5 s, only while this window is shown and connected (the task dies with it)
         .task(id: client.state == .connected) {
             while client.state == .connected, !Task.isCancelled {
@@ -213,7 +214,7 @@ struct PreferencesView: View {
         case .terminal: VStack(alignment: .leading, spacing: 22) { terminalSection; fontsSection }
         case .atualizacoes: UpdatePreferences(client: client)
         case .diagnostico: DiagnosticsPreferences(client: client)
-        case .desenho: VStack(alignment: .leading, spacing: 22) { DesignEnginePreferences(client: client); designSection; sandboxSection }
+        case .desenho: VStack(alignment: .leading, spacing: 22) { DesignEnginePreferences(client: client); designSection; commentsSection; sandboxSection }
         case .lacos: VStack(alignment: .leading, spacing: 22) { loopTrustSection; AutoPinPreferences(client: client); loopModelSection }
         case .memoria: VStack(alignment: .leading, spacing: 22) { memorySection; CuratorPreferences(client: client); CursorMemoryPreferences(client: client) }
         case .plugins: PluginsPreferences(client: client, openDesign: { page = .desenho })
@@ -295,6 +296,31 @@ struct PreferencesView: View {
             Text(tr("Em trabalho de interface, o Pastor desenha antes: numa página na Prévia (fontes, animação, bibliotecas offline), no FigCraft, ou pergunta. Vale para o workspace e para o rebanho Feature com design.",
                     "On interface work, the Shepherd designs first: in a page in the Preview (fonts, animation, offline libraries), in FigCraft, or asks. Applies to the workspace and to the Feature herd with design."))
                 .font(.collieMono(12)).foregroundStyle(Color.collieMuted)
+        }
+    }
+
+    /// cm-1 `admin.comments`: a comment on a Prévia page is typed into the agent that made it, or waits for its next prompt.
+    private var commentsSection: some View {
+        section(tr("Comentários na Prévia", "Preview comments")) {
+            Toggle(tr("Avisar o agente quando eu comentar", "Notify the agent when I comment"), isOn: Binding(get: { notifyAgent }, set: { setCommentsNotify($0) }))
+                .disabled(client.state != .connected)
+            Text(tr("Ligado: o agente que criou a página recebe o comentário assim que sai do turno. Desligado: só no próximo prompt seu.",
+                    "On: the agent that made the page gets the comment as soon as its turn ends. Off: only on your next prompt."))
+                .font(.collieMono(12)).foregroundStyle(Color.collieMuted)
+        }
+    }
+
+    private func loadCommentsNotify() async {
+        guard client.state == .connected, case .object(let o)? = try? await client.adminCall("admin.comments", [:]), case .bool(let b)? = o["notify"] else { return }
+        notifyAgent = b
+    }
+
+    private func setCommentsNotify(_ on: Bool) {
+        let before = notifyAgent
+        notifyAgent = on
+        Task {
+            if case .object(let o)? = try? await client.adminCall("admin.comments", ["notify": .string(on ? "on" : "off")]), case .bool(let b)? = o["notify"] { notifyAgent = b }
+            else { notifyAgent = before }   // refused or daemon gone: show what is saved
         }
     }
 

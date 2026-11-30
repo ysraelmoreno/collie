@@ -15,7 +15,10 @@ private func term(_ d: Daemon, _ p: Paths, _ name: String, shepherd: Bool = fals
     if let command { args["command"] = .string(command) }
     let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn", args: args))
     guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "spawn \(name): \(r)") }
-    return Term(id: id, token: try await tokenOf(d, id, echo: command == nil))
+    let t = Term(id: id, token: try await tokenOf(d, id, echo: command == nil))
+    // `pasting` turns bracketed paste on after echoing its token: wait until the daemon saw it (ci-perf p1-3)
+    if command == pasting { #expect(await waitFor(10) { await d.router.asks.pasteEnabled(t.uuid) }, "\(name): no bracketed paste") }
+    return t
 }
 /// An agent-like terminal: bracketed paste on (a pasted block stays one prompt), then echoes its input.
 private let pasting = "echo T=$COLLIE_TOKEN; printf '\\033[?2004h'; exec cat"

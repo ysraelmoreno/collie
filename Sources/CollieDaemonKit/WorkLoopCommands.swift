@@ -846,14 +846,15 @@ extension CommandRouter {
     /// `lane` (M3.3): the agent is born in the work's paddock (no `--paddock`) with the lane as its folder and project.
     /// `scratch` (F2 X1): a reviewer, born in that empty folder the loop made, as its folder and project.
     /// `bay` (w3-1): a bay loop's agent, born in that bay's worktree with its `bayId`.
-    func loopSummon(_ r: Request, as starter: UUID, lane: URL? = nil, scratch: URL? = nil, bay: Bay? = nil) async throws(ProtocolError) -> UUID {
+    /// `reviewerBayId` (lf-1): a bay loop's reviewer, born in `scratch` with that bay's `bayId` (its context, not its worktree).
+    func loopSummon(_ r: Request, as starter: UUID, lane: URL? = nil, scratch: URL? = nil, bay: Bay? = nil, reviewerBayId: UUID? = nil) async throws(ProtocolError) -> UUID {
         let v: JSONValue
         do {
             if lane != nil || scratch != nil || bay != nil {
                 guard let me = ws.terminals.first(where: { $0.id == starter }), me.isShepherd else {
                     throw ProtocolError(code: .notShepherd, message: "a loop's agent is summoned as the loop's Shepherd")
                 }
-                v = try await summon(r, by: me, lane: lane, scratch: scratch, loopBay: bay)
+                v = try await summon(r, by: me, lane: lane, scratch: scratch, loopBay: bay, reviewerBayId: reviewerBayId)
             } else { v = try await shepherd(r, from: starter) }
         } catch {
             throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)")
@@ -1236,7 +1237,8 @@ struct RouterLoopHost: LoopHost {
     /// of those stays writable, and the tree's recheck after the review (`reviewTree`) is what catches that.
     // F2 X4: a daemon that falls mid-review leaves the reviewer terminals; the start sweep removes them (`loopAgents`)
     func summonReviewer(name: String, for work: Work, loop: WorkLoopState, cwd: URL) async throws(ProtocolError) -> UUID {
-        let id = try await router.loopSummon(summonRequest(name, loop), as: starter, scratch: cwd)
+        // lf-1: a bay loop's reviewer stands in the bay's context (its tab, `bay drop`), never in its worktree
+        let id = try await router.loopSummon(summonRequest(name, loop), as: starter, scratch: cwd, reviewerBayId: bay?.id)
         guard await router.loopAgentSandboxed(id, strict: true) else {
             await router.loopDismiss(id)
             throw ProtocolError(code: .unauthorized, message: "'\(name)' started without a sandbox")

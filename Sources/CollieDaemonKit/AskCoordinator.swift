@@ -267,6 +267,8 @@ public struct AskLimits: Sendable, Equatable {
     /// An `afterQuiet` write (a reply typed into its asker, the user's ask) waits for its target to print nothing
     /// this long (production: the hub's `working` window, what the badge reads).
     public var replyQuiet: Duration = StreamHub.workingWindow
+    /// rv-1: the Enter waits at most this long for the paste's echo on screen (`PromptInjector.echoed`); `submitDelay` is the least.
+    public var echoMax: Duration = .seconds(3)
 
     public static let production = AskLimits(idleQuiet: .seconds(2), heldMax: .seconds(600), captureHold: .seconds(120),
                                              readyQuiet: .milliseconds(300), readyMax: .seconds(10), submitConfirm: .seconds(8),
@@ -324,6 +326,9 @@ public actor AskCoordinator {
         /// M2.0: a prompt written to it had its Enter sent again (`confirmSubmit`). Never reset: the loop reads it
         /// after its ask, and a loop's agent lives for one attempt.
         var submitRetried = false
+        /// rv-1: the in-flight prompt's paste and each Enter written after it (the diagnosis of a "did not submit").
+        var pastedAt: ContinuousClock.Instant?
+        var enters: [ContinuousClock.Instant] = []
     }
     private struct Waiter {
         var from: UUID, to: UUID, prompt: String, raw: Bool
@@ -894,12 +899,8 @@ public actor AskCoordinator {
             } else { approval.input(echo: text) }
             do {
                 try process.write(data, origin: w.user ? .user : .collie)   // R17: the user's own chat text is theirs
-                if !raw {
-                    // ponytail: a dialog drawn within this delay takes the Enter; the input's window hides it from us
-                    Thread.sleep(forTimeInterval: PromptInjector.submitDelay)
-                    try process.write(PromptInjector.submit, origin: w.user ? .user : .collie)
-                }
-                if confirm { Task { await self?.confirmSubmit(id, to, after: submits, busy: busy, ends: ends) } }
+                // rv-1: the Enter goes once the paste shows on screen (bounded), from the actor (`sendEnter`)
+                if !raw { Task { await self?.sendEnter(id, to, mark: mark, text: text, user: w.user, confirm: confirm ? (submits, busy, ends) : nil) } }
                 else { Task { await self?.delivered(id) } }
             } catch {
                 let e = (error as? PTYError) == .stalled
@@ -1047,23 +1048,33 @@ public actor AskCoordinator {
     /// the slot up to the hold. Without proof either way (hooks not seen, a dialog open, always printing): as written.
     /// `busy`: written mid-turn (DX backlog 16): Claude queues it until that turn ends (`ends` still the Stop count), so the
     /// wait for its submit starts only then.
-    /// M2.0: before failing, the Enter is sent again, once per prompt (a TUI under load takes the text after the
-    /// first Enter came: the prompt sits typed and nothing submits it), and the hook gets `submitConfirm` more.
+    /// M2.0: before failing, the Enter is sent again (a TUI under load takes the text after the first Enter came: the
+    /// prompt sits typed and nothing submits it). rv-1: up to 3 times for Claude, spaced `submitConfirm`, then half of
+    /// it, then all of it (8, 4, 8 s), each only while nothing proves the submit, the agent prints nothing and no dialog
+    /// is pending; then `submitConfirm` more and the failure carries `submitDiagnosis`. No SessionStart yet is no proof
+    /// either way: the wait goes on `readyMax` more for it, then decides as above. All of it is bounded by the ask's timeout.
     private func confirmSubmit(_ id: UUID, _ to: UUID, after submits: Int, busy: Bool = false, ends: Int = 0) async {
-        var start = ContinuousClock.now, resent = false
+        var start = ContinuousClock.now, resent = 0, unhooked: ContinuousClock.Instant?
+        let gaps = [submitConfirm, submitConfirm / 2, submitConfirm]   // the wait before each retry
         while true {
-            try? await Task.sleep(for: .milliseconds(100))
+            await tick(.milliseconds(100))
             guard let t = targets[to], t.inflight?.id == id else { return }   // its turn ended, or it failed
             if t.cursorTUI ? Self.cursorIsWorking(t.scrollback) : t.submits > submits { submitted(id, to); return }
             let now = ContinuousClock.now
             if busy && t.turnEnds == ends { start = now; continue }   // ponytail: bounded by the waiter's own timeout
             // Cursor's footer shows within about a second of a taken Enter: no reason to wait the Claude hook's time
-            guard now - start >= (t.cursorTUI ? min(submitConfirm, .seconds(3)) : submitConfirm) else { continue }
+            let wait = t.cursorTUI ? min(submitConfirm, .seconds(3)) : resent < gaps.count ? gaps[resent] : submitConfirm
+            guard now - start >= wait else { continue }
             let printing = t.process.lastOutputAt.map { now - $0 < StreamHub.workingWindow } ?? false
             if printing && now - start < Self.submitConfirmMax { continue }
-            // Cursor has no SessionStart to wait for: its footer (above) is the only proof
-            if printing || (!t.cursorTUI && !t.sessionHooked) || t.approval.pending != nil { submitted(id, to); return }
-            if !resent {
+            if printing || t.approval.pending != nil { submitted(id, to); return }
+            // rv-1: a Claude with no SessionStart yet is still coming up, not a submitted prompt: its hook gets readyMax more
+            if !t.cursorTUI && !t.sessionHooked {
+                let since = unhooked ?? now
+                unhooked = since
+                if now - since < limits.readyMax { continue }
+            }
+            if resent < (t.cursorTUI ? 1 : gaps.count) {
                 // counted as input in one step with the check, as the prompt's own write: an Enter into a dialog
                 // would answer it. Output not scanned yet may hold one: looked at again on the next poll.
                 switch t.approval.inputIfClear(echo: "") {
@@ -1071,27 +1082,80 @@ public actor AskCoordinator {
                 case .window: continue
                 case .written: break
                 }
-                resent = true
+                resent += 1
                 targets[to]?.submitRetried = true
                 askEvents.emit(MemoryEvent(type: .submitRetried, terminal: to, ask: id))
-                let process = t.process, user = waiters[id]?.user == true
-                // PTYProcess.write may spin 2 s: off the actor and the cooperative pool. The hook's new wait starts
-                // once the Enter is written (a busy machine may run this late). A failed write ends as before.
-                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                    DispatchQueue.global().async {
-                        try? process.write(PromptInjector.submit, origin: user ? .user : .collie)
-                        c.resume()
-                    }
-                }
+                // the hook's new wait starts once the Enter is written (a busy machine may run this late); a failed
+                // write ends as before
+                _ = await writeEnter(t.process, user: waiters[id]?.user == true)
+                targets[to]?.enters.append(.now)
                 start = .now
                 continue
             }
             // Cursor: no footer is no proof (a fast turn ends before a poll sees it): idle/reply decide from here
             if t.cursorTUI { submitted(id, to); return }
             finish(id, .failure(ProtocolError(code: .unavailable, message:
-                "'\(t.name)' \(ErrorTag.didNotSubmit); it may still be in its input. Check it with `collie check`")))
+                "'\(t.name)' \(ErrorTag.didNotSubmit); it may still be in its input. Check it with `collie check`. " + Self.submitDiagnosis(t))))
             return
         }
+    }
+
+    /// The one pause of the coordinator's prompt delivery (the Enter's echo wait, the submit's poll).
+    private func tick(_ d: Duration) async { try? await Task.sleep(for: d) }
+
+    /// PTYProcess.write may spin 2 s on a target that isn't reading: off the actor and the cooperative pool.
+    private func writeEnter(_ process: PTYProcess, user: Bool) async -> Error? {
+        await withCheckedContinuation { (c: CheckedContinuation<Error?, Never>) in
+            DispatchQueue.global().async {
+                do { try process.write(PromptInjector.submit, origin: user ? .user : .collie); c.resume(returning: nil) }
+                catch { c.resume(returning: error) }
+            }
+        }
+    }
+
+    /// rv-1: a non-raw prompt's Enter, written apart from its paste (`PromptInjector.submit`): after `submitDelay` at
+    /// least, once the paste shows on screen (`PromptInjector.echoed`) or `limits.echoMax` passed (a TUI that never
+    /// echoes is not waited on for ever). Then its submit is confirmed (`confirm`) or it is delivered.
+    // ponytail: a dialog drawn within this wait takes the Enter; the input's window hides it from us (as before)
+    private func sendEnter(_ id: UUID, _ to: UUID, mark: Int, text: String, user: Bool, confirm: (submits: Int, busy: Bool, ends: Int)?) async {
+        let pasted = ContinuousClock.now
+        targets[to]?.pastedAt = pasted; targets[to]?.enters = []
+        await tick(.seconds(PromptInjector.submitDelay))
+        while ContinuousClock.now - pasted < limits.echoMax {
+            guard let t = targets[to], t.inflight?.id == id else { return }
+            if PromptInjector.echoed(text, in: t.scrollback.text(since: mark).text) { break }
+            await tick(.milliseconds(50))
+        }
+        guard let t = targets[to], t.inflight?.id == id else { return }
+        if let error = await writeEnter(t.process, user: user) {
+            let e = (error as? PTYError) == .stalled
+                ? ProtocolError(code: .timeout, message: "target '\(t.name)' is \(ErrorTag.notAcceptingInput)")
+                : ProtocolError(code: .notRunning, message: "Terminal '\(t.name)' is not running")
+            finish(id, .failure(e)); return
+        }
+        targets[to]?.enters.append(.now)
+        if let c = confirm { await confirmSubmit(id, to, after: c.submits, busy: c.busy, ends: c.ends) } else { delivered(id) }
+    }
+
+    /// rv-1: why a prompt was not submitted, short and clean: the load, the terminal's age, its SessionStart, each Enter's
+    /// offset from the paste and the last 6 lines on screen (no control or format characters, secrets hidden, 200
+    /// characters a line). Never the prompt itself, only what the screen shows.
+    private static func submitDiagnosis(_ t: Target) -> String {
+        var load = [Double](repeating: 0, count: 3)
+        let l = getloadavg(&load, 3) > 0 ? String(format: "%.2f", load[0]) : "?"
+        func s(_ d: Duration) -> String { String(format: "%.1f", Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) }
+        let pasted = t.pastedAt ?? t.attachedAt
+        let enters = t.enters.map { s($0 - pasted) }.joined(separator: ", ")
+        let screen = ApprovalTracker.lines(t.scrollback, 6).map(screenLine).joined(separator: " | ")
+        return "diagnosis: load \(l); terminal \(s(.now - t.attachedAt)) s old; sessionHooked \(t.sessionHooked); "
+            + "\(t.enters.count) Enter at \(enters) s after the paste; screen: \(screen)"
+    }
+
+    /// One screen line as the diagnosis shows it: no ANSI, control or format characters, secrets hidden, 200 characters.
+    static func screenLine(_ line: String) -> String {
+        let plain = String(String.UnicodeScalarView(ANSI.strip(line).unicodeScalars.map {
+            [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) ? " " : $0 }))
+        return String(LotBoards.scrub(plain).prefix(200))
     }
 
     /// Idle fallback; returns false once `id` is no longer in flight (stops the poller).

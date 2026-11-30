@@ -296,7 +296,7 @@ enum AgentCardFloat {
     }
 
     /// cd4-3: the port line of a process card: only while its service is starting or running (and `show` has `port`).
-    static func portText(_ p: AgentCardProcess, _ s: AgentCardProcessStatus?) -> String? {
+    static func portLine(_ p: AgentCardProcess, _ s: AgentCardProcessStatus?) -> String? {
         guard p.show.contains(.port), let s, s.approval == .approved, s.phase == .starting || s.phase == .running,
               let port = s.port else { return nil }
         return tr("porta \(port)", "port \(port)")

@@ -699,7 +699,7 @@ struct AgentCardProcessView: View {
                     Text(verbatim: reason).font(.collieUI(11)).foregroundStyle(Color.collieDanger)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let port = AgentCardFloat.portText(process, s) {   // cd4-3: only starting / running
+                if let port = AgentCardFloat.portLine(process, s) {   // cd4-3: only starting / running
                     Text(verbatim: port).font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary)
                 }
                 if process.show.contains(.log), process.logLines > 0, !log.isEmpty {

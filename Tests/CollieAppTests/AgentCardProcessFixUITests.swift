@@ -58,11 +58,11 @@ private let gone = tr("o App não está mais no ar", "the App is no longer runni
 
     @Test func thePortShowsOnlyWhileStartingOrRunning() throws {
         let p = try #require(try item(nil).spec?.process)
-        #expect(AgentCardFloat.portText(p, approved(.stopped)) == nil)
-        #expect(AgentCardFloat.portText(p, approved(.failed)) == nil)
-        #expect(AgentCardFloat.portText(p, approved(.starting)) != nil)
-        #expect(AgentCardFloat.portText(p, approved(.running))?.contains("5173") == true)
+        #expect(AgentCardFloat.portLine(p, approved(.stopped)) == nil)
+        #expect(AgentCardFloat.portLine(p, approved(.failed)) == nil)
+        #expect(AgentCardFloat.portLine(p, approved(.starting)) != nil)
+        #expect(AgentCardFloat.portLine(p, approved(.running))?.contains("5173") == true)
         let hidden = try #require(try item(nil, spec: process(show: #"["state"]"#)).spec?.process)
-        #expect(AgentCardFloat.portText(hidden, approved(.running)) == nil)
+        #expect(AgentCardFloat.portLine(hidden, approved(.running)) == nil)
     }
 }

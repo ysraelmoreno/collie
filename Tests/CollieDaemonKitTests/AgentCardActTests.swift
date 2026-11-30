@@ -229,8 +229,8 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
         PaddockApps.noticeGap = .seconds(3600)
         defer { PaddockApps.noticeGap = gap }
         try await withDaemon { d, p in
-            let ev = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
-            defer { ev.close() }
+            let stream = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
+            defer { stream.close() }
             #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
             // agent stand-ins that show what is typed into them (cursor: the turn ends on quiet)
             var terms: [Term] = []
@@ -291,7 +291,7 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             // the creator's terminal ends: its cards end with it, not the other's
             #expect(try await admin(d, p, "admin.kill", ["target": .string("B")]).ok)
             var removed = false   // the app hears it too: B's card leaves the stack
-            while !removed, case .event(let e)? = try await ev.next(timeoutSeconds: 30) {
+            while !removed, case .event(let e)? = try await stream.next(timeoutSeconds: 30) {
                 if case .agentCardRemoved(let gone) = e { #expect(gone.uuidString.lowercased() == card.lowercased()); removed = true }
             }
             #expect(removed)

@@ -27,11 +27,13 @@ extension CommandRouter {
             switch agentCards.show(spec: Data(spec.utf8), creator: me.id, paddock: pid, creatorName: me.name) {
             case .failure(let e): throw AgentCards.Failure.card(e).protocolError
             case .success(let c):
-                await hub.emit(.agentCard(c.frame))
                 var o: [String: JSONValue] = ["id": .string(c.id.uuidString.lowercased())]
-                if c.spec.kind == .process {
-                    o["warnings"] = .array([.string(tr("card process: ainda não ligado ao App (só o título aparece por ora)",
-                                                       "process card: not tied to the App yet (only the title shows for now)"))])
+                if c.spec.kind == .process {   // cd4-1: its App resolved in the creator's paddock (a missing one is still ok)
+                    if refreshApps() { await publishPlugins() }
+                    await emitProcessCard(c.id)
+                    if let a = agentCards.cards(of: nil).first(where: { $0.id == c.id })?.process?.approval { o["approval"] = .string(a.rawValue) }
+                } else {
+                    await hub.emit(.agentCard(c.frame))
                 }
                 return .object(o)
             }
@@ -77,6 +79,7 @@ extension CommandRouter {
             switch agentCards.act(id: id, node: str(r, "node"), action: try need(r, "action"), button: str(r, "button"), values: values) {
             case .failure(let f): throw f.protocolError
             case .success(.none): return .object(["ok": .bool(true)])
+            case .success(.process(let c, let action)): return try await processAct(c, action)
             case .success(.notice(let e, let closed)):
                 if closed { await hub.emit(.agentCardRemoved(e.card)) }
                 cardNotice(e)
@@ -133,5 +136,120 @@ extension CommandRouter {
                         "creatorName": .string(f.creatorName), "paddock": .string(f.paddock.uuidString.lowercased()),
                         "kind": .string(c.spec.kind.rawValue), "title": .string(c.spec.title), "spec": .string(f.spec),
                         "createdAt": .string(ISO8601DateFormatter().string(from: f.createdAt))])
+    }
+}
+
+// MARK: - cd4-1: the process card on an approved App
+
+extension CommandRouter {
+    /// Card `c`'s App, resolved in the creator's paddock as `app.attach` does (`PaddockApps.discover` + the pin): not
+    /// there (or not loading) → `missing`; not approved or its pin moved → `pending` (the approval card raised for the
+    /// creator, once per App and SHA); approved without `service.start` → `noService`; else the service's phase and log.
+    func processStatus(_ c: AgentCards.Card) async -> AgentCardProcessStatus {
+        guard let proc = c.spec.process, let paddock = ws.paddocks.first(where: { $0.id == c.paddock }),
+              let found = PaddockApps.discover(paddock).first(where: { $0.id == proc.app }),
+              case .success(let (m, sha)) = found.app else { return AgentCardProcessStatus(approval: .missing) }
+        guard paddock.apps?[proc.app] == sha else {
+            await raiseApproval(m, sha: sha, in: paddock, by: c.createdBy)
+            return AgentCardProcessStatus(approval: .pending)
+        }
+        let port = proc.show.contains(.port) ? m.serviceOrigin.flatMap { URLComponents(string: $0)?.port } : nil
+        guard m.service?.start != nil else { return AgentCardProcessStatus(approval: .noService, port: port) }
+        var phase = AgentCardProcessStatus.Phase.stopped, reason: String?
+        if let s = appServices[serviceKey(c.paddock, proc.app)], s.pin == sha {
+            let p = await s.phase
+            phase = AgentCardProcessStatus.Phase(rawValue: p.name) ?? .stopped
+            if case .failed(let why) = p { reason = why }
+        }
+        let n = proc.show.contains(.log) ? min(proc.logLines, AgentCardProcessStatus.maxLog) : 0
+        var log: [String] = []
+        if n > 0 {
+            let text = AppLog(file: AppLog.file(root: config.paths.root, paddock: c.paddock, app: proc.app)).tail(n)
+            if !text.isEmpty { log = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(n).map(String.init) }
+        }
+        return AgentCardProcessStatus(approval: .approved, phase: phase, reason: reason, port: port, log: log, restartable: true)
+    }
+
+    /// Process card `id`'s frame, its App resolved now: at most 2 per second per card, the excess coalesced into one
+    /// frame when the window opens (by the registry's injected `wait`, no polling).
+    func emitProcessCard(_ id: UUID) async {
+        guard agentCards.cards(of: nil).contains(where: { $0.id == id && $0.spec.kind == .process }) else { return }
+        switch agentCards.processSlot(id) {
+        case .coalesced: return
+        case .later(let delay):
+            let wait = agentCards.wait
+            Task { [weak self] in
+                await wait(delay)
+                await self?.processFrameWoke(id)
+            }
+        case .now: await sendProcessCard(id)
+        }
+    }
+
+    func processFrameWoke(_ id: UUID) async {
+        guard agentCards.processWoke(id) else { return }
+        await sendProcessCard(id)
+    }
+
+    private func sendProcessCard(_ id: UUID) async {
+        guard let c = agentCards.cards(of: nil).first(where: { $0.id == id }) else { return }
+        let status = await processStatus(c)
+        if let now = agentCards.setProcess(id, status) { await hub.emit(.agentCard(now.frame)) }   // still open after the awaits
+    }
+
+    /// The process cards of `app` in `paddock` (only those last seen as `only`, when given), sent again: a service phase
+    /// change, an approval. Cards of another paddock never reach this App.
+    func processCards(paddock: UUID, app: String, only: AgentCardProcessStatus.Approval? = nil) async {
+        let ids = agentCards.cards(of: nil).filter { c in
+            c.paddock == paddock && c.spec.process?.app == app && (only == nil || c.process?.approval == only)
+        }.map(\.id)
+        for id in ids { await emitProcessCard(id) }
+    }
+
+    /// The App's own URL for `open-url`: its `serviceOrigin`, only through `AgentCardAction.loopbackURL`.
+    static func processURL(_ origin: String?) -> URL? { origin.flatMap(AgentCardAction.loopbackURL) }
+
+    /// The user's click on a process card. Approval and pin checked again first (a manifest edited since the show is
+    /// `pending` again, nothing run); the frame goes out again after it.
+    func processAct(_ c: AgentCards.Card, _ action: String) async throws -> JSONValue {
+        if refreshApps() { await publishPlugins() }
+        let status = await processStatus(c)
+        let app = c.spec.process?.app ?? ""
+        let shown = AgentCardText.clean(app, limit: 70, lines: 1)
+        switch status.approval {
+        case .missing, .pending:
+            await emitProcessCard(c.id)
+            let why = status.approval == .missing ? tr("não existe neste cercado", "does not exist in this paddock")
+                                                  : tr("aguarda a aprovação do usuário", "waits for the user's approval")
+            throw AgentCards.clickError("card.app_not_approved", "card: o App \"\(shown)\" \(why); nada foi feito",
+                                        "card: the App \"\(shown)\" \(why); nothing was done").protocolError
+        case .approved, .noService: break
+        }
+        if action == "open-url" {
+            await emitProcessCard(c.id)
+            guard let url = Self.processURL(appManifests[c.paddock]?[app]?.serviceOrigin) else {
+                throw AgentCards.clickError("card.url_not_loopback", "card: o App \"\(shown)\" não tem um endereço loopback",
+                                            "card: the App \"\(shown)\" has no loopback address").protocolError
+            }
+            return .object(["ok": .bool(true), "url": .string(url.absoluteString)])
+        }
+        let notAllowed = AgentCards.clickError("card.action_not_allowed",
+                                               "card: o App \"\(shown)\" não declara service.start; \(action) não vale",
+                                               "card: the App \"\(shown)\" declares no service.start; \(action) is not allowed")
+        guard status.approval == .approved, let s = await appService(paddock: c.paddock, app: app) else {
+            await emitProcessCard(c.id)
+            throw notAllowed.protocolError
+        }
+        switch action {
+        case "process.start": await s.start()
+        case "process.stop": await s.stop()
+        case "process.restart":
+            guard status.restartable else { throw notAllowed.protocolError }
+            await s.stop()
+            await s.start()
+        default: throw notAllowed.protocolError
+        }
+        await emitProcessCard(c.id)
+        return .object(["ok": .bool(true), "phase": .string(await s.phase.name)])
     }
 }

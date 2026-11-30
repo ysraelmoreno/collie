@@ -168,17 +168,15 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
         #expect(r.events.isEmpty && r.cards(of: nil).count == 1)
     }
 
-    @Test func processActionsAreNotAllowedInACardAndNotYetInAProcess() throws {
+    @Test func processActionsAreNotAllowedInACardAndGoToTheAppInAProcess() throws {
         var r = registry()
         let c = try #require(shown(&r))
         #expect(code(r.act(id: c.id, node: "b", action: "process.start", values: nil)) == "card.action_not_allowed")
         let p = try #require(shown(&r, devServer))
-        guard case .failure(.card(let e)) = r.act(id: p.id, node: nil, action: "process.start", values: nil) else {
-            Issue.record("process.start"); return
-        }
-        #expect(e.code == "card.not_yet" && e.message.contains("process.start"))
+        // cd4-1: the router runs it on the App (approval checked there); the registry only validates it
+        #expect(try r.act(id: p.id, node: nil, action: "process.start", values: nil).get() == .process(p, "process.start"))
         #expect(code(r.act(id: p.id, node: nil, action: "process.restart", values: nil)) == "card.action_mismatch")   // not in its actions
-        #expect(try r.act(id: p.id, node: nil, action: "open-url", values: nil).get() == .none)
+        #expect(try r.act(id: p.id, node: nil, action: "open-url", values: nil).get() == .process(p, "open-url"))
         #expect(r.events.isEmpty && r.cards(of: nil).count == 2)
     }
 

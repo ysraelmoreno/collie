@@ -20,10 +20,12 @@ struct AgentCards: Sendable {
         let paddock: UUID
         let createdAt: Date
         var spec: AgentCardSpec
+        /// cd4-1: a process card's App state, as last resolved by the router (nil until then, and for `kind: "card"`).
+        var process: AgentCardProcessStatus? = nil
 
         var frame: AgentCardFrame {
             AgentCardFrame(id: id, createdBy: createdBy, creatorName: creatorName, paddock: paddock, createdAt: createdAt,
-                           spec: String(decoding: spec.wire(), as: UTF8.self))
+                           spec: String(decoding: spec.wire(), as: UTF8.self), process: process)
         }
     }
 
@@ -59,6 +61,9 @@ struct AgentCards: Sendable {
     private var pending: [UUID: Data] = [:]
     /// cd2-3: the cards whose kept update has a flush scheduled (at most one each).
     private(set) var scheduled: Set<UUID> = []
+    /// cd4-1: when each process card's frames went out (the last window's), and the ones with a coalesced frame due.
+    private var processSent: [UUID: [Date]] = [:]
+    private(set) var processDue: Set<UUID> = []
     let now: @Sendable () -> Date
     /// Returns once the given seconds pass (by default a one-shot timer, the event the window opening is; a test's own
     /// schedule otherwise).
@@ -193,7 +198,7 @@ struct AgentCards: Sendable {
 
     private mutating func drop(_ ids: Set<UUID>) {
         all.removeAll { ids.contains($0.id) }
-        for id in ids { applied[id] = nil; pending[id] = nil; scheduled.remove(id) }
+        for id in ids { applied[id] = nil; pending[id] = nil; scheduled.remove(id); processSent[id] = nil; processDue.remove(id) }
     }
 
     /// Fewer than `updatesPerWindow` applied in the last second (the window slides with the clock).
@@ -238,6 +243,9 @@ extension AgentCards {
         case notice(Event, closed: Bool)
         /// `copy` / `open-url`: the app does it (slice 3); nothing here, no notice.
         case none
+        /// cd4-1: `process.*` or `open-url` of a `kind: "process"` card: the router runs it on the creator's paddock's App
+        /// (approval and pin checked again at each click). No event, no notice.
+        case process(Card, String)
     }
 
     static func clickError(_ code: String, _ pt: String, _ en: String) -> Failure {
@@ -309,10 +317,7 @@ extension AgentCards {
             guard values == nil || values == .null || values == .object([:]) else {
                 return .failure(Self.badValues("values", "uma ação de process não leva valores", "a process action takes no values"))
             }
-            if action.hasPrefix("process.") {
-                return .failure(Self.clickError("card.not_yet", "card: \(shownAction) ainda não está ligado ao App (fatia 4); nada foi feito",
-                                                "card: \(shownAction) is not tied to the App yet (slice 4); nothing was done"))
-            }
+            if action.hasPrefix("process.") || action == "open-url" { return .success(.process(card, action)) }
         }
         if let cleaned {
             let bytes = (try? JSONEncoder().encode(cleaned).count) ?? Int.max
@@ -334,6 +339,43 @@ extension AgentCards {
         let closed = action == "dismiss"
         if closed { drop([card.id]) }
         return .success(.notice(e, closed: closed))
+    }
+
+    /// cd4-1: card `id`'s App state, as the router resolved it; the card with it (nil: the card is gone).
+    mutating func setProcess(_ id: UUID, _ status: AgentCardProcessStatus) -> Card? {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return nil }
+        all[i].process = status
+        return all[i]
+    }
+
+    static let processFramesPerWindow = 2
+
+    enum ProcessSlot: Equatable {
+        /// Send it now (counted).
+        case now
+        /// Over the rate: send the state then (claimed; `processWoke` before sending).
+        case later(TimeInterval)
+        /// A frame is already due: it will carry the newest state (coalesced, no queue).
+        case coalesced
+    }
+
+    /// cd4-1: whether a frame of process card `id` may go now: at most 2 per second per card; the excess is coalesced
+    /// into one frame when the window opens.
+    mutating func processSlot(_ id: UUID) -> ProcessSlot {
+        guard !processDue.contains(id) else { return .coalesced }
+        let t = now()
+        let kept = (processSent[id] ?? []).filter { t.timeIntervalSince($0) < Self.window }
+        processSent[id] = kept
+        guard kept.count >= Self.processFramesPerWindow else { processSent[id, default: []].append(t); return .now }
+        processDue.insert(id)
+        return .later(max(0, kept[kept.count - Self.processFramesPerWindow].addingTimeInterval(Self.window).timeIntervalSince(t)))
+    }
+
+    /// cd4-1: the coalesced frame of `id` woke: it goes now (counted); false: the card is gone.
+    mutating func processWoke(_ id: UUID) -> Bool {
+        guard processDue.remove(id) != nil, all.contains(where: { $0.id == id }) else { return false }
+        processSent[id, default: []].append(now())
+        return true
     }
 
     /// The body of `#seq` for the card's creator (or the user, nil); another terminal gets nil (not found: it never

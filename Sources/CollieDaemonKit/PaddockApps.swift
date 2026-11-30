@@ -535,6 +535,7 @@ extension CommandRouter {
         await hub.emit(.paddock(ws.paddocks[i]))
         for c in appCards where c.kind == .approve && c.app == id && c.paddock == pid { await dropAppCard(c.id) }
         await publishPlugins()
+        await processCards(paddock: pid, app: id, only: .pending)   // cd4-1: its waiting process cards, approved now
     }
 
     /// One approval card per (paddock, app, hash).

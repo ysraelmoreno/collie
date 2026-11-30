@@ -77,6 +77,48 @@ extension AgentCardNode {
     }
 }
 
+/// cd4-1: the state of a `kind: "process"` card's App, as the daemon resolved it (in the creator's paddock). Every text
+/// is cleaned here (and again on the way in): nothing raw from the service reaches the app.
+public struct AgentCardProcessStatus: Codable, Sendable, Equatable {
+    public static let maxReason = 200, maxLogLine = 300, maxLog = 50
+    /// `missing`: no `.collie/apps/<id>/` (or it does not load); `pending`: not approved, or its pin moved (the approval
+    /// card is up); `approved`; `noService`: approved, but it declares no `service.start` (no process actions).
+    public enum Approval: String, Codable, Sendable, CaseIterable { case missing, pending, approved, noService }
+    /// `AppService.Phase`'s names.
+    public enum Phase: String, Codable, Sendable, CaseIterable { case stopped, starting, running, failed }
+
+    public let approval: Approval
+    public let phase: Phase
+    /// Why it failed (≤ 200 characters, one line).
+    public let reason: String?
+    /// The port of the App's `serviceOrigin`.
+    public let port: Int?
+    /// The last lines of the service's log (each ≤ 300 characters, one line; at most 50).
+    public let log: [String]
+    /// The App declares `service.start` (only then `process.restart`).
+    public let restartable: Bool
+
+    public init(approval: Approval, phase: Phase = .stopped, reason: String? = nil, port: Int? = nil, log: [String] = [], restartable: Bool = false) {
+        self.approval = approval; self.phase = phase; self.port = port; self.restartable = restartable
+        self.reason = reason.map { AgentCardText.clean($0, limit: Self.maxReason, lines: 1) }
+        self.log = log.suffix(Self.maxLog).map { AgentCardText.clean($0, limit: Self.maxLogLine, lines: 1) }
+    }
+
+    private enum K: String, CodingKey { case approval, phase, reason, port, log, restartable }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        self.init(approval: try c.decode(Approval.self, forKey: .approval), phase: try c.decode(Phase.self, forKey: .phase),
+                  reason: try c.decodeIfPresent(String.self, forKey: .reason), port: try c.decodeIfPresent(Int.self, forKey: .port),
+                  log: try c.decodeIfPresent([String].self, forKey: .log) ?? [], restartable: try c.decodeIfPresent(Bool.self, forKey: .restartable) ?? false)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: K.self)
+        try c.encode(approval, forKey: .approval); try c.encode(phase, forKey: .phase)
+        try c.encodeIfPresent(reason, forKey: .reason); try c.encodeIfPresent(port, forKey: .port)
+        try c.encode(log, forKey: .log); try c.encode(restartable, forKey: .restartable)
+    }
+}
+
 /// cd2-1: a card agents show, as the app gets it (`agentCard` upsert on show and on each applied update). `spec` is
 /// `AgentCardSpec.wire()`: the app parses it again; `createdAt` orders the stack.
 public struct AgentCardFrame: Codable, Sendable, Equatable {
@@ -89,23 +131,28 @@ public struct AgentCardFrame: Codable, Sendable, Equatable {
     public let paddock: UUID
     public let createdAt: Date
     public let spec: String
+    /// cd4-1: a `kind: "process"` card's App state (nil: a `kind: "card"`, or not resolved yet).
+    public let process: AgentCardProcessStatus?
 
-    public init(id: UUID, createdBy: UUID, creatorName: String, paddock: UUID, createdAt: Date, spec: String) {
+    public init(id: UUID, createdBy: UUID, creatorName: String, paddock: UUID, createdAt: Date, spec: String, process: AgentCardProcessStatus? = nil) {
         self.id = id; self.createdBy = createdBy; self.paddock = paddock; self.createdAt = createdAt; self.spec = spec
         self.creatorName = AgentCardText.clean(creatorName, limit: Self.maxCreatorName, lines: 1)
+        self.process = process
     }
 
-    private enum K: String, CodingKey { case id, createdBy, creatorName, paddock, createdAt, spec }
+    private enum K: String, CodingKey { case id, createdBy, creatorName, paddock, createdAt, spec, process }
     /// The name is cleaned again on the way in (a frame is input to the app too).
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         self.init(id: try c.decode(UUID.self, forKey: .id), createdBy: try c.decode(UUID.self, forKey: .createdBy),
                   creatorName: try c.decode(String.self, forKey: .creatorName), paddock: try c.decode(UUID.self, forKey: .paddock),
-                  createdAt: try c.decode(Date.self, forKey: .createdAt), spec: try c.decode(String.self, forKey: .spec))
+                  createdAt: try c.decode(Date.self, forKey: .createdAt), spec: try c.decode(String.self, forKey: .spec),
+                  process: try c.decodeIfPresent(AgentCardProcessStatus.self, forKey: .process))
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: K.self)
         try c.encode(id, forKey: .id); try c.encode(createdBy, forKey: .createdBy); try c.encode(creatorName, forKey: .creatorName)
         try c.encode(paddock, forKey: .paddock); try c.encode(createdAt, forKey: .createdAt); try c.encode(spec, forKey: .spec)
+        try c.encodeIfPresent(process, forKey: .process)
     }
 }

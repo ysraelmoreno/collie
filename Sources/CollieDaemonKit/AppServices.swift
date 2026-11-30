@@ -315,6 +315,7 @@ extension CommandRouter {
         for p in ws.panels where p.pluginId == app && p.paddockId == paddock {
             await hub.emit(.pluginEvent(panel: p.id, name: "collie.service", payload: .object(o)))
         }
+        await processCards(paddock: paddock, app: app)   // cd4-1: its process cards too
     }
 
     /// Starts the services of the apps whose panels are open; stops the ones no longer approved (pin moved, paddock
@@ -327,6 +328,7 @@ extension CommandRouter {
         for (key, s) in appServices {
             let m = appManifests[s.paddock]?[s.app]
             let open = ws.panels.contains { $0.pluginId == s.app && $0.paddockId == s.paddock }
+                || agentCards.cards(of: nil).contains { $0.paddock == s.paddock && $0.spec.process?.app == s.app }   // cd4-1: an open process card
             let idle = now - (await s.lastUse) > AppServices.idle
             if m?.appPin != s.pin || m?.service?.start == nil || (!open && idle) {
                 appServices[key] = nil

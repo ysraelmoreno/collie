@@ -74,7 +74,8 @@ jobs:
 
       # not a bare `swift test`: its exit code is the test process's, which went green after exiting 0 mid-run, and
       # all tests at once starve a 3-core runner. run-tests.sh: serial shards balanced by measured duration (LPT over
-      # scripts/ci/test-durations.tsv), each checked by its final test count and under CI_SHARD_TIMEOUT (1500 s): a hang
+      # scripts/ci/test-durations.tsv), each checked by its final test count and under CI_SHARD_TIMEOUT (1800 s here, the
+      # script's default stays 1500; ci-perf p2-3: the slowest shard took 1428 s): a hang
       # fails naming the last test started instead of waiting for cancellation. summary.md goes to the step summary.
       # The quarantine (scripts/ci/ci-flaky.txt, docs/ci-quarantine.md) is skipped here and runs in the next step
       - name: Testes
@@ -87,6 +88,7 @@ jobs:
           OUT: ${{ runner.temp }}/tests
           CI_TEST_PARALLEL: ${{ inputs.parallel && '1' || '0' }}
           SHARDS: ${{ inputs.shards }}
+          CI_SHARD_TIMEOUT: 1800
 
       # informative: only scripts/ci/ci-flaky.txt, one serial process, each failure re-run up to 2 times; it reports
       # (flaky-summary.md) and never fails the job. Reuses the job's build; capped so it cannot eat the job's 75 minutes

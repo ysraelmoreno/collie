@@ -353,17 +353,17 @@ extension DesignCommandTests { @Suite(.serialized) struct ArtifactExportTests {
     @Test func systemTokensShareTheExportDeadline() async throws {
         let fx = try Fake(); defer { fx.cleanup() }
         try fx.set("named-links")
-        try await withPanel(fx, timeoutCap: .seconds(6), before: { d, p async throws in
+        try await withPanel(fx, timeoutCap: .seconds(24), before: { d, p async throws in
             #expect(try await admin(d, p, "design.system.create", ["name": "Brand", "reason": "base"]).ok)
             #expect(try await admin(d, p, "design.system.use", ["name": "Brand", "reason": "r"]).ok)
         }) { _, p, m in
-            // the snapshot takes ~4.5 s of the 6: the system's 20 s variable.list no longer fits; waiting for it would take
-            // ~25 s, respecting the deadline ~6 s: 15 s apart, so load does not blur them (ci-perf p1-3)
-            try fx.set("slow-inspect.assets", "2.5"); try fx.set("slow-variable.list", "20")
+            // ratios, not seconds (ci-perf p2-3): cap 24 s; snapshot 8 s (~10-14 s with a slow fake start) leaves the export room;
+            // variable.list 60 s = 2.5x the cap, so waiting for it takes > 70 s; deadline respected ~24 s; limit 40 s sits between
+            try fx.set("slow-inspect.assets", "8"); try fx.set("slow-variable.list", "60")
             let t0 = ContinuousClock.now
             let r = try await html(p, m)
             #expect(out(r) != nil && "\(r.result ?? .null)".contains("design system tokens unavailable"), "\(r)")
-            #expect(ContinuousClock.now - t0 < .seconds(15))
+            #expect(ContinuousClock.now - t0 < .seconds(40))
         }
     }
 

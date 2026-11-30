@@ -33,5 +33,9 @@ case "$ID" in
         ! grep -q 'waitFor(10)' Tests/CollieDaemonKitTests/AgentCardActTests.swift || { echo "AgentCardActTests ainda espera com waitFor(10) (spec cd2-3, item 3)" >&2; exit 1; }
         grep -q 'u{202E}' Tests/CollieDaemonKitTests/AgentCardsTests.swift || { echo "o teste do título limpo não põe bidi na entrada (spec cd2-3, item 3)" >&2; exit 1; }
         swift_min 42 --filter AgentCardFixTests --filter AgentCardsTests --filter AgentCardActTests ;;
+  cd2-4) suite AgentCardNoticeGapTests
+        ! grep -rq 'PaddockApps.noticeGap *=' Tests || { echo "um teste ainda muda o PaddockApps.noticeGap global (spec cd2-4)" >&2; exit 1; }
+        ! grep -rq 'static var noticeGap' Sources || { echo "noticeGap ainda é static var (spec cd2-4)" >&2; exit 1; }
+        swift_min 46 --filter AgentCardNoticeGapTests --filter AgentCardFixTests --filter AgentCardActTests --filter AgentCardsTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

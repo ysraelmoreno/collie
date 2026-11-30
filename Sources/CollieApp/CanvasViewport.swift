@@ -362,13 +362,15 @@ struct CanvasView: NSViewRepresentable {
     private func placeAgentCards() {
         guard !agentCardItems.isEmpty else { return }
         // lf-2: a terminal may have several loop floats stacked (one per running loop of the tab): the cards start under
-        // all of them, so each anchor's loop extent adds up its floats (with the gap between them)
+        // all of them, so each anchor's loop extent adds up its floats with the spacing `LoopFloat.frames` stacks them by.
+        // Floats without a node on screen (no anchor, or its terminal not displayed) all go to the corner: one extent there.
         var loops: [UUID?: CGSize] = [:]
         for l in agentCardLoops {
             guard let h = loopFloats[l.id] else { continue }
             let s = h.intrinsicContentSize
-            if let prev = loops[l.anchor] { loops[l.anchor] = CGSize(width: max(prev.width, s.width), height: prev.height + LoopFloat.gap + s.height) }
-            else { loops[l.anchor] = s }
+            let key: UUID? = l.anchor.flatMap { screenFrame($0) == nil ? nil : $0 }
+            if let prev = loops[key] { loops[key] = CGSize(width: max(prev.width, s.width), height: prev.height + LoopFloat.spacing + s.height) }
+            else { loops[key] = s }
         }
         var sizes: [UUID: CGSize] = [:]
         for (id, h) in agentCardHosts { sizes[id] = h.intrinsicContentSize }

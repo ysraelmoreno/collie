@@ -62,7 +62,7 @@ import CollieTerminal
     // MARK: - echo before the Enter
 
     @Test func echoIsThePasteOrClaudesMarker() {
-        #expect(PromptInjector.echoed("hello there, reviewer", in: "> hello there, re"))
+        #expect(PromptInjector.echoed("hello there, reviewer", in: "> hello there, revi"))
         #expect(PromptInjector.echoed("a long prompt\nline two", in: "> [Pasted text #1 +40 lines]"))
         #expect(PromptInjector.echoed("\n  \n", in: ""))   // nothing to wait for
         #expect(!PromptInjector.echoed("hello there", in: "Welcome to Claude Code"))
@@ -195,7 +195,7 @@ import CollieTerminal
         let r = try await Self.rig(); defer { r.cleanup() }
         let h = r.host, asked = Counter()
         await h.setReviewError("testes", Self.undelivered)
-        await h.setReviewerAct("testes") { _ in if asked.next() == 1 { await h.dropReviewError("testes") } }
+        await h.setReviewerAct("testes") { _ in if asked.next() == 2 { await h.dropReviewError("testes") } }
         #expect(await r.run() == .finished)
         let w = try await r.get()
         let name = "w-task-a-t1-testes-rev"
@@ -233,7 +233,7 @@ import CollieTerminal
         let h = r.host, asked = Counter()
         await h.setReviewError("w-task-a-t1-testes-rev", Self.undelivered)
         await h.setReviewAnswer("w-task-a-t1-testes-rev", Self.reject)
-        await h.setReviewerAct("w-task-a-t1-testes-rev") { _ in if asked.next() == 1 { await h.dropReviewError("w-task-a-t1-testes-rev") } }
+        await h.setReviewerAct("w-task-a-t1-testes-rev") { _ in if asked.next() == 2 { await h.dropReviewError("w-task-a-t1-testes-rev") } }
         #expect(await r.run() == .finished)
         let w = try await r.get()
         #expect(w.tasks[0].tries == 2 && w.tasks[0].reviewRejects == 1, "\(w.notes.map(\.text))")

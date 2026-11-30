@@ -281,6 +281,27 @@ enum AgentCardFloat {
         return .local(.open(url))
     }
 
+    /// cd4-3: after the daemon answered a process card's `open-url`, decided again with the card as it is now
+    /// (`current`, nil: closed meanwhile): opened (by `open`, once) only while the card is open, its App still running
+    /// (`allowed(.openAppURL, …)`) and the URL loopback again; else nothing opens and the line says why.
+    static func openAfterReply(_ reply: JSONValue?, current: Item?, open: (URL) -> Void) -> String? {
+        guard let current, allowed(.openAppURL, current.process) else {
+            return tr("o App não está mais no ar", "the App is no longer running")
+        }
+        switch openReply(reply) {
+        case .local(.open(let url)): open(url); return nil
+        case .refused(let why): return why
+        default: return tr("o daemon não devolveu um endereço", "the daemon returned no address")
+        }
+    }
+
+    /// cd4-3: the port line of a process card: only while its service is starting or running (and `show` has `port`).
+    static func portText(_ p: AgentCardProcess, _ s: AgentCardProcessStatus?) -> String? {
+        guard p.show.contains(.port), let s, s.approval == .approved, s.phase == .starting || s.phase == .running,
+              let port = s.port else { return nil }
+        return tr("porta \(port)", "port \(port)")
+    }
+
     static func wireName(_ a: AgentCardAction) -> String {
         switch a {
         case .notifyAgent: "notify-agent"

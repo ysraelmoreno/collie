@@ -17,6 +17,16 @@ enum AppServices {
     static let restartMax: Double = 30, crashLimit = 5, crashWindow: Duration = .seconds(120)
     static let logCap = 256 * 1024
 
+    /// cd4-3: `idle` in seconds, for the card registry's clock (a process card's last click).
+    static var idleSeconds: TimeInterval {
+        let c = idle.components
+        return TimeInterval(c.seconds) + TimeInterval(c.attoseconds) / 1e18
+    }
+
+    /// cd4-3: whether a service stays up: an open panel, a click on one of its process cards within `idle`, or a call
+    /// within `idle` (`idle` false). An open process card alone holds nothing.
+    static func held(panel: Bool, clicked: Bool, idle: Bool) -> Bool { panel || clicked || !idle }
+
     /// The daemon each approved app folder belongs to (`refreshApps`): `PaddockApps.call`, the one way every http call
     /// goes (tools, a block panel's refresh, any later caller), starts the app's service there first. Weak: a stopped
     /// daemon's entries lead nowhere. Process-wide because `call` is static; folders are per paddock, so tests running
@@ -328,9 +338,10 @@ extension CommandRouter {
         for (key, s) in appServices {
             let m = appManifests[s.paddock]?[s.app]
             let open = ws.panels.contains { $0.pluginId == s.app && $0.paddockId == s.paddock }
-                || agentCards.cards(of: nil).contains { $0.paddock == s.paddock && $0.spec.process?.app == s.app }   // cd4-1: an open process card
+            // cd4-3: a process card holds the service only for `idle` after its last click, not by being open
+            let clicked = agentCards.processClickedRecently(paddock: s.paddock, app: s.app, within: AppServices.idleSeconds)
             let idle = now - (await s.lastUse) > AppServices.idle
-            if m?.appPin != s.pin || m?.service?.start == nil || (!open && idle) {
+            if m?.appPin != s.pin || m?.service?.start == nil || !AppServices.held(panel: open, clicked: clicked, idle: idle) {
                 appServices[key] = nil
                 await s.stop()
             }

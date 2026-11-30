@@ -298,7 +298,7 @@ private func service(_ e: Env, _ app: String = "web") async -> AppService? {
         }
     }
 
-    @Test func aManifestWithABaseOffLoopbackIsRefused() async throws {
+    @Test func aManifestWithABaseOffLoopbackDoesNotLoad() async throws {
         try await withProcess({ try writeApp($0, base: "http://example.com:80") }) { e in
             guard let card = try await show(e) else { return }
             #expect(try await states(e, card).map(\.approval) == [.missing])   // the manifest does not load

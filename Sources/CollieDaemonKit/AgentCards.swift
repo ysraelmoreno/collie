@@ -64,6 +64,13 @@ struct AgentCards: Sendable {
     /// cd4-1: when each process card's frames went out (the last window's), and the ones with a coalesced frame due.
     private var processSent: [UUID: [Date]] = [:]
     private(set) var processDue: Set<UUID> = []
+    /// cd4-3: each process card's read generation (taken before the router's awaits) and the newest one written: a state
+    /// read before another that already went out is dropped (never a `starting` over a `running`).
+    private var processTaken: [UUID: Int] = [:]
+    private var processWritten: [UUID: Int] = [:]
+    /// cd4-3: when the user last clicked each process card (this registry's clock): only a recent click holds its App's
+    /// service against `AppServices.idle`, not the card being open.
+    private var processClicked: [UUID: Date] = [:]
     let now: @Sendable () -> Date
     /// Returns once the given seconds pass (by default a one-shot timer, the event the window opening is; a test's own
     /// schedule otherwise).
@@ -198,7 +205,8 @@ struct AgentCards: Sendable {
 
     private mutating func drop(_ ids: Set<UUID>) {
         all.removeAll { ids.contains($0.id) }
-        for id in ids { applied[id] = nil; pending[id] = nil; scheduled.remove(id); processSent[id] = nil; processDue.remove(id) }
+        for id in ids { applied[id] = nil; pending[id] = nil; scheduled.remove(id); processSent[id] = nil; processDue.remove(id)
+            processTaken[id] = nil; processWritten[id] = nil; processClicked[id] = nil }
     }
 
     /// Fewer than `updatesPerWindow` applied in the last second (the window slides with the clock).
@@ -317,7 +325,10 @@ extension AgentCards {
             guard values == nil || values == .null || values == .object([:]) else {
                 return .failure(Self.badValues("values", "uma ação de process não leva valores", "a process action takes no values"))
             }
-            if action.hasPrefix("process.") || action == "open-url" { return .success(.process(card, action)) }
+            if action.hasPrefix("process.") || action == "open-url" {
+                processClicked[card.id] = now()   // cd4-3: the click is what holds the service, not the open card
+                return .success(.process(card, action))
+            }
         }
         if let cleaned {
             let bytes = (try? JSONEncoder().encode(cleaned).count) ?? Int.max
@@ -341,11 +352,32 @@ extension AgentCards {
         return .success(.notice(e, closed: closed))
     }
 
+    /// cd4-3: a new read generation of process card `id`, taken before the router reads its App (and awaits).
+    mutating func processTicket(_ id: UUID) -> Int {
+        let n = (processTaken[id] ?? 0) + 1
+        processTaken[id] = n
+        return n
+    }
+
     /// cd4-1: card `id`'s App state, as the router resolved it; the card with it (nil: the card is gone).
-    mutating func setProcess(_ id: UUID, _ status: AgentCardProcessStatus) -> Card? {
+    /// cd4-3: with the `ticket` of its read: a read older than the last one written is dropped (nil, nothing emitted).
+    mutating func setProcess(_ id: UUID, _ status: AgentCardProcessStatus, ticket: Int? = nil) -> Card? {
         guard let i = all.firstIndex(where: { $0.id == id }) else { return nil }
+        if let ticket {
+            guard ticket > (processWritten[id] ?? 0) else { return nil }
+            processWritten[id] = ticket
+        }
         all[i].process = status
         return all[i]
+    }
+
+    /// cd4-3: whether a process card of `app` in `paddock` was clicked less than `within` seconds ago.
+    func processClickedRecently(paddock: UUID, app: String, within: TimeInterval) -> Bool {
+        let t = now()
+        return all.contains { c in
+            c.paddock == paddock && c.spec.process?.app == app
+                && processClicked[c.id].map { t.timeIntervalSince($0) < within } == true
+        }
     }
 
     static let processFramesPerWindow = 2

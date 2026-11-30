@@ -193,8 +193,9 @@ extension CommandRouter {
 
     private func sendProcessCard(_ id: UUID) async {
         guard let c = agentCards.cards(of: nil).first(where: { $0.id == id }) else { return }
+        let ticket = agentCards.processTicket(id)   // cd4-3: before the awaits: an older read never overwrites a newer one
         let status = await processStatus(c)
-        if let now = agentCards.setProcess(id, status) { await hub.emit(.agentCard(now.frame)) }   // still open after the awaits
+        if let now = agentCards.setProcess(id, status, ticket: ticket) { await hub.emit(.agentCard(now.frame)) }   // still open, newest
     }
 
     /// The process cards of `app` in `paddock` (only those last seen as `only`, when given), sent again: a service phase

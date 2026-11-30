@@ -104,6 +104,9 @@ struct AgentCardChecklistState: Equatable {
     override func invalidateIntrinsicContentSize() { super.invalidateIntrinsicContentSize(); onResize() }
 }
 
+/// cd4-3: the newest item of a card view (a reference: the reply's task reads what the canvas draws now, not its copy).
+@MainActor final class AgentCardLatest { var item: AgentCardFloat.Item? }
+
 /// An agent card: open (header, one view per node) or a pill.
 struct AgentCardView: View {
     let item: AgentCardFloat.Item
@@ -116,6 +119,8 @@ struct AgentCardView: View {
     let dismiss: @MainActor () async throws -> Void
     @State private var busy = false
     @State private var error: String?
+    /// cd4-3: the card as the canvas draws it now (nil once it is gone), read again after the daemon's reply.
+    @State private var latest = AgentCardLatest()
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -124,6 +129,8 @@ struct AgentCardView: View {
             if side == .left { leash }
         }
         .fixedSize()
+        .onChange(of: item, initial: true) { _, now in latest.item = now }
+        .onDisappear { latest.item = nil }
     }
 
     private var leash: some View {
@@ -221,12 +228,8 @@ struct AgentCardView: View {
             Task { @MainActor in
                 do {
                     let reply = try await send(r)
-                    if opensApp {
-                        switch AgentCardFloat.openReply(reply) {
-                        case .local(.open(let url)): NSWorkspace.shared.open(url)
-                        case .refused(let why): self.error = why
-                        default: break
-                        }
+                    if opensApp {   // cd4-3: the card and its App checked again after the await
+                        self.error = AgentCardFloat.openAfterReply(reply, current: latest.item) { NSWorkspace.shared.open($0) }
                     }
                 } catch { self.error = Self.message(error) }
                 busy = false
@@ -696,8 +699,8 @@ struct AgentCardProcessView: View {
                     Text(verbatim: reason).font(.collieUI(11)).foregroundStyle(Color.collieDanger)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if process.show.contains(.port), let port = s.port {
-                    Text(verbatim: tr("porta \(port)", "port \(port)")).font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary)
+                if let port = AgentCardFloat.portText(process, s) {   // cd4-3: only starting / running
+                    Text(verbatim: port).font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary)
                 }
                 if process.show.contains(.log), process.logLines > 0, !log.isEmpty {
                     AgentCardCodeNode(code: log, language: "log")

@@ -416,6 +416,30 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         appCards.removeAll { $0.id == c.id }
         _ = try await admin("admin.app.answer", ["id": .string(c.id.uuidString), "allow": .bool(allow), "session": .bool(session), "always": .bool(always)])
     }
+    /// cd3-1: the user clicked node `node` of agent card `id` (only the app clicks: admin). `action`: the wire name of the
+    /// card's own action there; `values`: JSON text (a form's `{field: value}`, a checklist's `{"checked": [ids]}`).
+    public func actCard(id: UUID, node: String, action: String, button: String? = nil, values: String? = nil) async throws {
+        var args: [String: JSONValue] = ["id": .string(id.uuidString.lowercased()), "node": .string(node), "action": .string(action)]
+        if let button { args["button"] = .string(button) }
+        if let values { args["values"] = .string(values) }
+        _ = try await admin("card.act", args)
+    }
+    /// cd3-1: closes agent card `id`: its own `dismiss` button when it has one (the agent hears it), else `card.close`.
+    public func dismissCard(id: UUID) async throws {
+        if let frame = agentCards.first(where: { $0.id == id }), case .success(let spec) = AgentCardSpec.parse(Data(frame.spec.utf8)) {
+            for n in spec.nodes {
+                if case .buttons(let bs) = n.body, let b = bs.first(where: { $0.action == .dismiss }) {
+                    try await actCard(id: id, node: n.id, action: "dismiss", button: b.id)
+                    return
+                }
+            }
+            if spec.process?.actions.contains(.dismiss) == true {
+                try await actCard(id: id, node: "actions", action: "dismiss")
+                return
+            }
+        }
+        _ = try await admin("card.close", ["id": .string(id.uuidString.lowercased())])
+    }
     /// **Conectar** (`allow`) / **Recusar** a Shepherd's leash request.
     public func answerLeash(_ r: LeashRequest, allow: Bool) async throws {
         leashRequests.removeAll { $0.id == r.id }

@@ -66,6 +66,13 @@ struct CanvasView: NSViewRepresentable {
     private var boardOutlines: [(rect: CGRect, dashed: Bool)] = []
     /// L5: one float per running loop, pinned beside its owner node (above the nodes, below the fullscreen bar).
     private var loopFloats: [UUID: LoopFloatHost] = [:]
+    /// cd3-2: one host per agent card, stacked under the loop's float of the same terminal; the user's open/collapse
+    /// choices live in this window's memory only (ephemeral, like the cards).
+    private var agentCardHosts: [UUID: AgentCardHost] = [:]
+    private var agentCardItems: [AgentCardFloat.Item] = []
+    private var agentCardLoops: [LoopFloat.Item] = []
+    private var agentCardsExpanded: Set<UUID> = []
+    private var agentCardsCollapsed: Set<UUID> = []
     private let minimap: Minimap
     private let leashes: LeashLayer
     private var spaceDown = false
@@ -270,8 +277,11 @@ struct CanvasView: NSViewRepresentable {
             v.setInteractive(interactive)
         }
         // lf-2: only this tab's loops (the base, one bay, or all), never another context's
-        syncLoopFloats(fs == nil ? LoopFloat.make(works: client.workFeed.running, terminals: client.terminals.filter { shown.contains($0.id) },
-                                                  context: tab) : [])
+        let shownTerminals = client.terminals.filter { shown.contains($0.id) }
+        let loops = fs == nil ? LoopFloat.make(works: client.workFeed.running, terminals: shownTerminals, context: tab) : []
+        syncLoopFloats(loops)
+        // cd3-2: the cards go under the loop floats of their terminal (the loops stay on top)
+        syncAgentCards(fs == nil ? agentCardItems(paddock: current, terminals: shownTerminals) : [], loops: loops)
         syncFullscreenChrome(fs)
         if (canvas.offset, zoom) != lastGrid { lastGrid = (canvas.offset, zoom); needsDisplay = true }
         minimap.viewport = size
@@ -311,9 +321,82 @@ struct CanvasView: NSViewRepresentable {
             let fs = LoopFloat.frames(nodes: placed.map(\.node), sides: placed.map(\.side),
                                       sizes: hosts.map(\.intrinsicContentSize), viewport: self.bounds.size)
             for (h, f) in zip(hosts, fs) where h.frame != f { h.frame = f }
+            self.placeAgentCards()   // cd3-2: the cards follow the loops' real frames
         }
         for p in placed { loopFloats[p.id]?.onResize = place }
         place()
+    }
+
+    // MARK: cards dos agentes (cd3-2)
+
+    /// This paddock's cards, with the window's open/collapse choices (ids of closed cards are forgotten).
+    private func agentCardItems(paddock: UUID?, terminals: [TerminalRecord]) -> [AgentCardFloat.Item] {
+        let frames = client.agentCards.filter { $0.paddock == paddock }
+        let live = Set(client.agentCards.map(\.id))
+        agentCardsExpanded.formIntersection(live); agentCardsCollapsed.formIntersection(live)
+        return AgentCardCanvas.items(frames: frames, terminals: terminals, expanded: agentCardsExpanded, collapsed: agentCardsCollapsed)
+    }
+
+    /// Hosts each card beside its creator, under the loop's float of the same terminal (`AgentCardCanvas.place`, with
+    /// the float's real size); none in fullscreen.
+    private func syncAgentCards(_ items: [AgentCardFloat.Item], loops: [LoopFloat.Item]) {
+        agentCardItems = items; agentCardLoops = loops
+        let keep = Set(items.map(\.id))
+        for (id, h) in agentCardHosts where !keep.contains(id) { h.removeFromSuperview(); agentCardHosts[id] = nil }
+        for item in items {
+            let side = LoopFloat.side(node: item.anchor.flatMap(screenFrame), viewport: bounds.size)
+            let view = agentCardView(item, side: side)
+            let h = agentCardHosts[item.id] ?? {
+                let h = AgentCardHost(rootView: view)
+                h.sizingOptions = [.intrinsicContentSize]
+                addSubview(h, positioned: .above, relativeTo: minimap)
+                agentCardHosts[item.id] = h
+                return h
+            }()
+            if h.rootView.item != item || h.rootView.side != side { h.rootView = view }
+            h.onResize = { [weak self] in self?.placeAgentCards() }
+        }
+        placeAgentCards()
+    }
+
+    private func placeAgentCards() {
+        guard !agentCardItems.isEmpty else { return }
+        // lf-2: a terminal may have several loop floats stacked (one per running loop of the tab): the cards start under
+        // all of them, so each anchor's loop extent adds up its floats with the spacing `LoopFloat.frames` stacks them by.
+        // Floats without a node on screen (no anchor, or its terminal not displayed) all go to the corner: one extent there.
+        var loops: [UUID?: CGSize] = [:]
+        for l in agentCardLoops {
+            guard let h = loopFloats[l.id] else { continue }
+            let s = h.intrinsicContentSize
+            let key: UUID? = l.anchor.flatMap { screenFrame($0) == nil ? nil : $0 }
+            if let prev = loops[key] { loops[key] = CGSize(width: max(prev.width, s.width), height: prev.height + LoopFloat.spacing + s.height) }
+            else { loops[key] = s }
+        }
+        var sizes: [UUID: CGSize] = [:]
+        for (id, h) in agentCardHosts { sizes[id] = h.intrinsicContentSize }
+        let placed = AgentCardCanvas.place(items: agentCardItems, sizes: sizes, loops: loops, node: screenFrame, viewport: bounds.size)
+        for (id, p) in placed { if let h = agentCardHosts[id], h.frame != p.frame { h.frame = p.frame } }
+    }
+
+    private func screenFrame(_ id: UUID) -> CGRect? {
+        canvas.displayed(id).map {
+            CGRect(origin: canvas.toScreen($0.origin), size: CGSize(width: $0.width * canvas.zoom, height: $0.height * canvas.zoom))
+        }
+    }
+
+    private func agentCardView(_ item: AgentCardFloat.Item, side: LoopFloat.Side) -> AgentCardView {
+        let client = client, id = item.id
+        return AgentCardView(
+            item: item, side: side,
+            onToggle: { [weak self] in self?.toggleAgentCard(id, open: item.collapsed) },
+            send: { r in try await client.actCard(id: r.id, node: r.node, action: r.action, button: r.button, values: r.values) },
+            dismiss: { try await client.dismissCard(id: id) })
+    }
+
+    private func toggleAgentCard(_ id: UUID, open: Bool) {
+        if open { agentCardsExpanded.insert(id); agentCardsCollapsed.remove(id) }
+        else { agentCardsCollapsed.insert(id); agentCardsExpanded.remove(id) }
+        sync()
     }
 
     // MARK: tela cheia
@@ -546,10 +629,18 @@ struct CanvasView: NSViewRepresentable {
         // the hit may be a SwiftTerm subview (e.g. its scroller): find the enclosing terminal
         let chain = sequence(first: hit, next: { $0.superview })
         let term = chain.first { $0 is NodeTerminal }
-        if !e.modifierFlags.contains(.command), let term, window?.firstResponder === term { return false }
-        if chain.contains(where: { $0 is PanelBody }) { return false }   // a page scrolls (and ⌘-zooms) itself
+        let focused = term != nil && window?.firstResponder === term
+        guard Self.scrollsCanvas(hit: hit, terminalFocused: focused, command: e.modifierFlags.contains(.command)) else { return false }
         scrollWheel(with: e)
         return true
+    }
+
+    /// Whether a scroll over `hit` pans (⌘: zooms) the canvas. A page (`PanelBody`) and an agent card (`AgentCardHost`:
+    /// its own `ScrollView`, a tall `code`, a wide `table`) scroll themselves, with or without ⌘; a focused terminal
+    /// scrolls itself unless ⌘ is held; the rest is the canvas's.
+    static func scrollsCanvas(hit: NSView?, terminalFocused: Bool, command: Bool) -> Bool {
+        if sequence(first: hit, next: { $0?.superview }).contains(where: { $0 is PanelBody || $0 is AgentCardHost }) { return false }
+        return command || !terminalFocused
     }
 
     override func scrollWheel(with e: NSEvent) {

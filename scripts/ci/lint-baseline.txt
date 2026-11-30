@@ -92,7 +92,6 @@ unsafe-concurrency Sources/CollieDaemonKit/Memory/MemoryEvents.swift 1
 unsafe-concurrency Sources/CollieDaemonKit/Memory/MemoryProvenance.swift 1
 unsafe-concurrency Sources/CollieDaemonKit/Memory/MemoryService.swift 2
 unsafe-concurrency Sources/CollieDaemonKit/Memory/ProcedureSkills.swift 1
-unsafe-concurrency Sources/CollieDaemonKit/PaddockApps.swift 1
 unsafe-concurrency Sources/CollieDaemonKit/Remote/RemoteAddress.swift 2
 unsafe-concurrency Sources/CollieDaemonKit/Remote/RemoteAudit.swift 2
 unsafe-concurrency Sources/CollieDaemonKit/Remote/RemoteDevices.swift 1

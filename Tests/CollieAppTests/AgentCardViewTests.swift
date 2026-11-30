@@ -36,7 +36,7 @@ private let allNodes = [
     #"{"id":"cap","type":"text","text":"nota","style":"caption"}"#,
     #"{"id":"s","type":"status","label":"Build","state":"fail","detail":"linha 1"}"#,
     #"{"id":"l","type":"list","items":["um","dois"],"ordered":true}"#,
-    #"{"id":"tb","type":"table","columns":["A","B","C"],"rows":[["1","2"],["3","4","5"]]}"#,
+    #"{"id":"tb","type":"table","columns":["A","B","C"],"rows":[["1","2","3"],["4","5","6"]]}"#,
     #"{"id":"c","type":"code","code":"let a = 1\nprint(a)","language":"swift"}"#,
     #"{"id":"p","type":"progress","label":"Testes","value":3,"total":10}"#,
     #"{"id":"ch","type":"chart","style":"bar","series":[{"name":"CPU","points":[1,2.5,3]},{"name":"RAM","points":[2,1,4]}],"labels":["a","b","c"]}"#,
@@ -79,7 +79,8 @@ private let allNodes = [
 
     @Test func rendersACardWithEveryNodeType() throws {
         let i = try item(spec(allNodes, title: "Todos"))
-        #expect(i.spec?.nodes.count == 13)
+        #expect(i.invalid == nil)
+        #expect(i.spec?.nodes.count == 12)
         let size = render(i)
         #expect(size.width > 0 && size.height > 0)
         let left = render(i, side: .left)
@@ -162,6 +163,7 @@ private let allNodes = [
     @Test func theUsersCollapseAndExpandWin() {
         let fs = (0..<3).map { frame(at: Double($0)) }
         let items = AgentCardCanvas.items(frames: fs, terminals: [term(alpha, "a")], expanded: [fs[0].id], collapsed: [fs[2].id])
+        // fs[2] closed by the user frees its slot: fs[0] (opened) and fs[1] open
         #expect(items.map(\.collapsed) == [false, false, true])
         let both = AgentCardCanvas.items(frames: fs, terminals: [term(alpha, "a")], expanded: [fs[1].id], collapsed: [fs[1].id])
         #expect(both[1].collapsed)

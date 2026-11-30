@@ -12,11 +12,15 @@ import CollieTheme
 /// What the canvas does with the cards (pure: `CanvasViewport.syncAgentCards` calls it).
 enum AgentCardCanvas {
     /// The cards' items with the window's choices: `expanded` the pills the user opened, `collapsed` the open cards the
-    /// user closed to a pill (both in the window's memory, ephemeral like the cards).
+    /// user closed to a pill (both in the window's memory, ephemeral like the cards). A closed card frees its slot: the 2
+    /// open per terminal are chosen (`AgentCardFloat.make`) among the cards the user did not close.
     static func items(frames: [AgentCardFrame], terminals: [TerminalRecord], expanded: Set<UUID>, collapsed: Set<UUID>) -> [AgentCardFloat.Item] {
-        AgentCardFloat.make(frames: frames, terminals: terminals, expanded: expanded.subtracting(collapsed)).map { i in
+        let rest = AgentCardFloat.make(frames: frames.filter { !collapsed.contains($0.id) }, terminals: terminals,
+                                       expanded: expanded.subtracting(collapsed))
+        let open = Set(rest.filter { !$0.collapsed }.map(\.id))
+        return AgentCardFloat.make(frames: frames, terminals: terminals, expanded: []).map { i in
             var i = i
-            if collapsed.contains(i.id) { i.collapsed = true }
+            i.collapsed = !open.contains(i.id)
             return i
         }
     }

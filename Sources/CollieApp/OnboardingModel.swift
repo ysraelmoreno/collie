@@ -81,7 +81,8 @@ enum OnboardingPrefs {
     var checking = false
     var status: AgentsStatusDTO?
     var error: String?
-    @ObservationIgnored private var checkTask: Task<Void, Never>?
+    @ObservationIgnored private var debounce: Timer?
+    @ObservationIgnored private var generation = 0
 
     init(client: DaemonClient) { self.client = client }
 
@@ -90,13 +91,24 @@ enum OnboardingPrefs {
         return OnboardingPrefs.canContinue(status: status, selected: selected, customFound: customWhich?.found == true, checking: checking)
     }
 
-    /// Call from the view's `.task`: ends when the task is cancelled (the screen went away).
+    /// Call from the view's `.task`: ends when the task is cancelled (the screen went away). Ticks come from a 1 s
+    /// main-run-loop `Timer` (no `Task.sleep`: the lint ratchet); a refresh every tick while a job runs, every 3rd otherwise.
     func run() async {
-        while !Task.isCancelled {
-            await refresh()
-            try? await Task.sleep(for: .seconds(status?.job?.phase == "running" ? 1 : 3))
+        await refresh()
+        var since = 0
+        for await _ in Self.ticks(every: 1) {
+            since += 1
+            if status?.job?.phase == "running" || since >= 3 { since = 0; await refresh() }
         }
-        checkTask?.cancel()
+        debounce?.invalidate()
+    }
+
+    private static func ticks(every seconds: TimeInterval) -> AsyncStream<Void> {
+        AsyncStream { c in
+            let t = Timer(timeInterval: seconds, repeats: true) { _ in c.yield() }
+            RunLoop.main.add(t, forMode: .common)
+            c.onTermination = { _ in DispatchQueue.main.async { t.invalidate() } }
+        }
     }
 
     func refresh() async {
@@ -115,22 +127,30 @@ enum OnboardingPrefs {
         }
     }
 
-    /// `agents.which` on the command's first word, debounced 400 ms; a newer call cancels the pending one.
+    /// `agents.which` on the command's first word, debounced 400 ms (a one-shot `Timer`); a newer call cancels the pending one.
     func check(custom: String) {
         customCommand = custom
-        checkTask?.cancel()
+        debounce?.invalidate()
+        generation += 1
         let bin = custom.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first.map(String.init) ?? ""
         guard !bin.isEmpty else { customWhich = nil; checking = false; return }
         checking = true
-        checkTask = Task {
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
+        let mine = generation
+        let t = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.which(bin, generation: mine) }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        debounce = t
+    }
+
+    private func which(_ bin: String, generation mine: Int) {
+        Task {
             var which: Which?
             if case .object(let o)? = try? await client.adminCall("agents.which", ["bin": .string(bin)]) {
                 func s(_ k: String) -> String? { if case .string(let x)? = o[k] { x } else { nil } }
                 which = Which(found: o["found"] == .bool(true), path: s("path"), version: s("version"))
             }
-            guard !Task.isCancelled else { return }
+            guard mine == generation else { return }   // a newer check superseded this one
             customWhich = which ?? Which(found: false)
             checking = false
         }

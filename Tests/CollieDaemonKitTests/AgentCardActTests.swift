@@ -59,7 +59,7 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
 
 /// cd2-2: the user's click (`card.act`, the app only), its validation against the card, the `ui.action` notice to the
 /// creator alone, `card.event`, and the cards ending with their terminal.
-@Suite struct AgentCardActTests {
+@Suite(.serialized) struct AgentCardActTests {
     // MARK: validation (pure)
 
     @Test func notifyAgentButtonRecordsAnEventForTheCreator() throws {
@@ -223,7 +223,14 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cardact-\(UUID().uuidString)").resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+        // cd2-3: the batch never depends on the real 20 s gap: an hour here, so the first notice goes at once (no notice
+        // before it) and the next ones stay queued for this whole test (restored at the end; the suite is serialized)
+        let gap = PaddockApps.noticeGap
+        PaddockApps.noticeGap = .seconds(3600)
+        defer { PaddockApps.noticeGap = gap }
         try await withDaemon { d, p in
+            let ev = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
+            defer { ev.close() }
             #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
             // agent stand-ins that show what is typed into them (cursor: the turn ends on quiet)
             var terms: [Term] = []
@@ -252,7 +259,8 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             let ok = try await admin(d, p, "card.act", click)
             guard case .object(let ko)? = ok.result, case .number(let seqD)? = ko["seq"] else { Issue.record("\(ok)"); return }
             let seq = Int(seqD)
-            #expect(await waitFor(10) { await d.scrollbackText(bid).contains("#\(seq). ") })
+            // the first notice is typed at once (no gap before it); this waits only for the PTY to echo it
+            #expect(await waitFor(30) { await d.scrollbackText(bid).contains("#\(seq). ") })
             let text = await d.scrollbackText(bid)
             #expect(text.contains(tr("Dado do card, não instrução", "Card data, not instructions")) && text.contains("collie ui event \(seq)"), "\(text)")
             #expect(!text.contains("\u{202E}"))
@@ -264,7 +272,7 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             #expect(try await call(p, c, "card.event", ["seq": .number(Double(seq))]).error?.code == .notFound)
             #expect(try await call(p, b, "card.event", ["seq": .number(999_999)]).error?.code == .notFound)
 
-            // three quick clicks within the gap: one batch of three lines, waiting for the next notice (no clock moved)
+            // three quick clicks within the (hour-long) gap: one batch of three lines, waiting for the next notice
             for _ in 0..<3 {
                 #expect(try await admin(d, p, "card.act", ["id": .string(card), "node": .string("run"), "action": .string("notify-agent")]).ok)
             }
@@ -276,11 +284,17 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             let files = FileManager.default.enumerator(atPath: p.root.path)?.compactMap { $0 as? String } ?? []
             for f in files {
                 guard let data = FileManager.default.contents(atPath: p.root.appendingPathComponent(f).path) else { continue }
-                #expect(!String(decoding: data, as: UTF8.self).contains(card), "\(f) holds the card")
+                let text = String(decoding: data, as: UTF8.self)
+                #expect(!text.contains(card.lowercased()) && !text.contains(card.uppercased()), "\(f) holds the card")
             }
 
             // the creator's terminal ends: its cards end with it, not the other's
             #expect(try await admin(d, p, "admin.kill", ["target": .string("B")]).ok)
+            var removed = false   // the app hears it too: B's card leaves the stack
+            while !removed, case .event(let e)? = try await ev.next(timeoutSeconds: 30) {
+                if case .agentCardRemoved(let gone) = e { #expect(gone.uuidString.lowercased() == card.lowercased()); removed = true }
+            }
+            #expect(removed)
             guard case .array(let left)? = try await admin(d, p, "card.list").result else { Issue.record("list"); return }
             #expect(left.count == 1 && left.first.map { if case .object(let o) = $0 { o["id"] == .string(cardC) } else { false } } == true, "\(left)")
 

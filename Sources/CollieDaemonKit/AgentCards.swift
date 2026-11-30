@@ -5,6 +5,8 @@ import CollieProtocol
 /// cd2-1: the daemon's cards agents show (`card.show|update|close|list`). Pure and in memory only (ephemeral: a
 /// restart is empty); the clock is injected. Limits: 4 per terminal, 16 per paddock (the new one is refused, the oldest
 /// is never closed); updates at most 10 per second per card, the extra one kept (only the last) until the window opens.
+/// cd2-3: the router schedules the kept one (`claimFlush` → `wait` → `flush(_:)`), at most one per card; `wait` is
+/// injected with the clock (a test parks it and moves the clock by hand).
 struct AgentCards: Sendable {
     static let perTerminal = 4
     static let perPaddock = 16
@@ -55,9 +57,17 @@ struct AgentCards: Sendable {
     private var applied: [UUID: [Date]] = [:]
     /// The last dropped update of each card (no queue).
     private var pending: [UUID: Data] = [:]
+    /// cd2-3: the cards whose kept update has a flush scheduled (at most one each).
+    private(set) var scheduled: Set<UUID> = []
     let now: @Sendable () -> Date
+    /// Sleeps the given seconds (real by default; a test's own schedule otherwise).
+    let wait: @Sendable (TimeInterval) async -> Void
 
-    init(now: @escaping @Sendable () -> Date) { self.now = now }
+    init(now: @escaping @Sendable () -> Date,
+         wait: @escaping @Sendable (TimeInterval) async -> Void = { s in try? await Task.sleep(for: .seconds(max(0, s))) }) {
+        self.now = now
+        self.wait = wait
+    }
 
     static func tooMany(_ pt: String, _ en: String) -> AgentCardError {
         AgentCardError(code: "card.too_many_cards", pt: pt, en: en)
@@ -84,10 +94,12 @@ struct AgentCards: Sendable {
     }
 
     /// `by`: the calling terminal; nil = admin (the user), who may update any card.
+    /// cd2-3: the kept one is not applied here (its state would have no frame): the router calls `flush(id)` first and
+    /// emits it. An update applied while one is still kept supersedes it (the kept one is dropped: never applied later,
+    /// on top of the newer state).
     mutating func update(id: UUID, data: Data, by: UUID?) -> Result<UpdateOutcome, Failure> {
         guard let i = all.firstIndex(where: { $0.id == id }) else { return .failure(Self.unknown(id)) }
         if let by, by != all[i].createdBy { return .failure(.unauthorized(Self.notYours)) }
-        _ = flushOne(id)
         let t = now()
         guard roomy(id, at: t) else {
             if case .failure(let e) = all[i].spec.applying(update: data) { return .failure(.card(e)) }   // the agent still learns it is wrong
@@ -99,13 +111,46 @@ struct AgentCards: Sendable {
         case .success(let s):
             all[i].spec = s
             applied[id, default: []].append(t)
+            pending[id] = nil
             return .success(.applied(all[i]))
         }
     }
 
     /// The dropped updates whose window opened, applied now (one that no longer fits the card is discarded).
     mutating func flush() -> [Card] {
-        pending.keys.sorted { $0.uuidString < $1.uuidString }.compactMap { flushOne($0) }
+        pending.keys.sorted { $0.uuidString < $1.uuidString }.compactMap { flush($0) }
+    }
+
+    /// cd2-3: card `id`'s kept update, applied if its window opened (nil: none kept, the window still full, or it no
+    /// longer fits the card and was discarded). The caller emits the card.
+    mutating func flush(_ id: UUID) -> Card? {
+        guard let data = pending[id], let i = all.firstIndex(where: { $0.id == id }) else { pending[id] = nil; return nil }
+        let t = now()
+        guard roomy(id, at: t) else { return nil }
+        pending[id] = nil
+        guard case .success(let s) = all[i].spec.applying(update: data) else { return nil }
+        all[i].spec = s
+        applied[id, default: []].append(t)
+        return all[i]
+    }
+
+    /// cd2-3: card `id` keeps an update and has no flush scheduled: marks it scheduled and returns the seconds until its
+    /// window opens (0: open now). nil: nothing kept, or one is already scheduled (at most one per card).
+    mutating func claimFlush(_ id: UUID) -> TimeInterval? {
+        guard pending[id] != nil, !scheduled.contains(id) else { return nil }
+        scheduled.insert(id)
+        return untilRoom(id)
+    }
+
+    /// cd2-3: the scheduled flush of `id` woke (it may claim again if the window is still full).
+    mutating func unclaim(_ id: UUID) { scheduled.remove(id) }
+
+    /// Seconds until card `id` may apply one more update (0: now).
+    func untilRoom(_ id: UUID) -> TimeInterval {
+        let t = now()
+        let kept = (applied[id] ?? []).filter { t.timeIntervalSince($0) < Self.window }
+        guard kept.count >= Self.updatesPerWindow else { return 0 }
+        return max(0, kept[kept.count - Self.updatesPerWindow].addingTimeInterval(Self.window).timeIntervalSince(t))
     }
 
     /// `by`: the creator or nil (admin); another terminal is refused.
@@ -138,7 +183,7 @@ struct AgentCards: Sendable {
 
     private mutating func drop(_ ids: Set<UUID>) {
         all.removeAll { ids.contains($0.id) }
-        for id in ids { applied[id] = nil; pending[id] = nil }
+        for id in ids { applied[id] = nil; pending[id] = nil; scheduled.remove(id) }
     }
 
     /// Fewer than `updatesPerWindow` applied in the last second (the window slides with the clock).
@@ -146,17 +191,6 @@ struct AgentCards: Sendable {
         let kept = (applied[id] ?? []).filter { t.timeIntervalSince($0) < Self.window }
         applied[id] = kept
         return kept.count < Self.updatesPerWindow
-    }
-
-    private mutating func flushOne(_ id: UUID) -> Card? {
-        guard let data = pending[id], let i = all.firstIndex(where: { $0.id == id }) else { pending[id] = nil; return nil }
-        let t = now()
-        guard roomy(id, at: t) else { return nil }
-        pending[id] = nil
-        guard case .success(let s) = all[i].spec.applying(update: data) else { return nil }
-        all[i].spec = s
-        applied[id, default: []].append(t)
-        return all[i]
     }
 }
 

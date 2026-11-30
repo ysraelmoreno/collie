@@ -37,9 +37,16 @@ extension CommandRouter {
             }
         case "card.update":
             let id = try cardID()
-            switch agentCards.update(id: id, data: Data(try need(r, "data").utf8), by: caller?.id) {
+            let data = Data(try need(r, "data").utf8)
+            // cd2-3: a kept update whose window opened goes out first, with its own frame (never applied unseen)
+            if agentCards.cards(of: caller?.id).contains(where: { $0.id == id }), let c = agentCards.flush(id) {
+                await hub.emit(.agentCard(c.frame))
+            }
+            switch agentCards.update(id: id, data: data, by: caller?.id) {
             case .failure(let f): throw f.protocolError
-            case .success(.dropped): return .object(["id": .string(id.uuidString.lowercased()), "dropped": .bool(true)])
+            case .success(.dropped):
+                scheduleCardFlush(id)
+                return .object(["id": .string(id.uuidString.lowercased()), "dropped": .bool(true)])
             case .success(.applied(let c)):
                 await hub.emit(.agentCard(c.frame))
                 return .object(["id": .string(id.uuidString.lowercased())])
@@ -84,6 +91,26 @@ extension CommandRouter {
             throw ProtocolError(code: .notFound, message: "\(ErrorTag.unknownCommand): \(r.command)")
         }
     }
+
+    /// cd2-3: card `id` kept a dropped update: applied once its window opens, by the registry's (injected) `wait`, with
+    /// no other `card.*` needed. At most one per card; a card closed meanwhile (or its terminal removed) is a no-op.
+    func scheduleCardFlush(_ id: UUID) {
+        guard let delay = agentCards.claimFlush(id) else { return }
+        let wait = agentCards.wait
+        Task { [weak self] in
+            await wait(delay)
+            await self?.cardFlushWoke(id)
+        }
+    }
+
+    func cardFlushWoke(_ id: UUID) async {
+        agentCards.unclaim(id)
+        if let c = agentCards.flush(id) { await hub.emit(.agentCard(c.frame)) }
+        scheduleCardFlush(id)   // still kept (the window filled again): once more
+    }
+
+    /// cd2-3 (tests): the registry with its clock and schedule (`AgentCards(now:wait:)`), before any card is shown.
+    func useAgentCards(_ cards: AgentCards) { agentCards = cards }
 
     /// cd2-2: the `ui.action` notice, only to the card's creator (an agent; a shell would run the line), by the app
     /// events' batch (at most one notice per `PaddockApps.noticeGap`).

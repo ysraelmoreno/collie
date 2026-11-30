@@ -243,14 +243,19 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
     }
 
     @Test func wireCarriesTheCleanedTitle() throws {
-        let raw = #"{"v":1,"kind":"card","title":"a‮b\u0007c​d","nodes":[{"id":"t","type":"text","text":"x⁦y"}]}"#
+        // the raw title holds the real scalars (bidi override, isolate, zero-width space) and a JSON-escaped bell
+        let title = "a\u{202E}b\u{2066}c\u{200B}d" + #"\u0007"# + "e"
+        #expect(title.unicodeScalars.contains { $0.value == 0x202E } && title.unicodeScalars.contains { $0.value == 0x2066 }
+                && title.unicodeScalars.contains { $0.value == 0x200B })
+        let raw = #"{"v":1,"kind":"card","title":"\#(title)","nodes":[{"id":"t","type":"text","text":"x\#u{2066}y"}]}"#
         let spec = try AgentCardSpec.parse(Data(raw.utf8)).get()
         let wire = String(decoding: spec.wire(), as: UTF8.self)
-        #expect(spec.title == "abcd")
-        for bad in ["\u{202E}", "\u{07}", "\u{200B}", "\u{2066}", "\\u202e", "\\u0007", "\\u200b", "\\u2066"] {
-            #expect(!wire.lowercased().contains(bad), "\(wire)")
-        }
-        #expect(try AgentCardSpec.parse(spec.wire()).get().title == "abcd")
+        let bad: [UInt32] = [0x202E, 0x2066, 0x200B, 0x07]
+        #expect(spec.title == "abcde")
+        #expect(!spec.title.unicodeScalars.contains { bad.contains($0.value) }, "\(spec.title.unicodeScalars.map(\.value))")
+        #expect(!wire.unicodeScalars.contains { bad.contains($0.value) }, "\(wire)")
+        for esc in ["\\u202e", "\\u2066", "\\u200b", "\\u0007"] { #expect(!wire.lowercased().contains(esc), "\(wire)") }
+        #expect(try AgentCardSpec.parse(spec.wire()).get().title == "abcde")
     }
 
     // MARK: frames

@@ -750,7 +750,7 @@ extension CommandRouter {
         guard let lines = appNotices.removeValue(forKey: t), !lines.isEmpty else { return }
         appNoticeAt[t] = .now
         var shown = Array(lines.suffix(PaddockApps.noticeLines))
-        if lines.count > shown.count { shown.insert("[collie] +\(lines.count - shown.count) eventos de app anteriores: collie events", at: 0) }
+        if lines.count > shown.count { shown.insert(tr("[collie] +\(lines.count - shown.count) avisos anteriores: collie events", "[collie] +\(lines.count - shown.count) earlier notices: collie events"), at: 0) }
         try? await asks.inject(to: t, prompt: shown.joined(separator: "\n"), hold: .seconds(1800), afterQuiet: true)
     }
 

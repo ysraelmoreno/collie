@@ -584,7 +584,7 @@ extension WorkLoop {
     /// them all. `turn`: seconds each reviewer has, asked once the line counts are read (F2 Y2b: what they took is not
     /// the reviewers') and again once the commit's copy is made (T1 f2fix8: nor is the copy's).
     func review(work: Work, loop: WorkLoopState, task: WorkTask, n: Int, agent: String, before: String, judged: String,
-                evidence: String, configSilenced: String? = nil, agentOpen: Bool = false, turn: @Sendable () async -> Int, _ dir: URL) async -> Reviewed {
+                evidence: String, configSilenced: String? = nil, agentOpen: Bool = false, turn: @escaping @Sendable () async -> Int, _ dir: URL) async -> Reviewed {
         let personas: [Persona]
         let diff = (try? await host.git(["diff", before, judged], in: dir)).flatMap { $0.status == 0 ? $0.stdout : nil } ?? ""
         let paths = (try? await host.git(["diff", "--name-only", "-z", "--no-renames", before, judged], in: dir))
@@ -606,7 +606,7 @@ extension WorkLoop {
         let spec = await specText(task.spec, at: before, dir)
         let budgetOut = Reviewed(outcome: .init(approved: false, reason: Self.reviewBudgetNote, notes: []), line: "", note: "", budgetOut: true)
         let specShown = spec.isEmpty ? tr("(\(Self.noSpec); só o título da tarefa) ", "(\(Self.noSpec); only the task's title) ") + task.title : spec
-        let host = host, check = task.check ?? "", left = turn
+        let host = host, check = task.check ?? "", budget = turn
         // F2 Z2: an agent's config the judged agent may write where a reviewer loads it: every reviewer mute, the path said
         let opened = await host.strictWrites()
         let planted = agentOpen ? nil : Self.plantedConfig(above: host.reviewRoot, home: opened.home, opened: opened.paths)
@@ -640,7 +640,7 @@ extension WorkLoop {
                 for case let s? in scratch { Self.dropScratch(s) }
                 return nil
             }
-            let runs = await withTaskGroup(of: (Int, PersonaRun, UUID?, Bool).self) { g in
+            let ran = await withTaskGroup(of: (Int, PersonaRun, UUID?, Bool).self) { g in
                 for (i, p) in personas.enumerated() {
                     let model = loop.reviewerModel ?? p.model ?? loop.model
                     let as_ = { var l = loop; l.model = model; return l }()
@@ -683,7 +683,7 @@ extension WorkLoop {
                             } catch {}
                             // the redo is inside the round's budget: none when too little of it is left
                             guard !again, undelivered, let old = id, !Task.isCancelled else { break }
-                            let rest = await left()
+                            let rest = await budget()
                             guard rest >= Swift.min(Self.reviewMinTurn, loop.timeout) else { break }
                             await host.dismiss(old)
                             id = nil; redone = true; turn = rest
@@ -695,8 +695,8 @@ extension WorkLoop {
                 for await r in g { all.append(r) }
                 return all.sorted { $0.0 < $1.0 }
             }
-            let redone = runs.filter(\.3).map(\.1.persona)
-            let runs = runs.map { ($0.0, $0.1, $0.2) }
+            let redone = ran.filter(\.3).map(\.1.persona)
+            let runs = ran.map { ($0.0, $0.1, $0.2) }
             // every reviewer goes, whatever it answered, before the machine moves on
             for case let (_, _, id?) in runs { await host.dismiss(id) }
             // nothing above throws: the folders go whatever happened, a cancelled loop included

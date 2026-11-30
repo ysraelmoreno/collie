@@ -5,8 +5,8 @@ import CollieProtocol
 import CollieTerminal
 @testable import CollieDaemonKit
 
-/// M2.0: a Claude prompt written and not submitted (no UserPromptSubmit, the agent quiet) has its Enter sent again,
-/// once, before the ask fails with "did not submit". Never while the agent prints, shows an approval, or has no hooks.
+/// M2.0: a Claude prompt written and not submitted (no UserPromptSubmit, the agent quiet) has its Enter sent again
+/// (rv-1: up to 3 times) before the ask fails with "did not submit". Never while the agent prints or shows an approval.
 @Suite struct AskSubmitRetryTests {
     private final class Log<T: Sendable>: @unchecked Sendable {
         private let lock = NSLock(); private var all: [T] = []
@@ -51,16 +51,16 @@ import CollieTerminal
         #expect(enters(w) == 2 && retries(events).count == 1)
     }
 
-    /// (b) still nothing after the retry: fails as before, after exactly one retry; (d) the retry is an event that
+    /// (b) still nothing after the retries: fails as before, after exactly 3 (rv-1); (d) each retry is an event that
     /// names the terminal and the ask.
-    @Test func stillUnsubmittedAfterTheRetryFailsWithOneRetryOnly() async throws {
+    @Test func stillUnsubmittedAfterTheRetriesFailsAfterThree() async throws {
         let (asks, id, w, events) = try await start()
         do { try await asks.inject(to: id, prompt: "hi"); Issue.record("delivered") }
         catch { #expect(error.code == .unavailable && error.message.contains("did not submit"), "\(error)") }
         #expect(!(await asks.isBusy(id)))
-        #expect(enters(w) == 2 && w.items.count == 3)
+        #expect(enters(w) == 4 && w.items.count == 5)
         let r = retries(events)
-        #expect(r.count == 1 && r.first?.terminal == id && r.first?.ask != nil)
+        #expect(r.count == 3 && r.allSatisfy { $0.terminal == id && $0.ask != nil })
     }
 
     /// (c) an agent that prints is working (it may have queued the prompt): no Enter, no failure.
@@ -90,15 +90,7 @@ import CollieTerminal
         #expect(enters(w) == 1 && retries(events).isEmpty)
     }
 
-    /// (c) no SessionStart seen: this Claude's hooks may not work, nothing proves the prompt is stuck. As before.
-    @Test func sessionWithoutHooksGetsNoRetry() async throws {
-        let (asks, id, w, events) = try await start(hooked: false)
-        try await asks.inject(to: id, prompt: "hi")
-        #expect(await asks.isBusy(id))
-        // M2b.2: no sleep. A Claude prompt's inject returns only when `confirmSubmit` (the one sender of the second
-        // Enter) has decided and returned, as in `pendingApprovalGetsNoRetry`: nothing is left that could send one.
-        #expect(enters(w) == 1 && retries(events).isEmpty)
-    }
+    // rv-1: no SessionStart seen is waited on, not taken for submitted (ReviewSubmitHardeningTests.unhookedPastReadyMaxIsNotTakenForSent)
 
     // MARK: - Cursor (A3)
 

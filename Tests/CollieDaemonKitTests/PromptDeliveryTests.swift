@@ -75,12 +75,7 @@ import CollieTerminal
         #expect(try await t.value.output == "the answer")
     }
 
-    @Test func withoutHooksNothingIsReportedAsStuck() async throws {
-        let asks = AskCoordinator(idleQuietSeconds: 1, submitConfirmSeconds: 0.2)
-        let (id, _) = try await start(asks, preset: .claude, script: "printf '\\033[?2004h'; exec cat")
-        try await asks.inject(to: id, prompt: "hi")   // no SessionStart seen: can't tell, as written
-        #expect(await asks.isBusy(id))
-    }
+    // rv-1: no SessionStart is no longer taken for a submitted prompt (ReviewSubmitHardeningTests.unhookedPastReadyMaxIsNotTakenForSent)
 
     @Test func taskToAFreshAgentDoesNotAnswerItsDialog() async throws {
         let asks = AskCoordinator(idleQuietSeconds: 1)

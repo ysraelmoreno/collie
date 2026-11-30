@@ -13,5 +13,7 @@ swift_min() {
 case "$ID" in
   rv-1) suite ReviewSubmitHardeningTests
         swift_min 10 --filter ReviewSubmitHardeningTests --filter AskClockTests --filter PromptInjectorTests ;;
+  rv-2) swift_min 40 --filter HerdApplyTests --filter DesignCommandTests --filter SandboxRootsTests \
+          --filter AskTests --filter RemoteAskTests --filter WorkChatCommandTests --filter ReviewSubmitHardeningTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

@@ -271,8 +271,11 @@ struct ContentView: View {
         case lots, factory(UUID)
         /// w2-6: ⌘K's "Nova baia…".
         case newBay(Paddock)
+        /// ob-4: the first-use AI onboarding (OnboardingFlow.presentation).
+        case onboarding
         var id: String {
             switch self {
+            case .onboarding: "onboarding"
             case .newBay(let p): "new bay \(p.id)"
             case .tour: "tour"
             case .loops: "loops"
@@ -483,6 +486,21 @@ struct ContentView: View {
         if staleDaemon { staleBanner }
     }
 
+    private var onboardingOpen: Bool { if case .onboarding? = sheet { true } else { false } }
+
+    /// ob-4: on connect and when the terminal list changes. First use → the onboarding sheet (only with no other sheet up);
+    /// an existing user → done without showing. Nothing while the onboarding is up (its own login terminal must not mark it).
+    private func presentOnboarding() {
+        guard !onboardingOpen else { return }
+        let d = UserDefaults.standard
+        switch OnboardingFlow.presentation(done: d.bool(forKey: OnboardingGate.doneKey), connected: client.state == .connected,
+                                           terminals: client.terminals, hasNewPreset: d.string(forKey: OnboardingPrefs.presetKey) != nil) {
+        case .show: if sheet == nil, !preferencesOpen, !paletteOpen { sheet = .onboarding }
+        case .markDoneSilently: d.set(true, forKey: OnboardingGate.doneKey)
+        case .none: break
+        }
+    }
+
     var body: some View {
         let _ = themeRevision   // a theme swap evaluates this root again (its id stays, so nothing is recreated)
         // Built once: the shell only adds the sidebar beside it, so collapsing it or opening Preferências keeps the canvas.
@@ -495,7 +513,7 @@ struct ContentView: View {
                            onOpenLoops: { sheet = .loops($0) }, active: !preferencesOpen)
                 .onGeometryChange(for: CGSize.self, of: \.size) { viewport = $0 }
                 .overlay {
-                    if FirstRun.shows(connected: client.state == .connected, terminals: client.terminals, current: client.currentPaddock) {
+                    if !onboardingOpen, FirstRun.shows(connected: client.state == .connected, terminals: client.terminals, current: client.currentPaddock) {
                         FirstRunView(ctx: shell)
                     }
                 }
@@ -531,7 +549,9 @@ struct ContentView: View {
         .modifier(PastoWatch(client: client, settle: settlePasto))
         .onChange(of: client.state) { _, s in
             if s == .connected { error = nil; store.sessionStarted(client.panels) }   // snapshot is mirrored before `.connected`
+            presentOnboarding()
         }   // stale install error
+        .onChange(of: client.terminals) { presentOnboarding() }
         .sheet(item: $sheet, onDismiss: runTourAction) { k in
             switch k {
             case .newTerminal(let p): TerminalSheet(client: client, canvas: canvas, mode: .create(at: p), bay: newAgentBay)
@@ -555,6 +575,7 @@ struct ContentView: View {
             case .herds(let p, let s):
                 HerdsSheet(model: herds, client: client, canvas: canvas, anchor: p ?? canvas.toCanvas(CGPoint(x: 40, y: 40)), initial: s)
             case .saveHerd: SaveHerdSheet(model: herds, client: client, canvas: canvas)
+            case .onboarding: OnboardingSheet(client: client) { open in sheet = open ? .newTerminal(nil) : nil }
             }
         }
         .onChange(of: herdsOpen) { _, open in if open { herdsOpen = false; sheet = .herds(nil, nil) } }

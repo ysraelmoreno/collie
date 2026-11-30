@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the AI onboarding (docs/superpowers/specs/onboarding/ob-*.md): scripts/check-onboarding.sh ob-1
+# Checks of the AI onboarding (docs/superpowers/specs/onboarding/ob-*.md): scripts/check-onboarding.sh ob-1|ob-2|ob-3
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?ob-1}"
@@ -18,5 +18,22 @@ case "$ID" in
         [ -f Sources/CollieCore/AgentCatalog.swift ] || { echo "falta Sources/CollieCore/AgentCatalog.swift" >&2; exit 1; }
         ! grep -nE '\bProcess\(|FileManager|URLSession' Sources/CollieCore/AgentCatalog.swift || { echo "AgentCatalog deve ser puro" >&2; exit 1; }
         swift_min 7 --filter AgentCatalogTests ;;
+  ob-2) pinned Tests/CollieDaemonKitTests/AgentInstallerTests.swift a48620f32bdd670565cf743b0332e280d2c8b0f12613548fd1032de482eecd6d
+        A=Sources/CollieDaemonKit/Agents/AgentInstaller.swift C=Sources/CollieDaemonKit/AgentCommands.swift
+        [ -f "$A" ] && [ -f "$C" ] || { echo "falta $A ou $C" >&2; exit 1; }
+        for c in agents.status agents.install agents.cancel agents.which; do
+          grep -E "name: \"$c\"" Sources/CollieProtocol/Commands.swift | grep -q "exposedToMCP: false" \
+            || grep -A3 "name: \"$c\"" Sources/CollieProtocol/Commands.swift | grep -q "exposedToMCP: false" \
+            || { echo "$c ausente ou exposto ao MCP" >&2; exit 1; }
+        done
+        grep -q "adminOnly" "$C" || { echo "$C não chama adminOnly" >&2; exit 1; }
+        grep -q 'hasPrefix("agents.")' Sources/CollieDaemonKit/CommandRouter.swift || { echo "roteamento agents. ausente" >&2; exit 1; }
+        ! grep -nE '\bProcess\(|sandbox-exec' "$A" || { echo "$A usa Process( ou sandbox-exec" >&2; exit 1; }
+        n=$(grep -c "@Test" Tests/CollieDaemonKitTests/AgentCommandTests.swift 2>/dev/null || echo 0)
+        [ "$n" -ge 2 ] || { echo "AgentCommandTests precisa de pelo menos 2 testes ($n)" >&2; exit 1; }
+        swift_min 12 --filter AgentInstallerTests --filter AgentCommandTests --filter CommandsTests ;;
+  ob-3) pinned Tests/CollieAppTests/OnboardingModelTests.swift 5583d3354c809814f471bc5b1889e2b96f325bd394df1d622202b9558191f1ab
+        [ -f Sources/CollieApp/OnboardingModel.swift ] || { echo "falta Sources/CollieApp/OnboardingModel.swift" >&2; exit 1; }
+        swift_min 8 --filter OnboardingModelTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

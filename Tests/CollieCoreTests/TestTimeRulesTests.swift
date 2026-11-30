@@ -81,7 +81,7 @@ struct TestTimeRulesTests {
         for r in ["test-sleep", "test-poll", "test-timelimit", "test-date", "--tests", "--init-test-baseline", "test-time-baseline.txt"] {
             #expect(s.contains(r), "lint.sh sem \(r)")
         }
-        for p in [#"Task\\.sleep"#, #"\\bwaitFor\\("#, #"\\bpollUntil\\("#, #"\\.timeLimit\\("#, #"addingTimeInterval\\("#] {
+        for p in [#"Task\.sleep"#, #"\bwaitFor\("#, #"\bpollUntil\("#, #"\.timeLimit\("#, #"addingTimeInterval\("#] {
             #expect(s.contains(p), "lint.sh sem o padrão \(p)")
         }
     }

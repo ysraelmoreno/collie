@@ -78,7 +78,7 @@ struct TestTimeRulesTests {
 
     @Test func lintHasTheFourRulesAndTheFlags() throws {
         let s = try text("scripts/ci/lint.sh")
-        for r in ["test-sleep", "test-poll", "test-timelimit", "test-date", "--tests", "--init-test-baseline", "test-time-baseline.txt"] {
+        for r in ["test-sleep", "test-poll", "test-timelimit", "test-date", "--tests", "--init-test-baseline", "--no-raise", "test-time-baseline.txt"] {
             #expect(s.contains(r), "lint.sh sem \(r)")
         }
         for p in [#"Task\.sleep"#, #"\bwaitFor\("#, #"\bpollUntil\("#, #"\.timeLimit\("#, #"addingTimeInterval\("#] {
@@ -101,13 +101,14 @@ struct TestTimeRulesTests {
 
     @Test func commitRunsTheLintInBlock() throws {
         let c = try #require(try harness().commit)
-        #expect(c.run == "scripts/ci/lint.sh")
+        #expect(c.run == "scripts/ci/lint.sh --no-raise HEAD && scripts/ci/lint.sh")
         #expect(c.mode == .block)
     }
 
     @Test func protectsTheRatchetAndHasNoDeny() throws {
         let h = try harness()
-        #expect(Set(h.protect) == ["collie-work.json", "scripts/ci/lint.sh", "scripts/ci/lint-baseline.txt", "scripts/ci/test-time-baseline.txt"])
+        // the baselines are not protected: lowering one is a normal edit; raising one is refused by `--no-raise` on commit
+        #expect(Set(h.protect) == ["collie-work.json", "scripts/ci/lint.sh", "scripts/ci/test-lint.sh"])
         #expect(h.protectMode == .block)
         #expect(h.deny.isEmpty)
         #expect(h.requireBefore.isEmpty)

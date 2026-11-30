@@ -1,15 +1,18 @@
 #!/bin/bash
 # Ratchet lint: per-file counts of risky patterns may only go down. Sources/ against scripts/ci/lint-baseline.txt,
 # Tests/ (test-* rules: sleeping, polling, time limits, Date + interval) against scripts/ci/test-time-baseline.txt.
-# Usage: scripts/ci/lint.sh [--tests | --update-baseline | --init-test-baseline]. LINT_ROOT overrides the repo root (test-lint.sh).
+# Usage: scripts/ci/lint.sh [--tests | --update-baseline | --init-test-baseline | --no-raise [<ref>]]. LINT_ROOT overrides the repo root (test-lint.sh).
 #   --tests               only the Tests/ ratchet (fast; the harness runs it on every edit of a test)
 #   --update-baseline     lowers both baselines; refuses while anything is above them
 #   --init-test-baseline  writes test-time-baseline.txt from the tree, only when it does not exist yet (one-time)
+#   --no-raise [<ref>]    both baselines may only go down against <ref> (default HEAD): a new line or a higher count
+#                         fails. The harness runs it on commit, so lowering stays free and raising stays the owner's
+#                         (a hand edit committed with --no-verify). No git or no file at <ref>: skipped, said so.
 set -euo pipefail
 export LC_ALL=C
 ROOT="${LINT_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 MODE="${1:-}"
-case "$MODE" in ""|--tests|--update-baseline|--init-test-baseline) ;; *) echo "lint: flag desconhecida '$MODE'" >&2; exit 2 ;; esac
+case "$MODE" in ""|--tests|--update-baseline|--init-test-baseline|--no-raise) ;; *) echo "lint: flag desconhecida '$MODE'" >&2; exit 2 ;; esac
 WAIT='espere o evento (continuation, AsyncStream, gancho de teste, notificação), não o tempo'
 TWAIT="não durma nem faça polling: injete o relógio (Clock/relógio da classe sob teste), espere o evento (continuation, AsyncStream, gancho de teste, notificação) ou compare uma razão de crescimento (expectLinear); um teste que espera tempo atrasa o build de todos"
 NAMES=(sleep unsafe-concurrency force test-sleep test-poll test-timelimit test-date)
@@ -46,6 +49,25 @@ count() {
 }
 BASE="$ROOT/scripts/ci/lint-baseline.txt"
 TBASE="$ROOT/scripts/ci/test-time-baseline.txt"
+
+if [ "$MODE" = "--no-raise" ]; then
+  REF="${2:-HEAD}"; rc=0
+  for rel in scripts/ci/lint-baseline.txt scripts/ci/test-time-baseline.txt; do
+    [ -f "$ROOT/$rel" ] || continue
+    if ! git -C "$ROOT" show "$REF:$rel" > "$T/ref" 2>/dev/null; then
+      echo "lint: --no-raise: $rel não existe em $REF (ou não há git); pulado" >&2; continue
+    fi
+    # raised: a key not at <ref>, or a count above it
+    awk 'FILENAME==ARGV[1]{b[$1" "$2]=$3;next} NF>=3 {k=$1" "$2; if(!(k in b)||$3>b[k]) print}' "$T/ref" "$ROOT/$rel" > "$T/raised"
+    if [ -s "$T/raised" ]; then
+      echo "lint: $rel subiu em relação a $REF (a catraca só desce; subir é decisão do dono: edição à mão commitada com --no-verify):" >&2
+      sed 's/^/  /' "$T/raised" >&2
+      rc=1
+    fi
+  done
+  [ "$rc" = 0 ] && echo "lint: baselines não subiram"
+  exit $rc
+fi
 
 if [ "$MODE" = "--init-test-baseline" ]; then
   if [ -f "$TBASE" ]; then echo "lint: scripts/ci/test-time-baseline.txt já existe; --init-test-baseline é de uso único (a catraca só desce: --update-baseline)." >&2; exit 1; fi

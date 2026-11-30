@@ -124,4 +124,25 @@ run --init-test-baseline; [ "$rc" = 1 ] || fail "init must refuse when the file 
 cmp -s "$T/before" "$TB" || fail "refused init wrote the file"
 run --tests; [ "$rc" = 0 ] || fail "after init --tests passes"
 run; [ "$rc" = 0 ] || fail "after init the full run passes: $(cat "$T/err")"
+
+# --no-raise: the baselines may only go down against a git ref (the harness runs it on commit; the baselines are not
+# protected files, so lowering one is free)
+G="$T/noraise"; mkdir -p "$G/scripts/ci"
+printf 'sleep Sources/A/a.swift 2\n' > "$G/scripts/ci/lint-baseline.txt"
+printf 'test-sleep Tests/T/t.swift 3\n' > "$G/scripts/ci/test-time-baseline.txt"
+git -C "$G" init -q && git -C "$G" add -A && git -C "$G" -c user.name=t -c user.email=t@t commit -qm base
+nr() { set +e; LINT_ROOT="$G" "$L" --no-raise "$@" >"$T/out" 2>"$T/err"; rc=$?; set -e; }
+nr; [ "$rc" = 0 ] || fail "unchanged baselines must pass --no-raise: $(cat "$T/err")"
+printf 'sleep Sources/A/a.swift 1\n' > "$G/scripts/ci/lint-baseline.txt"; : > "$G/scripts/ci/test-time-baseline.txt"
+nr; [ "$rc" = 0 ] || fail "lowered or emptied baselines must pass --no-raise: $(cat "$T/err")"
+printf 'sleep Sources/A/a.swift 3\n' > "$G/scripts/ci/lint-baseline.txt"
+nr; [ "$rc" = 1 ] || fail "a higher count must fail --no-raise"
+grep -q "lint-baseline.txt subiu" "$T/err" || fail "--no-raise names the raised baseline"
+grep -q "sleep Sources/A/a.swift 3" "$T/err" || fail "--no-raise shows the raised line"
+printf 'sleep Sources/A/a.swift 2\n' > "$G/scripts/ci/lint-baseline.txt"
+printf 'test-sleep Tests/T/t.swift 3\ntest-poll Tests/T/u.swift 1\n' > "$G/scripts/ci/test-time-baseline.txt"
+nr; [ "$rc" = 1 ] || fail "a new line must fail --no-raise"
+grep -q "test-time-baseline.txt subiu" "$T/err" || fail "--no-raise names the test baseline"
+nr nosuchref; [ "$rc" = 0 ] || fail "a missing ref is skipped, not failed"
+grep -q "pulado" "$T/err" || fail "--no-raise says what it skipped"
 echo "test-lint: ok"

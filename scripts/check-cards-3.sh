@@ -28,5 +28,10 @@ case "$ID" in
         ! grep -qE 'AttributedString\(markdown|Link\(|WKWebView|NSAttributedString\(html' Sources/CollieApp/AgentCardView.swift \
           || { echo "AgentCardView usa markdown/Link/WebView (spec cd3-2)" >&2; exit 1; }
         swift_min $((22 + 6)) --filter AgentCardViewTests --filter AgentCardStackTests --filter LoopFloatTests ;;
+  cd3-3) suite AgentCardFixUITests; loop_untouched
+        grep -q 'static func scrollsCanvas' Sources/CollieApp/CanvasViewport.swift || { echo "falta o predicado scrollsCanvas que deixa a rolagem passar ao card (spec cd3-3, item 1)" >&2; exit 1; }
+        grep -q 'NSTextView' Sources/CollieApp/AgentCardView.swift || { echo "code grande ainda é Text (spec cd3-3, item 5)" >&2; exit 1; }
+        grep -q 'isAutomaticLinkDetectionEnabled = false' Sources/CollieApp/AgentCardView.swift || { echo "o NSTextView do code precisa desligar a detecção de link (spec cd3-3, item 5)" >&2; exit 1; }
+        swift_min $((8 + 20 + 11 + 6 + 2)) --filter AgentCardFixUITests --filter AgentCardViewTests --filter AgentCardStackTests --filter LoopFloatTests --filter PanelZoomRoutingTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

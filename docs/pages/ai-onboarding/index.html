@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Onboarding</title>
+<link rel="stylesheet" href="collie-lib://fonts/css?family=Space%20Grotesk&family=DM%20Mono">
+<style>
+:root {
+  --bg: #FAFAF7;
+  --surface: #FFFFFF;
+  --text: #16181D;
+  --muted: #5B616E;
+  --accent: #2F6F4F;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 32px;
+  --space-xl: 64px;
+  --radius-card: 12px;
+  --type-body: 16px;
+  --type-h3: 20px;
+  --type-h2: 28px;
+  --type-h1: 48px;
+  --color-accent: #6E9BFF;
+  --color-ink: #15171C;
+  --color-paper: #F4F2ED;
+  --color-accent-soft: #93A4FF;
+  --color-muted: #8C95B8;
+  --color-surface: #1F232B;
+  --color-surface-2: #262A33;
+  --color-border: #2E323B;
+  --color-memory: #1E2647;
+  --color-memory-2: #262E52;
+  --color-success: #6EE7B7;
+  --color-warn: #A14A06;
+  --color-bg: #15171C;
+  --color-fg: #F4F2ED;
+  --color-text-secondary: #8C95B8;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-icon: 38px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --space-96: 96px;
+  --color-on-accent: #15171C;
+  --color-accent-text: #6E9BFF;
+  --color-warn-text: #FFB86B;
+}
+[data-theme="light"] {
+  --bg: #FAFAF7;
+  --surface: #FFFFFF;
+  --text: #16181D;
+  --muted: #5B616E;
+  --accent: #2F6F4F;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 32px;
+  --space-xl: 64px;
+  --radius-card: 12px;
+  --type-body: 16px;
+  --type-h3: 20px;
+  --type-h2: 28px;
+  --type-h1: 48px;
+  --color-accent: #2D69FD;
+  --color-ink: #15171C;
+  --color-paper: #F4F2ED;
+  --color-accent-soft: #4A5BD6;
+  --color-muted: #646B86;
+  --color-surface: #FFFFFF;
+  --color-surface-2: #ECE9E2;
+  --color-border: #DCD8CF;
+  --color-memory: #E3E8FF;
+  --color-memory-2: #D3DBFF;
+  --color-success: #0F7A55;
+  --color-warn: #A14A06;
+  --color-bg: #F4F2ED;
+  --color-fg: #15171C;
+  --color-text-secondary: #5A5D66;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-icon: 38px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --space-96: 96px;
+  --color-on-accent: #FFFFFF;
+  --color-accent-text: #4A5BD6;
+  --color-warn-text: #A14A06;
+}
+[data-theme="dark"] {
+  --bg: #111317;
+  --surface: #1B1E24;
+  --text: #ECEDEF;
+  --muted: #9AA1AD;
+  --accent: #7BD3A2;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 32px;
+  --space-xl: 64px;
+  --radius-card: 12px;
+  --type-body: 16px;
+  --type-h3: 20px;
+  --type-h2: 28px;
+  --type-h1: 48px;
+  --color-accent: #6E9BFF;
+  --color-ink: #15171C;
+  --color-paper: #F4F2ED;
+  --color-accent-soft: #93A4FF;
+  --color-muted: #8C95B8;
+  --color-surface: #1F232B;
+  --color-surface-2: #262A33;
+  --color-border: #2E323B;
+  --color-memory: #1E2647;
+  --color-memory-2: #262E52;
+  --color-success: #6EE7B7;
+  --color-warn: #A14A06;
+  --color-bg: #15171C;
+  --color-fg: #F4F2ED;
+  --color-text-secondary: #8C95B8;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-icon: 38px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --space-96: 96px;
+  --color-on-accent: #15171C;
+  --color-accent-text: #6E9BFF;
+  --color-warn-text: #FFB86B;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #111317;
+    --surface: #1B1E24;
+    --text: #ECEDEF;
+    --muted: #9AA1AD;
+    --accent: #7BD3A2;
+    --space-s: 8px;
+    --space-m: 16px;
+    --space-l: 32px;
+    --space-xl: 64px;
+    --radius-card: 12px;
+    --type-body: 16px;
+    --type-h3: 20px;
+    --type-h2: 28px;
+    --type-h1: 48px;
+    --color-accent: #6E9BFF;
+    --color-ink: #15171C;
+    --color-paper: #F4F2ED;
+    --color-accent-soft: #93A4FF;
+    --color-muted: #8C95B8;
+    --color-surface: #1F232B;
+    --color-surface-2: #262A33;
+    --color-border: #2E323B;
+    --color-memory: #1E2647;
+    --color-memory-2: #262E52;
+    --color-success: #6EE7B7;
+    --color-warn: #A14A06;
+    --color-bg: #15171C;
+    --color-fg: #F4F2ED;
+    --color-text-secondary: #8C95B8;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 20px;
+    --radius-icon: 38px;
+    --space-4: 4px;
+    --space-8: 8px;
+    --space-12: 12px;
+    --space-16: 16px;
+    --space-24: 24px;
+    --space-32: 32px;
+    --space-48: 48px;
+    --space-64: 64px;
+    --space-96: 96px;
+    --color-on-accent: #15171C;
+    --color-accent-text: #6E9BFF;
+    --color-warn-text: #FFB86B;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--color-bg); color: var(--color-fg); font-family: "Space Grotesk", system-ui, -apple-system, sans-serif;
+  font-size: 14px; line-height: 1.45; overflow: hidden; }
+code, kbd { font-family: "DM Mono", ui-monospace, Menlo, monospace; font-size: 12px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.lucide { width: 16px; height: 16px; stroke-width: 1.8; flex: none; }
+
+/* ---------- fake Collie window behind ---------- */
+.app { position: fixed; inset: 0; display: grid; grid-template-columns: 220px 1fr; filter: saturate(.7); }
+.side { background: var(--color-surface); border-right: 1px solid var(--color-border); padding: 44px 12px 12px; display: grid; gap: 6px; align-content: start; }
+.side .pill { height: 26px; border-radius: var(--radius-sm); background: var(--color-surface-2); }
+.side .pill.short { width: 60%; }
+.canvas { background-image: radial-gradient(color-mix(in srgb, var(--color-muted) 28%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px; position: relative; }
+.ghost-term { position: absolute; border-radius: var(--radius-md); background: var(--color-surface); border: 1px solid var(--color-border); }
+.traffic { position: fixed; top: 14px; left: 14px; display: flex; gap: 8px; z-index: 1; }
+.traffic i { width: 12px; height: 12px; border-radius: 50%; background: var(--color-border); }
+
+/* ---------- modal ---------- */
+.scrim { position: fixed; inset: 0; background: color-mix(in srgb, var(--color-ink) 70%, transparent);
+  display: grid; place-items: center; padding: 16px; z-index: 2; }
+.modal { width: min(720px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column;
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+  box-shadow: 0 30px 80px color-mix(in srgb, #000 45%, transparent); overflow: hidden;
+  }
+@keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+
+.top { display: flex; align-items: center; gap: 12px; padding: 18px 24px; border-bottom: 1px solid var(--color-border); }
+.logo { width: 28px; height: 28px; border-radius: 8px; background: var(--color-accent); color: var(--color-on-accent);
+  display: grid; place-items: center; font-weight: 700; }
+.steps { display: flex; gap: 6px; margin-left: auto; align-items: center; }
+.steps em { font-style: normal; }
+.steps span { display: flex; align-items: center; gap: 6px; color: var(--color-text-secondary); font-size: 12px; }
+.steps b { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px;
+  border: 1px solid var(--color-border); font-weight: 600; }
+.steps span.on { color: var(--color-fg); }
+.steps span.on b { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
+.steps span.done b { background: color-mix(in srgb, var(--color-success) 20%, transparent); border-color: var(--color-success); color: var(--color-success); }
+.steps .sep { width: 18px; height: 1px; background: var(--color-border); }
+
+.body { padding: 28px 24px 8px; overflow: auto; }
+h1 { font-size: 26px; line-height: 1.15; margin: 0 0 6px; letter-spacing: -.01em; }
+.sub { color: var(--color-text-secondary); margin: 0 0 22px; max-width: 52ch; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.card.custom { border-style: dashed; }
+.card.custom.sel { border-style: solid; }
+.cmd { width: 100%; font: 12.5px "DM Mono", monospace; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);
+  background: var(--color-bg); color: var(--color-fg); outline: none; }
+.cmd:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent); }
+.demo button.on { border-color: var(--color-accent); color: var(--color-fg); }
+.card { position: relative; text-align: left; border: 1px solid var(--color-border); background: var(--color-surface);
+  border-radius: var(--radius-md); padding: 16px; display: grid; gap: 12px; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.card:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border)); }
+.card.sel { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent); }
+.card .head { display: flex; align-items: center; gap: 10px; }
+.mark { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-weight: 700; font-size: 15px; flex: none; }
+.card .name { font-weight: 600; font-size: 15px; }
+.card .vendor { color: var(--color-text-secondary); font-size: 12px; }
+.check { margin-left: auto; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--color-border);
+  display: grid; place-items: center; color: var(--color-on-accent); }
+.card.sel .check { background: var(--color-accent); border-color: var(--color-accent); }
+.card .desc { color: var(--color-text-secondary); font-size: 13px; margin: 0; }
+
+.status { display: flex; align-items: center; gap: 8px; font-size: 12px; min-height: 30px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.st-ok { color: var(--color-success); } .st-ok .dot { background: var(--color-success); }
+.st-miss { color: var(--color-warn-text); } .st-miss .dot { background: var(--color-warn-text); }
+.st-scan { color: var(--color-text-secondary); } .st-scan .dot { background: var(--color-text-secondary); animation: blink 1s infinite; }
+.st-err { color: #FF7A7A; } .st-err .dot { background: #FF7A7A; }
+@keyframes blink { 50% { opacity: .25; } }
+.status code { color: var(--color-text-secondary); }
+.install { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: var(--radius-sm);
+  padding: 6px 10px; background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; font-size: 12px; }
+.install.sec { background: var(--color-surface-2); color: var(--color-fg); }
+.bar { height: 4px; border-radius: 4px; background: var(--color-surface-2); overflow: hidden; flex: 1; }
+.bar i { display: block; height: 100%; background: var(--color-accent); transition: width .2s; }
+
+.log { margin-top: 16px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-ink); color: #C9CEDD;
+  padding: 10px 12px; font-family: "DM Mono", monospace; font-size: 11.5px; max-height: 110px; overflow: auto; white-space: pre-wrap; }
+.log .p { color: var(--color-accent-soft); }
+.log[hidden] { display: none; }
+.hint { display: flex; gap: 8px; align-items: center; color: var(--color-text-secondary); font-size: 12px; margin-top: 14px; }
+
+/* step 2 rows */
+.rows { display: grid; gap: 10px; }
+.row { display: flex; align-items: center; gap: 12px; border: 1px solid var(--color-border); background: var(--color-surface);
+  border-radius: var(--radius-md); padding: 12px 14px; }
+.row .grow { flex: 1; min-width: 0; }
+.row .grow small { display: block; color: var(--color-text-secondary); }
+.radio { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--color-border); flex: none; display: grid; place-items: center; }
+.row.def .radio { border-color: var(--color-accent); }
+.row.def .radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); }
+.tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--color-memory); color: var(--color-accent-text); }
+
+/* step 3 */
+.done { text-align: center; padding: 18px 0 8px; display: grid; justify-items: center; gap: 6px; }
+.big-ok { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 8px;
+  background: color-mix(in srgb, var(--color-success) 16%, transparent); color: var(--color-success); }
+.big-ok .lucide { width: 28px; height: 28px; }
+.chips { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 10px 0 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 99px; background: var(--color-surface); border: 1px solid var(--color-border); font-size: 12px; }
+
+.foot { display: flex; align-items: center; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--color-border); margin-top: 18px; }
+.foot .note { color: var(--color-text-secondary); font-size: 12px; margin-right: auto; }
+.btn { border: 0; border-radius: var(--radius-sm); padding: 9px 16px; font-weight: 600; }
+.btn.pri { background: var(--color-accent); color: var(--color-on-accent); }
+.btn.pri:disabled { opacity: .4; cursor: not-allowed; }
+.btn.gh { background: none; color: var(--color-text-secondary); }
+
+/* demo controls */
+.demo { position: fixed; right: 12px; top: 10px; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 6px 8px;
+  border-radius: 99px; background: var(--color-surface); border: 1px solid var(--color-border); font-size: 11px; color: var(--color-text-secondary); }
+.demo button { border: 1px solid var(--color-border); background: var(--color-surface-2); border-radius: 99px; padding: 3px 9px; font-size: 11px; }
+@media (max-width: 560px) { .steps span em { display: none; } .app { grid-template-columns: 1fr; } .side { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app" aria-hidden="true">
+  <aside class="side"><div class="pill"></div><div class="pill short"></div><div class="pill"></div><div class="pill short"></div></aside>
+  <div class="canvas">
+    <div class="ghost-term" style="left:8%;top:12%;width:34%;height:38%"></div>
+    <div class="ghost-term" style="left:48%;top:20%;width:30%;height:30%"></div>
+    <div class="ghost-term" style="left:20%;top:58%;width:40%;height:28%"></div>
+  </div>
+</div>
+<div class="traffic"><i></i><i></i><i></i></div>
+
+<div class="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="ttl" id="modal"></div></div>
+
+<div class="demo">Demo:
+  <button data-sim="mixed" class="on">Misto</button><button data-sim="none">Nada instalado</button><button data-sim="all">Tudo instalado</button><button data-sim="nobrew">Sem brew</button><button data-sim="bare">Sem brew/npm</button>
+</div>
+
+<script src="collie-lib://lib/lucide@0.469.0/lucide.min.js"></script>
+<script>
+const AGENTS = [
+  { id: 'claude', name: 'Claude Code', vendor: 'Anthropic', bin: 'claude', letter: 'C', color: '#D97757',
+    desc: 'Agente de código no terminal. Melhor integração com memória e hooks do Collie.',
+    brew: 'brew install --cask claude-code', script: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude /login' },
+  { id: 'codex', name: 'Codex', vendor: 'OpenAI', bin: 'codex', letter: 'X', color: '#10A37F',
+    desc: 'CLI da OpenAI. Roda com sandbox próprio; Collie ajusta as flags.',
+    brew: 'brew install codex', script: 'npm install -g @openai/codex', needs: 'npm', login: 'codex login' },
+  { id: 'cursor', name: 'Cursor Agent', vendor: 'Anysphere', bin: 'cursor-agent', letter: '▲', color: '#8B8FA3',
+    desc: 'cursor-agent no terminal, com modelos da sua conta Cursor.',
+    brew: 'brew install --cask cursor-cli', script: 'curl https://cursor.com/install -fsS | bash', login: 'cursor-agent login' },
+];
+const CUSTOM = { id: 'custom', name: 'Outro', vendor: 'Comando custom', letter: '+', color: '#93A4FF',
+  desc: 'Qualquer CLI de agente no seu PATH: gemini, opencode, aider…' };
+const ALL = [...AGENTS, CUSTOM];
+const FAKE_PATH = { gemini: '0.18.2', opencode: '1.0.4', aider: '0.86.1', amp: '0.3.0', goose: '1.9.0' };
+const SIMS = {
+  mixed: { brew: true,  npm: true,  claude: { v: '2.4.1', auth: true }, codex: null, cursor: { v: '2026.11.13', auth: false } },
+  none:  { brew: true,  npm: true,  claude: null, codex: null, cursor: null },
+  all:   { brew: true,  npm: true,  claude: { v: '2.4.1', auth: true }, codex: { v: '0.61.0', auth: true }, cursor: { v: '2026.11.13', auth: true } },
+  nobrew:{ brew: false, npm: true,  claude: null, codex: null, cursor: null },
+  bare:  { brew: false, npm: false, claude: null, codex: null, cursor: null },
+};
+let sim = 'mixed', step = 1, S = {}, sel = new Set(), def = null, log = [], timers = [], customCmd = '', customTimer;
+const env = () => SIMS[sim];
+const cmdFor = a => env().brew ? a.brew : a.script;
+const viaFor = () => env().brew ? 'Homebrew' : 'instalador oficial';
+
+function scan() {
+  timers.forEach(clearTimeout); timers = []; log = []; customCmd = '';
+  AGENTS.forEach(a => S[a.id] = { st: 'scan' }); S.custom = { st: 'empty' };
+  sel = new Set(); def = null; render();
+  AGENTS.forEach((a, i) => timers.push(setTimeout(() => {
+    const r = env()[a.id];
+    S[a.id] = r ? { st: 'ok', v: r.v, auth: r.auth }
+      : (!env().brew && a.needs === 'npm' && !env().npm) ? { st: 'err', msg: 'Sem Homebrew nem npm' } : { st: 'miss' };
+    if (r) sel.add(a.id);
+    render();
+  }, 450 + i * 350)));
+}
+
+function install(id) {
+  const a = AGENTS.find(x => x.id === id), cmd = cmdFor(a); sel.add(id);
+  S[id] = { st: 'inst', p: 0 }; log.push(`<span class="p">$</span> ${cmd}`); render();
+  const t = setInterval(() => {
+    S[id].p += 9 + Math.random() * 14;
+    if (S[id].p >= 100) {
+      clearInterval(t); const v = { claude: '2.4.1', codex: '0.61.0', cursor: '2026.11.13' }[id];
+      S[id] = { st: 'ok', v, auth: false };
+      log.push(`✓ ${a.bin} ${v} → ${env().brew ? '/opt/homebrew/bin' : '~/.local/bin'}`);
+    } else if (Math.random() < .3) log.push(env().brew ? `==> Downloading ${a.bin}… ${Math.round(S[id].p)}%` : `  baixando ${a.bin}… ${Math.round(S[id].p)}%`);
+    render();
+  }, 220);
+}
+function checkCustom(v) {
+  customCmd = v.trim(); clearTimeout(customTimer);
+  const bin = customCmd.split(/\s+/)[0];
+  if (!bin) { S.custom = { st: 'empty' }; sel.delete('custom'); render(); return; }
+  S.custom = { st: 'scan' }; render();
+  customTimer = setTimeout(() => {
+    const v = FAKE_PATH[bin];
+    S.custom = v ? { st: 'ok', v, auth: true, bin } : { st: 'nf', bin };
+    v ? sel.add('custom') : sel.delete('custom'); render();
+  }, 500);
+}
+function login(id) {
+  S[id].st = 'auth'; render();
+  setTimeout(() => { S[id] = { ...S[id], st: 'ok', auth: true }; render(); }, 1400);
+}
+
+const ic = n => `<i data-lucide="${n}"></i>`;
+const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function statusHTML(a) {
+  const s = S[a.id];
+  if (a.id === 'custom') switch (s.st) {
+    case 'empty': return `<div class="status st-scan" style="opacity:.7">Digite o comando para verificar</div>`;
+    case 'scan':  return `<div class="status st-scan"><span class="dot"></span>Procurando no PATH…</div>`;
+    case 'ok':    return `<div class="status st-ok"><span class="dot"></span>Encontrado · <code>${esc(s.bin)} v${s.v}</code></div>`;
+    case 'nf':    return `<div class="status st-miss"><span class="dot"></span><code>${esc(s.bin)}</code> não está no PATH</div>`;
+  }
+  switch (s.st) {
+    case 'scan': return `<div class="status st-scan"><span class="dot"></span>Procurando <code>${a.bin}</code>…</div>`;
+    case 'ok':   return `<div class="status st-ok"><span class="dot"></span>Instalado · <code>v${s.v}</code></div>`;
+    case 'miss': return `<div class="status st-miss"><span class="dot"></span>Não instalado
+      <button class="install" data-install="${a.id}" title="${cmdFor(a)}">${ic(env().brew ? 'beer' : 'download')}Instalar</button></div>`;
+    case 'inst': return `<div class="status st-scan"><span class="bar"><i style="width:${Math.min(s.p,100)}%"></i></span>${Math.round(s.p)}%</div>`;
+    case 'err':  return `<div class="status st-err"><span class="dot"></span>${s.msg}
+      <button class="install sec" data-copy="${a.id}">${ic('copy')}Como instalar</button></div>`;
+  }
+}
+
+const stepsHTML = () => `<div class="steps">${['Choose', 'Connect', 'Ready'].map((l, i) =>
+  `${i ? '<span class="sep"></span>' : ''}<span class="${i + 1 === step ? 'on' : i + 1 < step ? 'done' : ''}"><b>${i + 1 < step ? '✓' : i + 1}</b><em>${l}</em></span>`).join('')}</div>`;
+
+function card(a) {
+  const on = sel.has(a.id), custom = a.id === 'custom';
+  return `<div class="card ${on ? 'sel' : ''} ${custom ? 'custom' : ''}" data-toggle="${a.id}" role="checkbox" tabindex="0" aria-checked="${on}">
+    <div class="head"><span class="mark" style="background:${a.color}22;color:${a.color}">${a.letter}</span>
+      <div><div class="name">${a.name}</div><div class="vendor">${custom ? a.vendor : `${a.vendor} · <code>${a.bin}</code>`}</div></div>
+      <span class="check">${on ? ic('check') : ''}</span></div>
+    ${custom ? `<input class="cmd" id="customCmd" placeholder="ex.: gemini" value="${esc(customCmd)}" spellcheck="false" autocomplete="off" aria-label="Comando do agente">`
+             : `<p class="desc">${a.desc}</p>`}
+    ${statusHTML(a)}
+  </div>`;
+}
+
+function step1() {
+  const busy = AGENTS.some(a => ['scan', 'inst'].includes(S[a.id].st)) || S.custom.st === 'scan';
+  const ready = [...sel].filter(id => S[id].st === 'ok');
+  return `<div class="body">
+    <h1 id="ttl">Which AIs do you want to work with?</h1>
+    <p class="sub">Escolha um ou mais. O Collie verifica o que já está no seu PATH e instala o que faltar com um clique.</p>
+    <div class="grid">${ALL.map(card).join('')}</div>
+    <div class="log" ${log.length ? '' : 'hidden'}>${log.slice(-8).join('\n')}</div>
+    <div class="hint">${ic(env().brew ? 'beer' : 'shield-check')}${env().brew
+      ? 'Homebrew detectado: as instalações usam <code>brew</code>.'
+      : 'Sem Homebrew: usa o instalador oficial de cada CLI, no escopo do usuário (sem sudo).'} O comando exato aparece no log.</div>
+  </div>
+  <div class="foot"><span class="note">${busy ? 'Verificando…' : `${ready.length} pronto${ready.length === 1 ? '' : 's'}`}</span>
+    <button class="btn gh" data-act="skip">Pular</button>
+    <button class="btn pri" data-act="next" ${ready.length && !busy ? '' : 'disabled'}>Continuar</button></div>`;
+}
+
+function step2() {
+  const ids = [...sel].filter(id => S[id].st === 'ok' || S[id].st === 'auth');
+  if (!def || !ids.includes(def)) def = ids[0];
+  return `<div class="body">
+    <h1 id="ttl">Connect your accounts</h1>
+    <p class="sub">Cada CLI usa a própria conta. Faça login e escolha qual abre por padrão no <kbd>⌘T</kbd>.</p>
+    <div class="rows">${ids.map(id => { const a = ALL.find(x => x.id === id), s = S[id], custom = id === 'custom'; return `
+      <div class="row ${def === id ? 'def' : ''}">
+        <button class="radio" data-def="${id}" aria-label="Padrão: ${a.name}" style="background:none;padding:0"></button>
+        <span class="mark" style="background:${a.color}22;color:${a.color};width:30px;height:30px">${a.letter}</span>
+        <div class="grow"><strong>${custom ? esc(s.bin) : a.name}</strong> ${def === id ? '<span class="tag">padrão</span>' : ''}
+          <small><code>${custom ? esc(customCmd) : a.login}</code></small></div>
+        ${custom ? `<div class="status st-scan">${ic('terminal')}Login pelo próprio CLI</div>`
+          : s.st === 'auth' ? `<div class="status st-scan"><span class="dot"></span>Aguardando navegador…</div>`
+          : s.auth ? `<div class="status st-ok">${ic('circle-check')}Conectado</div>`
+          : `<button class="install" data-login="${id}">${ic('log-in')}Fazer login</button>`}
+      </div>`; }).join('')}</div>
+    <div class="hint">${ic('info')}Login abre um terminal do Collie rodando o comando acima. Dá para pular e fazer depois.</div>
+  </div>
+  <div class="foot"><span class="note"></span>
+    <button class="btn gh" data-act="back">Voltar</button>
+    <button class="btn pri" data-act="next">Continuar</button></div>`;
+}
+
+function step3() {
+  const ids = [...sel].filter(id => S[id].st === 'ok');
+  const nm = id => id === 'custom' ? S.custom.bin : ALL.find(a => a.id === id).name;
+  return `<div class="body"><div class="done">
+    <div class="big-ok">${ic('check')}</div>
+    <h1 id="ttl">You're all set</h1>
+    <p class="sub" style="margin:0 auto">Seus agentes estão prontos. Abra um terminal ou monte um herd no canvas.</p>
+    <div class="chips">${ids.map(id => `<span class="chip">
+      <span class="dot" style="background:${S[id].auth ? 'var(--color-success)' : 'var(--color-warn-text)'}"></span>${esc(nm(id))}${def === id ? ' · padrão' : ''}${S[id].auth ? '' : ' · sem login'}</span>`).join('')}</div>
+    <p class="sub" style="font-size:12px;margin:6px 0 0">Este assistente só aparece no primeiro uso. Agentes podem ser trocados depois nas Preferências.</p>
+  </div></div>
+  <div class="foot"><span class="note"></span>
+    <button class="btn gh" data-act="back">Voltar</button>
+    <button class="btn pri" data-act="finish">Abrir ${esc(def ? nm(def) : 'terminal')}</button></div>`;
+}
+
+function render() {
+  const f = document.activeElement?.id === 'customCmd';
+  document.getElementById('modal').innerHTML =
+    `<div class="top"><span class="logo">C</span><strong>Welcome to Collie</strong>${stepsHTML()}</div>` +
+    [null, step1, step2, step3][step]();
+  if (window.lucide) lucide.createIcons({ icons: lucide.icons });
+  const l = document.querySelector('.log'); if (l) l.scrollTop = l.scrollHeight;
+  const i = document.getElementById('customCmd'); if (f && i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+
+document.addEventListener('input', e => { if (e.target.id === 'customCmd') checkCustom(e.target.value); });
+document.addEventListener('click', e => {
+  if (e.target.closest('input')) return;
+  const t = e.target.closest('[data-install],[data-copy],[data-login],[data-def],[data-act],[data-toggle],[data-sim]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.sim) { sim = d.sim; step = 1; document.querySelector('.scrim').style.display = '';
+    document.querySelectorAll('[data-sim]').forEach(b => b.classList.toggle('on', b === t)); scan(); return; }
+  if (d.install) { e.stopPropagation(); install(d.install); return; }
+  if (d.copy) { e.stopPropagation(); const a = AGENTS.find(x => x.id === d.copy);
+    log.push(`Instale o Homebrew (brew.sh) e rode:\n<span class="p">$</span> ${a.brew}\nou instale Node.js e rode:\n<span class="p">$</span> ${a.script}`); render(); return; }
+  if (d.login) { login(d.login); return; }
+  if (d.def) { def = d.def; render(); return; }
+  if (d.toggle) { const id = d.toggle;
+    if (id === 'custom') { if (S.custom.st === 'ok') { sel.has(id) ? sel.delete(id) : sel.add(id); render(); } else document.getElementById('customCmd')?.focus(); return; }
+    if (S[id].st === 'miss') install(id); else if (S[id].st === 'ok') { sel.has(id) ? sel.delete(id) : sel.add(id); render(); } return; }
+  if (d.act === 'next') step++; else if (d.act === 'back') step--;
+  else if (d.act === 'skip' || d.act === 'finish') { document.querySelector('.scrim').style.display = 'none'; return; }
+  render();
+});
+document.addEventListener('keydown', e => {
+  if (e.target.id === 'customCmd') return;
+  const c = e.target.closest?.('[data-toggle]'); if (c && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); c.click(); }
+});
+scan();
+</script>
+</body>
+</html>

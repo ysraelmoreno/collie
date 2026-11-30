@@ -93,6 +93,7 @@ actor CommandRouter {
     nonisolated let deviceLease = DeviceLease()
     /// One per daemon: its init clears an orphan staging dir, and `busy` is its own state.
     let android: AndroidInstaller
+    let agents: AgentInstaller
     /// HTTP(S) capture of Android emulators (`network.*`), through mitmdump.
     nonisolated let network: NetworkService
     /// The design engine's server; started by the first design command.
@@ -279,6 +280,7 @@ actor CommandRouter {
             emit: { p, n, pl in await me.router?.pluginEmitted(panel: p, name: n, payload: pl) })
         self.android = config.androidInstaller ?? AndroidInstaller(root: config.paths.root, env: ProcessInfo.processInfo.environment,
                                                                    home: NSHomeDirectory(), runDir: config.paths.runDir)
+        self.agents = config.agentInstaller ?? AgentInstaller(env: { await userEnv.current() }, home: NSHomeDirectory())
         let mitmdumpPath = config.mitmdumpPath
         let networkEmit: @Sendable (String, String, JSONValue) async -> Void = { s, n, pl in await me.router?.networkEmitted(serial: s, name: n, payload: pl) }
         if let make = config.networkService { self.network = make(networkEmit) } else {   // no `??`: its autoclosure captures self
@@ -541,6 +543,9 @@ actor CommandRouter {
             }
             if req.command.hasPrefix("android.") {   // the app's alone
                 return Response(id: req.id, ok: true, result: try await androidCommand(req, peer: peer))
+            }
+            if req.command.hasPrefix("agents.") {   // the app's alone
+                return Response(id: req.id, ok: true, result: try await agentsCommand(req, peer: peer))
             }
             if req.command.hasPrefix("font.") {   // add/list: admin or terminal; remove: the app's
                 return Response(id: req.id, ok: true, result: try await fontCommand(req, peer: peer))

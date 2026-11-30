@@ -720,6 +720,16 @@ public enum Commands {
                     params: [ParamSpec("accept", .string, help: "License ids the user accepted (as android.licenses lists them), comma-separated", repeatable: true)],
                     timeoutSeconds: 10, exposedToMCP: false),
         CommandSpec(name: "android.cancel", summary: "Stop the Android SDK install job (app only)", timeoutSeconds: 10, exposedToMCP: false),
+        // ob-2: the AI onboarding's agent CLI installer (app only)
+        CommandSpec(name: "agents.status", summary: "Agent CLIs state (app only): {brew, npm, items:[{id,state,version?,path?,plan,command}], job?}",
+                    timeoutSeconds: 10, exposedToMCP: false),
+        CommandSpec(name: "agents.install", summary: "Start installing a catalog agent CLI (app only); replies {job} at once, follow it with agents.status",
+                    params: [ParamSpec("id", .string, required: true, help: "Catalog id: claude, codex or cursor")],
+                    timeoutSeconds: 10, exposedToMCP: false),
+        CommandSpec(name: "agents.cancel", summary: "Stop the agent CLI install job (app only)", timeoutSeconds: 10, exposedToMCP: false),
+        CommandSpec(name: "agents.which", summary: "Find an agent CLI by binary name (app only): {found, path?, version?}",
+                    params: [ParamSpec("bin", .string, required: true, help: "Binary name ([A-Za-z0-9._-], no path)")],
+                    timeoutSeconds: 10, exposedToMCP: false),
         // d4: the paddock's opt-in to the device action log (FlowActionLog), run by the daemon, not the device plug-in
         CommandSpec(name: "device.flow", summary: "The device action log of a paddock (<paddock>/.collie/flows/actions.jsonl): status (default; {enabled,path,bytes}), on (the user only: the log is opt-in), off (keeps the file)",
                     params: [ParamSpec("action", .string, positional: true, help: "status (default), on or off"),

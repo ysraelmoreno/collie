@@ -55,6 +55,8 @@ public struct DaemonConfig: Sendable {
     var avdManager: (@Sendable () -> AvdManager?)?
     /// The Android SDK installer; nil = the real one on the daemon's environment (tests pass one over a temp SDK).
     var androidInstaller: AndroidInstaller?
+    /// The agent CLI installer (ob-2); nil = the real one on the user's environment (tests pass one over a fake PATH).
+    var agentInstaller: AgentInstaller?
     /// `xcrun` for `simctl` (tests point it at a fake).
     public var xcrunPath = URL(fileURLWithPath: "/usr/bin/xcrun")
     /// The AXe binary; nil = `Simulator.locateAXe`.

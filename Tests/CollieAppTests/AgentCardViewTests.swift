@@ -47,7 +47,7 @@ private let allNodes = [
 ].joined(separator: ",")
 
 @MainActor private func render(_ item: AgentCardFloat.Item, side: LoopFloat.Side = .right) -> CGSize {
-    let host = NSHostingView(rootView: AgentCardView(item: item, side: side, onToggle: {}, send: { _ in }, dismiss: {}))
+    let host = NSHostingView(rootView: AgentCardView(item: item, side: side, onToggle: {}, send: { _ in nil }, dismiss: {}))
     let size = host.fittingSize
     host.frame = CGRect(origin: .zero, size: size)
     host.layoutSubtreeIfNeeded()

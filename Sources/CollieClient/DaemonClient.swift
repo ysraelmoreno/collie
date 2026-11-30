@@ -418,11 +418,13 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     }
     /// cd3-1: the user clicked node `node` of agent card `id` (only the app clicks: admin). `action`: the wire name of the
     /// card's own action there; `values`: JSON text (a form's `{field: value}`, a checklist's `{"checked": [ids]}`).
-    public func actCard(id: UUID, node: String, action: String, button: String? = nil, values: String? = nil) async throws {
+    /// The reply (cd4-2: a process card's `open-url` answers `{url}`; the app accepts it again before opening).
+    @discardableResult
+    public func actCard(id: UUID, node: String, action: String, button: String? = nil, values: String? = nil) async throws -> JSONValue? {
         var args: [String: JSONValue] = ["id": .string(id.uuidString.lowercased()), "node": .string(node), "action": .string(action)]
         if let button { args["button"] = .string(button) }
         if let values { args["values"] = .string(values) }
-        _ = try await admin("card.act", args)
+        return try await admin("card.act", args)
     }
     /// cd3-1: closes agent card `id`: its own `dismiss` button when it has one (the agent hears it), else `card.close`.
     public func dismissCard(id: UUID) async throws {

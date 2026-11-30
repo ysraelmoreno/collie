@@ -29,7 +29,7 @@ private func field(_ id: String, _ kind: AgentCardNode.FormField.Kind, required:
         let canvas = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         let host = AgentCardHost(rootView: AgentCardView(
             item: AgentCardFloat.make(frames: [frame(UUID(), at: 0)], terminals: [], expanded: [])[0],
-            side: .none, onToggle: {}, send: { _ in }, dismiss: {}))
+            side: .none, onToggle: {}, send: { _ in nil }, dismiss: {}))
         host.frame = CGRect(x: 100, y: 100, width: 280, height: 200)
         let inner = NSView(frame: CGRect(x: 10, y: 10, width: 50, height: 50))   // e.g. the card's scroll view
         host.addSubview(inner); canvas.addSubview(host)

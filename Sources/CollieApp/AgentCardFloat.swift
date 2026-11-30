@@ -20,14 +20,22 @@ enum AgentCardFloat {
         var invalid: String?
         /// A pill: more than 2 cards on its terminal and not among the 2 open ones.
         var collapsed: Bool
+        /// cd4-2: a `kind: "process"` card's App state, from the frame (nil: a `kind: "card"`, or not resolved yet).
+        var process: AgentCardProcessStatus? = nil
+
+        /// The phase in words for a `kind: "process"` card (nil: a `kind: "card"`).
+        var phaseText: String? { spec?.kind == .process ? AgentCardFloat.phaseText(process) : nil }
 
         var title: String { spec?.title ?? tr("card inválido", "invalid card") }
         /// "gerado por <nome>".
         var byline: String { tr("gerado por \(creator)", "made by \(creator)") }
         /// "<título> · <criador>", at most 48 characters.
-        var pillText: String { AgentCardFloat.cut("\(title) · \(creator)", 48) }
+        /// A process card's pill shows its phase first: "<título> · no ar · <criador>".
+        var pillText: String {
+            AgentCardFloat.cut([title, phaseText, creator].compactMap { $0 }.joined(separator: " · "), 48)
+        }
         var accessibilityLabel: String {
-            [tr("card \(title)", "card \(title)"), byline,
+            [tr("card \(title)", "card \(title)"), byline, phaseText,
              invalid.map { tr("inválido (\($0))", "invalid (\($0))") },
              collapsed ? tr("recolhido", "collapsed") : tr("aberto", "expanded")]
                 .compactMap { $0 }.joined(separator: ", ")
@@ -64,7 +72,8 @@ enum AgentCardFloat {
             case .failure(let e): invalid = e.code.hasPrefix("card.") ? AgentCardText.clean(e.code, limit: 40, lines: 1) : "card.invalid"
             }
             return Item(id: f.id, anchor: anchor(f), creator: AgentCardText.clean(f.creatorName, limit: 60, lines: 1),
-                        createdAt: f.createdAt, spec: spec, invalid: invalid, collapsed: !open.contains(f.id))
+                        createdAt: f.createdAt, spec: spec, invalid: invalid, collapsed: !open.contains(f.id),
+                        process: spec?.kind == .process ? f.process : nil)
         }
     }
 
@@ -166,14 +175,110 @@ enum AgentCardFloat {
         case refused(String)
     }
 
-    static let notYet = tr("fatia 4", "slice 4")
+    static let onlyProcess = tr("só num card de processo", "only in a process card")
 
-    /// Why a button is drawn disabled (`process.*` and a process card's `open-url` come with slice 4); nil: enabled.
+    /// Why a button of a `buttons` node (`kind: "card"`) is drawn disabled: the process actions belong to a
+    /// `kind: "process"` card's own buttons (`processButtons`); nil: enabled.
     static func disabledReason(_ a: AgentCardAction) -> String? {
         switch a {
-        case .processStart, .processStop, .processRestart, .openAppURL: notYet
+        case .processStart, .processStop, .processRestart, .openAppURL: onlyProcess
         case .notifyAgent, .openURL, .copy, .dismiss: nil
         }
+    }
+
+    // MARK: the process card (cd4-2)
+
+    /// The state in words (pill, status line): the approval first, then the phase. nil: not resolved by the daemon yet.
+    static func phaseText(_ s: AgentCardProcessStatus?) -> String {
+        guard let s else { return tr("verificando", "checking") }
+        switch s.approval {
+        case .missing: return tr("App não encontrado", "App not found")
+        case .pending: return tr("aguardando aprovação", "awaiting approval")
+        case .noService: return tr("sem serviço", "no service")
+        case .approved:
+            switch s.phase {
+            case .stopped: return tr("parado", "stopped")
+            case .starting: return tr("subindo", "starting")
+            case .running: return tr("no ar", "running")
+            case .failed: return tr("falhou", "failed")
+            }
+        }
+    }
+
+    /// The status line under the title (`app`: the spec's App id, cleaned again).
+    static func statusLine(_ s: AgentCardProcessStatus?, app: String) -> String {
+        let id = AgentCardText.clean(app, limit: 70, lines: 1)
+        switch s?.approval {
+        case .pending?: return tr("aguardando aprovação do dono", "awaiting the owner's approval")
+        case .missing?: return tr("App \(id) não encontrado", "App \(id) not found")
+        case .noService?: return tr("o App não declara serviço", "the App declares no service")
+        case .approved?, nil: return phaseText(s)
+        }
+    }
+
+    static func isProcessAction(_ a: AgentCardAction) -> Bool {
+        switch a {
+        case .processStart, .processStop, .processRestart, .openAppURL: true
+        case .notifyAgent, .openURL, .copy, .dismiss: false
+        }
+    }
+
+    /// Whether the status lets `a` run now: start only stopped/failed, stop only starting/running, restart only
+    /// `restartable` and running, open only running; every process action only on an `approved` App. Others: always.
+    static func allowed(_ a: AgentCardAction, _ s: AgentCardProcessStatus?) -> Bool {
+        guard isProcessAction(a) else { return true }
+        guard let s, s.approval == .approved else { return false }
+        switch a {
+        case .processStart: return s.phase == .stopped || s.phase == .failed
+        case .processStop: return s.phase == .starting || s.phase == .running
+        case .processRestart: return s.restartable && s.phase == .running
+        case .openAppURL: return s.phase == .running
+        case .notifyAgent, .openURL, .copy, .dismiss: return true
+        }
+    }
+
+    /// The buttons a process card draws: only the spec's `actions`; the process ones only on an `approved` App, and
+    /// `restart` only when `restartable`; `enabled` by `allowed`.
+    static func processButtons(_ p: AgentCardProcess, _ s: AgentCardProcessStatus?) -> [(action: AgentCardAction, enabled: Bool)] {
+        p.actions.compactMap { a in
+            if isProcessAction(a) {
+                guard let s, s.approval == .approved else { return nil }
+                if a == .processRestart && !s.restartable { return nil }
+            }
+            return (a, allowed(a, s))
+        }
+    }
+
+    /// A process button's label, in words.
+    static func label(_ a: AgentCardAction) -> String {
+        switch a {
+        case .processStart: tr("Iniciar", "Start")
+        case .processStop: tr("Parar", "Stop")
+        case .processRestart: tr("Reiniciar", "Restart")
+        case .openAppURL, .openURL: tr("Abrir", "Open")
+        case .dismiss: tr("Fechar", "Close")
+        case .notifyAgent: tr("Avisar", "Notify")
+        case .copy: tr("Copiar", "Copy")
+        }
+    }
+
+    /// The log lines the card shows (at most `logLines`), each cleaned again (one line, ≤ 300), joined for the mono block.
+    static func logText(_ s: AgentCardProcessStatus?, lines: Int) -> String {
+        (s?.log ?? []).suffix(max(0, lines))
+            .map { AgentCardText.clean($0, limit: AgentCardProcessStatus.maxLogLine, lines: 1) }
+            .joined(separator: "\n")
+    }
+
+    /// What to do with the daemon's reply to a process card's `open-url` (`{url}`): open it only when
+    /// `AgentCardAction.loopbackURL` accepts it again right now; anything else is refused before opening.
+    static func openReply(_ reply: JSONValue?) -> Outcome {
+        guard case .object(let o)? = reply, case .string(let raw)? = o["url"] else {
+            return .refused(tr("o daemon não devolveu um endereço", "the daemon returned no address"))
+        }
+        guard let url = AgentCardAction.loopbackURL(raw) else {
+            return .refused(tr("só abre http(s) para 127.0.0.1, localhost ou ::1", "only opens http(s) to 127.0.0.1, localhost or ::1"))
+        }
+        return .local(.open(url))
     }
 
     static func wireName(_ a: AgentCardAction) -> String {
@@ -197,7 +302,9 @@ enum AgentCardFloat {
             guard spec.kind == .process, let a = spec.process?.actions.first(where: { wireName($0) == name }) else {
                 return .refused(tr("o card não tem essa ação", "the card has no such action"))
             }
-            if let why = disabledReason(a) { return .refused(why) }
+            guard allowed(a, item.process) else {
+                return .refused(tr("não vale agora (\(phaseText(item.process)))", "not now (\(phaseText(item.process)))"))
+            }
             return .send(Request(id: item.id, node: "actions", action: wireName(a)))
         }
         guard spec.kind == .card, let n = spec.nodes.first(where: { $0.id == node }) else {
@@ -217,7 +324,7 @@ enum AgentCardFloat {
             case .notifyAgent, .dismiss:
                 return .send(Request(id: item.id, node: n.id, action: wireName(b.action), button: b.id))
             case .processStart, .processStop, .processRestart, .openAppURL:
-                return .refused(notYet)
+                return .refused(onlyProcess)
             }
         case (.form(let fields, _), .form(let given)):
             var out: [String: JSONValue] = [:]

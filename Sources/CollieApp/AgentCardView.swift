@@ -110,8 +110,8 @@ struct AgentCardView: View {
     let side: LoopFloat.Side
     /// Opens a pill or collapses an open card (the window keeps the choice).
     let onToggle: () -> Void
-    /// `DaemonClient.actCard`.
-    let send: @MainActor (AgentCardFloat.Request) async throws -> Void
+    /// `DaemonClient.actCard`; the reply matters only to a process card's `open-url` (`{url}`).
+    let send: @MainActor (AgentCardFloat.Request) async throws -> JSONValue?
     /// `DaemonClient.dismissCard`.
     let dismiss: @MainActor () async throws -> Void
     @State private var busy = false
@@ -185,7 +185,7 @@ struct AgentCardView: View {
     @ViewBuilder private var content: some View {
         if let spec = item.spec {
             if spec.kind == .process, let p = spec.process {
-                AgentCardProcessView(process: p, busy: busy, run: run)
+                AgentCardProcessView(process: p, status: item.process, busy: busy, run: run)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
@@ -216,8 +216,19 @@ struct AgentCardView: View {
             NSWorkspace.shared.open(url)
         case .send(let r):
             busy = true; error = nil
+            // a process card's open-url: the daemon answers {url}, opened only if loopback again right now
+            let opensApp = item.spec?.kind == .process && r.action == "open-url"
             Task { @MainActor in
-                do { try await send(r) } catch { self.error = Self.message(error) }
+                do {
+                    let reply = try await send(r)
+                    if opensApp {
+                        switch AgentCardFloat.openReply(reply) {
+                        case .local(.open(let url)): NSWorkspace.shared.open(url)
+                        case .refused(let why): self.error = why
+                        default: break
+                        }
+                    }
+                } catch { self.error = Self.message(error) }
                 busy = false
             }
         }
@@ -639,22 +650,67 @@ struct AgentCardChecklistNode: View {
     }
 }
 
+/// cd4-2: a `kind: "process"` card: the App's state from the daemon (approval, phase in words **and** color, the
+/// failure's reason, port, the log's last lines in a mono block) and only the buttons the spec lists and the state allows.
 struct AgentCardProcessView: View {
     let process: AgentCardProcess
+    let status: AgentCardProcessStatus?
     let busy: Bool
     let run: AgentCardRun
+
+    static func color(_ s: AgentCardProcessStatus?) -> Color {
+        guard let s else { return .collieMuted }
+        switch s.approval {
+        case .pending: return .collieAttention
+        case .missing: return .collieDanger
+        case .noService: return .collieMuted
+        case .approved:
+            switch s.phase {
+            case .stopped: return .collieMuted
+            case .starting: return .collieAccent
+            case .running: return .collieSecondary
+            case .failed: return .collieDanger
+            }
+        }
+    }
+
+    private var line: String { AgentCardFloat.statusLine(status, app: process.app) }
+    private var approved: Bool { status?.approval == .approved }
+    private var log: String { AgentCardFloat.logText(status, lines: process.logLines) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: tr("app \(process.app)", "app \(process.app)")).font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary)
+            if process.show.contains(.state) || !approved {
+                HStack(spacing: 6) {
+                    Circle().fill(Self.color(status)).frame(width: 8, height: 8).accessibilityHidden(true)
+                    // the state in words too: never only a color
+                    Text(verbatim: line).font(.collieUI(12, .medium)).foregroundStyle(Self.color(status))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .ignore).accessibilityLabel(line)
+            }
+            if approved, let s = status {
+                if s.phase == .failed, let reason = s.reason {
+                    Text(verbatim: reason).font(.collieUI(11)).foregroundStyle(Color.collieDanger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if process.show.contains(.port), let port = s.port {
+                    Text(verbatim: tr("porta \(port)", "port \(port)")).font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary)
+                }
+                if process.show.contains(.log), process.logLines > 0, !log.isEmpty {
+                    AgentCardCodeNode(code: log, language: "log")
+                }
+            }
             HStack(spacing: 6) {
-                ForEach(Array(process.actions.enumerated()), id: \.offset) { _, a in
-                    let name = AgentCardFloat.wireName(a)
-                    let why = AgentCardFloat.disabledReason(a)
-                    Button(name) { run("actions", .process(name)) }
+                ForEach(Array(AgentCardFloat.processButtons(process, status).enumerated()), id: \.offset) { _, b in
+                    let name = AgentCardFloat.wireName(b.action)
+                    let label = AgentCardFloat.label(b.action)
+                    Button(label) { run("actions", .process(name)) }
                         .buttonStyle(CollieButtonStyle(.secondary)).controlSize(.small)
-                        .disabled(busy || why != nil).help(why ?? "")
-                        .accessibilityLabel(name)
+                        .disabled(busy || !b.enabled)
+                        .accessibilityLabel(label)
                 }
                 Spacer(minLength: 0)
             }

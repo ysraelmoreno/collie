@@ -181,7 +181,7 @@ private func environment(_ o: BayPrecheck.Outcome) -> String? {
         let shepherd = collie.appendingPathComponent("sandbox/s.sb")
         try "(version 1)\n(allow default)\n(deny file-write*)\n".write(to: shepherd, atomically: true, encoding: .utf8)
         let tests = EnvCounter()
-        func seatbelt(_ c: String, _ d: URL, profile: URL) -> ProcessResult {
+        @Sendable func seatbelt(_ c: String, _ d: URL, profile: URL) -> ProcessResult {
             let text = (try? String(contentsOf: profile, encoding: .utf8)) ?? ""
             guard text.contains(BayPrecheckProfile.extra(d)) else {
                 return ProcessResult(status: 1, stdout: "", stderr: "\(d.path)/.build: Operation not permitted", truncated: false)

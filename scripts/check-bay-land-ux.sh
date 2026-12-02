@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks of the bay land UX slices (docs/superpowers/specs/bay-land-ux/bl-*.md): scripts/check-bay-land-ux.sh bl-1|bl-2|bl-3|bl-4
+# Checks of the bay land UX slices (docs/superpowers/specs/bay-land-ux/bl-*.md): scripts/check-bay-land-ux.sh bl-1|bl-2|bl-3|bl-4|bl-5
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?bl-1|bl-2|bl-3|bl-4}"
+ID="${1:?bl-1|bl-2|bl-3|bl-4|bl-5}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
   local min=$1; shift
@@ -19,5 +19,7 @@ case "$ID" in
         swift_min 6 --filter LandRuleHintTests ;;
   bl-4) suite BayContainedTests
         swift_min 7 --filter BayContainedTests --filter BayLandCommandsTests ;;
+  bl-5) suite BayLandFixesTests
+        swift_min 20 --filter BayLandFixesTests --filter BayLandMessageTests --filter BayContainedTests --filter HarnessHeadSourceTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

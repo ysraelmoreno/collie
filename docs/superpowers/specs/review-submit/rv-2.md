@@ -15,7 +15,6 @@ Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a su
 - Um teste novo em `ReviewSubmitHardeningTests` (ou numa suite `HerdDeliveryTests`) mostra o contrario: um terminal de rebanho **sem** nenhum hook continua dando "papel nao entregue" (a rv-1 segue valendo), e **com** o hook entrega no primeiro Enter.
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam; nenhum `Task.sleep`/`waitFor(`/`sleep` novo (a catraca de testes barra).
 
-- **Achado da revisao da tentativa 2 (corrija):** o teste "com hook" precisa exercer o caminho real do hook: rode o `herdClaude` com `COLLIE_FAKE_CLAUDE_HOOKS` apontando para o `collie` construido (ligado ao daemon de teste ou ao cliente de hook dessa `AskCoordinator`) e **nao** chame `promptSubmitted`/`sessionHooked` a mao; senao o teste repete o caminho feliz da rv-1 e passaria com o hook quebrado. Nome e doc do teste dizem so o que ele prova.
-
+- **Achado da revisao da tentativa 2 (corrija):** o teste que diz "com hook" nao exercia o hook (nao liga `COLLIE_FAKE_CLAUDE_HOOKS`, marca `sessionHooked`/`promptSubmitted` a mao). A tentativa 2 passou no check; a 3 tentou o hook real e nao fechou. **Caminho pedido:** mantenha a correcao da tentativa 2 para as suites de rebanho e **renomeie e reescreva o doc** desse teste para dizer so o que ele prova (a prova de envio chega e o papel e entregue no primeiro Enter), sem afirmar o caminho do hook. O teste de "sem hook continua dando papel nao entregue" fica.
 ## Resultado
 (o laco preenche)

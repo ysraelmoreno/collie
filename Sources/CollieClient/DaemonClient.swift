@@ -23,6 +23,8 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     public private(set) var leashRequests: [LeashRequest] = []
     /// Apps do cercado waiting for the user: approvals and confirm calls (oldest first).
     public private(set) var appCards: [AppCard] = []
+    /// cd2-1: the cards agents showed (creation order; `agentCard` upserts, `agentCardRemoved` drops). Ephemeral.
+    public private(set) var agentCards: [AgentCardFrame] = []
     /// l4-18: warnings of landing markers whose bay is gone (one per bay id); never bays.
     public private(set) var bayWarnings: [BayOrphanWarning] = []
     /// A phone waits for the Mac's click (remote API pairing): the confirmation dialog; nil when none.
@@ -245,6 +247,8 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         case .leashRequestRemoved(let id): leashRequests.removeAll { $0.id == id }
         case .appCard(let c): if !appCards.contains(where: { $0.id == c.id }) { appCards.append(c) }
         case .appCardRemoved(let id): appCards.removeAll { $0.id == id }
+        case .agentCard(let c): if let i = agentCards.firstIndex(where: { $0.id == c.id }) { agentCards[i] = c } else { agentCards.append(c) }
+        case .agentCardRemoved(let id): agentCards.removeAll { $0.id == id }
         case .remotePairing(let r): remotePairing = r
         case .remoteReveal(let t, let a, _): onRemoteReveal?(t, a)
         case .work(let id, let paddock): workFeed.workChanged(paddock: paddock, work: id)
@@ -404,12 +408,39 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         if case .string(let s)? = o["detectionReason"], detection == false { detectionReason = s } else { detectionReason = nil }
         if let r = try? await admin("admin.leash.requests", [:]) { leashRequests = decode(r) ?? [] }
         if let r = try? await admin("admin.app.cards", [:]) { appCards = decode(r) ?? [] }
+        if let r = try? await admin("card.list", [:]) { agentCards = decode(r) ?? [] }
     }
     /// **Aprovar** / **Permitir** (`allow`), **Permitir nesta sessão** (`allow` + `session`), **Sempre neste cercado**
     /// (`allow` + `always`, the loop card only) or **Negar** an app card.
     public func answerApp(_ c: AppCard, allow: Bool, session: Bool = false, always: Bool = false) async throws {
         appCards.removeAll { $0.id == c.id }
         _ = try await admin("admin.app.answer", ["id": .string(c.id.uuidString), "allow": .bool(allow), "session": .bool(session), "always": .bool(always)])
+    }
+    /// cd3-1: the user clicked node `node` of agent card `id` (only the app clicks: admin). `action`: the wire name of the
+    /// card's own action there; `values`: JSON text (a form's `{field: value}`, a checklist's `{"checked": [ids]}`).
+    /// The reply (cd4-2: a process card's `open-url` answers `{url}`; the app accepts it again before opening).
+    @discardableResult
+    public func actCard(id: UUID, node: String, action: String, button: String? = nil, values: String? = nil) async throws -> JSONValue? {
+        var args: [String: JSONValue] = ["id": .string(id.uuidString.lowercased()), "node": .string(node), "action": .string(action)]
+        if let button { args["button"] = .string(button) }
+        if let values { args["values"] = .string(values) }
+        return try await admin("card.act", args)
+    }
+    /// cd3-1: closes agent card `id`: its own `dismiss` button when it has one (the agent hears it), else `card.close`.
+    public func dismissCard(id: UUID) async throws {
+        if let frame = agentCards.first(where: { $0.id == id }), case .success(let spec) = AgentCardSpec.parse(Data(frame.spec.utf8)) {
+            for n in spec.nodes {
+                if case .buttons(let bs) = n.body, let b = bs.first(where: { $0.action == .dismiss }) {
+                    try await actCard(id: id, node: n.id, action: "dismiss", button: b.id)
+                    return
+                }
+            }
+            if spec.process?.actions.contains(.dismiss) == true {
+                try await actCard(id: id, node: "actions", action: "dismiss")
+                return
+            }
+        }
+        _ = try await admin("card.close", ["id": .string(id.uuidString.lowercased())])
     }
     /// **Conectar** (`allow`) / **Recusar** a Shepherd's leash request.
     public func answerLeash(_ r: LeashRequest, allow: Bool) async throws {

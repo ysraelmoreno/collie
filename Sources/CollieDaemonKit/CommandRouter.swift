@@ -188,6 +188,10 @@ actor CommandRouter {
     /// Apps do cercado: open cards (approvals, confirm calls), the confirm calls waiting on them, and the approved apps
     /// whose files still match their pin, by paddock then id (`refreshApps`). ponytail: cards in memory, as leashRequests.
     var appCards: [AppCard] = []
+    /// cd2-1: the cards agents show (`card.*`). ponytail: memory only, as appCards; a restart drops them.
+    var agentCards = AgentCards(now: { Date() })
+    /// cd2-4: the scheduled flush of each card (at most one, `claimFlush`), until it wakes (`cardFlushesSettled`).
+    var cardFlushes: [UUID: Task<Void, Never>] = [:]
     var appWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     var appManifests: [UUID: [String: PluginManifest]] = [:]
     /// "Permitir nesta sessão": a confirm command allowed without a card, per caller, app, command and pin (`AppSessionAllow`).
@@ -204,6 +208,10 @@ actor CommandRouter {
     /// `since=last` of app reads: per terminal, paddock, app and command, the last item of each list it read (memory only).
     var appReadCursors: [String: [String: JSONValue]] = [:]
     var appNoticeAt: [UUID: ContinuousClock.Instant] = [:]
+    /// cd2-4: this router's minimum time between two notices to one terminal (state, not a global: a test sets its own
+    /// daemon's with `setNoticeGap`, never another suite's).
+    private(set) var noticeGap: Duration = PaddockApps.defaultNoticeGap
+    func setNoticeGap(_ gap: Duration) { noticeGap = gap }
     /// Slice 3: what the user is looking at in each app panel (`collie.context`), and when the page set it.
     var appContexts: [UUID: (value: JSONValue, at: Date)] = [:]
     /// Slice 5: the services the daemon runs for approved apps (by paddock/app), and their idle sweep.
@@ -555,6 +563,9 @@ actor CommandRouter {
             }
             if req.command.hasPrefix("plugin."), req.command != "plugin.hook" {   // install/uninstall/enable/disable: admin only; list/specs: terminals too
                 return Response(id: req.id, ok: true, result: try await pluginAdminCommand(req, peer: peer))
+            }
+            if req.command.hasPrefix("card.") {   // cd2-1: a terminal's own cards; the user (admin) sees and closes all
+                return Response(id: req.id, ok: true, result: try await cardCommand(req, peer: peer))
             }
             if req.command.hasPrefix("app.") {   // list/attach: admin or terminal; approve: admin only
                 return Response(id: req.id, ok: true, result: try await appCommand(req, peer: peer))
@@ -1140,6 +1151,7 @@ actor CommandRouter {
         await inbox.drop(terminal: t.id)
         SandboxLaunch.remove(t.id, root: config.paths.root)
         await sandboxGone(t.id)
+        for c in agentCards.closeAll(terminal: t.id) { await hub.emit(.agentCardRemoved(c.id)) }   // cd2-2: its cards end with it
         await dropLeashRequests(t.id)
         ws.terminals.removeAll { $0.id == t.id }
         let gone = ws.connections.filter { $0.a == t.id || $0.b == t.id }

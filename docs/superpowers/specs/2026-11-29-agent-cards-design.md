@@ -80,3 +80,10 @@ Dev server era **so um exemplo**. Os cards podem ser qualquer coisa: uma lista d
 ## Decisoes finais (2026-11-29)
 - Pilha de cards por terminal: o card do **laco fica sempre no topo**; os livres entram abaixo, em ordem de criacao; com mais de 2, os mais antigos recolhem em pilulas; cada card diz quem o gerou; limite de cards por terminal.
 - Escopo: **v1.1.0**. As previas (mockups) feitas no Collie: "Collie completo com cards" e "Laco e card no mesmo terminal".
+
+## Decisoes do plano (2026-11-29, `cards-1/plano.md`)
+- Limites: 4 cards por terminal, 16 por cercado; o excedente e recusado.
+- Escape HTML (fatia 5) fica para a **v1.2**; a v1.1.0 entrega as fatias 1 a 4.
+- Card dispensado pelo dono avisa o criador com `ui.action` de `dismiss` (dado).
+- No fio: `card.show|update|close|act` (`ui.*` e stream de admin); o CLI segue `collie ui ...`.
+- `process.restart` so aparece quando o App declara `service.start`.

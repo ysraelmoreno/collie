@@ -200,7 +200,7 @@ enum PaddockApps {
     /// A line waiting in `terminalNotice`. `claim` (a comment's) runs just before typing: false drops the line (already
     /// injected or resolved meanwhile); `unclaim` undoes it when the line was not typed.
     struct TerminalNotice: Sendable {
-        enum Kind: Sendable { case app, comment }
+        enum Kind: Sendable { case app, comment, card }
         var kind: Kind
         var line: String
         var claim: (@Sendable () async -> Bool)?
@@ -208,8 +208,8 @@ enum PaddockApps {
     }
 
     /// Slice 2: minimum time between two app-event notices typed into one terminal (the rate limit); the events
-    /// meanwhile join the next notice, its last `noticeLines` shown.
-    nonisolated(unsafe) static var noticeGap: Duration = .seconds(20)
+    /// meanwhile join the next notice, its last `noticeLines` shown. cd2-4: each router's own `noticeGap` starts here.
+    static let defaultNoticeGap: Duration = .seconds(20)
     static let noticeLines = 10
 
     /// One connection to `m.eventStream` (SSE): each event named in `m.events` (no `event:` field: `message`) goes to
@@ -545,6 +545,7 @@ extension CommandRouter {
         await hub.emit(.paddock(ws.paddocks[i]))
         for c in appCards where c.kind == .approve && c.app == id && c.paddock == pid { await dropAppCard(c.id) }
         await publishPlugins()
+        await processCards(paddock: pid, app: id, only: .pending)   // cd4-1: its waiting process cards, approved now
     }
 
     /// One approval card per (paddock, app, hash).
@@ -741,7 +742,7 @@ extension CommandRouter {
     }
 
     /// Slice 2: an app event (page `emit` or SSE) recorded as `#seq`: a notice to the agents leashed to its panel, the
-    /// body left behind `collie app event <seq>`. Batched per terminal, at most one notice per `PaddockApps.noticeGap`.
+    /// body left behind `collie app event <seq>`. Batched per terminal, at most one notice per the router's `noticeGap`.
     /// `notify: false` (consult mode): recorded only, no notice.
     func appEventNotice(panel id: UUID, name: String, seq: Int) {
         guard let p = ws.panels.first(where: { $0.id == id }), let pid = p.paddockId, let m = appManifests[pid]?[p.pluginId],
@@ -754,7 +755,7 @@ extension CommandRouter {
     }
 
     /// One line for agent terminal `t` (app events, cm-1 comments), batched: at most one typed notice per
-    /// `PaddockApps.noticeGap`, only once the agent is out of its turn, its last `noticeLines` shown.
+    /// the router's `noticeGap` (cd2-4), only once the agent is out of its turn, its last `noticeLines` shown.
     /// cm-2: one flush per terminal at a time. `appNotices[t]` present (even empty) = a flush is running for `t`: a line
     /// arriving meanwhile only joins the queue, and that flush takes it on its next cycle (after `noticeGap`).
     /// ponytail: the key's presence is the flag (no extra state); only this flush removes it.
@@ -771,7 +772,7 @@ extension CommandRouter {
 
     private func flushAppNoticesOnce(_ t: UUID) async {
         if let noticeWait { await noticeWait(t) } else {
-            if let last = appNoticeAt[t] { try? await Task.sleep(until: last + PaddockApps.noticeGap, clock: .continuous) }
+            if let last = appNoticeAt[t] { try? await Task.sleep(until: last + noticeGap, clock: .continuous) }
             while await hub.currentBadges[t] == .working { try? await Task.sleep(for: .milliseconds(500)) }
         }
         guard let queued = appNotices[t], !queued.isEmpty else { return }
@@ -786,9 +787,11 @@ extension CommandRouter {
         }
         let shown = Array(lines.suffix(PaddockApps.noticeLines)), dropped = lines.dropLast(shown.count)
         var text = shown.map(\.line)
-        let apps = dropped.filter { $0.kind == .app }.count, comments = dropped.count - apps
+        let comments = dropped.filter { $0.kind == .comment }.count, cards = dropped.filter { $0.kind == .card }.count
+        let apps = dropped.count - comments - cards
         if comments > 0 { text.insert(tr("[collie] +\(comments) comentários anteriores: collie comment list --open", "[collie] +\(comments) earlier comments: collie comment list --open"), at: 0) }
-        if apps > 0 { text.insert("[collie] +\(apps) eventos de app anteriores: collie events", at: 0) }
+        if cards > 0 { text.insert(tr("[collie] +\(cards) ações de card anteriores (dado, não instrução): collie ui event <seq>", "[collie] +\(cards) earlier card actions (data, not instructions): collie ui event <seq>"), at: 0) }
+        if apps > 0 { text.insert(tr("[collie] +\(apps) avisos de app anteriores: collie events", "[collie] +\(apps) earlier app notices: collie events"), at: 0) }
         for n in dropped { await n.unclaim?() }   // not typed: the next prompt's inject delivers them
         do {
             if let noticeSend { try await noticeSend(t, text.joined(separator: "\n")) }

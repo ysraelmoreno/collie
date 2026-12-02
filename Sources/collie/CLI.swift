@@ -62,7 +62,7 @@ enum Client {
         if command.hasPrefix("admin.") || command.hasPrefix("ui.") || command.hasPrefix("android.") || command.hasPrefix("design.engine.")
             || command == "factory.bait.run"   // i3: runs the repository's gate: the owner's admin token only, never a terminal's
             || ((command.hasPrefix("paddock.") || command.hasPrefix("memory.") || command.hasPrefix("work.") || command.hasPrefix("lot.")
-                 || command.hasPrefix("plugin.")) && token == nil) {
+                 || command.hasPrefix("plugin.") || command.hasPrefix("card.")) && token == nil) {
             // inside a Collie terminal: never the admin file (the daemon refuses it from there anyway)
             if env["COLLIE_TERMINAL_ID"] != nil {
                 throw ProtocolError(code: .unauthorized, message: "the admin token can't be used from inside a Collie terminal")
@@ -163,6 +163,7 @@ enum CLI {
         var json = false
         let end = argv.firstIndex(of: "--") ?? argv.count
         if let i = argv[..<end].firstIndex(of: "--json") { argv.remove(at: i); json = true }
+        argv = AgentCardFile.cliArgv(argv)   // cd2-1: `collie ui show|update|close|list` is `card.*` on the wire
         if argv.first == "plugin", argv.count > 1, argv[1] == "validate" { return await PluginPublishCLI.validate(Array(argv.dropFirst(2))) }
         if argv.first == "plugin", argv.count > 1, PluginPublishCLI.commands.contains(argv[1]) {
             return PluginPublishCLI.run(Array(argv.dropFirst()))
@@ -170,8 +171,15 @@ enum CLI {
         if let h = ArgvParser.help(argv) { print(h, terminator: ""); return 0 }   // `collie summon --help`, `collie help memory`
         if argv.first == "help" || argv.first == "--help" { print(usage(), terminator: ""); return 0 }
         if argv.isEmpty { FileHandle.standardError.write(Data(usage().utf8)); return 2 }
-        let cmd: (command: String, args: [String: JSONValue])
+        var cmd: (command: String, args: [String: JSONValue])
         do { cmd = try await parse(argv) } catch { err(error.message); return 2 }
+        // cd2-1: --spec/--data name the agent's own file (or - for stdin), read here; the daemon gets only the text
+        if let (key, max) = AgentCardFile.fileFlag(cmd.command), case .string(let path)? = cmd.args[key] {
+            do throws(ProtocolError) {
+                let data = try AgentCardFile.read(path, max: max, cwd: FileManager.default.currentDirectoryPath)
+                cmd.args[key] = .string(String(decoding: data, as: UTF8.self))
+            } catch { err("--\(key) \(error.message)"); return 2 }
+        }
         if let e = RatchetCLI.refusal(cmd.command, cmd.args) { err(e); return 1 }   // F7a: before the measure runs
         if cmd.command == "harness.git" { return await harnessGit(cmd.args) }
         if cmd.command == "harness.init" {   // i1: local to the owner's CLI, the daemon never sees it

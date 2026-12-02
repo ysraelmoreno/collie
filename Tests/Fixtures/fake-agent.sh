@@ -6,11 +6,19 @@
 # COLLIE_FAKE_HOOK_SKIP=<n> sends no hook for turn n (a lost hook, e.g. an interrupted turn).
 # COLLIE_FAKE_HOOK=file appends each hook message to $COLLIE_FAKE_HOOK_FILE instead (off-screen, like a real hook).
 # COLLIE_FAKE_HOOK_DECOR=<s> wraps the hook message in <s> (a hook message that differs from the screen text).
+# COLLIE_FAKE_CLAUDE_HOOKS=1 sends, over $COLLIE_SOCKET, the daemon commands Claude's hooks send: memory.hookContext
+#   (SessionStart) at start and memory.hookRelevant (UserPromptSubmit) at each line read, i.e. after its Enter.
 # Prints a banner first, like a real agent/shell: collied injects nothing until a terminal has printed something.
+claude_hook() {
+  printf '{"v":1,"id":"h","terminalId":"%s","token":"%s","command":"%s","args":{%s}}\n' \
+    "$COLLIE_TERMINAL_ID" "$COLLIE_TOKEN" "$1" "$2" | nc -U -w 5 "$COLLIE_SOCKET" >/dev/null 2>&1 &
+}
+if [ -n "$COLLIE_FAKE_CLAUDE_HOOKS" ]; then claude_hook memory.hookContext ''; fi
 echo "fake-agent ready"
 turn=0
 while IFS= read -r line; do
   turn=$((turn + 1))
+  if [ -n "$COLLIE_FAKE_CLAUDE_HOOKS" ]; then claude_hook memory.hookRelevant '"prompt":"fake"'; fi
   echo "thinking..."
   sleep "${COLLIE_FAKE_THINK:-0.5}"
   echo "answer:$line"

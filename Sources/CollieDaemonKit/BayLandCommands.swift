@@ -390,7 +390,8 @@ extension CommandRouter {
     }
 
     /// The pre-check's runner: the tests' (`bayCheckRunner`), else a `.landing` slot of the machine's `CheckGate`, then
-    /// the check under the profile of a Shepherd of the paddock (never unsandboxed when the daemon sandboxes terminals).
+    /// the check under the profile of a Shepherd of the paddock (never unsandboxed when the daemon sandboxes terminals),
+    /// bl-1: extended per call with writes in the pre-check's worktree (`BayPrecheckProfile`).
     private func bayRunner(shepherd: UUID?) async -> any BayCheckRunner {
         if let bayCheckRunner { return bayCheckRunner }
         let root = config.paths.root, home = config.sandboxHome
@@ -401,7 +402,11 @@ extension CommandRouter {
                 throw ProtocolError(code: .unavailable, message: tr("sem o perfil de sandbox de um Pastor do cercado: o pre-check não roda sem sandbox",
                                                                     "no sandbox profile of a Shepherd of the paddock: the pre-check does not run unsandboxed"))
             }
-            return try await RouterLoopHost.runCheck(c, in: d, profile: profile, env: env, timeout: t)
+            // bl-1: the Shepherd's profile plus writes in this pre-check's worktree (`d`), written for this call and removed
+            guard home != nil, let profile else { return try await RouterLoopHost.runCheck(c, in: d, profile: nil, env: env, timeout: t) }
+            return try await BayPrecheckProfile.with(shepherdProfile: profile, dir: d, root: root) { (p: URL) async throws(ProtocolError) -> ProcessResult in
+                try await RouterLoopHost.runCheck(c, in: d, profile: p, env: env, timeout: t)
+            }
         }
     }
     /// r5-8: the pin the landing checks, read when it decides.

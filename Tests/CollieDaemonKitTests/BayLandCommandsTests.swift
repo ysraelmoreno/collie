@@ -555,3 +555,24 @@ private final class SeenBox: @unchecked Sendable {
     func set(_ s: String) { lock.withLock { v = s } }
     var value: String { lock.withLock { v } }
 }
+
+/// bl-1: the land flow over the socket's Shepherd command: a pre-check whose worktree the profile cannot write is an
+/// error to the caller, the bay back in `pronto` (never `bloqueado`), no test run. Here for the file's `Rig`.
+extension BayPrecheckEnvTests {
+    @Test func landWithUnwritablePrecheckIsAnErrorBayStaysReady() async throws {
+        try await withRig { r in
+            let runner = EnvFakeRunner(probe: "Operation not permitted")
+            await r.d.router.landTestsRunner(runner)
+            try await r.makeBay()
+            try await r.edit { $0.precheck = somePrecheck }
+            let out = await r.shepherd("bay.land")
+            #expect(!out.ok && out.error?.code == .unavailable, "\(out)")
+            #expect(out.error?.message.contains("Operation not permitted") == true)
+            #expect(out.error?.message.contains(LaneWorktree.precheckDirPrefix) == true)
+            let a = try #require(await r.bay())
+            #expect(a.state == .pronto && a.blockedReason == nil && a.precheck == somePrecheck)
+            #expect(runner.runs == 0 && runner.probes.count == 1)
+            #expect(r.prechecks().isEmpty)
+        }
+    }
+}

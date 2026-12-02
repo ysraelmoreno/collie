@@ -21,6 +21,13 @@ extension BayPrecheck {
 /// pre-check: the plan's `.landPrecheck` does not exist, wave 3 made `landing` and `loop`).
 protocol BayCheckRunner: Sendable {
     func run(command: String, in dir: URL, timeout: Duration, priority: CheckGate.Priority) async throws(ProtocolError) -> ProcessResult
+    /// bl-1: before the tests, under the same profile, a file created and deleted in `dir`; nil: it could, else the cause.
+    func probeWrite(in dir: URL) async -> String?
+}
+
+extension BayCheckRunner {
+    /// A runner that runs no process of its own (a test's fake) has nothing to probe.
+    func probeWrite(in dir: URL) async -> String? { nil }
 }
 
 /// The daemon's runner: a slot of the machine's `bays.maxChecks` gate at `priority`, then `exec` (l4-6 plugs the
@@ -32,12 +39,62 @@ struct GatedCheckRunner: BayCheckRunner {
         let exec = exec
         return try await gate.withSlot(priority) { () async throws(ProtocolError) -> ProcessResult in try await exec(command, dir, timeout) }
     }
+    /// bl-1: the probe through the same `exec` (the same profile), outside the gate: it is a `touch`, not a check.
+    func probeWrite(in dir: URL) async -> String? {
+        do {
+            let r = try await exec(BayPrecheckRunner.probeCommand, dir, BayPrecheckRunner.probeTimeout)
+            guard r.status != 0 else { return nil }
+            let err = HarnessHook.clean(r.stderr.trimmingCharacters(in: .whitespacesAndNewlines), 300)
+            return err.isEmpty ? "exit \(r.status)" : err
+        } catch { return error.message }
+    }
+}
+
+/// bl-1: the pre-check's profile, one per call: the Shepherd's (the paddock's terminal) and, last (Seatbelt's last
+/// matching rule wins), writes in the pre-check's worktree and nothing else. Decision: the Shepherd's rendered profile
+/// is extended, not re-rendered: its `SandboxInput` is the terminal's (grants, mode), never rebuilt here; the line is
+/// `SandboxProfile`'s own quoting of the resolved path.
+enum BayPrecheckProfile {
+    static let prefix = "precheck-"
+
+    static func extra(_ dir: URL) -> String { "(allow file-write* (subpath \(SandboxProfile.q(SignedAppCheck.realPath(dir)))))\n" }
+    static func text(shepherd: String, precheck dir: URL) -> String {
+        (shepherd.isEmpty || shepherd.hasSuffix("\n") ? shepherd : shepherd + "\n") + extra(dir)
+    }
+
+    /// `body` with the profile for `dir` written (0600) under `<root>/sandbox/`, removed when it returns, throws or is
+    /// cancelled.
+    static func with<T>(shepherdProfile: URL, dir: URL, root: URL,
+                        _ body: (URL) async throws(ProtocolError) -> T) async throws(ProtocolError) -> T {
+        let fm = FileManager.default, folder = root.appendingPathComponent("sandbox")
+        guard let shepherd = try? String(contentsOf: shepherdProfile, encoding: .utf8) else {
+            throw ProtocolError(code: .unavailable, message: tr("o perfil de sandbox do Pastor não pôde ser lido: o pre-check não roda sem sandbox",
+                                                                "the Shepherd's sandbox profile could not be read: the pre-check does not run unsandboxed"))
+        }
+        let file = folder.appendingPathComponent(prefix + UUID().uuidString + ".sb")
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard fm.createFile(atPath: file.path, contents: Data(text(shepherd: shepherd, precheck: dir).utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw ProtocolError(code: .unavailable, message: tr("o perfil do pre-check não pôde ser gravado em \(folder.path)",
+                                                                "the pre-check's profile could not be written to \(folder.path)"))
+        }
+        defer { try? fm.removeItem(at: file) }
+        return try await body(file)
+    }
 }
 
 /// l4-3: the pre-check of one bay against the paddock's base commit, in a temporary detached worktree of the daemon
 /// (`LaneWorktree.createPrecheck`) that is always removed: the paddock's and the bay's worktrees are never touched.
 enum BayPrecheckRunner {
     static let summaryLines = 20
+    static let probeFile = ".collie-precheck-probe"
+    static let probeCommand = "f=\(probeFile) && : > \"$f\" && rm -f \"$f\""
+    static let probeTimeout: Duration = .seconds(30)
+
+    /// bl-1: the probe failed: the environment, never the tests (nothing ran).
+    static func environmentFailure(_ dir: URL, _ cause: String) -> String {
+        tr("o pre-check não consegue gravar em \(dir.path) sob o perfil de sandbox (\(cause)): falha de ambiente, nenhum teste rodou",
+           "the pre-check cannot write to \(dir.path) under the sandbox profile (\(cause)): an environment failure, no test ran")
+    }
 
     static func run(bay: Bay, paddock: Paddock, rules: LandRules, baseCommit: String, runner: some BayCheckRunner,
                     host: some LoopHost, timeout: Duration = WorkLoop.defaultCheckTimeout, now: () -> Date) async -> BayPrecheck.Outcome {
@@ -76,6 +133,11 @@ enum BayPrecheckRunner {
         case .success(let c): command = c
         case .failure(let e): return .failed(e.message)
         }
+        // bl-1: a worktree the profile cannot write is the environment's failure (`.failed`: the bay back to `pronto`)
+        if let cause = await runner.probeWrite(in: dir) {
+            return Task.isCancelled ? .cancelled : .failed(environmentFailure(dir, cause))
+        }
+        if Task.isCancelled { return .cancelled }
         let r: ProcessResult
         do { r = try await runner.run(command: command, in: dir, timeout: timeout, priority: .landing) }
         catch {

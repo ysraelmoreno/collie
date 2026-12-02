@@ -221,7 +221,7 @@ private let somePrecheck = BayPrecheck(baseCommit: "b", bayHead: "h", treeHash: 
                 #expect(m.contains(#""land": {"#) && m.contains("factory.guardrails.land"))
             }
             #expect(runner.calls == 0 && r.prechecks().isEmpty)
-            try commit("collie-work.json", landConfig, in: r.f.paddock)
+            try await commit("collie-work.json", landConfig, in: r.f.paddock)
             #expect(try await block() == nil)
         }
     }

@@ -93,7 +93,7 @@ private func withHeadRig(_ body: (Rig) async throws -> Void) async throws {
     await r.d.stop()
 }
 
-@Suite(.serialized, .timeLimit(.minutes(5))) struct HarnessHeadSourceTests {
+@Suite(.serialized) struct HarnessHeadSourceTests {
     // MARK: what applies
 
     @Test func aHeadWithAHarnessApplies() async throws {

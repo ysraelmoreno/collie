@@ -8,7 +8,7 @@ import CollieProtocol
 /// The bait is planted in a disposable `git clone --local --no-hardlinks` of the project (only what is committed, never the
 /// owner's working tree) under `<collie root>/factory-bait/<uuid>`, which is removed on every way out (success, failure,
 /// timeout, cancellation). Nothing is pushed nor written in the real repository: the CLI writes `newResults` (F6a).
-/// x4: the copy is the adopted base's commit (`baitBase`) and the gate runs offline in the strict sandbox (`sandboxedGate`).
+/// x4, ha-2: the copy is the root's committed HEAD (`baitBase`) and the gate runs offline in the strict sandbox (`sandboxedGate`).
 /// Decision (i3): the gate is read from the copy's `collie-work.json` BEFORE the patch is applied, i.e. HEAD's gate, the one
 /// the loop judges with; a bait that edits `collie-work.json` cannot pick its own judge.
 enum FactoryBaitRun {
@@ -26,7 +26,7 @@ enum FactoryBaitRun {
     typealias Git = ([String], URL) async throws(ProtocolError) -> ProcessResult
     typealias Gate = (String, URL, Int) async throws(ProtocolError) -> ProcessResult
 
-    /// x4: `base` (the adopted harness base, `baitBase`): the copy is checked out at that commit, never the caller's HEAD;
+    /// x4: `base` (`baitBase`, ha-2: the committed HEAD): the copy is checked out at that commit, never the caller's HEAD;
     /// the catalog, the gate and the patch are all read from the copy. nil: the clone's HEAD.
     static func run(id: String, root: URL, collieRoot: URL, timeout: Int, base: String? = nil, now: () -> Date, git: Git, gate: Gate) async throws(ProtocolError) -> Outcome {
         guard timeouts.contains(timeout) else {
@@ -116,17 +116,10 @@ enum FactoryBaitRun {
         return Outcome(output: line + "\n", caught: caught, run: run, newResults: next)
     }
 
-    /// x4: the commit a bait run copies: the repository's adopted harness base (`HarnessPin`, `harness adopt`). With none,
-    /// the HEAD of a main checkout only: a linked worktree (a paddock, field or bay) is where agents commit, so its
-    /// HEAD is never taken. nil: the clone's own HEAD (a main checkout without a base).
+    /// ha-2: the commit a bait run copies: the committed HEAD of `root` (the paddock's worktree or the main checkout),
+    /// the harness in force there. nil: no HEAD (the clone's own). `daemonRoot` unused until ha-3 drops it.
     static func baitBase(root: URL, daemonRoot: URL) async throws(ProtocolError) -> String? {
-        if let f = await HarnessPin.repoFile(root: root, daemonRoot: daemonRoot), let pin = HarnessPin.load(f) { return pin.head }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path, isDirectory: &isDir), isDir.boolValue else {
-            throw ProtocolError(code: .invalidArgs, message: tr("bait run recusado: \(root.path) é uma worktree (cercado, field ou baia) e o repositório não tem base adotada; rode do checkout principal ou adote a base com `collie harness adopt`",
-                                                                "bait run refused: \(root.path) is a worktree (paddock, field or bay) and the repository has no adopted base; run it from the main checkout or adopt the base with `collie harness adopt`"))
-        }
-        return nil
+        await CommandRouter.harnessHead(root: root).sha
     }
 
     /// x4: the gate under the strict sandbox profile with the copy as its project, offline (`SandboxInput.offline`): it

@@ -6,7 +6,7 @@ import CollieProtocol
 /// hc4 (docs/superpowers/specs/harness3/hc4.md): `protect` watches the result, not only the command's form. The lexical
 /// net (`HarnessMatcher`) misses writers it cannot read (`git reset --hard`, `stash pop`, `merge`, `python -c open(…)`…);
 /// at the end of the turn and in `harness.check` the files the harness protects are compared, by content (git's blob
-/// hash), with the harness base: the commit of the paddock's pin (`HarnessPin`), never the start of the turn.
+/// hash), with the committed HEAD of the terminal's worktree (ha-2), never the start of the turn: a committed change is no change.
 /// Without a `protect` in the harness nothing is read. The built-in protect (`collie-work.json`, `.collie/**`) stays out:
 /// the file is read at the committed base anyway and `.collie/` is the daemon's own state.
 /// ponytail: a base commit that is gone (gc) or a repository git cannot read accuses nothing (the lexical net still runs)
@@ -134,29 +134,22 @@ enum HarnessProtect {
         guard !files.isEmpty else { return nil }
         let names = files.prefix(10).map { HarnessHook.clean($0, 200) }.joined(separator: ", ")
         return changedPrefix + names + (files.count > 10 ? " (e mais \(files.count - 10))" : "")
-            + " (difere da base da harness; restaure-o com `git checkout <base> -- <arquivo>` ou peça ao dono)"
+            + " (difere do HEAD commitado; restaure-o com `git checkout HEAD -- <arquivo>`)"
     }
 }
 
 extension CommandRouter {
-    /// hc4: the protected files `t` changed against its paddock's harness base. Nothing (and no read) without `protect`
-    /// or while a loop runs the terminal (the loop has its own gate).
-    /// hc13: against the pin's blobs (read once from its commit when the pin has none; then only `harness.adopt` moves
-    /// them); a file equal to the tip of the paddock's base branch is `baseMoved` (a warning).
-    /// hc15: a pasture (empty `baseBranch`) takes its `@{upstream}` as the tip; the merge-base with the tip also counts.
-    /// Limit (sandbox): the agent that moves its base branch's ref moves the tip; the harness does not watch refs.
+    /// hc4: the protected files `t` changed against the harness base. Nothing (and no read) without `protect` or while a
+    /// loop runs the terminal (the loop has its own gate).
+    /// ha-2: the base is the committed HEAD of the terminal's worktree (`root`): a protected file changed in the working
+    /// tree accuses, a committed one does not. No pin is read or written. A file equal to the tip of the paddock's base
+    /// branch (or its merge-base with HEAD) stays `baseMoved` (hc15), which no longer gets a message.
     func harnessProtectChanged(_ t: TerminalRecord, root: URL, loaded: HarnessHook.Loaded, loopRunning: Bool) async -> HarnessProtect.Outcome {
         guard !loopRunning, let h = loaded.config?.harness, !h.protect.isEmpty else { return .init() }
-        let f = HarnessPin.file(HarnessPin.key(t, root: root), daemonRoot: config.paths.root)
-        guard var pin = HarnessPin.load(f) else { return .init() }
         let git = HarnessProtect.git(in: root)
-        if pin.blobs == nil {   // a pin from before hc13 (or adopted with no protect): its commit's, once
-            guard let b = await HarnessProtect.blobs(at: pin.head, config: h, git: git) else { return .init() }
-            pin.blobs = b
-            HarnessPin.save(pin, to: f)
-        }
+        guard let head = await HarnessProtect.blobs(at: "HEAD", config: h, git: git) else { return .init() }
         let base = ws.paddocks.first(where: { $0.id == t.paddockId })?.baseBranch ?? ""
         let accepted = await HarnessProtect.accepted(baseBranch: base, config: h, git: git)
-        return await HarnessProtect.outcome(baseline: pin.blobs ?? [:], accepted: accepted, config: h, root: root, git: git)
+        return await HarnessProtect.outcome(baseline: head, accepted: accepted, config: h, root: root, git: git)
     }
 }

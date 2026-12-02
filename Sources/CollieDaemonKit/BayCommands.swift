@@ -257,7 +257,6 @@ extension CommandRouter {
         // x4: the git dir git made for it, kept: `bayIntact` compares the worktree's `.git` with it
         let a = Bay(name: name, paddockId: p.id, branch: lane.branch, base: base, path: SignedAppCheck.realPath(lane.path), createdAt: Date(),
                       gitDir: SandboxInput.gitDirs(of: lane.path).worktree?.path)
-        await seedBayPin(a)   // w3-6: before any terminal of it and before its event
         // x4: the paddock gone or going during the git (belt and braces with `bayCreating`): undone, never an orphan
         if paddockDeleting.contains(p.id) || !ws.paddocks.contains(where: { $0.id == p.id }) {
             dropBayPin(a)

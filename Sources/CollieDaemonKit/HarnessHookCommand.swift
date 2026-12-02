@@ -39,8 +39,7 @@ extension CommandRouter {
             // hc4: protected files against the harness base, whoever wrote them
             let changed = await harnessProtectChanged(me, root: root, loaded: loaded, loopRunning: loopRunning)
             reply = await HarnessHook.stop(payload: payload, loaded: loaded, loopRunning: loopRunning, files: files,
-                                           session: &session, protectChanged: changed.changed,
-                                           protectNotice: HarnessProtect.baseMovedMessage(changed.baseMoved), run: run)
+                                           session: &session, protectChanged: changed.changed, run: run)   // ha-2: no base-moved notice
         case .cursorPretool:
             let passed = await harnessCheckPassed(tid, root: root, loaded: loaded, command: HarnessHook.claudePayload(cursor: payload).flatMap(Self.bashCommand))
             reply = await HarnessHook.cursorPretool(payload: payload, loaded: loaded, loopRunning: loopRunning, root: root.path,
@@ -174,8 +173,6 @@ extension CommandRouter {
         if let m = HarnessProtect.message(protect.changed) {
             ran = HarnessHook.Ran(ok: ran.ok && c.harness?.protectMode != .block, output: ran.output + "\n" + m)   // at the end: the output is tailed
         }
-        // hc13: the owner changed the base: a warning, never a failure
-        if let m = HarnessProtect.baseMovedMessage(protect.baseMoved) { ran.output += "\n" + m }
         harnessEvidence.record(HarnessEvidence.Record(name: name, passed: ran.ok && !tree.isEmpty, treeHash: tree, head: head), for: tid)
         return .object(["name": .string(name), "passed": .bool(ran.ok), "treeHash": .string(tree), "head": .string(head), "command": .string(command),
                         "output": .string(HarnessHook.tail(ran.output, HarnessGitHooks.maxMessage))])

@@ -43,7 +43,7 @@ enum BayLand {
     }
 
     /// l4-5/l4-7: the gates in front of a pre-check and of the queue, in this order: `harness` (the paddock's effective
-    /// harness, its pin, never the bay's, refuses the synthetic `collie bay land <name>` in `block` or `ask`: the land
+    /// harness, its committed HEAD, never the bay's, refuses the synthetic `collie bay land <name>` in `block` or `ask`: the land
     /// cannot ask) and `base-protegida`. `daemonRoot` is where the pins live (`config.paths.root`). nil: free.
     static func gates(bay: Bay, paddock: Paddock, rules: LandRules, daemonRoot: URL) async -> BayBlock? {
         if let h = await paddockHarness(paddock, daemonRoot: daemonRoot) {
@@ -69,14 +69,10 @@ enum BayLand {
         return true
     }
 
-    /// The harness the paddock's terminals apply (`harnessLoaded`, `harness explain`): HEAD's read against the paddock's
-    /// pin (else the repository's), read only: the gate never moves a base.
+    /// ha-2: the harness that judges a bay's land is the destination paddock's committed HEAD, never the bay's own (a bay
+    /// does not loosen the rule that judges it). Read only; no pin.
     static func paddockHarness(_ p: Paddock, daemonRoot: URL) async -> HarnessConfig? {
-        let dir = URL(fileURLWithPath: p.path)
-        let head = await CommandRouter.harnessHead(root: dir)
-        var pin = HarnessPin.load(HarnessPin.file(p.id.uuidString, daemonRoot: daemonRoot))
-        if pin == nil, let repo = await HarnessPin.repoFile(root: dir, daemonRoot: daemonRoot) { pin = HarnessPin.load(repo) }
-        return HarnessPin.effective(head.loaded, sha: head.sha, data: head.data, pin: pin).loaded.config?.harness
+        await CommandRouter.harnessHead(root: URL(fileURLWithPath: p.path)).loaded.config?.harness
     }
 
     /// l4-9: `busy`, who blocks the paddock's tree (nil: `host.othersWorking()`); the owner's land passes the fields'

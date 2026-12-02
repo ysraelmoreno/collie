@@ -69,16 +69,10 @@ enum HarnessPin {
         return ok.config
     }
 
-    /// Pure: what applies given HEAD's read (`loaded`, its commit `sha` and the file's bytes `data`) and the paddock's
-    /// `pin`. Returns the commit the applied config came from and the new base to save (nil: unchanged).
+    /// ha-2 (docs/superpowers/specs/harness-adopt/ha-2.md): what applies is HEAD's read, always; the pin is no longer
+    /// consulted (a looser HEAD applies at once) and nothing is saved. ponytail: the signature stays until ha-3 deletes the pins.
     static func effective(_ loaded: HarnessHook.Loaded, sha: String?, data: Data?, pin: Pin?) -> (loaded: HarnessHook.Loaded, sha: String?, save: Pin?) {
-        let read: Pin? = if case .file(let c?) = loaded, c.harness != nil, let sha, let data { Pin(head: sha, data: data) } else { nil }
-        guard let pin, let base = config(pin) else { return (loaded, sha, read) }   // no base yet: the first harness read is it
-        if var read, let c = loaded.config, c.isAtLeastAsStrict(as: base) {
-            read.blobs = pin.blobs   // hc13: the protected files' base is the owner's, never the agent's commit
-            return (loaded, sha, read.data == pin.data ? nil : read)
-        }
-        return (.pinned(base, warning: pin.from.map { looser + " (herdado de \($0))" } ?? looser), pin.head, nil)
+        (loaded, sha, nil)
     }
 }
 
@@ -97,58 +91,17 @@ extension CommandRouter {
         }
     }
 
-    /// hb1: the harness `t`'s paddock applies (the hooks, `harness explain`, `work config`): its base, or HEAD's read when
-    /// at least as strict (which then becomes the base). Every terminal of the paddock (a summoned worker too) shares it.
+    /// ha-2: the harness `t` applies (the hooks, `harness explain`, `work config`): the `collie-work.json` committed at the
+    /// HEAD of the terminal's worktree (`root`: the bay's for a bay's terminal, the paddock's otherwise), read at every
+    /// check. No pin is read, seeded or written; a HEAD with no harness is no harness.
     func harnessLoaded(_ t: TerminalRecord, root: URL) async -> (loaded: HarnessHook.Loaded, sha: String?) {
         let head = await Self.harnessHead(root: root)
-        let f = HarnessPin.file(HarnessPin.key(t, root: root), daemonRoot: config.paths.root)
-        // w3-6: a bay's terminal reads and raises the bay's base alone, never the paddock's or the repository's; an
-        // bay with none of its own (wave 1) is seeded from its paddock's (else the repository's) at its first read
-        let bay = t.bayId.flatMap { id in ws.bays.first { $0.id == id } }
-        let repo = t.bayId != nil ? nil : await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
-        let src: URL? = if let bay { await bayPinSource(bay) } else { repo }
-        let pin = HarnessPin.seeded(f, repo: src)
-        let e = HarnessPin.effective(head.loaded, sha: head.sha, data: head.data, pin: pin)
-        if let p = e.save { HarnessPin.save(p, to: f) }
-        if let repo, HarnessPin.load(repo) == nil, let p = e.save ?? pin { HarnessPin.save(p, to: repo) }   // the repository's first base
-        return (e.loaded, e.sha)
-    }
-
-    /// w3-6: where a bay's first base comes from: its paddock's pin, else the repository's (hc1); nil: neither.
-    private func bayPinSource(_ a: Bay) async -> URL? {
-        let own = HarnessPin.file(a.paddockId.uuidString, daemonRoot: config.paths.root)
-        if HarnessPin.load(own) != nil { return own }
-        guard let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { return nil }
-        return await HarnessPin.repoFile(root: ProjectRoot.resolve(cwd: p.path, paddock: p), daemonRoot: config.paths.root)
-    }
-
-    /// w3-6: `bay new` (before its first terminal and its event): the bay's base is a copy of its paddock's file
-    /// (else the repository's), frozen: a later adopt of the paddock does not move it. Neither: no file (its first
-    /// readable read becomes its base).
-    func seedBayPin(_ a: Bay) async {
-        _ = HarnessPin.seeded(HarnessPin.file(a.id.uuidString, daemonRoot: config.paths.root), repo: await bayPinSource(a))
+        return (head.loaded, head.sha)
     }
 
     /// w3-6: `bay drop` (and an `bay new` undone): the bay's base goes with it.
     func dropBayPin(_ a: Bay) {
         try? FileManager.default.removeItem(at: HarnessPin.file(a.id.uuidString, daemonRoot: config.paths.root))
-    }
-
-    /// hc1: `paddock.create` (worktree or `--folder`) gives the new paddock the repository's base before any terminal
-    /// is summoned there. hc9: a repository with no base (a clone: a new git common dir) and a creator with a harness in
-    /// force: the creator's base seeds both the repository's and the paddock's, never the clone's first read (which may
-    /// be a commit with no harness). No creator (the admin) or none in force: hc1's.
-    func seedHarnessPin(_ p: Paddock) async {
-        let root = ProjectRoot.resolve(cwd: p.path, paddock: p)
-        let f = HarnessPin.file(p.id.uuidString, daemonRoot: config.paths.root)
-        let repo = await HarnessPin.repoFile(root: root, daemonRoot: config.paths.root)
-        guard HarnessPin.seeded(f, repo: repo) == nil,
-              let me = ws.terminals.first(where: { $0.id == p.createdBy }), let mine = try? await projectRoot(of: me) else { return }
-        _ = await harnessLoaded(me, root: mine)   // the creator's base as it applies now (a stricter HEAD included)
-        guard var pin = HarnessPin.load(HarnessPin.file(HarnessPin.key(me, root: mine), daemonRoot: config.paths.root)),
-              HarnessPin.config(pin) != nil else { return }
-        pin.from = ws.paddocks.first(where: { $0.id == me.paddockId })?.name ?? mine.lastPathComponent
-        for g in [f, repo].compactMap({ $0 }) { HarnessPin.save(pin, to: g) }
     }
 
     /// hb1 `harness.adopt` (the app alone): the paddock's base becomes HEAD's harness now, looser or not, and so does the

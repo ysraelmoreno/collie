@@ -126,13 +126,6 @@ private func withHeadRig(_ body: (Rig) async throws -> Void) async throws {
         }
     }
 
-    @Test func theEffectiveIgnoresAnyPin() throws {
-        guard case .success(let ok) = ProjectWorkConfig.parse(Data(advisory.utf8)) else { Issue.record("fixture"); return }
-        let pin = HarnessPin.Pin(head: String(repeating: "a", count: 40), data: Data(strict.utf8))
-        let e = HarnessPin.effective(.file(ok.config), sha: "b", data: Data(advisory.utf8), pin: pin)
-        #expect(e.loaded == .file(ok.config) && e.sha == "b" && e.save == nil)
-    }
-
     @Test func anUncommittedLoosenedFileDoesNotCount() async throws {
         try await withHeadRig { r in
             try advisory.write(to: r.f.paddock.appendingPathComponent("collie-work.json"), atomically: true, encoding: .utf8)

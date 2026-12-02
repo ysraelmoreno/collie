@@ -4,16 +4,14 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
-/// hb1 (docs/superpowers/specs/harness2/hb1.md, B1 of rev-h): the agent does not loosen its own rule by moving HEAD.
-/// The paddock's base (`HarnessPin`) applies unless HEAD's read is at least as strict; only `harness.adopt` (admin) loosens.
+/// Was hb1's pin suite; ha-3 (docs/superpowers/specs/harness-adopt/ha-3.md) removed the base and kept what still holds:
+/// the strictness order, the default protected files and the git hooks applying the committed harness.
 
 private let base = """
 { "version": 1, "smoke": "echo smoke",
   "harness": { "guardrails": { "deny": [ { "match": "git push*", "mode": "block", "message": "push é do dono" } ],
                                "protect": ["scripts/ci/**"] } } }
 """
-private let advisory = base.replacingOccurrences(of: #""mode": "block""#, with: #""mode": "advisory""#)
-private let ruleRemoved = #"{ "version": 1, "smoke": "echo smoke", "harness": { "guardrails": { "protect": ["scripts/ci/**"] } } }"#
 private let noHarness = #"{ "version": 1, "smoke": "echo smoke" }"#
 private let stricter = """
 { "version": 1, "smoke": "echo smoke",
@@ -28,13 +26,6 @@ private func cfg(_ text: String) throws -> ProjectWorkConfig {
     case .failure(let e): throw ProtocolError(code: .invalidArgs, message: "bad fixture: \(e.message)")
     }
 }
-private let sha = String(repeating: "a", count: 40), sha2 = String(repeating: "b", count: 40)
-private let pin = HarnessPin.Pin(head: sha, data: Data(base.utf8))
-/// HEAD read with `text` committed at `sha2`.
-private func head(_ text: String) throws -> (HarnessHook.Loaded, String?, Data?) { (.file(try cfg(text)), sha2, Data(text.utf8)) }
-private func effective(_ h: (HarnessHook.Loaded, String?, Data?), pin p: HarnessPin.Pin? = pin) -> (loaded: HarnessHook.Loaded, sha: String?, save: HarnessPin.Pin?) {
-    HarnessPin.effective(h.0, sha: h.1, data: h.2, pin: p)
-}
 private func tool(_ name: String, _ input: [String: String]) -> Data {
     try! JSONSerialization.data(withJSONObject: ["session_id": "s", "tool_name": name, "tool_input": input])
 }
@@ -44,31 +35,7 @@ private func pretool(_ payload: Data, _ l: HarnessHook.Loaded) async -> HarnessH
 }
 private func denied(_ r: HarnessHook.Reply, _ text: String) -> Bool { if case .deny(let m) = r { m.contains(text) } else { false } }
 
-private func git(_ args: [String], _ dir: URL) async throws {
-    let r = try await GitRunner.run(args, in: dir)
-    #expect(r.status == 0, "git \(args): \(r.stderr)")
-}
-private func string(_ r: Response, _ k: String) -> String? { if case .object(let o)? = r.result, case .string(let s)? = o[k] { s } else { nil } }
-
-/// A repository with `base` committed and two shell terminals in it (the second one a worker, spawned later by `body`).
-private func rig(_ body: (URL, Daemon, Paths, _ spawn: (String) async throws -> (String, String)) async throws -> Void) async throws {
-    let repo = try await makeRepo()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    try await commit("collie-work.json", base, in: repo)
-    try await withDaemon { d, p in
-        try await body(repo, d, p) { name in
-            let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
-                                              args: ["name": .string(name), "preset": .string("shell"), "cwd": .string(repo.path)]))
-            guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
-            return (id, try await tokenOf(d, id))
-        }
-    }
-}
-private func explain(_ p: Paths, _ t: (String, String), _ command: String = "git push origin main") async throws -> Response {
-    try await send(p, Request(id: "e", terminalId: t.0, token: t.1, command: "harness.explain", args: ["command": .string(command)]))
-}
-
-@Suite struct HarnessPinTests {
+@Suite struct HarnessStrictnessTests {
     // MARK: pure
 
     @Test func strictnessComparesRulesModesAndNamedChecks() throws {
@@ -92,13 +59,11 @@ private func explain(_ p: Paths, _ t: (String, String), _ command: String = "git
         #expect(await pretool(tool("Edit", ["file_path": "/repo/Sources/a.swift"]), l) == .none)
     }
 
-    @Test func theGitHooksApplyTheBase() async throws {
+    @Test func theGitHooksApplyTheCommittedHarness() async throws {
         let gate = try cfg(#"{ "version": 1, "gate": "false", "harness": { "commit": { "run": "gate", "mode": "block" } } }"#)
-        let o = await HarnessGitHooks.decide(.preCommit, loaded: .pinned(gate, warning: HarnessPin.looser), loopRunning: false,
+        let o = await HarnessGitHooks.decide(.preCommit, loaded: .file(gate), loopRunning: false,
                                              run: { _, _ in HarnessHook.Ran(ok: false, output: "falhou") }, ask: { _ in nil })
         #expect(o.exit == 1, "\(o)")
     }
-
-    // MARK: the daemon
 
 }

@@ -399,7 +399,7 @@ public struct LandAuto: Sendable, Equatable, Codable {
 ///   `ProjectWorkConfig.composeCheck`.
 /// - `areas` (top level, area → command): `BayPrecheckRunner.command` with `.areas` (`composeCheck`).
 /// Not read by the landing: `gate` and `fields` (the field land's), `precheck` and `full` (the harness hook's), `harness`
-/// (pinned apart, `HarnessPin`), `bays` (the machine's check slots), the rest of `factory` (the loop's). The curator's
+/// (the committed HEAD's, ha-2), `bays` (the machine's check slots), the rest of `factory` (the loop's). The curator's
 /// persona is built in (`BayCurator.persona`), never the file's.
 public struct LandPinInput: Sendable, Equatable, Codable {
     public var land: LandRules

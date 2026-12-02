@@ -224,12 +224,13 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 - **Presets de harness (i1):** `collie harness init [--preset minimo|estrito|semgrep] [--print]` (`HarnessPreset`,
   `HarnessInitCLI`) escreve a seção `harness` no `collie-work.json` por inserção de texto (o resto do arquivo intacto),
   relida com `ProjectWorkConfig.parse`. Só no CLI do dono: recusa dentro de um terminal do Collie, o roteador recusa
-  `harness.init` e o MCP não o expõe. Já tem `harness`: recusa. `estrito` exige `gate`. Vale depois do commit e do
-  `harness adopt` no app.
-- **Linha de base da harness (hb1):** por cercado, fora do worktree (`harness-pins/<cercado>.json` na pasta do daemon;
-  `HarnessPin`): a primeira harness legível e o commit dela. Hooks, `harness explain` e `work config` aplicam a base; um
-  HEAD igual ou mais estrito (`isAtLeastAsStrict`) vira a base sozinho, um mais frouxo (regra removida, modo rebaixado,
-  sem harness, ilegível, HEAD sem commit) é ignorado com aviso. Só `harness.adopt` (admin, do app) troca a base.
+  `harness.init` e o MCP não o expõe. Já tem `harness`: recusa. `estrito` exige `gate`. Vale a partir do commit
+  (a mensagem diz "commite collie-work.json: ele vale a partir do commit").
+- **Harness pelo commit do worktree (ha-2, ha-3; substitui a linha de base da hb1):** hooks, `harness explain` e
+  `work config` aplicam o `collie-work.json` commitado no HEAD do worktree do terminal (`CommandRouter.harnessHead`/
+  `harnessLoaded` em `HarnessHead.swift`: o da baia num terminal de baia, o do cercado nos outros), lido a cada check.
+  O land de uma baia usa a harness do cercado de destino. Não há mais `harness adopt`, `HarnessPin` nem
+  `harness-pins/`: pins antigos no disco são ignorados (nem lidos nem apagados). Um HEAD sem harness é sem harness.
   `collie-work.json` e `.collie/**` são protegidos por padrão (`HarnessMatcher.builtInProtect`).
 - **Env apagado e alias de git (hb2):** embutidas `block` `gitEnvironmentCleared` (`unset`, `env -u`/`--unset`,
   `export -n`, `declare`/`typeset +x` de `GIT_CONFIG*`/`GIT_DIR`/`GIT_WORK_TREE`/`GIT_EXEC_PATH`; `env -i`/`-`/

@@ -505,10 +505,6 @@ actor CommandRouter {
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await admin(req))
             }
-            if req.command == "harness.adopt" {   // hb1: only the owner loosens a paddock's harness; a terminal's token never
-                try await adminOnly(req, peer: peer)
-                return Response(id: req.id, ok: true, result: try await harnessAdopt(req))
-            }
             if req.command == "factory.bait.run" {   // i3: runs the repository's gate (agent-written text): the owner's alone, never a terminal
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await factoryBaitRun(req))

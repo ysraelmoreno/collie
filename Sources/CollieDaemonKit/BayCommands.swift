@@ -259,7 +259,6 @@ extension CommandRouter {
                       gitDir: SandboxInput.gitDirs(of: lane.path).worktree?.path)
         // x4: the paddock gone or going during the git (belt and braces with `bayCreating`): undone, never an orphan
         if paddockDeleting.contains(p.id) || !ws.paddocks.contains(where: { $0.id == p.id }) {
-            dropBayPin(a)
             try? await LaneWorktree.remove(lane, host: git)
             _ = try? await git.laneGit(["branch", "-D", lane.branch], in: repo)
             throw bayError("o cercado '\(p.name)' foi apagado durante o `bay new`: baia '\(name)' desfeita")
@@ -268,7 +267,6 @@ extension CommandRouter {
         do { try await persist() } catch {
             // not on file: undone, as a failed summon's field (`unfield`)
             ws.bays.removeAll { $0.id == a.id }; bayHomes.set(ws)
-            dropBayPin(a)
             try? await LaneWorktree.remove(lane, host: git)
             _ = try? await git.laneGit(["branch", "-D", lane.branch], in: repo)
             throw error
@@ -313,7 +311,6 @@ extension CommandRouter {
         }
         o["kept"] = .bool(keepBranch)
         ws.bays.removeAll { $0.id == a.id }
-        dropBayPin(a)   // w3-6: no orphan base
         try await persist()
         await hub.emit(.bayRemoved(a.id))   // w2-1: once on file
         await memory.evict(under: a.path)   // a3: its cwds no longer map to the paddock's store

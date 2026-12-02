@@ -98,14 +98,6 @@ enum HarnessProtect {
         return [t, m]
     }
 
-    /// hc13: the warning for files the owner changed in the base (never "restore": the base already has them).
-    static func baseMovedMessage(_ files: [String]) -> String? {
-        guard !files.isEmpty else { return nil }
-        let names = files.prefix(10).map { HarnessHook.clean($0, 200) }.joined(separator: ", ")
-        return "aviso: a base mudou (" + names + (files.count > 10 ? " e mais \(files.count - 10)" : "")
-            + " igual ao da base atual do cercado, não ao da linha de base da harness); peça `harness.adopt` ao dono"
-    }
-
     /// hc14: a symlink's entry is `l:` and the blob id of its target (git keeps a link as a blob of its target, mode 120000),
     /// so a committed link is compared by type and target, never by `lstat` of what it points to.
     static let linkPrefix = "l:"

@@ -56,7 +56,6 @@ private let blocked = HarnessProtect.Outcome(changed: [lint], baseMoved: [])
         try await git(["merge", "-q", "--ff-only", "main"], r)
         let o = await outcome(r, pin, base: "")
         #expect(o == warned)
-        #expect(!(HarnessProtect.baseMovedMessage(o.baseMoved) ?? "").lowercased().contains("restaure"))
     }
 
     @Test func pastureWithoutUpstreamStillBlocks() async throws {

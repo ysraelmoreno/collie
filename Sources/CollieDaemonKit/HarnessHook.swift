@@ -30,11 +30,9 @@ public enum HarnessHook {
     public enum Loaded: Sendable, Equatable {
         case file(ProjectWorkConfig?)
         case unreadable(String)
-        /// hb1: HEAD's read was looser than the paddock's base (`HarnessPin`): the base applies, with the warning.
-        case pinned(ProjectWorkConfig, warning: String)
 
         public var config: ProjectWorkConfig? {
-            switch self { case .file(let c): c; case .pinned(let c, _): c; case .unreadable: nil }
+            switch self { case .file(let c): c; case .unreadable: nil }
         }
     }
 
@@ -320,7 +318,6 @@ public enum HarnessHook {
     static func resolve(_ loaded: Loaded, _ session: inout Session) -> (ProjectWorkConfig?, String?) {
         switch loaded {
         case .file(let c): session.config = c; return (c, nil)
-        case .pinned(let c, let w): session.config = c; return (c, w)
         case .unreadable(let why):
             let w = "aviso: a harness do collie-work.json commitado não pôde ser lida (\(clean(why, 300)))"
             if let kept = session.config { return (kept, w + "; vale a lida antes nesta sessão") }

@@ -51,7 +51,7 @@ private struct Rig {
     func head(_ rev: String = "HEAD") async throws -> String { try await git(["rev-parse", rev], repo) }
 }
 
-/// `committed: false`: a repository with no commit at all, whose harness is the repository's base (adopted earlier).
+/// `committed: false`: a repository with no commit at all (so no harness: ha-3 removed the repository's base).
 private func rig(_ file: String = pushGate, cursor: Bool = false, committed: Bool = true, _ body: (Rig) async throws -> Void) async throws {
     let repo: URL
     if committed {
@@ -71,9 +71,6 @@ private func rig(_ file: String = pushGate, cursor: Bool = false, committed: Boo
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
     defer { try? FileManager.default.removeItem(at: repo); try? FileManager.default.removeItem(at: bin) }
     try await withDaemon { d, p in
-        if !committed, let f = await HarnessPin.repoFile(root: repo, daemonRoot: p.root) {
-            HarnessPin.save(HarnessPin.Pin(head: String(repeating: "c", count: 40), data: Data(file.utf8)), to: f)
-        }
         let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
                                           args: ["name": .string("A"), "preset": .string(cursor ? "cursor" : "claude"), "cwd": .string(repo.path),
                                                  "command": .string(cursor ? "echo T=$COLLIE_TOKEN; exec cat" : program.path)]))

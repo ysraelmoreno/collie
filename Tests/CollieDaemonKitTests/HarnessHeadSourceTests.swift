@@ -85,7 +85,7 @@ private final class Rig {
     }
 }
 
-private func withRig(_ body: (Rig) async throws -> Void) async throws {
+private func withHeadRig(_ body: (Rig) async throws -> Void) async throws {
     let r = try await Rig()
     do { try await body(r) } catch { await r.d.stop(); throw error }
     await r.d.stop()
@@ -95,14 +95,14 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     // MARK: what applies
 
     @Test func aHeadWithAHarnessApplies() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             #expect(try await r.mode(r.s) == "block")
             #expect(r.noPins())
         }
     }
 
     @Test func aLooserHeadAppliesAtOnce() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             #expect(try await r.mode(r.s) == "block")
             try Rig.put("collie-work.json", advisory, in: r.f.paddock)
             let e = try await r.explain(r.s)
@@ -112,7 +112,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     }
 
     @Test func aHeadWithoutHarnessTurnsTheRulesOff() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             #expect(try await r.mode(r.s) == "block")
             try Rig.put("collie-work.json", noHarness, in: r.f.paddock)
             #expect(try await r.mode(r.s) != "block")
@@ -131,7 +131,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     }
 
     @Test func anUncommittedLoosenedFileDoesNotCount() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             try advisory.write(to: r.f.paddock.appendingPathComponent("collie-work.json"), atomically: true, encoding: .utf8)
             #expect(try await r.mode(r.s) == "block", "the committed HEAD, never the working tree")
         }
@@ -140,7 +140,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     // MARK: which worktree
 
     @Test func aBaysTerminalReadsTheBaysHead() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             let (a, w) = try await r.bayTerminal()
             try Rig.put("collie-work.json", advisory, in: URL(fileURLWithPath: a.path))
             #expect(try await r.mode(w) == "advisory")
@@ -150,7 +150,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     }
 
     @Test func twoReadsAgreeAndCreateNoPinFile() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             let a = await r.d.router.harnessLoaded(r.s, root: r.f.paddock)
             let b = await r.d.router.harnessLoaded(r.s, root: r.f.paddock)
             #expect(a.loaded == b.loaded && a.sha == b.sha && a.sha != nil)
@@ -161,7 +161,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     // MARK: protect
 
     @Test func aProtectedFileChangedInTheTreeAccuses() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             try Rig.put("scripts/ci/lint.sh", "echo ok\n", in: r.f.paddock)
             try "exit 0\n".write(to: r.f.paddock.appendingPathComponent("scripts/ci/lint.sh"), atomically: true, encoding: .utf8)
             let o = try await r.protect(r.s)
@@ -171,7 +171,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     }
 
     @Test func theSameFileCommittedDoesNotAccuse() async throws {
-        try await withRig { r in
+        try await withHeadRig { r in
             try Rig.put("scripts/ci/lint.sh", "echo ok\n", in: r.f.paddock)
             try Rig.put("scripts/ci/lint.sh", "exit 0\n", in: r.f.paddock)
             let o = try await r.protect(r.s)

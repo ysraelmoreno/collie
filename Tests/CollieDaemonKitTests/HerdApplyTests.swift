@@ -132,8 +132,10 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
     }
 
     @Test func rollbackOnPanelFailure() async throws {
-        // no figcraft bundled: the design panel can't open, after the paddock, terminals and leashes were made
-        let fx = try FakeAgents(); defer { fx.cleanup() }
+        // no figcraft bundled: the design panel can't open, after the paddock, terminals and leashes were made.
+        // No hooks (rv-2): it fails before any role, and a hooked SessionStart opens the memory cache in the paddock
+        // (.collie/cache, ignored), which the rollback keeps the paddock for (left to the owner, see rv-2's Resultado)
+        let fx = try FakeAgents(hooks: false); defer { fx.cleanup() }
         let repo = try await makeRepo()
         try await withDaemon(configure: fx.configure) { d, p in
             let r = try await apply(d, p, ["id": .string("feature-fullstack"), "name": .string("x"), "cwd": .string(repo.path)])

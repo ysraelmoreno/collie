@@ -160,6 +160,37 @@ import CollieTerminal
         #expect(enters(w).count == 4 && retries(ev) == 3)
     }
 
+    // MARK: - rv-2: a herd's Claude
+
+    /// The herd tests' fake `claude` (`FakeAgents`, the fake agent behind it) as a Claude TUI target, with its hooks off:
+    /// nothing it does reaches the coordinator but its output.
+    private func herdClaude(_ fx: FakeAgents) -> String { "PATH=/usr/bin:/bin; export PATH; exec '\(fx.claude.path)'" }
+
+    /// rv-1 still holds for a herd's terminal: a Claude that never sends SessionStart nor UserPromptSubmit does not get
+    /// its role taken for delivered, though it reads and answers it; "papel não entregue" comes, after the retries.
+    @Test func herdClaudeWithoutHooksStillDoesNotGetItsRole() async throws {
+        let fx = try FakeAgents(hooks: false); defer { fx.cleanup() }
+        let (asks, id, w, ev) = try await start(Self.limits(readyMax: .milliseconds(600)), script: herdClaude(fx), hooked: false)
+        do { try await asks.inject(to: id, prompt: "role"); Issue.record("taken for submitted") }
+        catch {
+            #expect(error.message.contains(ErrorTag.didNotSubmit) && error.message.contains("sessionHooked false"), "\(error)")
+        }
+        #expect(enters(w).count == 4 && retries(ev) == 3)
+    }
+
+    /// The same herd Claude, once the coordinator has its proof of submit (SessionStart before, UserPromptSubmit at the
+    /// first Enter, given here by the test): the role is delivered at that Enter, with no retry, and the fake answers it.
+    /// It proves the coordinator's side only; the fake's own hooks (`COLLIE_FAKE_CLAUDE_HOOKS`) run in the herd suites.
+    @Test func herdClaudeWithSubmitProofGetsItsRoleAtTheFirstEnter() async throws {
+        let fx = try FakeAgents(hooks: false); defer { fx.cleanup() }
+        let (asks, id, w, ev) = try await start(Self.limits(readyMax: .milliseconds(600)), script: herdClaude(fx)) { asks, id, n in
+            if n == 1 { Task { await asks.promptSubmitted(id) } }
+        }
+        try await asks.inject(to: id, prompt: "role")
+        #expect(enters(w).count == 1 && retries(ev) == 0)
+        #expect(!(await asks.submitRetried(id)))
+    }
+
     // MARK: - the reviewer the prompt never reached is redone, once, alone
 
     private static let undelivered = ProtocolError(code: .unavailable, message:

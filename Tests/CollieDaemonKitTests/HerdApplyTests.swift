@@ -9,16 +9,19 @@ private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 
 /// A fake `claude` on the agents' PATH (never the real one): `prelude` runs first (by `$COLLIE_TERMINAL_NAME`), then the
 /// fake agent. The launch shell skips the login profile, so path_helper can't put a real claude ahead of it.
-struct FakeAgents {   // also SandboxRootsTests
+/// `hooks` (rv-2): the fake sends what a hooked Claude's SessionStart and UserPromptSubmit send (`COLLIE_FAKE_CLAUDE_HOOKS`),
+/// the proof of submit rv-1 asks of a Claude; off, it is a Claude whose hooks never run ("papel não entregue").
+struct FakeAgents {   // also SandboxRootsTests, ReviewSubmitHardeningTests
     let dir = URL(fileURLWithPath: "/tmp/collie-pt-\(UUID().uuidString.prefix(8))")
-    init(_ prelude: String = "") throws {
+    var claude: URL { dir.appendingPathComponent("bin/claude") }
+    init(_ prelude: String = "", hooks: Bool = true) throws {
         let bin = dir.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         func script(_ url: URL, _ body: String) throws {
             try ("#!/bin/sh\n" + body + "\n").write(to: url, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
-        try script(bin.appendingPathComponent("claude"), prelude + "\nprintf '\\033[?2004h'\nexec '\(fixtures.appendingPathComponent("fake-agent.sh").path)'")
+        try script(bin.appendingPathComponent("claude"), prelude + (hooks ? "\nexport COLLIE_FAKE_CLAUDE_HOOKS=1" : "") + "\nprintf '\\033[?2004h'\nexec '\(fixtures.appendingPathComponent("fake-agent.sh").path)'")
         try script(dir.appendingPathComponent("sh"), #"if [ "$1" = "-lc" ]; then exec /bin/sh -c "$2"; fi; exec /bin/sh "$@""#)
     }
     func configure(_ c: inout DaemonConfig) {
@@ -129,8 +132,10 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
     }
 
     @Test func rollbackOnPanelFailure() async throws {
-        // no figcraft bundled: the design panel can't open, after the paddock, terminals and leashes were made
-        let fx = try FakeAgents(); defer { fx.cleanup() }
+        // no figcraft bundled: the design panel can't open, after the paddock, terminals and leashes were made.
+        // No hooks (rv-2): it fails before any role, and a hooked SessionStart opens the memory cache in the paddock
+        // (.collie/cache, ignored), which the rollback keeps the paddock for (left to the owner, see rv-2's Resultado)
+        let fx = try FakeAgents(hooks: false); defer { fx.cleanup() }
         let repo = try await makeRepo()
         try await withDaemon(configure: fx.configure) { d, p in
             let r = try await apply(d, p, ["id": .string("feature-fullstack"), "name": .string("x"), "cwd": .string(repo.path)])

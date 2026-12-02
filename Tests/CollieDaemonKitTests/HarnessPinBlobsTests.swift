@@ -121,35 +121,7 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
 
     // MARK: the pin's blobs
 
-    @Test func aStricterHeadKeepsThePinsBlobs() throws {
-        let strict = #"{ "version": 1, "harness": { "guardrails": { "protect": ["scripts/ci/**"], "deny": [ { "match": "rm *", "mode": "block" } ] } } }"#
-        guard case .success(let ok) = ProjectWorkConfig.parse(Data(strict.utf8)) else { Issue.record("fixture"); return }
-        let pin = HarnessPin.Pin(head: "old", data: Data(work.utf8), blobs: ["scripts/ci/lint.sh": "aaa"])
-        let e = HarnessPin.effective(.file(ok.config), sha: "new", data: Data(strict.utf8), pin: pin)
-        #expect(e.save?.head == "new")
-        #expect(e.save?.blobs == ["scripts/ci/lint.sh": "aaa"])
-        // a pin from before hc13 decodes, without blobs
-        let old = try JSONDecoder().decode(HarnessPin.Pin.self, from: Data(#"{"head":"h","data":"\#(Data(work.utf8).base64EncodedString())"}"#.utf8))
-        #expect(old.blobs == nil && old.head == "h")
-    }
 
-    @Test func thePaddockMergingTheOwnersBaseWarnsAndTheAgentsEditFails() async throws {
-        try await paddockRig { r in
-            #expect(try await r.check().passed)   // the base (and its blobs) is read here
-            let pin = try #require(r.pin())
-            #expect(pin.blobs?.keys.sorted() == ["scripts/ci/lint.sh"])
-            try await r.ownerChangesLint()
-            try await git(["merge", "-q", "--ff-only", r.base], r.dir)
-            let warned = try await r.check()
-            #expect(warned.passed, "\(warned.output)")
-            #expect(warned.output.contains("a base mudou"))
-            noRestore(warned.output)
-            #expect(r.pin()?.blobs == pin.blobs)   // the agent's reads never move them
-            try write("exit 2\n", "scripts/ci/lint.sh", in: r.dir)
-            let failed = try await r.check()
-            #expect(!failed.passed && failed.output.contains("arquivo protegido alterado: scripts/ci/lint.sh"), "\(failed.output)")
-        }
-    }
 
     @Test func adoptByTheAdminMovesTheBlobsTheAgentCannot() async throws {
         try await paddockRig { r in

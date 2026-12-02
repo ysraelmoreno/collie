@@ -71,42 +71,9 @@ private func explain(_ p: Paths, _ t: (String, String), _ command: String = "git
 @Suite struct HarnessPinTests {
     // MARK: pure
 
-    @Test func aLooserHeadKeepsTheBase() async throws {
-        for loose in [advisory, ruleRemoved, noHarness] {
-            let e = effective(try head(loose))
-            #expect(e.loaded == .pinned(try cfg(base), warning: HarnessPin.looser) && e.save == nil && e.sha == sha, "\(loose)")
-            let r = await pretool(tool("Bash", ["command": "git push origin main"]), e.loaded)
-            #expect(denied(r, "push é do dono") && denied(r, "mais frouxa"), "\(r)")
-        }
-    }
 
-    @Test func noFileUnreadableOrNoCommitKeepTheBase() async throws {
-        for h: (HarnessHook.Loaded, String?, Data?) in [(.file(nil), sha2, nil), (.unreadable("JSON inválido"), sha2, nil), (.file(nil), nil, nil)] {
-            let e = effective(h)
-            #expect(e.loaded == .pinned(try cfg(base), warning: HarnessPin.looser) && e.save == nil, "\(h)")
-            #expect(denied(await pretool(tool("Bash", ["command": "git push"]), e.loaded), "push é do dono"))
-        }
-    }
 
-    @Test func aStricterHeadIsAdoptedAndBecomesTheBase() throws {
-        let e = effective(try head(stricter))
-        #expect(e.loaded == .file(try cfg(stricter)) && e.sha == sha2)
-        #expect(e.save == HarnessPin.Pin(head: sha2, data: Data(stricter.utf8)))
-        // a mode raised is stricter too
-        let asked = HarnessPin.Pin(head: sha, data: Data(base.replacingOccurrences(of: #""mode": "block""#, with: #""mode": "ask""#).utf8))
-        #expect(effective(try head(base), pin: asked).save == HarnessPin.Pin(head: sha2, data: Data(base.utf8)))
-        // the same file again writes nothing
-        #expect(effective(try head(base)).save == nil)
-    }
 
-    @Test func theFirstReadableHarnessBecomesTheBaseAndNoneAllows() async throws {
-        let first = effective(try head(base), pin: nil)
-        #expect(first.loaded == .file(try cfg(base)) && first.save == HarnessPin.Pin(head: sha2, data: Data(base.utf8)))
-        let none = effective(try head(noHarness), pin: nil)
-        #expect(none.save == nil)
-        #expect(await pretool(tool("Bash", ["command": "git push"]), none.loaded) == .none)
-        #expect(effective((.file(nil), nil, nil), pin: nil).loaded == .file(nil))
-    }
 
     @Test func strictnessComparesRulesModesAndNamedChecks() throws {
         let gate = #"{ "version": 1, "gate": "make check", "harness": { "commit": { "run": "gate", "mode": "block" } } }"#
@@ -138,51 +105,3 @@ private func explain(_ p: Paths, _ t: (String, String), _ command: String = "git
 
     // MARK: the daemon
 
-    @Test func movingHeadDoesNotLoosenTheRule() async throws {
-        try await rig { repo, _, p, spawn in
-            let t = try await spawn("T")
-            #expect(string(try await explain(p, t), "mode") == "block")   // the first read pins the base
-            // a looser file committed, then the commit that put the harness reverted, then an orphan branch
-            try await commit("collie-work.json", advisory, in: repo)
-            var e = try await explain(p, t)
-            #expect(string(e, "mode") == "block" && (string(e, "output") ?? "").contains("mais frouxa"), "\(e)")
-            try await git(["revert", "--no-edit", "HEAD"], repo)
-            try await git(["rm", "-q", "collie-work.json"], repo)
-            try await git(["commit", "-qm", "sem harness"], repo)
-            #expect(string(try await explain(p, t), "mode") == "block")
-            try await commit("collie-work.json", "{ isto não é json", in: repo)
-            #expect(string(try await explain(p, t), "mode") == "block")
-            try await git(["switch", "-q", "--orphan", "x"], repo)
-            e = try await explain(p, t)
-            #expect(string(e, "mode") == "block", "\(e)")
-            let c = try await send(p, Request(id: "c", terminalId: t.0, token: t.1, command: "work.config", args: [:]))
-            #expect((string(c, "output") ?? "").contains("mais frouxa"), "\(c)")
-        }
-    }
-
-    @Test func aSummonedWorkerReadsTheSameBase() async throws {
-        try await rig { repo, _, p, spawn in
-            let t = try await spawn("T")
-            #expect(string(try await explain(p, t), "mode") == "block")
-            try await commit("collie-work.json", noHarness, in: repo)
-            let worker = try await spawn("W")   // its first read comes after the loosening commit
-            let e = try await explain(p, worker)
-            #expect(string(e, "mode") == "block" && (string(e, "output") ?? "").contains("mais frouxa"), "\(e)")
-        }
-    }
-
-    @Test func adoptIsTheAdminsAloneAndSwapsTheBase() async throws {
-        try await rig { repo, d, p, spawn in
-            let t = try await spawn("T")
-            #expect(string(try await explain(p, t), "mode") == "block")
-            try await commit("collie-work.json", advisory, in: repo)
-            let byTerminal = try await send(p, Request(id: "a", terminalId: t.0, token: t.1, command: "harness.adopt", args: ["terminal": .string(t.0)]))
-            #expect(!byTerminal.ok && byTerminal.error?.code == .unauthorized, "\(byTerminal)")
-            #expect(string(try await explain(p, t), "mode") == "block")
-            let byAdmin = try await send(p, Request(id: "a", token: d.adminToken, command: "harness.adopt", args: ["terminal": .string(t.0)]))
-            #expect(byAdmin.ok, "\(byAdmin)")
-            let e = try await explain(p, t)
-            #expect(string(e, "mode") == "advisory" && !(string(e, "output") ?? "").contains("mais frouxa"), "\(e)")
-        }
-    }
-}

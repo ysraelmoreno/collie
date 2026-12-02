@@ -470,8 +470,7 @@ private let somePrecheck = BayPrecheck(baseCommit: "b", bayHead: "h", treeHash: 
     /// The paddock's pin (its harness base, `harness explain`'s) with a `deny "collie bay land*"`, HEAD's file without it.
     private func pinDeny(_ r: Rig, mode: String = "block") async throws {
         let text = #"{"smoke":"echo smoke","factory":{"version":1,"land":{"mode":"merge"}},"harness":{"guardrails":{"deny":[{"match":"collie bay land*","mode":"\#(mode)","message":"landing só depois da revisão"}]}}}"#
-        HarnessPin.save(HarnessPin.Pin(head: try await r.head(r.f.paddock), data: Data(text.utf8)),
-                        to: HarnessPin.file(r.paddock.id.uuidString, daemonRoot: r.paths.root))
+        try r.commit("collie-work.json", text, in: r.f.paddock)   // ha-2: the paddock's committed HEAD, no pin
     }
 
     @Test func thePaddocksHarnessBlocksTheOwnersLandWithNoPrecheck() async throws {

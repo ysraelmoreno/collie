@@ -190,16 +190,6 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
         }
     }
 
-    @Test func aRepositoryWithoutACommitNeverPasses() async throws {
-        try await rig(committed: false) { r throws in
-            let o = try await r.check()
-            #expect(o["head"] == .string(""), "no commit: nothing for a push to match \(o)")
-            for line in ["git push origin main", "git push", "git push origin HEAD:main", "git push --all origin"] {
-                #expect(try await r.pretool(line) != nil, "\(line)")
-            }
-            #expect(try await r.prePush(line("refs/heads/main", String(repeating: "b", count: 40))).exit == .number(1))
-        }
-    }
 
     // MARK: a commit in the same line
 

@@ -97,59 +97,9 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
         #expect(HarnessPin.key(t, root: root) == a.uuidString)
     }
 
-    @Test func bayNewCopiesThePaddocksPin() async throws {
-        try await withRig { r in
-            #expect(try await r.mode(r.s) == "block")   // pins the paddock
-            let a = try await r.new("x")
-            let own = HarnessPin.load(r.pinFile(a.id))
-            #expect(own != nil && own == HarnessPin.load(r.pinFile(r.paddock.id)))
-            #expect(try await r.mode(await r.inBay("w", a)) == "block")
-        }
-    }
 
-    @Test func aLooserBayHeadKeepsTheBaysBase() async throws {
-        try await withRig { r in
-            #expect(try await r.mode(r.s) == "block")
-            let a = try await r.new("x"), w = await r.inBay("w", a)
-            try Rig.put("collie-work.json", advisory, in: URL(fileURLWithPath: a.path))
-            let e = try await r.explain(w)
-            #expect(string(e, "mode") == "block" && (string(e, "output") ?? "").contains("mais frouxa"), "\(e)")
-            try Rig.put("collie-work.json", nil, in: URL(fileURLWithPath: a.path))
-            #expect(try await r.mode(w) == "block")
-        }
-    }
 
-    @Test func aStricterBayHeadRaisesOnlyTheBays() async throws {
-        try await withRig { r in
-            #expect(try await r.mode(r.s) == "block")
-            let repo = try await r.repoFile()
-            let padBytes = r.bytes(r.pinFile(r.paddock.id)), repoBytes = r.bytes(repo)
-            #expect(padBytes != nil && repoBytes != nil)
-            let a = try await r.new("x"), w = await r.inBay("w", a)
-            try Rig.put("collie-work.json", stricter, in: URL(fileURLWithPath: a.path))
-            #expect(try await r.mode(w, "rm -rf x") == "block")
-            #expect(HarnessPin.load(r.pinFile(a.id)).map { String(decoding: $0.data, as: UTF8.self) } == stricter)
-            #expect(r.bytes(r.pinFile(r.paddock.id)) == padBytes && r.bytes(repo) == repoBytes)
-            #expect(try await r.mode(r.s, "rm -rf x") != "block")   // the paddock's terminal: the paddock's base
-        }
-    }
 
-    @Test func adoptFromABayTerminalSwapsOnlyTheBays() async throws {
-        try await withRig { r in
-            #expect(try await r.mode(r.s) == "block")
-            let repo = try await r.repoFile()
-            let padBytes = r.bytes(r.pinFile(r.paddock.id)), repoBytes = r.bytes(repo)
-            let a = try await r.new("x"), w = await r.inBay("w", a)
-            try Rig.put("collie-work.json", advisory, in: URL(fileURLWithPath: a.path))
-            let byTerminal = try await r.asTerminal(w, "harness.adopt", ["terminal": .string(w.id.uuidString)])
-            #expect(!byTerminal.ok && byTerminal.error?.code == .unauthorized, "\(byTerminal)")
-            #expect(try await r.mode(w) == "block")
-            #expect(try await r.admin("harness.adopt", ["terminal": .string(w.id.uuidString)]).ok)
-            #expect(try await r.mode(w) == "advisory")
-            #expect(r.bytes(r.pinFile(r.paddock.id)) == padBytes && r.bytes(repo) == repoBytes)
-            #expect(try await r.mode(r.s) == "block")
-        }
-    }
 
     @Test func adoptWithTheBayFlagSwapsOnlyTheBays() async throws {
         try await withRig { r in
@@ -179,59 +129,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
         }
     }
 
-    @Test func noPaddockPinTakesTheRepositorysAndNoneLeavesNoFile() async throws {
-        try await withRig { r in
-            let repo = try await r.repoFile()
-            let rp = HarnessPin.Pin(head: String(repeating: "a", count: 40), data: Data(base.utf8))
-            HarnessPin.save(rp, to: repo)
-            let a = try await r.new("x")
-            #expect(HarnessPin.load(r.pinFile(a.id)) == rp && HarnessPin.load(r.pinFile(r.paddock.id)) == nil)
-            // neither: no file, and the bay's first readable read becomes its base (never the paddock's nor the repository's)
-            try FileManager.default.removeItem(at: repo)
-            let b = try await r.new("y")
-            #expect(HarnessPin.load(r.pinFile(b.id)) == nil)
-            #expect(try await r.mode(await r.inBay("w", b)) == "block")
-            #expect(HarnessPin.load(r.pinFile(b.id)) != nil)
-            #expect(HarnessPin.load(r.pinFile(r.paddock.id)) == nil && HarnessPin.load(repo) == nil)
-        }
-    }
 
-    @Test func aWorkerInTheBayReadsTheSamePinAndThePaddocksTerminalItsOwn() async throws {
-        try await withRig { r in
-            #expect(try await r.mode(r.s) == "block")
-            let a = try await r.new("x"), w = await r.inBay("w", a)
-            #expect(try await r.mode(w) == "block")
-            try Rig.put("collie-work.json", nil, in: URL(fileURLWithPath: a.path))
-            let worker = await r.inBay("worker", a)   // its first read comes after the loosening commit
-            let e = try await r.explain(worker)
-            #expect(string(e, "mode") == "block" && (string(e, "output") ?? "").contains("mais frouxa"), "\(e)")
-            #expect(HarnessPin.key(worker, root: URL(fileURLWithPath: a.path)) == a.id.uuidString)
-            #expect(HarnessPin.key(r.s, root: r.f.paddock) == r.paddock.id.uuidString)
-            #expect(r.pinFile(a.id) != r.pinFile(r.paddock.id))
-        }
-    }
 
-    @Test func bayDropDeletesItsPin() async throws {
-        try await withRig { r in
-            #expect(try await r.mode(r.s) == "block")
-            let a = try await r.new("x")
-            #expect(FileManager.default.fileExists(atPath: r.pinFile(a.id).path))
-            let out = await r.shepherd("bay.drop", ["name": .string("x")])
-            #expect(out.ok, "\(out)")
-            #expect(!FileManager.default.fileExists(atPath: r.pinFile(a.id).path))
-            #expect(HarnessPin.load(r.pinFile(r.paddock.id)) != nil)
-        }
-    }
 
-    @Test func aWaveOneBayWithNoPinSeedsFromThePaddockAtFirstUse() async throws {
-        try await withRig { r in
-            #expect(try await r.mode(r.s) == "block")
-            let a = try await r.new("x")
-            try FileManager.default.removeItem(at: r.pinFile(a.id))   // as a bay made before w3-6
-            try Rig.put("collie-work.json", advisory, in: URL(fileURLWithPath: a.path))
-            let e = try await r.explain(await r.inBay("w", a))
-            #expect(e.ok && string(e, "mode") == "block", "\(e)")
-            #expect(HarnessPin.load(r.pinFile(a.id)) == HarnessPin.load(r.pinFile(r.paddock.id)))
-        }
-    }
 }

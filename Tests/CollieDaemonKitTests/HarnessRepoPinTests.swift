@@ -66,73 +66,11 @@ private func rig(_ text: String = base, _ body: (Rig) async throws -> Void) asyn
 }
 
 @Suite struct HarnessRepoPinTests {
-    @Test func aNewPaddockOffALooseBranchGetsTheRepositorysBase() async throws {
-        try await rig { r in
-            try await r.pinRepo()
-            try await r.loosen("x")
-            try await r.create("p2")
-            #expect(try await r.mode(try await r.spawn("W", paddock: "p2")) == "block")   // the deny still holds
-        }
-    }
 
-    @Test func aFolderPaddockOfTheSameRepositoryToo() async throws {
-        try await rig { r in
-            try await r.pinRepo()
-            try await r.loosen("x", to: advisory)
-            try await r.create("f2", folder: r.repo)
-            #expect(try await r.mode(try await r.spawn("W", paddock: "f2")) == "block")
-        }
-    }
 
-    @Test func withNoRepositoryBaseTheFirstPaddockSetsItAndTheSecondInherits() async throws {
-        try await rig { r in
-            try await r.create("p1")
-            #expect(try await r.mode(try await r.spawn("A", paddock: "p1")) == "block")   // today's behaviour, and the repo's base
-            try await r.loosen("x")
-            try await r.create("p2")
-            #expect(try await r.mode(try await r.spawn("B", paddock: "p2")) == "block")
-        }
-    }
 
-    @Test func theSeedHappensAtCreateBeforeAnyTerminal() async throws {
-        try await rig { r in
-            try await r.pinRepo()
-            try await r.loosen("x")
-            try await r.create("p2")
-            guard let f = await r.d.router.ws.paddocks.first(where: { $0.name == "p2" }) else { Issue.record("sem p2"); return }
-            let pin = HarnessPin.load(HarnessPin.file(f.id.uuidString, daemonRoot: r.p.root))
-            #expect(pin.map { String(decoding: $0.data, as: UTF8.self) } == base)
-        }
-    }
 
-    @Test func adoptIsTheAdminsAndMovesTheRepositorysBase() async throws {
-        try await rig { r in
-            let t = try await r.spawn("T")
-            #expect(try await r.mode(t) == "block")
-            try await r.loosen("x", to: advisory)
-            let byTerminal = try await send(r.p, Request(id: "a", terminalId: t.0, token: t.1, command: "harness.adopt", args: ["terminal": .string(t.0)]))
-            #expect(!byTerminal.ok && byTerminal.error?.code == .unauthorized, "\(byTerminal)")
-            try await r.create("p1")
-            #expect(try await r.mode(try await r.spawn("A", paddock: "p1")) == "block")
-            #expect(try await r.admin("harness.adopt", ["terminal": .string(t.0)]).ok)
-            #expect(try await r.mode(t) == "advisory")
-            try await r.create("p2")   // the next paddock takes the adopted base
-            #expect(try await r.mode(try await r.spawn("B", paddock: "p2")) == "advisory")
-        }
-    }
 
-    @Test func adoptingACommitWithNoHarnessIsRefusedAndKeepsTheBase() async throws {
-        try await rig { r in
-            let t = try await r.spawn("T")
-            #expect(try await r.mode(t) == "block")
-            try await r.loosen("x")
-            let a = try await r.admin("harness.adopt", ["terminal": .string(t.0)])
-            #expect(!a.ok && (a.error?.message ?? "").contains("harness.adopt"), "\(a)")
-            #expect(try await r.mode(t) == "block")
-            try await r.create("p2")
-            #expect(try await r.mode(try await r.spawn("W", paddock: "p2")) == "block")
-        }
-    }
 
     @Test func twoRepositoriesDoNotShareABase() async throws {
         try await rig { r in

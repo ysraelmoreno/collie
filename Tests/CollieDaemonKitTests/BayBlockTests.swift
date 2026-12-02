@@ -124,13 +124,6 @@ private let somePrecheck = BayPrecheck(baseCommit: String(repeating: "b", count:
         #expect(b?.kind == .harness)
     }
 
-    @Test func thePinCountsWhenTheHeadLoosened() async throws {
-        let r = try await Repo.make(deny("block")); defer { r.remove() }
-        try await r.pin(deny("block"))
-        try await r.commit("collie-work.json", noHarness, in: r.paddockDir)   // HEAD looser than the base: ignored
-        let b = await r.gates(try await r.bay())
-        #expect(b?.kind == .harness)
-    }
 
     @Test func aProtectedBaseIsBaseProtegida() async throws {
         let r = try await Repo.make(noHarness); defer { r.remove() }

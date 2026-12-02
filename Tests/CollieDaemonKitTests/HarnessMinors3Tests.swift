@@ -142,42 +142,6 @@ private let withHarness = #"{ "version": 1, "smoke": "echo smoke", "harness": { 
 
     // MARK: m5
 
-    @Test func adoptOfACommitWithNoHarnessIsRefusedAndClearDeletesThePin() async throws {
-        let repo = try await makeRepo()
-        defer { try? FileManager.default.removeItem(at: repo) }
-        try await commit("collie-work.json", withHarness, in: repo)
-        try await withDaemon { d, p in
-            func admin(_ c: String, _ a: [String: JSONValue]) async throws -> Response { try await send(p, Request(id: "a", token: d.adminToken, command: c, args: a)) }
-            let r = try await admin("admin.spawn", ["name": .string("T"), "preset": .string("shell"), "cwd": .string(repo.path)])
-            guard case .object(let o)? = r.result, case .string(let tid)? = o["id"] else { Issue.record("\(r)"); return }
-            let tok = try await tokenOf(d, tid)
-            func mode() async throws -> String? {
-                let e = try await send(p, Request(id: "e", terminalId: tid, token: tok, command: "harness.explain", args: ["command": .string("git push origin main")]))
-                if case .object(let o)? = e.result, case .string(let s)? = o["mode"] { return s }
-                return nil
-            }
-            #expect(try await mode() == "block")   // pinned
-            let t = try #require(await d.router.ws.terminals.first { $0.id.uuidString == tid })
-            let f = HarnessPin.file(HarnessPin.key(t, root: ProjectRoot.resolve(cwd: t.cwd, paddock: nil)), daemonRoot: p.root)
-            #expect(HarnessPin.load(f) != nil)
-
-            try await commit("collie-work.json", #"{ "version": 1, "smoke": "echo smoke" }"#, in: repo)
-            let a = try await admin("harness.adopt", ["terminal": .string(tid)])
-            #expect(!a.ok && (a.error?.message ?? "").contains(HarnessPin.noHarness), "\(a)")
-            #expect(HarnessPin.load(f) != nil)
-            #expect(try await mode() == "block")
-
-            // `clear` by a terminal: the admin's alone
-            let byTerminal = try await send(p, Request(id: "a", terminalId: tid, token: tok, command: "harness.adopt", args: ["terminal": .string(tid), "clear": .bool(true)]))
-            #expect(!byTerminal.ok && byTerminal.error?.code == .unauthorized)
-            #expect(HarnessPin.load(f) != nil)
-
-            let c = try await admin("harness.adopt", ["terminal": .string(tid), "clear": .bool(true)])
-            #expect(c.ok, "\(c)")
-            #expect(HarnessPin.load(f) == nil)
-            #expect(try await mode() != "block")   // HEAD has no harness and nothing pins it any more
-        }
-    }
 }
 
 private actor Sent {

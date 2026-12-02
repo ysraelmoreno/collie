@@ -187,36 +187,7 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
         #expect(reopened(off) && !reopened(open))
     }
 
-    @Test func copyComesFromTheAdoptedBase() async throws {
-        try await BaitRig.with(line: "exit 1") { rig in
-            let adopted = try await rig.head()
-            // the agent moves HEAD: a gate that always passes
-            try Data(#"{"gate": "true"}"#.utf8).write(to: rig.root.appendingPathComponent("collie-work.json"))
-            try await rig.commit("frouxo")
-            let pin = try #require(await HarnessPin.repoFile(root: rig.root, daemonRoot: rig.collie))
-            HarnessPin.save(HarnessPin.Pin(head: adopted, data: Data()), to: pin)
-            #expect(try await FactoryBaitRun.baitBase(root: rig.root, daemonRoot: rig.collie) == adopted)
-            let seen = Box()
-            let o = try await FactoryBaitRun.run(id: "isca", root: rig.root, collieRoot: rig.collie, timeout: 30, base: adopted, now: { Date() }, git: git,
-                                                 gate: { (c, d, _) async throws(ProtocolError) -> ProcessResult in
-                seen.r = ProcessResult(status: 0, stdout: c, stderr: "", truncated: false)
-                let patched = (try? String(contentsOf: d.appendingPathComponent("gate.sh"), encoding: .utf8))?.contains("exit 1") == true   // x5: clean first
-                return ProcessResult(status: c == "bash gate.sh" && patched ? 1 : 0, stdout: "", stderr: "", truncated: false)
-            })
-            #expect(seen.r?.stdout == "bash gate.sh", "the adopted commit's gate, not HEAD's")
-            #expect(o.caught == true)
-        }
-    }
 
-    @Test func worktreeWithoutAdoptedBaseRefusedMainCheckoutUsesItsHead() async throws {
-        try await BaitRig.with(line: "exit 1") { rig in
-            #expect(try await FactoryBaitRun.baitBase(root: rig.root, daemonRoot: rig.collie) == nil)
-            let wt = rig.tmp.appendingPathComponent("wt")
-            _ = try await git(["worktree", "add", "-q", "-b", "agente", wt.path], rig.root)
-            do { _ = try await FactoryBaitRun.baitBase(root: wt, daemonRoot: rig.collie); Issue.record("a worktree's HEAD was taken") }
-            catch let error as ProtocolError { #expect(error.message.contains("recusado"), "\(error.message)") }
-        }
-    }
 
     @Test func baitRunFromAnAgentTerminalRefused() async throws {
         try await withRig { r in

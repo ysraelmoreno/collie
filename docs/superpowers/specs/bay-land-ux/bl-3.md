@@ -20,4 +20,8 @@ Depende da bl-2 (reuse o texto da regra e o `BayLandBlock`). Codigo: Preferencia
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam; nenhum `Task.sleep`/`waitFor(`/`sleep` novo.
 
 ## Resultado
-(o laco preenche)
+Feito em 121937c7.
+- Daemon: `admin.paddock.auto-pin --show` ganhou o campo `landRule` `{on, branch, hasFactory, error?}`, do mesmo `BayLandConfig.load` do land (que agora diz `hasFactory`); branch = `landRuleBranch` da bl-2 (HEAD do cercado; `baseBranch` so se destacado). So leitura, sem comando novo.
+- App: `Sources/CollieApp/LandRulePreferences.swift`: `LandRuleHint.state(reply:)` puro e a secao "Aterrissagem validada" acima de "Aterrissagem sozinha" (paddocks nao-pasta, base incluso). Desligada: regra minima da bl-2 entre chaves (JSON valido por si), botao "Copiar regra" (pasteboard), onde colar + commit, "acrescente `land` dentro de `factory`" quando ja ha `factory`, e que `tests: "smoke"` exige o `smoke` do topo. Ligada: `tests`/`mode`, nada a copiar. Arquivo ilegivel: o erro, nada a copiar.
+- Testes: `LandRuleHintTests` (7, inclui a regra copiada mesclada passando por `ProjectWorkConfig.parse` e o cliente fake so vendo `--show`), mais `BayAutoPinExpectTests.showCarriesTheLandRuleState`. `check-bay-land-ux.sh bl-3`, lint e arquitetura passam.
+- Memoria usada: c48d2762 (a regra vale pela base commitada do cercado).

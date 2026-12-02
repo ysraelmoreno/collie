@@ -46,6 +46,8 @@ enum BayBar {
         /// The full branch (mono, the `help` shows it whole); nil on `.todos`.
         var branch: String?
         var state: Bay.State?
+        /// bl-4: the chip's text in place of the state's label ("já está na base"); nil: the state's.
+        var label: String?
         /// The state's chip (w2-2's `Bay.State.chip`); nil outside a bay tab.
         var chip: ChipKind?
         var facts: [String] = []
@@ -66,7 +68,11 @@ enum BayBar {
         facts.append(mine.count == 1 ? tr("1 agente", "1 agent") : tr("\(mine.count) agentes", "\(mine.count) agents"))
         if info?.missing == true { facts.append(tr("worktree ausente", "worktree missing")) }
         if let w = bay.card.warning { facts.append(w) }   // l4-16: a final bay's repair warning, on its bar
-        return Bar(name: bay.name, branch: bay.branch, state: bay.state, chip: bay.card.chip, facts: facts, actions: order,
+        // bl-4: already in the base: no land, the discard (with its own confirmation) is the way out
+        let contained = info?.contained == true
+        if contained { facts.append(BayInfo.containedHint) }
+        return Bar(name: bay.name, branch: bay.branch, state: bay.state, label: contained ? BayInfo.containedLabel : nil,
+                   chip: contained ? .ok : bay.card.chip, facts: facts, actions: contained ? order.filter { $0 != .land } : order,
                    waiting: BayNeeds.waiting(bay: bay, terminals: mine, badges: badges, pending: pending))
     }
 
@@ -121,7 +127,7 @@ struct BayBarView: View {
             .font(.system(size: 12)).foregroundStyle(Color.collieSecondary).accessibilityHidden(true)
         Text(b.name).font(.collieUI(14, .semibold)).lineLimit(1)
         if let chip = b.chip, let s = b.state {
-            Text(s.label).font(.collieUI(10, .medium)).foregroundStyle(chip.color).lineLimit(1)
+            Text(b.label ?? s.label).font(.collieUI(10, .medium)).foregroundStyle(chip.color).lineLimit(1)
                 .padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().strokeBorder(chip.color.opacity(0.5)))
         }
         if b.waiting { Circle().fill(Color.collieAttention).frame(width: 7, height: 7).help(tr("espera você", "waiting for you")) }

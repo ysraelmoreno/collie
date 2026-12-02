@@ -195,7 +195,7 @@ struct Sidebar: View {
 
     private func bayGroup(_ g: SidebarModel.BayGroup, paddock: UUID) -> some View {
         let order = g.agents.map(\.id)
-        let chipText = g.missing ? tr("sem worktree", "worktree missing") : g.state.label
+        let chipText = g.missing ? tr("sem worktree", "worktree missing") : g.contained ? BayInfo.containedLabel : g.state.label
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 6) {
                 Button { ctx.tabs.pick(.bay(g.id), paddock: paddock) } label: {

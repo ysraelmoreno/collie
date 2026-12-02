@@ -106,6 +106,8 @@ enum SidebarModel {
         /// The state's chip; a warning while its worktree is gone from disk (`missing`).
         var chip: ChipKind
         var missing: Bool
+        /// bl-4: its work is already in the base (`admin.bay.list`'s `contained`): chip "já está na base".
+        var contained = false
         /// The bay's own tree (`tree(…, bay:)`).
         var agents: [TreeRow]
         var activity: Activity
@@ -119,10 +121,11 @@ enum SidebarModel {
                             infos: [BayInfo] = []) -> [BayGroup] {
         guard let p = paddock, !p.isFolder else { return [] }
         return bays.filter { $0.paddockId == p.id }.sorted { $0.createdAt < $1.createdAt }.map { a in
-            let missing = infos.first { $0.name == a.name }?.missing ?? false
+            let info = infos.first { $0.name == a.name }
+            let missing = info?.missing ?? false, contained = !missing && info?.contained == true
             let mine = terminals.filter { $0.paddockId == p.id && $0.bayId == a.id }
-            return BayGroup(id: a.id, name: a.name, branch: a.branch, state: a.state, chip: missing ? .warn : a.card.chip,
-                              missing: missing,
+            return BayGroup(id: a.id, name: a.name, branch: a.branch, state: a.state, chip: missing ? .warn : contained ? .ok : a.card.chip,
+                              missing: missing, contained: contained,
                               agents: tree(terminals: terminals, connections: connections, badges: badges, pending: pending,
                                            panels: panels, paddock: p.id, collapsed: collapsed, bay: a.id),
                               activity: BayNeeds.waiting(bay: a, terminals: mine, badges: badges, pending: pending)

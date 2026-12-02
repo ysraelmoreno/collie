@@ -40,6 +40,16 @@ extension CommandRouter {
             guard [.ativo, .pronto, .bloqueado].contains(a.state) else {
                 throw landError(tr("a baia '\(a.name)' está \(a.state.label): não aterrissa", "the bay '\(a.name)' is \(a.state.label): it does not land"))
             }
+            // bl-4: already in the base (a merge by hand): refused before the pre-check, no build spent. After an await,
+            // so the same guards again (the actor is reentrant) before the flow's task is marked.
+            let cg = BayContained.git(fieldGit(p))
+            if await BayContained.check(bay: a, git: cg) {
+                throw landError(BayContained.message(bay: a.name, base: await BayContained.baseName(git: cg)))
+            }
+            guard bayLandTasks[a.id] == nil, !bayDropping.contains(a.id), !bayPushing.contains(a.id),
+                  let now = ws.bays.first(where: { $0.id == a.id }), [.ativo, .pronto, .bloqueado].contains(now.state) else {
+                throw landError(tr("a baia '\(a.name)' mudou durante a verificação: tente de novo", "the bay '\(a.name)' changed meanwhile: try again"))
+            }
             let id = a.id
             let t = Task { try await self.bayLandFlow(id, paddock: p, by: shepherd, owner: owner, approved: approved) }
             bayLandTasks[id] = t

@@ -41,6 +41,10 @@ extension CommandRouter {
             "state": .string(a.state.rawValue), "commits": n.map { .number(Double($0)) } ?? .null,
             "terminals": .array(bayTerminals(a).map { .string($0.name) }),
         ]
+        // bl-4: computed at each read (never stored); a final bay is not asked
+        if a.state != .aterrissado, a.state != .descartado {
+            o["contained"] = .bool(await BayContained.check(bay: a, git: BayContained.git(git)))
+        }
         if let b = a.blockedReason { o["blocked"] = Self.blockedJSON(b) }   // l4-15: also a final bay's repair warning
         if let p = a.precheck {
             o["precheck"] = .object(["baseCommit": .string(String(p.baseCommit.prefix(12))), "bayHead": .string(String(p.bayHead.prefix(12))),

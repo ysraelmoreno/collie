@@ -604,12 +604,19 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 
 
 /// One row of `admin.bay.list`: `commits` past its base (nil: git could not count), its open terminals' names,
-/// `missing` when its worktree is gone from disk.
+/// `missing` when its worktree is gone from disk; bl-4: `contained` when its work is already in the base (computed by the
+/// daemon at each list, false when absent).
 public struct BayInfo: Sendable, Equatable {
     public var name: String, branch: String, state: Bay.State, commits: Int?, terminals: [String], missing: Bool
-    public init(name: String, branch: String, state: Bay.State, commits: Int?, terminals: [String], missing: Bool) {
+    public var contained = false
+    public init(name: String, branch: String, state: Bay.State, commits: Int?, terminals: [String], missing: Bool, contained: Bool = false) {
         self.name = name; self.branch = branch; self.state = state; self.commits = commits; self.terminals = terminals; self.missing = missing
+        self.contained = contained
     }
+    /// bl-4: the chip of a contained bay, in place of its state.
+    public static var containedLabel: String { tr("já está na base", "already in the base") }
+    /// bl-4: why its land is gone and the discard offered.
+    public static var containedHint: String { tr("o trabalho dessa baia já está na base: descarte-a", "this bay's work is already in the base: discard it") }
     /// One row; nil without a name (a row this build cannot read is skipped, the others stay).
     public init?(_ v: JSONValue) {
         guard case .object(let o) = v, case .string(let n)? = o["name"] else { return nil }
@@ -619,6 +626,7 @@ public struct BayInfo: Sendable, Equatable {
         if case .number(let c)? = o["commits"] { commits = Int(c) } else { commits = nil }
         if case .array(let ts)? = o["terminals"] { terminals = ts.compactMap { if case .string(let x) = $0 { return x }; return nil } } else { terminals = [] }
         missing = o["missing"] == .bool(true)
+        contained = o["contained"] == .bool(true)
     }
     /// The rows of an `bay.list` reply (`{"bays": [...]}`).
     public static func rows(_ v: JSONValue?) -> [BayInfo] {

@@ -196,6 +196,32 @@ private let somePrecheck = BayPrecheck(baseCommit: "b", bayHead: "h", treeHash: 
         }
     }
 
+    /// bl-4: a bay merged by hand into the paddock's base: the list says `contained`, `bay land` refuses before the
+    /// pre-check (the fake runner never called, no pre-check worktree), the bay's state untouched; its branch gone, the
+    /// list still answers (`contained` false).
+    @Test func containedBayRefusesLandBeforePrecheck() async throws {
+        try await withRig { r in
+            let runner = FakeRunner(); await r.use(runner)
+            try await r.makeBay()
+            try await r.edit { $0.state = .bloqueado; $0.blockedReason = BayBlock(.testes, detail: ["x"]) }
+            try FakeHome.git(["merge", "-q", "--no-ff", "-m", "merge bay by hand", "collie/bay/x"], in: r.f.paddock)
+            func contained() async throws -> JSONValue? {
+                let list = try await r.admin("admin.bay.list")
+                guard case .array(let rows)? = obj(list)["bays"], case .object(let row)? = rows.first else { return nil }
+                return row["contained"]
+            }
+            #expect(try await contained() == .bool(true))
+            for out in [await r.shepherd("bay.land"), try await r.admin("admin.bay.land")] {
+                #expect(out.error?.code == .invalidArgs && out.error?.message.contains("bay drop") == true, "\(out)")
+            }
+            #expect(runner.calls == 0 && r.prechecks().isEmpty)
+            #expect(await r.bay()?.state == .bloqueado)
+            try FakeHome.git(["worktree", "remove", "--force", r.bayDir().path], in: r.f.repo)
+            try FakeHome.git(["branch", "-D", "collie/bay/x"], in: r.f.repo)
+            #expect(try await contained() == .bool(false))
+        }
+    }
+
     @Test func landGreenOnlyVerifies() async throws {
         try await withRig { r in
             let runner = FakeRunner(); await r.use(runner)

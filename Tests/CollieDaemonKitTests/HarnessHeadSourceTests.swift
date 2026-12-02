@@ -182,7 +182,7 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
 
     @Test func theMessageSaysCheckoutHead() throws {
         let m = try #require(HarnessProtect.message(["scripts/ci/lint.sh"]))
-        #expect(m.contains("git checkout HEAD -- <arquivo>") && !m.contains("peça ao dono") && !m.contains("<base>"), m)
+        #expect(m.contains("git checkout HEAD -- <arquivo>") && !m.contains("peça ao dono") && !m.contains("<base>"), "\(m)")
     }
 
     // MARK: land
@@ -220,7 +220,9 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
         try await git(root, "worktree", "add", "-q", "-b", "p", wt.path)
         try "two\n".write(to: wt.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
         try await git(wt, "commit", "-qam", "paddock")
-        #expect(try await FactoryBaitRun.baitBase(root: wt, daemonRoot: daemon) == (try await git(wt, "rev-parse", "HEAD")))
+        let head = try await git(wt, "rev-parse", "HEAD")
+        let copied = try await FactoryBaitRun.baitBase(root: wt, daemonRoot: daemon)
+        #expect(copied == head)
         #expect(!FileManager.default.fileExists(atPath: daemon.appendingPathComponent("harness-pins").path))
     }
 }

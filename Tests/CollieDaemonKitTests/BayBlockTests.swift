@@ -29,7 +29,7 @@ private actor CountingRunner: BayCheckRunner {
 }
 
 /// A repository with the paddock's worktree on `collie/p` (`collie-work.json` committed there), a bay `a` on
-/// `collie/bay/a` cut from it, and a daemon root of its own (where the pins live).
+/// `collie/bay/a` cut from it, and a daemon root of its own (the landing markers).
 private struct Repo {
     let root: URL, paddockDir: URL, daemon: URL, paddock: Paddock, host: LoopFakeHost
     let integrators = PaddockIntegrators()
@@ -65,7 +65,7 @@ private struct Repo {
                      path: dir.path, createdAt: Date())
     }
     func gates(_ a: Bay, base: LandBase = .open) async -> BayBlock? {
-        await BayLand.gates(bay: a, paddock: paddock, rules: LandRules(base: base), daemonRoot: daemon)
+        await BayLand.gates(bay: a, paddock: paddock, rules: LandRules(base: base))
     }
     func prechecks() -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(".collie/paddocks").path)) ?? [])

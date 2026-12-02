@@ -49,15 +49,17 @@ private func checkRuleMessage(_ m: String, commit: String) {
     @Test func reasonTableAndPrecedence() {
         typealias R = (Bay.State, Bool, Bool, String?, Int?, Bool, BayLandBlock?)
         let rows: [R] = [
-            (.ativo, false, false, nil, 0, true, .notReady),             // active wins over every other cause
+            (.ativo, false, false, nil, 0, true, .contained("HEAD")),    // bl-5: contained wins over every other cause
+            (.ativo, false, false, nil, 0, false, .notReady),            // then active
             (.ativo, true, false, nil, 2, false, .notReady),
             (.pronto, false, false, nil, 2, false, .noLandRule),
             (.pronto, false, true, nil, 0, false, .noLandRule),          // no rule before a check or empty
             (.verificando, true, false, nil, 2, false, .precheckPending),
             (.pronto, true, true, nil, 2, false, .precheckPending),       // a flow running
             (.bloqueado, true, false, "testes: test_x", 2, false, .precheckFailed("testes: test_x")),
-            (.pronto, true, false, nil, 0, true, .empty),
-            (.pronto, true, false, nil, nil, true, .contained),          // commits unknown: not empty
+            (.bloqueado, true, false, "x", 2, true, .contained("HEAD")),  // bl-5: merged by hand, not "the pre-check failed"
+            (.pronto, true, false, nil, 0, false, .empty),
+            (.pronto, true, false, nil, nil, true, .contained("HEAD")),  // commits unknown: not empty
             (.pronto, true, false, nil, 3, false, nil),
             (.pronto, true, false, nil, nil, false, nil),
         ]

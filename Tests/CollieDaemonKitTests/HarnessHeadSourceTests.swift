@@ -200,7 +200,7 @@ private func withHeadRig(_ body: (Rig) async throws -> Void) async throws {
         try await git(bd, "add", "."); try await git(bd, "commit", "-qm", "frouxo")
         let paddock = Paddock(id: UUID(), name: "p", repoRoot: root.path, path: pd.path, branch: "collie/p", baseBranch: "main")
         let a = Bay(name: "a", paddockId: paddock.id, branch: "collie/bay/a", base: try await git(pd, "rev-parse", "HEAD"), path: bd.path, createdAt: Date())
-        let b = await BayLand.gates(bay: a, paddock: paddock, rules: LandRules(), daemonRoot: daemon)
+        let b = await BayLand.gates(bay: a, paddock: paddock, rules: LandRules())
         #expect(b?.kind == .harness && b?.detail.first?.contains("landing só depois da revisão") == true, "\(String(describing: b))")
         #expect(!FileManager.default.fileExists(atPath: daemon.appendingPathComponent("harness-pins").path))
     }
@@ -217,7 +217,7 @@ private func withHeadRig(_ body: (Rig) async throws -> Void) async throws {
         try "two\n".write(to: wt.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
         try await git(wt, "commit", "-qam", "paddock")
         let head = try await git(wt, "rev-parse", "HEAD")
-        let copied = try await FactoryBaitRun.baitBase(root: wt, daemonRoot: daemon)
+        let copied = await FactoryBaitRun.baitBase(root: wt)
         #expect(copied == head)
         #expect(!FileManager.default.fileExists(atPath: daemon.appendingPathComponent("harness-pins").path))
     }

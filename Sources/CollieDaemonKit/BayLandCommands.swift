@@ -306,7 +306,7 @@ extension CommandRouter {
         if let i = ws.bays.firstIndex(where: { $0.id == id }) { ws.bays[i].decision = nil }
         moveBay(id, .verificando)
         try await persist()
-        if let b = await BayLand.gates(bay: a, paddock: p, rules: rules, daemonRoot: config.paths.root) {
+        if let b = await BayLand.gates(bay: a, paddock: p, rules: rules) {
             return try await settle(id, .blocked(b), marker: owner)   // no pre-check spent; the last one kept
         }
         // l4-10: one Shepherd for the busy look, the hosts and the runner, sandboxed or not (only the runner needs a profile)

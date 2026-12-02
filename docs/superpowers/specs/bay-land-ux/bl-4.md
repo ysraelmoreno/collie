@@ -21,4 +21,23 @@ Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a su
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam; nenhum `Task.sleep`/`waitFor(`/`sleep` novo.
 
 ## Resultado
-(o laco preenche)
+- `BayContained` (`Sources/CollieDaemonKit/Work/BayContained.swift`): `check(bay:baseTip:git:)` = os commits proprios da
+  baia (`rev-list --count <base de nascimento>..refs/heads/<branch>`) > 0 **e** `merge-base --is-ancestor <branch> HEAD`.
+  Sem commits proprios, sem `base` gravado, branch sumida ou git falho = `false`. Calculado a cada leitura, nada gravado:
+  `Bay` nao ganhou campo (round-trip de JSON antigo no teste).
+- **Decisao:** a ponta da base e o `HEAD` do cercado, nao `Paddock.baseBranch`: e onde o land aterrissa (`BayLandConfig`)
+  e, no caso relatado, o branch do cercado (`feat/trust-roadmap`) difere do `baseBranch`. Baia so existe em cercado com
+  worktree, entao nao ha caso `@{upstream}`.
+- `bay.list`/`bay.get` (`bayRow`): `contained` por baia nao-final, git do daemon com timeout de 5 s (lento = `false`).
+- `bay land` (Pastor e dono): baia contida recusa **antes** do pre-check com `BayContained.message` ("o trabalho da baia
+  'x' ja esta em <branch>: nada a aterrissar; descarte-a com `bay drop`"); apos o await os guardas sao refeitos antes de
+  marcar a tarefa. A `BayLandBlock.contained` da bl-2 ainda nao esta neste branch: a mensagem fica em `BayContained` para a
+  bl-2 reusar.
+- UI: `BayInfo.contained`; a barra (`BayBar.model`) e a lateral (`SidebarModel.bayGroups`/`Sidebar`) mostram "ja esta na
+  base" no chip, a barra tira o botao de land e mostra o motivo; "Descartar baia" fica com a confirmacao que ja tinha.
+- Testes: `BayContainedTests` (9: merge commit, um commit a mais, sem commits, fast-forward, squash nao contido, falha de
+  git, mensagem, JSON antigo, linha da lista) + `BayLandCommandsTests.containedBayRefusesLandBeforePrecheck` (runner fake
+  com 0 chamadas, nenhum worktree de pre-check, estado intacto, lista responde com a branch apagada).
+  `scripts/check-bay-land-ux.sh bl-4` (36 testes), `lint.sh` e `check-architecture.sh` passam.
+- Memoria: 4cf0a55f (descarte so com evidencia do git sobre o conjunto inteiro: a ancestralidade cobre todos os commits
+  da baia; squash nao e oferecido).

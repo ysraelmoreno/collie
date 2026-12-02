@@ -22,6 +22,7 @@ private let landFree = "{\(land)}"
 private extension CommandRouter {
     func hhsAdd(_ p: Paddock) { ws.paddocks.append(p) }
     func hhsInsert(_ t: TerminalRecord) { ws.terminals.append(t) }
+    func hhsBay(_ a: Bay) { ws.bays.append(a) }
     func hhsToken(_ id: UUID) async -> String { await auth.issue(for: id) }
 }
 
@@ -67,6 +68,7 @@ private final class Rig {
         let a = Bay(name: "x", paddockId: paddock.id, branch: "collie/bay/x", base: "", path: path, createdAt: Date())
         var t = TerminalRecord(id: UUID(), name: "w", preset: .shell, command: nil, cwd: path, isShepherd: false, paddockId: paddock.id, projectRoot: path)
         t.bayId = a.id
+        await d.router.hhsBay(a)
         await d.router.hhsInsert(t)
         return (a, t)
     }
@@ -144,7 +146,7 @@ private func withHeadRig(_ body: (Rig) async throws -> Void) async throws {
         try await withHeadRig { r in
             let (a, w) = try await r.bayTerminal()
             try Rig.put("collie-work.json", advisory, in: URL(fileURLWithPath: a.path))
-            #expect(try await r.mode(w) == "advisory")
+            let e = try await r.explain(w); #expect(string(e, "mode") == "advisory", "\(e)")
             #expect(try await r.mode(r.s) == "block", "the paddock's terminal reads the paddock's HEAD")
             #expect(r.noPins())
         }

@@ -128,6 +128,16 @@ extension CommandRouter {
         return (has, await landRuleBranch(p))
     }
 
+    /// bl-3: `{on, branch, hasFactory}` of the paddock's committed rule (`error`: the file could not be read). Only read.
+    func landRuleJSON(_ p: Paddock, _ loaded: Result<BayLandConfig, ProtocolError>) async -> JSONValue {
+        var o: [String: JSONValue] = ["branch": .string(await landRuleBranch(p))]
+        switch loaded {
+        case .success(let c): o["on"] = .bool(c.input != nil); o["hasFactory"] = .bool(c.hasFactory)
+        case .failure(let e): o["on"] = .bool(false); o["error"] = .string(e.message)
+        }
+        return .object(o)
+    }
+
     private func bayHead(_ a: Bay, paddock p: Paddock) async -> String? {
         let git = fieldGit(p)
         return (try? await git.laneGit(["rev-parse", "--verify", "\(a.branch)^{commit}"], in: git.dir))
@@ -469,7 +479,12 @@ extension CommandRouter {
         if flag(r, "clear") {
             ws.paddocks[i].autoPin = nil
         } else if flag(r, "show") {
-            return reply((try? await headInput()) ?? nil)
+            // bl-3: `landRule` (whether validated landing is on, where the rule goes) for Preferências › Laços
+            let p = ws.paddocks[i], loaded = await BayLandConfig.load(paddock: p)
+            let input = if case .success(let c) = loaded { c.input } else { nil as LandPinInput? }
+            guard case .object(var o) = reply(input) else { return reply(input) }
+            o["landRule"] = await landRuleJSON(p, loaded)
+            return .object(o)
         } else {
             guard let expect = str(r, "expect"), !expect.isEmpty else {
                 throw landError(tr("falta expect: o hash do --show que você viu", "missing expect: the hash of the --show you saw"))

@@ -15,6 +15,17 @@ private let looseFile = #"{"smoke":"true","factory":{"version":1,"land":{"mode":
         return h
     }
 
+    /// bl-3: `--show` says whether validated landing is on, from where, and whether `factory` already exists.
+    @Test func showCarriesTheLandRuleState() async throws {
+        try await withPinRig(strictFile) { r in
+            guard case .object(let l)? = pinObj(try await r.admin(["show": .bool(true)]))["landRule"] else { Issue.record("no landRule"); return }
+            #expect(l["on"] == .bool(true) && l["hasFactory"] == .bool(true) && l["branch"] == .string("collie/p"), "\(l)")
+            try r.commit("collie-work.json", #"{"smoke":"true","factory":{"version":1}}"#, in: r.f.paddock)
+            guard case .object(let off)? = pinObj(try await r.admin(["show": .bool(true)]))["landRule"] else { Issue.record("no landRule"); return }
+            #expect(off["on"] == .bool(false) && off["hasFactory"] == .bool(true), "\(off)")
+        }
+    }
+
     @Test func expectEqualPins() async throws {
         try await withPinRig(strictFile) { r in
             let h = try await shownHash(r)

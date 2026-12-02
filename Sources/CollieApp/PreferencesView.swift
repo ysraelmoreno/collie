@@ -215,7 +215,7 @@ struct PreferencesView: View {
         case .atualizacoes: UpdatePreferences(client: client)
         case .diagnostico: DiagnosticsPreferences(client: client)
         case .desenho: VStack(alignment: .leading, spacing: 22) { DesignEnginePreferences(client: client); designSection; commentsSection; sandboxSection }
-        case .lacos: VStack(alignment: .leading, spacing: 22) { loopTrustSection; AutoPinPreferences(client: client); loopModelSection }
+        case .lacos: VStack(alignment: .leading, spacing: 22) { loopTrustSection; LandRulePreferences(client: client); AutoPinPreferences(client: client); loopModelSection }
         case .memoria: VStack(alignment: .leading, spacing: 22) { memorySection; CuratorPreferences(client: client); CursorMemoryPreferences(client: client) }
         case .plugins: PluginsPreferences(client: client, openDesign: { page = .desenho })
         case .celular: CelularPreferences(client: client)

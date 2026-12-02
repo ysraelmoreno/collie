@@ -10,6 +10,8 @@ struct BayLandConfig: Sendable, Equatable {
     /// the landing reads from the file, the pin's hash included.
     var input: LandPinInput?
     var baseCommit: String
+    /// bl-3: the file has `factory` (with or without `land`): the hint says to add `land` inside it, not replace it.
+    var hasFactory = false
     var rules: LandRules? { input?.land }
 
     static func load(paddock: Paddock) async -> Result<BayLandConfig, ProtocolError> {
@@ -22,7 +24,7 @@ struct BayLandConfig: Sendable, Equatable {
         }
         let head = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         switch await WorkConfigFile.config(base: head, dir: dir) {
-        case .success(let c): return .success(BayLandConfig(input: c.flatMap(LandPinInput.init), baseCommit: head))
+        case .success(let c): return .success(BayLandConfig(input: c.flatMap(LandPinInput.init), baseCommit: head, hasFactory: c?.factory != nil))
         case .failure(let e): return .failure(bad(e.message))
         }
     }

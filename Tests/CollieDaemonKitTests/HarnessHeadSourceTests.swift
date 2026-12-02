@@ -96,7 +96,8 @@ private func withHeadRig(_ body: (Rig) async throws -> Void) async throws {
 
     @Test func aHeadWithAHarnessApplies() async throws {
         try await withHeadRig { r in
-            #expect(try await r.mode(r.s) == "block")
+            let m = try await r.mode(r.s)
+            #expect(m == "block")
             #expect(r.noPins())
         }
     }

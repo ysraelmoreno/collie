@@ -34,8 +34,8 @@ public enum HarnessInitCLI {
         do { try write(data, root) } catch { err(error.message); return 1 }
         var lines = [tr("harness '\(preset)' gravada em \(root.appendingPathComponent(ProjectWorkConfig.fileName).path).",
                         "harness '\(preset)' written to \(root.appendingPathComponent(ProjectWorkConfig.fileName).path)."),
-                     tr("Ela vale depois do commit: commite collie-work.json e rode `harness adopt` no app para fixar a linha de base (a hb1 ignora um HEAD mais frouxo).",
-                        "It applies after the commit: commit collie-work.json and run `harness adopt` in the app to pin the baseline (hb1 ignores a looser HEAD).")]
+                     tr("Commite collie-work.json: ele vale a partir do commit.",
+                        "Commit collie-work.json: it applies from that commit on.")]
         if preset == "semgrep", !FileManager.default.fileExists(atPath: root.appendingPathComponent(".semgrep.yml").path) {
             lines.append(tr("aviso: não há .semgrep.yml na raiz; o commit vai falhar até as regras existirem",
                             "warning: there is no .semgrep.yml at the root; commits will fail until the rules exist"))

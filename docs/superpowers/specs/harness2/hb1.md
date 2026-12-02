@@ -1,5 +1,7 @@
 # hb1: o agente não afrouxa a própria regra (B1 da revisão `rev-h`)
 
+> **Substituída pela ha-2/ha-3** (`docs/superpowers/specs/harness-adopt/`): a harness vale pelo commit no HEAD do worktree; `harness adopt`, `HarnessPin` e `harness-pins/` foram removidos. O texto abaixo é histórico.
+
 Onda h2 (achados da revisão `rev-h` da onda h; leia `docs/superpowers/specs/harness/design.md`, `h1`–`h6.md` e `spike-report.md`). Sem relógio real nem sleep; só `swift test --filter`. Código em `Sources/CollieCore/HarnessMatcher.swift`, `HarnessLexer.swift` e `Sources/CollieDaemonKit/Harness*.swift`. Check: `scripts/check-harness2.sh hb1` (não o altere).
 
 ## O problema (bloqueador)

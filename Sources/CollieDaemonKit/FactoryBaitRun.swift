@@ -33,7 +33,7 @@ enum FactoryBaitRun {
             throw ProtocolError(code: .invalidArgs, message: tr("--timeout precisa ser de \(timeouts.lowerBound) a \(timeouts.upperBound) segundos", "--timeout must be \(timeouts.lowerBound) to \(timeouts.upperBound) seconds"))
         }
         if let base, base.range(of: "^[0-9a-f]{7,64}$", options: .regularExpression) == nil {
-            throw ProtocolError(code: .invalidArgs, message: tr("a base adotada '\(base)' não é um sha", "the adopted base '\(base)' is not a sha"))
+            throw ProtocolError(code: .invalidArgs, message: tr("a base '\(base)' não é um sha", "the base '\(base)' is not a sha"))
         }
         let folderURL = collieRoot.appendingPathComponent(folder)
         let copy = folderURL.appendingPathComponent(UUID().uuidString)
@@ -45,7 +45,7 @@ enum FactoryBaitRun {
         guard c.status == 0 else { throw ProtocolError(code: .internal, message: tr("git clone da cópia falhou: \(RerailText.clean(String(c.stderr.prefix(300)), max: 300))", "git clone of the copy failed: \(RerailText.clean(String(c.stderr.prefix(300)), max: 300))")) }
         if let base {
             let co = try await git(["checkout", "--quiet", "--detach", base], copy)
-            guard co.status == 0 else { throw ProtocolError(code: .invalidArgs, message: tr("a base adotada \(base.prefix(7)) não sai na cópia (\(RerailText.clean(String(co.stderr.prefix(300)), max: 300))); nada rodou", "the adopted base \(base.prefix(7)) does not check out in the copy (\(RerailText.clean(String(co.stderr.prefix(300)), max: 300))); nothing ran")) }
+            guard co.status == 0 else { throw ProtocolError(code: .invalidArgs, message: tr("a base \(base.prefix(7)) não sai na cópia (\(RerailText.clean(String(co.stderr.prefix(300)), max: 300))); nada rodou", "the base \(base.prefix(7)) does not check out in the copy (\(RerailText.clean(String(co.stderr.prefix(300)), max: 300))); nothing ran")) }
         }
         let bait = try find(id, root: copy)
         guard bait.expect == .checkFail else {

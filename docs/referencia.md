@@ -865,7 +865,8 @@ registrada no stderr na partida). Sem a flag o `collied` sempre sandboxa, em qua
 
 Checks e guardrails para o desenvolvimento **fora** de um laço (Claude, Cursor e o próprio dev), definidos pelo dono na
 chave `harness` do `collie-work.json`. Valem só da versão **commitada** em HEAD: um agente não afrouxa a regra editando o
-arquivo na mesma sessão. Leitor estrito (campo desconhecido, modo inválido, timeout fora de 1 a 600 ou regra a mais são
+arquivo na mesma sessão. Vale o commit no HEAD do worktree do terminal (ha-2/ha-3): commitar muda a regra na hora,
+mais frouxa ou não; não há `harness adopt` nem linha de base (pins) fora do worktree. Leitor estrito (campo desconhecido, modo inválido, timeout fora de 1 a 600 ou regra a mais são
 erro). Sem a chave, nada muda.
 
 ```json

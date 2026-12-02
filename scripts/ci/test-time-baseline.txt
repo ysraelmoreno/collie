@@ -321,7 +321,6 @@ test-timelimit Tests/CollieDaemonKitTests/BayCardCommandsTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/BayCommandsTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/BayDecisionFlowTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/BayDropSafetyTests.swift 1
-test-timelimit Tests/CollieDaemonKitTests/BayHarnessPinTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/BayHoldClientDeathTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/BayIdentityGitTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/BayIdentityTests.swift 1

@@ -151,7 +151,6 @@ extension CommandRouter {
         guard let sha else { return (nil, nil) }
         switch loaded {
         case .file(let c): return ((sha, .success(c?.harness)), nil)
-        case .pinned(let c, let w): return ((sha, .success(c.harness)), w)
         case .unreadable(let m): return ((sha, .failure(ProtocolError(code: .invalidArgs, message: RerailText.clean(m, max: 300)))), nil)
         }
     }

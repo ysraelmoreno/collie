@@ -4,12 +4,10 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
-/// hc13 (docs/superpowers/specs/harness3/hc13.md, N7 and N8 of rev-h3): the pin keeps the protected files' blobs (only
-/// `harness.adopt` moves them); a protected file equal to the tip of the paddock's base branch only warns (the owner
-/// changed the base), and no message then says to restore it; the turn's state and the `treeHash` do not trust `stat`.
+/// hc13 (docs/superpowers/specs/harness3/hc13.md, N7 and N8 of rev-h3), without the pin since ha-3: a protected file
+/// equal to the tip of the paddock's base branch is not the agent's change, and no message then says to restore it; the
+/// turn's state and the `treeHash` do not trust `stat`.
 /// Real git in temporary repositories; fake runners where no daemon; no clock.
-
-private let work = #"{ "version": 1, "gate": "true", "harness": { "guardrails": { "protect": ["scripts/ci/**"] } } }"#
 
 private func harness(mode: HarnessConfig.Mode = .block) -> HarnessConfig {
     var h = HarnessConfig()
@@ -51,19 +49,16 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
     return await HarnessProtect.outcome(baseline: pin, accepted: t.map { [$0] } ?? [], config: harness(), root: repo, git: g)
 }
 
-@Suite struct HarnessPinBlobsTests {
+@Suite struct HarnessProtectBlobsTests {
     // MARK: the base moved (N7)
 
-    @Test func theOwnersChangeInTheBaseOnlyWarns() async throws {
+    @Test func theOwnersChangeInTheBaseIsNotTheAgents() async throws {
         let (repo, pin) = try await protectedRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
         try write("exit 0\n", "scripts/ci/lint.sh", in: repo)
         try await git(["commit", "-qam", "owner"], repo)   // main's tip has it now; the pin still the old blob
         let o = try await outcome(repo, pin)
         #expect(o == HarnessProtect.Outcome(changed: [], baseMoved: ["scripts/ci/lint.sh"]))
-        let m = HarnessProtect.baseMovedMessage(o.baseMoved)
-        #expect(m?.contains("harness.adopt") == true && m?.contains("scripts/ci/lint.sh") == true)
-        noRestore(m)
         #expect(HarnessProtect.message(o.changed) == nil)
     }
 
@@ -79,7 +74,7 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
         #expect(try await outcome(repo, pin, tip: nil).changed == ["scripts/ci/lint.sh"])
     }
 
-    @Test func aFileTheOwnerDeletedOrAddedInTheBaseOnlyWarnsToo() async throws {
+    @Test func aFileTheOwnerDeletedOrAddedInTheBaseIsNotTheAgentsEither() async throws {
         let (repo, pin) = try await protectedRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
         try await git(["rm", "-q", "scripts/ci/lint.sh"], repo)
@@ -94,7 +89,7 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
     }
 
     @Test func theStopDoesNotBlockOnTheBaseMovingAndNeverSaysRestore() async throws {
-        let notice = HarnessProtect.baseMovedMessage(["scripts/ci/lint.sh"])
+        let notice: String? = "aviso: a base mudou (scripts/ci/lint.sh)"
         for mode in [HarnessConfig.Mode.block, .ask, .advisory] {
             var s = HarnessHook.Session()
             let r = await HarnessHook.stop(payload: try stopPayload(), loaded: loaded(harness(mode: mode)), loopRunning: false, files: [],
@@ -110,33 +105,6 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
                                        session: &s, protectChanged: ["scripts/ci/gate.sh"], protectNotice: notice, run: passing)
         guard case .block(let m) = r else { Issue.record("\(r)"); return }
         #expect(m.contains("arquivo protegido alterado: scripts/ci/gate.sh") && m.contains("a base mudou"))
-    }
-
-    @Test func noFilesNoWarning() {
-        #expect(HarnessProtect.baseMovedMessage([]) == nil)
-        let many = HarnessProtect.baseMovedMessage((0..<12).map { "scripts/ci/\($0).sh" })
-        #expect(many?.contains("e mais 2") == true)
-        noRestore(many)
-    }
-
-    // MARK: the pin's blobs
-
-    @Test func adoptByTheAdminMovesTheBlobsTheAgentCannot() async throws {
-        try await paddockRig { r in
-            _ = try await r.check()
-            let before = r.pin()?.blobs
-            try await r.ownerChangesLint()
-            try await git(["merge", "-q", "--ff-only", r.base], r.dir)
-            let byTerminal = try await send(r.p, Request(id: "a", terminalId: r.t.0, token: r.t.1, command: "harness.adopt",
-                                                         args: ["paddock": .string(r.paddock.id.uuidString)]))
-            #expect(!byTerminal.ok && byTerminal.error?.code == .unauthorized, "\(byTerminal)")
-            #expect(r.pin()?.blobs == before)
-            let a = try await send(r.p, Request(id: "a", token: r.d.adminToken, command: "harness.adopt", args: ["paddock": .string(r.paddock.id.uuidString)]))
-            #expect(a.ok, "\(a)")
-            #expect(r.pin()?.blobs != before && r.pin()?.blobs?["scripts/ci/lint.sh"] != nil)
-            let clean = try await r.check()
-            #expect(clean.passed && !clean.output.contains("a base mudou") && !clean.output.contains("arquivo protegido"), "\(clean.output)")
-        }
     }
 
     // MARK: the turn's state does not trust `stat` (N8)
@@ -170,42 +138,5 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
         for c in ["git config --get core.checkStat", "git config -l", "git status"] {
             #expect(HarnessMatcher.evaluate(command: c, config: HarnessConfig(), checkPassed: { _ in false }) == .allow, "\(c)")
         }
-    }
-}
-
-// MARK: - a daemon, a paddock off `main`, a shell terminal in it
-
-private struct PaddockRig {
-    let repo: URL, d: Daemon, p: Paths, paddock: Paddock, t: (String, String)
-    var dir: URL { URL(fileURLWithPath: paddock.path) }
-    var base: String { paddock.baseBranch }
-    func check() async throws -> (passed: Bool, output: String) {
-        let r = try await send(p, Request(id: "c", terminalId: t.0, token: t.1, command: "harness.check", args: ["name": .string("gate")]), timeoutSeconds: 60)
-        guard r.ok, case .object(let o)? = r.result, case .bool(let ok)? = o["passed"], case .string(let out)? = o["output"] else {
-            throw ProtocolError(code: .internal, message: "\(r)")
-        }
-        return (ok, out)
-    }
-    func pin() -> HarnessPin.Pin? { HarnessPin.load(HarnessPin.file(paddock.id.uuidString, daemonRoot: p.root)) }
-    /// The owner commits a legitimate change to `scripts/ci/lint.sh` on the base branch (the main checkout).
-    func ownerChangesLint() async throws {
-        try write("exit 0\n", "scripts/ci/lint.sh", in: repo)
-        try await git(["commit", "-qam", "owner: lint"], repo)
-    }
-}
-
-private func paddockRig(_ body: (PaddockRig) async throws -> Void) async throws {
-    let repo = try await makeRepo()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    try write("exit 1\n", "scripts/ci/lint.sh", in: repo)
-    try await commit("collie-work.json", work, in: repo)
-    try await withDaemon { d, p in
-        let c = try await send(p, Request(id: "a", token: d.adminToken, command: "paddock.create", args: ["name": .string("p"), "repo": .string(repo.path)]))
-        #expect(c.ok, "\(c)")
-        let paddock = try #require(await d.router.ws.paddocks.first(where: { $0.name == "p" }))
-        let s = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
-                                          args: ["name": .string("W"), "preset": .string("shell"), "paddock": .string("p")]))
-        guard case .object(let o)? = s.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(s)") }
-        try await body(PaddockRig(repo: repo, d: d, p: p, paddock: paddock, t: (id, try await tokenOf(d, id))))
     }
 }

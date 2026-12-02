@@ -142,7 +142,7 @@ private func tempRoot() throws -> URL {
         try Data(base.utf8).write(to: file)
         var outs: [String] = []
         let code = HarnessInitCLI.run(args: ["preset": .string("estrito")], cwd: root.path, env: [:], out: { outs.append($0) }, err: { Issue.record("\($0)") })
-        #expect(code == 0 && outs.joined().contains("adopt"))
+        #expect(code == 0 && outs.joined().contains("a partir do commit") && !outs.joined().contains("adopt"))
         let h = try harness(try Data(contentsOf: file))
         #expect(h.commit?.run == "gate")
         let left = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".tmp") }

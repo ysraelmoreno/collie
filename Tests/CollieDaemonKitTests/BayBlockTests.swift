@@ -64,11 +64,6 @@ private struct Repo {
         return Bay(name: "a", paddockId: paddock.id, branch: "collie/bay/a", base: try await git(paddockDir, "rev-parse", "HEAD"),
                      path: dir.path, createdAt: Date())
     }
-    /// The paddock's base (its pin) as `text`, read at the paddock's HEAD.
-    func pin(_ text: String) async throws {
-        HarnessPin.save(HarnessPin.Pin(head: try await git(paddockDir, "rev-parse", "HEAD"), data: Data(text.utf8)),
-                        to: HarnessPin.file(paddock.id.uuidString, daemonRoot: daemon))
-    }
     func gates(_ a: Bay, base: LandBase = .open) async -> BayBlock? {
         await BayLand.gates(bay: a, paddock: paddock, rules: LandRules(base: base), daemonRoot: daemon)
     }
@@ -112,14 +107,12 @@ private let somePrecheck = BayPrecheck(baseCommit: String(repeating: "b", count:
 
     @Test func aRuleOnlyOnTheBaysBranchDoesNotCount() async throws {
         let r = try await Repo.make(otherHarness); defer { r.remove() }
-        try await r.pin(otherHarness)
         let b = await r.gates(try await r.bay(file: deny("block")))
         #expect(b == nil)
     }
 
     @Test func theBayDoesNotRemoveThePaddocksRule() async throws {
         let r = try await Repo.make(deny("block")); defer { r.remove() }
-        try await r.pin(deny("block"))
         let b = await r.gates(try await r.bay(file: noHarness))
         #expect(b?.kind == .harness)
     }

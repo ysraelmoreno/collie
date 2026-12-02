@@ -243,7 +243,7 @@ func pinStrings(_ v: JSONValue?) -> [String] {
         #expect(!spec.exposedToMCP)
         try await withPinRig(land(strict)) { r in
             let hash = JSONValue.string(LandPinInput(land: LandRules(auto: LandAuto(maxFiles: 5, maxLines: 100, denyPaths: ["secret/**"], allowPaths: bayFlowAllow)), smoke: "echo smoke").hash)
-            for cmd in ["paddock.status", "harness.adopt"] {
+            for cmd in ["paddock.status"] {
                 _ = try await r.asTerminal(cmd, ["name": .string("p"), "autoPin": hash, "auto-pin": hash, "paddock": .string(r.paddock.id.uuidString)])
             }
             #expect(await r.pin == nil)

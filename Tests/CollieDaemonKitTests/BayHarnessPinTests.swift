@@ -97,10 +97,6 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
         #expect(HarnessPin.key(t, root: root) == a.uuidString)
     }
 
-
-
-
-
     @Test func adoptWithTheBayFlagSwapsOnlyTheBays() async throws {
         try await withRig { r in
             #expect(try await r.mode(r.s) == "block")
@@ -128,8 +124,5 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
             #expect(try await r.mode(w) == "block")
         }
     }
-
-
-
 
 }

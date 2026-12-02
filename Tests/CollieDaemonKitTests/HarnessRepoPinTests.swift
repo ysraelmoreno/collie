@@ -66,12 +66,6 @@ private func rig(_ text: String = base, _ body: (Rig) async throws -> Void) asyn
 }
 
 @Suite struct HarnessRepoPinTests {
-
-
-
-
-
-
     @Test func twoRepositoriesDoNotShareABase() async throws {
         try await rig { r in
             try await r.pinRepo()

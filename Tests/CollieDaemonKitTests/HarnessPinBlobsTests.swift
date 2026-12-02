@@ -121,8 +121,6 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
 
     // MARK: the pin's blobs
 
-
-
     @Test func adoptByTheAdminMovesTheBlobsTheAgentCannot() async throws {
         try await paddockRig { r in
             _ = try await r.check()

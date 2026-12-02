@@ -124,7 +124,6 @@ private let somePrecheck = BayPrecheck(baseCommit: String(repeating: "b", count:
         #expect(b?.kind == .harness)
     }
 
-
     @Test func aProtectedBaseIsBaseProtegida() async throws {
         let r = try await Repo.make(noHarness); defer { r.remove() }
         let b = await r.gates(try await r.bay(), base: .protected)

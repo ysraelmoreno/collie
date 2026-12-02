@@ -71,10 +71,6 @@ private func explain(_ p: Paths, _ t: (String, String), _ command: String = "git
 @Suite struct HarnessPinTests {
     // MARK: pure
 
-
-
-
-
     @Test func strictnessComparesRulesModesAndNamedChecks() throws {
         let gate = #"{ "version": 1, "gate": "make check", "harness": { "commit": { "run": "gate", "mode": "block" } } }"#
         #expect(try cfg(gate).isAtLeastAsStrict(as: cfg(gate)))
@@ -105,3 +101,4 @@ private func explain(_ p: Paths, _ t: (String, String), _ command: String = "git
 
     // MARK: the daemon
 
+}

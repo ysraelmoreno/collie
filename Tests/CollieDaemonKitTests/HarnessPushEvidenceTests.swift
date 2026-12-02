@@ -190,7 +190,6 @@ private func line(_ ref: String, _ sha: String) -> String { "\(ref) \(sha) \(ref
         }
     }
 
-
     // MARK: a commit in the same line
 
     @Test func aCommitBeforeThePushInTheSameLineAsksForTheCheckAfterIt() async throws {

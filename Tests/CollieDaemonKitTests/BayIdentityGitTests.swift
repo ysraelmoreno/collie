@@ -187,8 +187,6 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
         #expect(reopened(off) && !reopened(open))
     }
 
-
-
     @Test func baitRunFromAnAgentTerminalRefused() async throws {
         try await withRig { r in
             do {

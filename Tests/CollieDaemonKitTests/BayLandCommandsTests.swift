@@ -196,6 +196,36 @@ private let somePrecheck = BayPrecheck(baseCommit: "b", bayHead: "h", treeHash: 
         }
     }
 
+    /// bl-2: the refusal names the paddock's committed collie-work.json and its branch, the minimal rule and the
+    /// guardrails note; the list's `landBlock` says why the land is off (active first, then the missing rule).
+    @Test func landWithoutRuleNamesFileBranchAndShape() async throws {
+        try await withRig(factory: false) { r in
+            let runner = FakeRunner(); await r.use(runner)
+            try await r.makeBay()
+            func block() async throws -> String? {
+                let list = try await r.admin("admin.bay.list")
+                guard case .array(let rows)? = obj(list)["bays"], case .object(let row)? = rows.first,
+                      case .object(let b)? = row["landBlock"], case .string(let k)? = b["kind"] else { return nil }
+                return k
+            }
+            #expect(try await block() == "notReady")
+            try await r.edit { $0.state = .pronto }
+            #expect(try await block() == "noLandRule")
+            let branch = try await GitRunner.run(["rev-parse", "--abbrev-ref", "HEAD"], in: r.f.paddock).stdout
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            for out in [await r.shepherd("bay.land"), try await r.admin("admin.bay.land")] {
+                let m = out.error?.message ?? ""
+                #expect(out.error?.code == .invalidArgs, "\(out)")
+                #expect(m.contains(URL(fileURLWithPath: r.paddock.path).appendingPathComponent("collie-work.json").path), "\(m)")
+                #expect(m.contains("branch \(branch)") && m.contains("commit"))
+                #expect(m.contains(#""land": {"#) && m.contains("factory.guardrails.land"))
+            }
+            #expect(runner.calls == 0 && r.prechecks().isEmpty)
+            try commit("collie-work.json", landConfig, in: r.f.paddock)
+            #expect(try await block() == nil)
+        }
+    }
+
     /// bl-4: a bay merged by hand into the paddock's base: the list says `contained`, `bay land` refuses before the
     /// pre-check (the fake runner never called, no pre-check worktree), the bay's state untouched; its branch gone, the
     /// list still answers (`contained` false).

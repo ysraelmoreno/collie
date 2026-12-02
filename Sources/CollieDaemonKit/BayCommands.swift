@@ -33,7 +33,8 @@ extension CommandRouter {
     }
 
     /// The reply row of `a`: commits past its base, open terminals, and `missing` when its worktree is gone from disk.
-    private func bayRow(_ a: Bay, git: FieldLandHost) async -> JSONValue {
+    /// bl-2: `rule` (the paddock's `landRuleState`) adds `landBlock`, why the land is off now (absent: free).
+    private func bayRow(_ a: Bay, git: FieldLandHost, paddock p: Paddock? = nil, rule: (hasRule: Bool, branch: String)? = nil) async -> JSONValue {
         let range = a.base.isEmpty ? "HEAD..\(a.branch)" : "\(a.base)..\(a.branch)"
         let n = (try? await git.laneGit(["rev-list", "--count", range], in: git.dir)).flatMap { $0.status == 0 ? Int($0.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) : nil }
         var o: [String: JSONValue] = [
@@ -42,8 +43,17 @@ extension CommandRouter {
             "terminals": .array(bayTerminals(a).map { .string($0.name) }),
         ]
         // bl-4: computed at each read (never stored); a final bay is not asked
+        var contained = false
         if a.state != .aterrissado, a.state != .descartado {
-            o["contained"] = .bool(await BayContained.check(bay: a, git: BayContained.git(git)))
+            contained = await BayContained.check(bay: a, git: BayContained.git(git))
+            o["contained"] = .bool(contained)
+        }
+        // bl-2: only a bay that could land (a final or PR-waiting one has no land button)
+        if let p, let rule, [.ativo, .pronto, .verificando, .bloqueado].contains(a.state),
+           let b = BayLandBlock.reason(state: a.state, hasRule: rule.hasRule, checking: bayLandTasks[a.id] != nil,
+                                       failed: a.blockedReason?.message, commits: n, contained: contained) {
+            o["landBlock"] = .object(["kind": .string(b.kind), "short": .string(b.short),
+                                      "message": .string(b.message(paddockPath: p.path, branch: rule.branch))])
         }
         if let b = a.blockedReason { o["blocked"] = Self.blockedJSON(b) }   // l4-15: also a final bay's repair warning
         if let p = a.precheck {
@@ -171,7 +181,8 @@ extension CommandRouter {
         let op = r.command.hasPrefix("admin.") ? String(r.command.dropFirst("admin.".count)) : r.command
         if op == "bay.list" {
             var rows: [JSONValue] = []
-            for a in ws.bays where a.paddockId == p.id { rows.append(await bayRow(a, git: git)) }
+            let rule = await landRuleState(p)
+            for a in ws.bays where a.paddockId == p.id { rows.append(await bayRow(a, git: git, paddock: p, rule: rule)) }
             return .object(["bays": .array(rows)])
         }
         let name = try need(r, "name")
@@ -187,7 +198,7 @@ extension CommandRouter {
             guard let a = ws.bays.first(where: { $0.paddockId == p.id && $0.name == name }) else {
                 throw ProtocolError(code: .notFound, message: "nenhuma baia '\(name)' neste cercado")
             }
-            return .object(["bay": await bayRow(a, git: git)])
+            return .object(["bay": await bayRow(a, git: git, paddock: p, rule: await landRuleState(p))])
         case "bay.drop":
             guard let a = ws.bays.first(where: { $0.paddockId == p.id && $0.name == name }) else {
                 throw ProtocolError(code: .notFound, message: "nenhuma baia '\(name)' neste cercado")

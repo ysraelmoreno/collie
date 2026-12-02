@@ -609,6 +609,12 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 public struct BayInfo: Sendable, Equatable {
     public var name: String, branch: String, state: Bay.State, commits: Int?, terminals: [String], missing: Bool
     public var contained = false
+    /// bl-2: why its land is off (the daemon's `landBlock`): `short` under the button, `message` its help; nil: free.
+    public var landBlock: (short: String, message: String)? {
+        get { landShort.map { ($0, landMessage ?? $0) } }
+        set { landShort = newValue?.short; landMessage = newValue?.message }
+    }
+    private var landShort: String?, landMessage: String?
     public init(name: String, branch: String, state: Bay.State, commits: Int?, terminals: [String], missing: Bool, contained: Bool = false) {
         self.name = name; self.branch = branch; self.state = state; self.commits = commits; self.terminals = terminals; self.missing = missing
         self.contained = contained
@@ -627,6 +633,10 @@ public struct BayInfo: Sendable, Equatable {
         if case .array(let ts)? = o["terminals"] { terminals = ts.compactMap { if case .string(let x) = $0 { return x }; return nil } } else { terminals = [] }
         missing = o["missing"] == .bool(true)
         contained = o["contained"] == .bool(true)
+        if case .object(let b)? = o["landBlock"], case .string(let sh)? = b["short"] {
+            landShort = sh
+            if case .string(let m)? = b["message"] { landMessage = m }
+        }
     }
     /// The rows of an `bay.list` reply (`{"bays": [...]}`).
     public static func rows(_ v: JSONValue?) -> [BayInfo] {

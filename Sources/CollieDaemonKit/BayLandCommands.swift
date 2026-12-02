@@ -113,6 +113,21 @@ extension CommandRouter {
         return try await bayLandCommand("bay.land", now, paddock: p, by: nil, owner: true, approved: d.bayHead)
     }
 
+    /// bl-2: the branch the land rule is read from: the one checked out in the paddock (`BayLandConfig` reads its HEAD),
+    /// `baseBranch` when HEAD is detached or unreadable.
+    func landRuleBranch(_ p: Paddock) async -> String {
+        let b = await BayContained.git(fieldGit(p))(["rev-parse", "--abbrev-ref", BayContained.baseTip])?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return b.isEmpty || b == "HEAD" ? p.baseBranch : b
+    }
+
+    /// bl-2: whether the paddock's committed base has `factory.land`, and its branch, for `bay.list`'s `landBlock`.
+    /// ponytail: a file that does not parse counts as a rule: the land itself says what is wrong with it.
+    func landRuleState(_ p: Paddock) async -> (hasRule: Bool, branch: String) {
+        let has = if case .success(let c) = await BayLandConfig.load(paddock: p) { c.input != nil } else { true }
+        return (has, await landRuleBranch(p))
+    }
+
     private func bayHead(_ a: Bay, paddock p: Paddock) async -> String? {
         let git = fieldGit(p)
         return (try? await git.laneGit(["rev-parse", "--verify", "\(a.branch)^{commit}"], in: git.dir))
@@ -273,8 +288,7 @@ extension CommandRouter {
         case .failure(let e): throw e
         }
         guard let input = land.input else {
-            throw landError(tr("landing validado desligado: acrescente `factory.land` ao collie-work.json do cercado",
-                               "validated landing is off: add `factory.land` to the paddock's collie-work.json"))
+            throw landError(BayLandBlock.noLandRuleMessage(paddockPath: p.path, branch: await landRuleBranch(p)))   // bl-2
         }
         let rules = input.land
         if a.state == .ativo { moveBay(id, .pronto) }   // design: `ativo → pronto` implicit when the owner asks to land

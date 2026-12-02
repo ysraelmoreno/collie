@@ -53,6 +53,9 @@ enum BayBar {
         var facts: [String] = []
         var actions: [BayAction] = []
         var waiting = false
+        /// bl-2: why `land` is off, from the daemon (`BayInfo.landBlock`): `short` under the button, `help` its tooltip.
+        var landReason: String?
+        var landHelp: String?
         /// `.todos` / `.base`: the prototype's line of what that tab is.
         var tip: String?
     }
@@ -73,7 +76,8 @@ enum BayBar {
         if contained { facts.append(BayInfo.containedHint) }
         return Bar(name: bay.name, branch: bay.branch, state: bay.state, label: contained ? BayInfo.containedLabel : nil,
                    chip: contained ? .ok : bay.card.chip, facts: facts, actions: contained ? order.filter { $0 != .land } : order,
-                   waiting: BayNeeds.waiting(bay: bay, terminals: mine, badges: badges, pending: pending))
+                   waiting: BayNeeds.waiting(bay: bay, terminals: mine, badges: badges, pending: pending),
+                   landReason: info?.landBlock?.short, landHelp: info?.landBlock?.message)
     }
 
     /// The bar of `.todos` and `.base`: a title and the prototype's tip, never a bay action. nil for a bay tab.
@@ -141,10 +145,19 @@ struct BayBarView: View {
         if let a = bay {
             ForEach(b.actions) { act in
                 let armed = act == .discard && actions.armed == a.id
-                Button(armed ? tr("Confirmar descarte", "Confirm discard") : act.title, role: act.destructive ? .destructive : nil) {
-                    notice = actions.perform(act, on: a)
+                // bl-2: the land's reason from the daemon, short under the button and whole in its help
+                let reason = act == .land ? b.landReason : nil
+                VStack(spacing: 0) {
+                    Button(armed ? tr("Confirmar descarte", "Confirm discard") : act.title, role: act.destructive ? .destructive : nil) {
+                        notice = actions.perform(act, on: a)
+                    }
+                    .controlSize(.small).disabled(!act.enabled(state: a.state))
+                    .help((act == .land ? b.landHelp : nil) ?? act.hint(state: a.state) ?? act.title)
+                    if let reason {
+                        Text(reason).font(.collieUI(9)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.tail)
+                            .frame(maxWidth: 220)
+                    }
                 }
-                .controlSize(.small).disabled(!act.enabled(state: a.state)).help(act.hint(state: a.state) ?? act.title)
             }
         }
     }

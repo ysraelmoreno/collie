@@ -46,9 +46,9 @@ enum BayLand {
 
     /// l4-5/l4-7: the gates in front of a pre-check and of the queue, in this order: `harness` (the paddock's effective
     /// harness, its committed HEAD, never the bay's, refuses the synthetic `collie bay land <name>` in `block` or `ask`: the land
-    /// cannot ask) and `base-protegida`. `daemonRoot` is where the pins live (`config.paths.root`). nil: free.
-    static func gates(bay: Bay, paddock: Paddock, rules: LandRules, daemonRoot: URL) async -> BayBlock? {
-        if let h = await paddockHarness(paddock, daemonRoot: daemonRoot) {
+    /// cannot ask) and `base-protegida`. nil: free.
+    static func gates(bay: Bay, paddock: Paddock, rules: LandRules) async -> BayBlock? {
+        if let h = await paddockHarness(paddock) {
             // ponytail: an advisory verdict lets the land through with no note in the reply; add one when the card shows it
             switch HarnessMatcher.evaluate(command: "collie bay land \(bay.name)", config: h, root: paddock.path, cwd: paddock.path,
                                            checkPassed: { _ in false }) {
@@ -73,7 +73,7 @@ enum BayLand {
 
     /// ha-2: the harness that judges a bay's land is the destination paddock's committed HEAD, never the bay's own (a bay
     /// does not loosen the rule that judges it). Read only; no pin.
-    static func paddockHarness(_ p: Paddock, daemonRoot: URL) async -> HarnessConfig? {
+    static func paddockHarness(_ p: Paddock) async -> HarnessConfig? {
         await CommandRouter.harnessHead(root: URL(fileURLWithPath: p.path)).loaded.config?.harness
     }
 
@@ -89,7 +89,7 @@ enum BayLand {
                      now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                      nap: @escaping @Sendable (Duration) async -> Void = { await WorkLoop.nap($0) }) async -> Outcome {
         guard rules.mode != .pr, precheck.mode != .pr else { return .failed("internal: mode pr does not land here") }
-        if let b = await gates(bay: bay, paddock: paddock, rules: rules, daemonRoot: daemonRoot) { return .blocked(b) }
+        if let b = await gates(bay: bay, paddock: paddock, rules: rules) { return .blocked(b) }
         let deadline = now() + wait
         // ponytail: polled, not a strict FIFO (two contenders behave the same); a queue of tickets if many ever wait
         while !(await integrators.beginBayLanding(paddock: paddock.id)) {
@@ -525,7 +525,7 @@ enum BayLandFlow {
         }
         guard let input = config.input else { return .end(.failed(tr("a base não tem factory.land", "the base has no factory.land"))) }
         let rules = input.land
-        if let b = await BayLand.gates(bay: bay, paddock: paddock, rules: rules, daemonRoot: daemonRoot) { return .end(.blocked(b)) }
+        if let b = await BayLand.gates(bay: bay, paddock: paddock, rules: rules) { return .end(.blocked(b)) }
         switch await BayPrecheckRunner.run(bay: bay, paddock: paddock, rules: rules, baseCommit: config.baseCommit,
                                              runner: runner, host: host, now: date) {
         case .green(let g, _): return .green(input, g)

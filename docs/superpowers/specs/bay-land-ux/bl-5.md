@@ -17,4 +17,4 @@ Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a su
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam; nenhum `Task.sleep`/`waitFor(`/`sleep` novo.
 
 ## Resultado
-(o laco preenche)
+Feito (cd80ee44). `BayLandBlock.contained(String)` e a primeira causa em qualquer estado nao-terminal; texto pt "o trabalho dessa baia ja esta em <base>" / en "this bay's work is already in <base>", com o branch de `BayContained.branch` (`rev-parse --abbrev-ref HEAD` do paddock; `HEAD` se destacado). Decisao: `reason` mantem `contained: Bool` e ganha `base: String = "HEAD"`. `FactoryBaitRun.baitBase(root:bays:paddocks:)`: root = worktree de uma baia -> HEAD do paddock dono (`Bay.paddockId`); fora de baia, igual. Removidos `daemonRoot` de `baitBase`/`BayLand.gates`/`paddockHarness` (e o comentario dos pins) e `HarnessProtect.Outcome.baseMoved` (so testes liam). Suite `BayLandFixesTests` (6 testes); `check-bay-land-ux.sh` bl-5/bl-2/bl-4, lint e arquitetura passam. Memoria: `collie memory search` (bl-5, bay-land-ux, bayland*, baycontained*) sem resultados, nada citado.

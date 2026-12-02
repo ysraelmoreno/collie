@@ -3,18 +3,23 @@ import Foundation
 /// bl-2: why a bay's land is off, computed by the daemon (`bay.list`'s `landBlock`) and shown by the app under the
 /// disabled button. Pure: `reason` takes what the daemon already knows of the bay; nil: nothing in the way.
 public enum BayLandBlock: Sendable, Equatable {
-    case notReady, noLandRule, precheckPending, precheckFailed(String), empty, contained
+    case notReady, noLandRule, precheckPending, precheckFailed(String), empty
+    /// bl-4/bl-5: the bay's work is already in the base; the value is the branch the detection used (the paddock's HEAD:
+    /// its branch name, `HEAD` when detached).
+    case contained(String)
 
-    /// The first cause that holds, in this fixed order. `checking`: a land flow of the bay is running; `failed`: the
-    /// block's line of a `bloqueado` bay; `commits` nil: git could not count (not empty).
+    /// The first cause that holds, in this fixed order: `.contained`, `.notReady`, `.noLandRule`, `.precheckPending`,
+    /// `.precheckFailed`, `.empty`. bl-5: a contained bay is contained in any non-final state (a `bloqueado` one merged by
+    /// hand says so, not "the pre-check failed"). `checking`: a land flow of the bay is running; `failed`: the block's line
+    /// of a `bloqueado` bay; `commits` nil: git could not count (not empty); `base`: the branch the containment used.
     public static func reason(state: Bay.State, hasRule: Bool, checking: Bool = false, failed: String? = nil,
-                              commits: Int? = nil, contained: Bool = false) -> BayLandBlock? {
+                              commits: Int? = nil, contained: Bool = false, base: String = "HEAD") -> BayLandBlock? {
+        if contained { return .contained(base) }
         if state == .ativo { return .notReady }
         if !hasRule { return .noLandRule }
         if checking || state == .verificando { return .precheckPending }
         if state == .bloqueado { return .precheckFailed(failed ?? "") }
         if commits == 0 { return .empty }
-        if contained { return .contained }
         return nil
     }
 
@@ -40,7 +45,7 @@ public enum BayLandBlock: Sendable, Equatable {
         case .precheckFailed(let m): m.isEmpty ? tr("a pré-verificação falhou", "the pre-check failed")
                                                : tr("a pré-verificação falhou: \(m)", "the pre-check failed: \(m)")
         case .empty: tr("nenhum commit da baia sobre a base", "no bay commit over the base")
-        case .contained: tr("o trabalho da baia já está na base", "the bay's work is already in the base")
+        case .contained(let base): tr("o trabalho dessa baia já está em \(base)", "this bay's work is already in \(base)")
         }
     }
 

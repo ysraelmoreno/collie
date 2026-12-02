@@ -117,9 +117,15 @@ enum FactoryBaitRun {
     }
 
     /// ha-2: the commit a bait run copies: the committed HEAD of `root` (the paddock's worktree or the main checkout),
-    /// the harness in force there. nil: no HEAD (the clone's own). `daemonRoot` unused until ha-3 drops it.
-    static func baitBase(root: URL, daemonRoot: URL) async throws(ProtocolError) -> String? {
-        await CommandRouter.harnessHead(root: root).sha
+    /// the harness in force there. bl-5: a `root` that is a bay's worktree (one of `bays`) copies its owning paddock's HEAD
+    /// instead: a bay does not loosen the rule that judges the baits. nil: no HEAD (the clone's own).
+    static func baitBase(root: URL, bays: [Bay] = [], paddocks: [Paddock] = []) async -> String? {
+        let r = SignedAppCheck.realPath(root)
+        if let a = bays.first(where: { SignedAppCheck.realPath(URL(fileURLWithPath: $0.path)) == r }),
+           let p = paddocks.first(where: { $0.id == a.paddockId }) {
+            return await CommandRouter.harnessHead(root: URL(fileURLWithPath: p.path)).sha
+        }
+        return await CommandRouter.harnessHead(root: root).sha
     }
 
     /// x4: the gate under the strict sandbox profile with the copy as its project, offline (`SandboxInput.offline`): it
@@ -190,7 +196,7 @@ extension CommandRouter {
         guard let cwd = r.cwd else { throw ProtocolError(code: .invalidArgs, message: tr("factory bait run precisa do cwd do pedido", "factory bait run needs the request's cwd")) }
         let root = ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir)
         let timeout = Int(try num(r, "timeout", min: 1, max: Double(FactoryBaitRun.timeouts.upperBound)) ?? Double(FactoryBaitRun.defaultTimeout))
-        let base = try await FactoryBaitRun.baitBase(root: root, daemonRoot: config.paths.root)
+        let base = await FactoryBaitRun.baitBase(root: root, bays: ws.bays, paddocks: ws.paddocks)
         let gate = FactoryBaitRun.sandboxedGate(collieRoot: config.paths.root, home: config.sandboxHome ?? URL(fileURLWithPath: NSHomeDirectory()),
                                                 socket: config.paths.socket, collie: config.collieExecutable, shell: config.shell, user: await loopUserEnv())
         let o = try await FactoryBaitRun.run(id: try need(r, "id"), root: root, collieRoot: config.paths.root, timeout: timeout, base: base, now: { Date() },

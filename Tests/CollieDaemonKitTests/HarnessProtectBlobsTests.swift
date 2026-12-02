@@ -58,7 +58,7 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
         try write("exit 0\n", "scripts/ci/lint.sh", in: repo)
         try await git(["commit", "-qam", "owner"], repo)   // main's tip has it now; the pin still the old blob
         let o = try await outcome(repo, pin)
-        #expect(o == HarnessProtect.Outcome(changed: [], baseMoved: ["scripts/ci/lint.sh"]))
+        #expect(o == HarnessProtect.Outcome(changed: []))
         #expect(HarnessProtect.message(o.changed) == nil)
     }
 
@@ -68,7 +68,7 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
         try write("exit 0\n", "scripts/ci/lint.sh", in: repo)
         try await git(["commit", "-qam", "owner"], repo)
         try write("exit 2\n", "scripts/ci/lint.sh", in: repo)   // neither the pin's nor the base's
-        #expect(try await outcome(repo, pin) == HarnessProtect.Outcome(changed: ["scripts/ci/lint.sh"], baseMoved: []))
+        #expect(try await outcome(repo, pin) == HarnessProtect.Outcome(changed: ["scripts/ci/lint.sh"]))
         // no tip (outside a paddock): the pin alone decides, as before
         try write("exit 0\n", "scripts/ci/lint.sh", in: repo)
         #expect(try await outcome(repo, pin, tip: nil).changed == ["scripts/ci/lint.sh"])
@@ -81,7 +81,7 @@ private func outcome(_ repo: URL, _ pin: [String: String], tip: String? = "main"
         try write("new\n", "scripts/ci/gate.sh", in: repo)
         try await git(["add", "."], repo)
         try await git(["commit", "-qm", "owner"], repo)
-        #expect(try await outcome(repo, pin) == HarnessProtect.Outcome(changed: [], baseMoved: ["scripts/ci/gate.sh", "scripts/ci/lint.sh"]))
+        #expect(try await outcome(repo, pin) == HarnessProtect.Outcome(changed: []))
         // a FIFO in the place of a base file is never "equal to the base"
         try FileManager.default.removeItem(at: repo.appendingPathComponent("scripts/ci/gate.sh"))
         #expect(mkfifo(repo.appendingPathComponent("scripts/ci/gate.sh").path, 0o644) == 0)

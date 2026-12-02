@@ -43,15 +43,16 @@ extension CommandRouter {
             "terminals": .array(bayTerminals(a).map { .string($0.name) }),
         ]
         // bl-4: computed at each read (never stored); a final bay is not asked
-        var contained = false
+        var contained = false, base = BayContained.baseTip
         if a.state != .aterrissado, a.state != .descartado {
             contained = await BayContained.check(bay: a, git: BayContained.git(git))
             o["contained"] = .bool(contained)
+            if contained { base = await BayContained.branch(git: BayContained.git(git)) }   // bl-5: the land reason names it
         }
         // bl-2: only a bay that could land (a final or PR-waiting one has no land button)
         if let p, let rule, [.ativo, .pronto, .verificando, .bloqueado].contains(a.state),
            let b = BayLandBlock.reason(state: a.state, hasRule: rule.hasRule, checking: bayLandTasks[a.id] != nil,
-                                       failed: a.blockedReason?.message, commits: n, contained: contained) {
+                                       failed: a.blockedReason?.message, commits: n, contained: contained, base: base) {
             o["landBlock"] = .object(["kind": .string(b.kind), "short": .string(b.short),
                                       "message": .string(b.message(paddockPath: p.path, branch: rule.branch))])
         }

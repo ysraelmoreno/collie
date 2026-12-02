@@ -42,8 +42,8 @@ private func outcome(_ repo: URL, _ pin: [String: String], base: String, git g: 
     let a = await HarnessProtect.accepted(baseBranch: base, config: harness(), git: g)
     return await HarnessProtect.outcome(baseline: pin, accepted: a, config: harness(), root: repo, git: g)
 }
-private let warned = HarnessProtect.Outcome(changed: [], baseMoved: [lint])
-private let blocked = HarnessProtect.Outcome(changed: [lint], baseMoved: [])
+private let warned = HarnessProtect.Outcome(changed: [])
+private let blocked = HarnessProtect.Outcome(changed: [lint])
 
 @Suite struct HarnessBaseMovedTests {
     // MARK: pasture (empty baseBranch)

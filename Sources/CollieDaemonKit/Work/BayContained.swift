@@ -23,6 +23,12 @@ enum BayContained {
         return await git(["merge-base", "--is-ancestor", ref, baseTip]) != nil
     }
 
+    /// bl-5: the branch `check` compared against, as git names it: the paddock HEAD's branch, `HEAD` when detached or unreadable.
+    static func branch(git: Git) async -> String {
+        let b = await git(["rev-parse", "--abbrev-ref", baseTip])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return b.isEmpty ? baseTip : b
+    }
+
     /// The paddock's base name for the message (`git rev-parse --abbrev-ref HEAD`), "a base" when unreadable.
     static func baseName(git: Git) async -> String {
         let b = await git(["rev-parse", "--abbrev-ref", baseTip])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

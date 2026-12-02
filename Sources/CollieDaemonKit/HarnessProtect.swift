@@ -46,11 +46,10 @@ enum HarnessProtect {
     }
 
     /// hc13: the protected files against the pin's blobs (`baseline`). `changed`: the ones that differ (changed, gone, or
-    /// new); `baseMoved`: the ones that differ from the pin but equal one of the `accepted` maps (hc15: the tip of the
-    /// paddock's base and its merge-base with HEAD, see `accepted(baseBranch:config:git:)`): the owner changed the base,
-    /// so they only warn.
+    /// new), except those equal to one of the `accepted` maps (hc15: the tip of the paddock's base and its merge-base with
+    /// HEAD, see `accepted(baseBranch:config:git:)`): the owner changed the base, so they do not accuse.
     struct Outcome: Equatable, Sendable {
-        var changed: [String] = [], baseMoved: [String] = []
+        var changed: [String] = []
     }
 
     static func outcome(baseline inBase: [String: String], accepted: [[String: String]], config h: HarnessConfig, root: URL,
@@ -81,7 +80,7 @@ enum HarnessProtect {
         }
         let differ = paths.filter { now[$0] != inBase[$0] }
         let moved = differ.filter { p in now[p] != "!" && accepted.contains { $0[p] == now[p] } }
-        return Outcome(changed: differ.subtracting(moved).sorted(), baseMoved: moved.sorted())
+        return Outcome(changed: differ.subtracting(moved).sorted())
     }
 
     /// hc15: the blob maps a protected file may equal and only warn: the tip of the base (`refs/heads/<baseBranch>`, or,
@@ -135,7 +134,7 @@ extension CommandRouter {
     /// loop runs the terminal (the loop has its own gate).
     /// ha-2: the base is the committed HEAD of the terminal's worktree (`root`): a protected file changed in the working
     /// tree accuses, a committed one does not. No pin is read or written. A file equal to the tip of the paddock's base
-    /// branch (or its merge-base with HEAD) stays `baseMoved` (hc15), which no longer gets a message.
+    /// branch (or its merge-base with HEAD) does not accuse (hc15).
     func harnessProtectChanged(_ t: TerminalRecord, root: URL, loaded: HarnessHook.Loaded, loopRunning: Bool) async -> HarnessProtect.Outcome {
         guard !loopRunning, let h = loaded.config?.harness, !h.protect.isEmpty else { return .init() }
         let git = HarnessProtect.git(in: root)

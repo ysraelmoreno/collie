@@ -22,4 +22,21 @@ Sem relogio real nem sleep novo; so `swift test --filter` por nome. **Nao rode `
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam; nenhum `Task.sleep`/`waitFor(`/`sleep` novo (a catraca de testes barra).
 
 ## Resultado
-(o laco preenche)
+Causa confirmada no codigo: `bayRunner` (`BayLandCommands.swift`) rodava o pre-check com o perfil do Pastor
+(`SandboxLaunch.profileFile`), que so grava no projeto dele; o worktree `precheck-<id>` ficava sem escrita e
+`BayPrecheckRunner.body` contava o EPERM do `.build` como `.blocked(.testes)`.
+
+- `BayPrecheckProfile` (`Work/BayPrecheck.swift`): por chamada, o perfil do Pastor + por ultimo
+  `(allow file-write* (subpath "<worktree do pre-check>"))` (aspas de `SandboxProfile.q`, caminho resolvido), gravado 0600
+  em `<root>/sandbox/precheck-<uuid>.sb` e removido ao voltar, lancar ou cancelar. Decisao: estende o perfil ja
+  renderizado do Pastor em vez de reconstruir o `SandboxInput` (grants e modo do terminal nao sao refeitos aqui; no
+  Seatbelt a ultima regra que casa vence).
+- `BayCheckRunner.probeWrite` (padrao `nil` para fakes): `GatedCheckRunner` cria e apaga `.collie-precheck-probe` no
+  worktree pelo mesmo `exec`/perfil. Sonda falhou → `.failed("o pre-check nao consegue gravar em <dir> ... falha de
+  ambiente, nenhum teste rodou")`: baia volta a `pronto`, `bay land` devolve `unavailable`. Falha depois da sonda ok
+  segue `.blocked`. A regra "pre-check nunca roda sem sandbox" ficou.
+- `BayPrecheckEnvTests`: 8 testes (texto do perfil vs perfil real do Pastor, sonda EPERM, testes vermelhos, verde,
+  cancelamento, perfil temporario removido, runner com forma de sandbox, `bay land` deixando a baia `pronto`).
+- `scripts/check-bay-land-ux.sh bl-1`: ok. `scripts/ci/lint.sh` e `check-architecture.sh`: ok.
+- Tentativa 1 falhou por erro de compilacao nos testes (o `error: fatalError` do SwiftPM esconde a causa; rode
+  `swift test --filter` e procure `error:`). Memoria: `collie memory search` nao trouxe nada para bl-1/bay*/precheck.

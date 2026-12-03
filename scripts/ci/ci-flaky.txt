@@ -18,3 +18,4 @@
 ^CollieDaemonKitTests\.DesignCommandTests/ArtifactExportTests/systemTokensShareTheExportDeadline\(\)  # run 46294561690, run 46304310963: export deadline passed
 ^CollieDaemonKitTests\.CorrectionTests/undoPushesRestoredMemory\(\)  # run 46304310963, run 46304339279: restored memory not pushed in time
 ^CollieDaemonKitTests\.DeviceHelperTests/uiAndScreenReadThroughTheHelperWithItsStates\(\)  # run 46287827243, run 46291591412: helper states out of order under load
+^CollieDaemonKitTests\.PushOutputPerfTests/hostileInputStaysLinear\(_:\)  # run 47024801553: growth ratio 41 over 24 under load

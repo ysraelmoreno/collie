@@ -577,9 +577,14 @@ private struct Svc {
         svc = DeviceService(root: dir, runDir: dir, adb: { adb }, helperApk: { URL(fileURLWithPath: "/bundle/collie-helper.apk") }) { _, _, _ in }
     }
     /// The helper up (as the panel's first command starts it), ready.
+    /// p1-2/c12-3: under CI load the first `hello` can fail fast (`fallback`), and `recover` retries only after
+    /// `retrySchedule[0]`; every caller drives the helper, so wait for `ready` here (each poll is the `recover` a device
+    /// command does), or the command reads uiautomator's screen / sends `input` instead of the helper's.
     func ready() async -> DeviceHelper {
         let h = await svc.helper("emulator-5554")
         await h.start(install: true)
+        let isReady = await waitFor(10) { await h.recover(); return await h.state == .ready }
+        if !isReady { Issue.record("helper never ready: \(await h.status); adb: \(adb)") }
         return h
     }
     func run(_ c: String, _ a: [String: JSONValue] = [:]) async throws -> JSONValue {
@@ -605,13 +610,8 @@ extension DeviceHelperTests {
         let srv = try FakeHelper(installed: true); defer { srv.stop() }
         srv.set(nodes: tabsAndPassword)
         let fx = try Svc(srv)
-        let h = await fx.ready()
-        // p1-2: under CI load the first `hello` can fail fast (not by timeout): `fallback`, and `recover` retries only
-        // after `retrySchedule[0]` (2 s). Wait for `ready` (each poll is the `recover` a device command does) before
-        // reading the screen; the status, with the fallback's reason, goes in every message.
-        let isReady = await waitFor(10) { await h.recover(); return await h.state == .ready }
+        let h = await fx.ready()   // waits for `ready` (p1-2)
         let why = "\(await h.status)"
-        try #require(isReady, "helper never ready: \(why); adb: \(fx.adb)")
         let ui = obj(try await fx.run("device.ui", ["timing": .bool(true)]))
         guard case .string(let tree)? = ui["tree"] else { Issue.record("\(ui) \(why)"); await fx.cleanup(); return }
         #expect(tree.contains("[e1] TextView \"Combos\" id=combos (250,1050) clickable"), "\(tree) \(why)")   // the empty root dropped, as uiautomator

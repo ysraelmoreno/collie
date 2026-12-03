@@ -33,9 +33,10 @@ import Foundation
         #expect(s.contains("default 1500"))
     }
 
-    @Test func theJobTimeoutIs75Minutes() throws {
+    @Test func theTestsJobTimeoutIs50Minutes() throws {
         let ci = try Self.read(".github/workflows/ci.yml")
-        #expect(ci.contains("timeout-minutes: 75"))
+        // ci-perf p2-4: one shard per job (build + one 1800 s shard), no longer one 75-minute job running all four
+        #expect(try #require(CIShardJobsTests.job(ci, "tests")).contains("timeout-minutes: 50"))
         #expect(ci.contains("CI_SHARD_TIMEOUT (1800 s here, the"))   // ci-perf p2-3: the job gives 1800, the script default stays 1500
     }
 

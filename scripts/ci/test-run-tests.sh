@@ -242,6 +242,59 @@ echo 1 > "$T/rc-A.S2"; rm -rf "$T/o"; mkdir -p "$T/o/tests.tsv" "$T/o/summary.md
 set +e; OUT="$T/o" "$R" >"$T/stdout" 2>"$T/err"; rc=$?; set -e; rm -f "$T/rc-A.S2"
 [ "$rc" = 1 ] || fail "a failed shard with a failed report exits 1, got $rc"
 
+# p2-4 SHARD_INDEX: one shard per CI job, the same LPT split as a run without it
+printf '' > "$T/skip"; printf '# the quarantine, empty\n' > "$T/flaky"; rm -f "$T"/rc-* "$T"/hang-* "$T"/out-* "$T"/events-*
+printf 'B.Big/t()\nB.a/t()\nB.b/t()\nB.c/t()\nB.d/t()\nB.e/t()\n' > "$T/list"
+printf '# suite\tseconds\ttests\nB.Big\t100\t1\nB.a\t40\t1\nB.b\t30\t1\nB.c\t20\t1\nB.d\t10\t1\nB.e\t5\t1\n' > "$T/dur"
+for s in Big a b c d e; do pass 1 > "$T/out-B.$s"; done; pass 2 > "$T/out-B.e"; pass 2 > "$T/out-B.d"; pass 2 > "$T/out-B.c"
+# (a) without SHARD_INDEX nothing changes: every shard runs, side by side, and the summary says so
+SHARDS=4 run; [ "$rc" = 0 ] || fail "SHARDS=4 without SHARD_INDEX passes: $(cat "$T/err")"
+[ "$(wc -l < "$T/args")" -eq 4 ] || fail "without SHARD_INDEX every shard runs: $(cat "$T/args")"
+grep -q "all shards passed" "$T/stdout" || fail "says all passed: $(cat "$T/stdout")"
+grep -q 'Shards rodados: todos os 4' "$T/o/summary.md" || fail "summary says all shards ran: $(cat "$T/o/summary.md")"
+grep -F 'shard-1.jsonl' "$T/args" > "$T/args-all-1"; cp "$T/o/suites-1.txt" "$T/suites-all-1"
+[ -s "$T/args-all-1" ] || fail "shard 1 ran in the full run: $(cat "$T/args")"
+# (b) SHARD_INDEX=1: only shard 1, with the same suites and the same command as shard 1 of the full run
+SHARD_INDEX=1 SHARDS=4 run; [ "$rc" = 0 ] || fail "SHARD_INDEX=1 passes: $(cat "$T/err")"
+[ "$(wc -l < "$T/args")" -eq 1 ] || fail "SHARD_INDEX=1 runs one process: $(cat "$T/args")"
+cmp -s "$T/args" "$T/args-all-1" || fail "SHARD_INDEX=1 runs what shard 1 ran: $(cat "$T/args") vs $(cat "$T/args-all-1")"
+cmp -s "$T/o/suites-1.txt" "$T/suites-all-1" || fail "the same split: $(cat "$T/o/suites-1.txt")"
+for f in "$T"/o/suites-[023].txt; do while IFS= read -r x; do
+    ! grep -qF -- "--filter ^$(sed 's/\./\\./g' <<< "$x")/" "$T/args" || fail "suite $x of another shard ran"; done < "$f"; done
+grep -q "shard 1 ok" "$T/stdout" && ! grep -q "shard [023] " "$T/stdout" "$T/err" || fail "only shard 1 is judged: $(cat "$T/stdout" "$T/err")"
+grep -q "shard 1 of 4 passed" "$T/stdout" || fail "says which shard passed: $(cat "$T/stdout")"
+grep -q 'Shard rodado: 1 de 4' "$T/o/summary.md" || fail "summary names the shard: $(cat "$T/o/summary.md")"
+grep -q '^| 1 | ' "$T/o/summary.md" && ! grep -q '^| [023] | ' "$T/o/summary.md" || fail "summary has only shard 1: $(cat "$T/o/summary.md")"
+# (c) the same count check: shard 1 running fewer tests than given still fails
+n1=$(cat "$T/o/count-1.txt"); last1=$(tail -1 "$T/suites-all-1"); pass $((n1 + 1)) > "$T/out-$last1"
+SHARD_INDEX=1 SHARDS=4 run; [ "$rc" = 1 ] || fail "a wrong count in the one shard fails"
+grep -q "shard 1 FALHOU.*ran $((n1 + 1)) tests, expected $n1" "$T/err" || fail "names the counts: $(cat "$T/err")"
+pass "$n1" > "$T/out-$last1"
+# (d) out of range or not a number: exit 2, a clear message, nothing runs
+for bad in 9 4 -1 x 1.5; do
+    SHARD_INDEX=$bad SHARDS=4 run
+    [ "$rc" = 2 ] || fail "SHARD_INDEX=$bad with SHARDS=4 exits 2, got $rc"
+    grep -q "SHARD_INDEX must be an integer in 0..3 (SHARDS=4), got '$bad'" "$T/err" || fail "says why: $(cat "$T/err")"
+    [ ! -e "$T/args" ] || fail "nothing runs with SHARD_INDEX=$bad"
+done
+SHARD_INDEX=0 SHARDS=abc run; [ "$rc" = 2 ] || fail "SHARDS not a number exits 2, got $rc"
+
+# p2-4 update-durations.sh reads one artifact per job: test-logs-<shard>/shard-<shard>.jsonl, the flaky lane left out
+rm -rf "$T/logs4"; mkdir -p "$T/logs4/test-logs-0" "$T/logs4/test-logs-3" "$T/logs4/tests-flaky"
+cp "$T/logs/shard-0.jsonl" "$T/logs4/test-logs-0/shard-0.jsonl"
+printf '%s\n' '{"kind":"event","payload":{"instant":{"absolute":1},"kind":"testStarted","testID":"M.C\/h()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":5},"kind":"testEnded","testID":"M.C\/h()\/x.swift:1:1"}}' > "$T/logs4/test-logs-3/shard-3.jsonl"
+printf '%s\n' '{"kind":"event","payload":{"instant":{"absolute":1},"kind":"testStarted","testID":"M.Q\/q()\/x.swift:1:1"}}' \
+ '{"kind":"event","payload":{"instant":{"absolute":99},"kind":"testEnded","testID":"M.Q\/q()\/x.swift:1:1"}}' > "$T/logs4/tests-flaky/shard-flaky-1.jsonl"
+DEST="$T/new4.tsv" scripts/ci/update-durations.sh "$T/logs4" > /dev/null || fail "update-durations.sh on per-job artifacts"
+[ "$(grep -v '^#' "$T/new4.tsv" | tr '\t\n' ', ')" = "M.B,8.0,1 M.C,4.0,1 M.A,2.0,1 " ] || fail "per-job jsonl merged: $(cat "$T/new4.tsv")"
+# and from the small test-durations-<shard> artifacts (durations.tsv only), one per job
+rm -rf "$T/dur4"; mkdir -p "$T/dur4/test-durations-0" "$T/dur4/test-durations-1"
+printf '# suite\tseconds\ttests\nM.A\t2.0\t1\n' > "$T/dur4/test-durations-0/durations.tsv"
+printf '# suite\tseconds\ttests\nM.B\t8.0\t3\n' > "$T/dur4/test-durations-1/durations.tsv"
+DEST="$T/new5.tsv" scripts/ci/update-durations.sh "$T/dur4" > /dev/null || fail "update-durations.sh on per-job durations.tsv"
+[ "$(grep -v '^#' "$T/new5.tsv" | tr '\t\n' ', ')" = "M.B,8.0,3 M.A,2.0,1 " ] || fail "per-job durations.tsv merged: $(cat "$T/new5.tsv")"
+
 # an empty list (the build or discovery broke) fails
 printf '' > "$T/skip"; : > "$T/list"
 run; [ "$rc" = 1 ] || fail "no tests must fail"

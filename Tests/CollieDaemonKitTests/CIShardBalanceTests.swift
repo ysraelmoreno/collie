@@ -78,10 +78,10 @@ import Foundation
         #expect(!y.contains("if: failure()"))
         #expect(y.contains("$GITHUB_STEP_SUMMARY"))
         #expect(y.contains("inputs.parallel"))
-        #expect(y.contains("inputs.shards"))
-        #expect(y.contains("name: test-durations"))
+        #expect(!y.contains("inputs.shards }}"))   // ci-perf p2-4: the shard count is the tests job's fixed matrix
+        #expect(y.contains("name: test-durations-${{ matrix.shard }}"))
         #expect(y.contains("retention-days: 14"))
-        #expect(y.contains("timeout-minutes: 75"))
+        #expect(y.contains("timeout-minutes: 50"))
     }
 
     @Test func updateDurationsIsExecutable() {

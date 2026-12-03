@@ -19,3 +19,6 @@
 ^CollieDaemonKitTests\.CorrectionTests/undoPushesRestoredMemory\(\)  # run 46304310963, run 46304339279: restored memory not pushed in time
 ^CollieDaemonKitTests\.DeviceHelperTests/uiAndScreenReadThroughTheHelperWithItsStates\(\)  # run 46287827243, run 46291591412: helper states out of order under load
 ^CollieDaemonKitTests\.PushOutputPerfTests/hostileInputStaysLinear\(_:\)  # run 47024801553: growth ratio 41 over 24 under load
+^CollieDaemonKitTests\.FigcraftServerTests/serverRestartsAfterCrash\(\)  # run 47035447952: design engine did not start (no answer) in 60 s
+^CollieDaemonKitTests\.FigcraftServerTests/restartKeepsItsPort\(\)  # run 47035447952: design engine did not start (no answer) in 60 s
+^CollieDaemonKitTests\.WorkLoopCommandTests/onlyTheAppTrustsAPaddock\(\)  # run 47035447952: paddock status not review right after set

@@ -100,7 +100,7 @@ test-poll Tests/CollieDaemonKitTests/CorrectionTests.swift 36
 test-poll Tests/CollieDaemonKitTests/CuratorEnglishTests.swift 1
 test-poll Tests/CollieDaemonKitTests/CuratorProviderTests.swift 7
 test-poll Tests/CollieDaemonKitTests/CuratorQueueTests.swift 38
-test-poll Tests/CollieDaemonKitTests/DesignCommandTests.swift 4
+test-poll Tests/CollieDaemonKitTests/DesignCommandTests.swift 3
 test-poll Tests/CollieDaemonKitTests/DesignSystemTests.swift 4
 test-poll Tests/CollieDaemonKitTests/DeviceCommandTests.swift 1
 test-poll Tests/CollieDaemonKitTests/DeviceHelperTests.swift 1
@@ -210,7 +210,6 @@ test-sleep Tests/CollieDaemonKitTests/CuratorProviderTests.swift 1
 test-sleep Tests/CollieDaemonKitTests/CuratorQueueTests.swift 14
 test-sleep Tests/CollieDaemonKitTests/CuratorRunnerTests.swift 1
 test-sleep Tests/CollieDaemonKitTests/CursorToolTests.swift 3
-test-sleep Tests/CollieDaemonKitTests/DesignCommandTests.swift 3
 test-sleep Tests/CollieDaemonKitTests/DesignEngineCommandTests.swift 2
 test-sleep Tests/CollieDaemonKitTests/DesignSystemTests.swift 2
 test-sleep Tests/CollieDaemonKitTests/DeviceCommandTests.swift 1
@@ -336,7 +335,6 @@ test-timelimit Tests/CollieDaemonKitTests/CheckGateTests.swift 2
 test-timelimit Tests/CollieDaemonKitTests/CheckWaitBudgetTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/CommentNoticeRaceTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/CommentNoticeTests.swift 1
-test-timelimit Tests/CollieDaemonKitTests/DesignCommandTests.swift 5
 test-timelimit Tests/CollieDaemonKitTests/DesignSystemTests.swift 24
 test-timelimit Tests/CollieDaemonKitTests/DiscardRawNamesTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/EmbeddingProbeTests.swift 1

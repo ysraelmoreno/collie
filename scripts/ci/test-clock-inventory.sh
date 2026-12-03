@@ -11,7 +11,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 mkdir -p "$T/Tests/ModA" "$T/Tests/ModB" "$T/scripts/ci"
 S='try? await Task.sleep(for: .milliseconds(10))'
 printf 'import Testing\n@Suite(.serialized) struct SlowTests {\n  @Test(.timeLimit(.minutes(1))) func a() async { %s }\n  @Test func b() async { %s }\n}\n' "$S" "$S" > "$T/Tests/ModA/Slow.swift"
-printf 'import Testing\n@Suite struct FastTests {\n  @Test func a() async { await waitFor { true }; await waitFor { true }\n    await waitFor { true }\n    let d = Date().addingTimeInterval(5) }\n}\n' > "$T/Tests/ModA/Fast.swift"
+printf 'import Testing\n@Suite struct FastTests {\n  @Test func a() async { await waitFor(1) { true }; await waitFor(1) { true }\n    await waitFor(1) { true }\n    let d = Date().addingTimeInterval(5) }\n}\n' > "$T/Tests/ModA/Fast.swift"
 printf 'import XCTest\nfinal class XTests: XCTestCase { func t() async { %s } }\nstruct YTests {}\n' "$S" > "$T/Tests/ModB/Two.swift"
 printf 'struct Helper { func h() async { await until(1) { true } } }\n' > "$T/Tests/ModB/None.swift"
 printf 'struct CleanTests { func c() {} }\n' > "$T/Tests/ModB/Clean.swift"

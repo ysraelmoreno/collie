@@ -4,6 +4,28 @@ All notable changes to Collie, by version. The format follows [Keep a Changelog]
 
 Names in quotes are labels of the app in Portuguese.
 
+## [1.1.0] — 2026-12-03
+
+Agent-generated cards, a first-use AI onboarding, a harness that is simply what the worktree has committed, and a bay landing that says what is missing. One change is **breaking** for whoever used `harness.adopt` (below).
+
+### Breaking
+- **The harness in force is the committed `collie-work.json` at the worktree's HEAD:** no pin, no adoption. `harness.adopt`, the pin files (`harness-pins/`) and the "base adotada" messages are gone; a looser harness counts as soon as it is committed (the commit, its review and the owner's push are the brake). A bay's landing is still judged by the **destination paddock's** HEAD, never by the bay's own file, and a protected file changed in the working tree (not committed) is still refused, with `git checkout HEAD -- <file>` as the way back.
+
+### Added
+- **Agent cards ("Generative UI"):** `collie ui show|update|close` opens a native card beside the terminal that asked, from a declarative spec (text, status, list, table, code, progress, chart, form, buttons). Actions are a closed list the daemon knows (notify the agent, copy, open a loopback URL), every text is treated as hostile input, and a user's click reaches the agent as data, never as an instruction. At most 4 cards per terminal and 16 per paddock. A **`process` card** shows an owner-approved app's dev server (state, port, health, last log lines) with start, stop, restart and open. The HTML escape panel is left for 1.2.
+- **AI onboarding:** on first use (no terminal yet) a sheet lists the agent CLIs, says which are installed, installs a missing one through the daemon, opens its login in a terminal and sets the default agent for new terminals. An existing user is never shown it.
+- **Validated landing in Preferences ("Aterrissagem validada"):** one row per paddock says whether `factory.land` is on and, when it is off, shows the minimal rule to copy and where to paste it (the paddock's `collie-work.json`, on its base branch, committed). The app never writes that file.
+- **A bay already in the base** (merged by hand) is detected on every read, shown as "já está na base" and offered for discard; `bay land` refuses it before spending a pre-check. A squash merge is not detected (its commits are not ancestors of the base).
+
+### Changed
+- **Landing messages say what is missing:** "validated landing is off" names the file, the branch, that the rule must be committed, the rule's shape (`"factory": { "land": { "tests": "smoke", "mode": "merge" } }`) and that `factory.guardrails.land` is something else. A disabled land button shows why (not ready, no rule, pre-check running or failed, nothing to land, already in the base).
+- `factory bait run` from inside a bay copies its paddock's HEAD, not the bay's.
+
+### Fixed
+- The bay pre-check no longer fails with `EPERM` under the caller's sandbox and no longer reports that as "bloqueado (testes)": it writes its own worktree, and a failed write is an environment failure.
+- Two answers to the same landing card at once land once; the second is always a `conflict`, whatever the order.
+- CI: herd tests give their fake Claude a proof of submit, a config test compares parsed JSON instead of text, a test loop that could spin forever is bounded, the device helper tests wait for the helper to be ready, and two load-sensitive tests moved to the quarantine lane.
+
 ## [1.0.0] — 2026-11-29
 
 First stable release. It collects everything since 0.3.1: the network interceptor, bays with owner-approved landing and owner-run pull requests, the harness, the device flows and a CI that is green again. One change is **breaking** (below).

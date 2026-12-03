@@ -52,6 +52,8 @@ actor CommandRouter {
     /// c10-3: the tests' window: the poll and prompt-retry wait of the engines this router starts (nil: the engine's
     /// defaults, 15 s and 20 s, as in production).
     var loopTiming: (poll: Duration, promptRetryWait: Duration)?
+    /// p3-3: the tests' window: the clock of a queued loop's approval (`approvedAt`); the wall clock in production.
+    var loopNow: @Sendable () -> Date = { Date() }
     /// d7-2: the tests' window into a `field land`: runs inside the call's hold, just before the land (nil: nothing).
     var fieldLandProbe: (@Sendable () async -> Void)?
     /// F5: `ask --check`s in flight per field agent (its turn's end makes it `ready` only with none).

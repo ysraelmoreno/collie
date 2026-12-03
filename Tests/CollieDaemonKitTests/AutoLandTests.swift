@@ -365,7 +365,7 @@ import CollieProtocol
     /// The paddock's durable land record of the last 24 h (the fake clock's): one land an hour ago counts, one 25 h ago not.
     private static func pastLands(_ r: LoopRig, hoursAgo: [Double]) async throws {
         let now = r.host.now()
-        await r.host.addLands(hoursAgo.map { now.addingTimeInterval(-$0 * 3600) })
+        await r.host.addLands(hoursAgo.map { now - $0 * 3600 })
     }
 
     /// C3a: the cap counts the paddock's own record, never a work's journal: a land, then the same work reopened and
@@ -717,6 +717,7 @@ private extension CommandRouter {
     func plantEnded(_ id: UUID, _ engine: WorkLoop, stopping: Bool) { workLoops[id] = (engine, Task {}, stopping) }
     func reserved(_ p: UUID) -> Bool { loopContexts.contains(p) }
     func loopTask(_ id: UUID) -> Task<Void, Never>? { workLoops[id]?.task }
+    func setLoopNow(_ at: Date) { loopNow = { at } }
     /// `chainLoop`, and what holds the instant it returns (no await in between: the chained engine cannot end yet).
     func chainProbe(_ c: WorkLoop.Chain, paddock: UUID, starter: UUID) async -> (ok: Bool, reserved: Bool, engine: Bool) {
         let ok = await chainLoop(c, paddock: paddock, starter: starter) == nil
@@ -1109,12 +1110,13 @@ private extension CommandRouter {
             let w = try #require(try await d.router.work.list(includeClosed: false).first { $0.title == "Fila" })
             func run() async throws -> Response { try await call(p, x.s, "work.run", ["command": .string("cat"), "max": .number(1), "auto-land": .bool(true), "queue": .bool(true)]) }
             let chain = WorkLoop.Chain(next: w.id, max: 2, perDay: nil, chained: 1, budget: nil, after: "A")
-            let before = Date()
+            let at = Date(timeIntervalSince1970: 1_800_000_000)
+            await d.router.setLoopNow(at)
             let queued = try await run()
             #expect(queued.ok, "\(queued)")
             let l0 = try #require(try await d.router.work.get(w.id)?.loop)
             let approved = try #require(l0.autoLand?.approvedAt)
-            #expect(l0.state == .queued && approved >= before.addingTimeInterval(-1))
+            #expect(l0.state == .queued && approved == at)
 
             let r = try await call(p, x.s, "work.stop")
             guard case .object(let o)? = r.result else { Issue.record("\(r)"); return }
@@ -1140,16 +1142,18 @@ private extension CommandRouter {
             #expect(try await call(p, x.s, "work.start", ["title": .string("Card")]).ok)
             #expect(try await call(p, x.s, "work.task.add", ["title": .string("A"), "check": .string("true"), "green-ok": .bool(true)]).ok)
             let w = try #require(try await d.router.work.active(terminal: UUID(uuidString: x.s.id)!))
+            await d.router.setLoopNow(Date(timeIntervalSince1970: 1_800_000_000))   // the run's instant
             #expect(try await call(p, x.s, "work.run", ["command": .string("cat"), "max": .number(1), "auto-land": .bool(true), "queue": .bool(true)]).ok)
-            _ = await waitFor(20) { await d.router.appCards.contains { $0.app == "work-loop" } }
+            _ = await onChange(d.changed) { await d.router.appCards.contains { $0.app == "work-loop" } }
             let card = try #require(await d.router.appCards.first { $0.app == "work-loop" }, "no approval card")
             #expect(try await d.router.work.get(w.id)?.loop?.autoLand?.approvedAt == nil)
-            let asked = Date()
+            let asked = Date(timeIntervalSince1970: 1_800_000_060)   // the answer's instant, a minute later
+            await d.router.setLoopNow(asked)
             #expect(try await send(p, Request(id: "a", token: d.adminToken, command: "admin.app.answer",
                                               args: ["id": .string(card.id.uuidString), "allow": .bool(true), "always": .bool(false)])).ok)
-            #expect(await waitFor(20) { (try? await d.router.work.get(w.id))?.loop?.autoLand?.approvedAt != nil })
+            #expect(await onChange(d.changed) { (try? await d.router.work.get(w.id))?.loop?.autoLand?.approvedAt != nil })
             let l = try #require(try await d.router.work.get(w.id)?.loop)
-            #expect(l.state == .queued && l.autoLand!.approvedAt! >= asked.addingTimeInterval(-1))
+            #expect(l.state == .queued && l.autoLand!.approvedAt! == asked)
         }
     }
 
@@ -1174,7 +1178,7 @@ private extension CommandRouter {
                 try await commit("t\(i).swift", "let t = \(i)\n", in: x.dir)
                 let run = try await call(p, x.s, "work.run", ["command": .string("cat"), "max": .number(1), "auto-land": .bool(true)])
                 #expect(run.ok, "\(run)")
-                _ = await waitFor(20) { await d.router.appCards.contains { $0.app == "work-loop" } }
+                _ = await onChange(d.changed) { await d.router.appCards.contains { $0.app == "work-loop" } }
                 let card = try #require(await d.router.appCards.first { $0.app == "work-loop" }, "no approval card")
                 // the task done by hand and reviewed at the paddock's HEAD before the owner answers
                 let head = try await GitRunner.run(["rev-parse", "HEAD"], in: x.dir).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1183,8 +1187,11 @@ private extension CommandRouter {
                 }
                 #expect(try await send(p, Request(id: "a", token: d.adminToken, command: "admin.app.answer",
                                                   args: ["id": .string(card.id.uuidString), "allow": .bool(true), "always": .bool(false)])).ok)
-                _ = await waitFor(30) { let l = (try? await d.router.work.get(w.id))?.loop; return l?.endedAt != nil && l?.state != .running }
-                _ = await waitFor(10) { await d.router.loopContexts.isEmpty }
+                // the loop's end: its state written, then the paddock freed (`loopEnded`, which still injects the notice)
+                _ = await onChange(d.changed) {
+                    let l = (try? await d.router.work.get(w.id))?.loop
+                    return l?.endedAt != nil && l?.state != .running && (await d.router.loopContexts.isEmpty)
+                }
                 let l = try await d.router.work.get(w.id)?.loop
                 #expect(l?.autoLand?.baseHead == base, "a run with no attempt keeps the base the last one began on")
                 stops.append(l?.stopReason?.code)

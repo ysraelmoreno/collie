@@ -138,7 +138,7 @@ private func field(_ r: Response, _ k: String) -> String? {
 
 /// p3-2: `cond` re-checked on every change the daemon reports (output, ask state, badge, inbox: `ChangePulse`), never
 /// on a timer. The bound only turns a hang into a failure; a held condition returns at the change that made it true.
-private func onChange(_ pulse: ChangePulse, _ cond: @escaping @Sendable () async -> Bool) async -> Bool {
+func onChange(_ pulse: ChangePulse, _ cond: @escaping @Sendable () async -> Bool) async -> Bool {
     let changes = pulse.changes()   // before the first read: a change in between is kept
     if await cond() { return true }
     let held = try? await bounded(30, "condition never held") { () async -> Bool in

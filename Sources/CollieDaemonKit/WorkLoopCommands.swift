@@ -212,7 +212,7 @@ extension CommandRouter {
         // (the limits, the sandbox, the idle paddock, the clean tree, the text that fits a card); the Shepherd gets a notice.
         if ws.paddocks.first(where: { $0.id == pid })?.trustLoops == true {
             if queue {
-                var l = loop; l.autoLand?.approvedAt = Date()   // C3b: the trusted paddock's run is the approval
+                var l = loop; l.autoLand?.approvedAt = loopNow()   // C3b: the trusted paddock's run is the approval
                 try await work.update(id) { $0.loop = l }
                 return Self.runReply(["id": .string(w.id.uuidString.lowercased()), "tasks": .number(Double(open.count)), "state": .string("queued")], warning)
             }
@@ -237,7 +237,7 @@ extension CommandRouter {
                 return
             }
             // C3b: the queue's order is the card's answer (`approvedAt`), not the run's `startedAt`
-            if queue { var l = loop; l.autoLand?.approvedAt = Date(); try? await self.work.update(id) { $0.loop = l }; return }
+            if queue { var l = loop; l.autoLand?.approvedAt = await self.loopNow(); try? await self.work.update(id) { $0.loop = l }; return }
             await self.startLoop(id, loop, paddock: paddock, bay: bay, starter: starter, dir: dir)
         }
         return Self.runReply(["id": .string(w.id.uuidString.lowercased()), "tasks": .number(Double(open.count)), "state": .string("awaiting approval")], warning)

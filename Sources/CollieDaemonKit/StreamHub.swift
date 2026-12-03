@@ -242,6 +242,7 @@ actor StreamHub {
 
     func emit(_ e: WorkspaceEvent) {
         tap?.yield(e)
+        asks.changed.fire()   // p3-3: a card, a work written, a notice: tests re-check on it, not on a timer
         guard !listeners.isEmpty else { return }
         let line = StreamFrame.event(e).line
         listeners.values.forEach { $0.send(line) }

@@ -45,7 +45,48 @@ final class ManualClock: Clock, @unchecked Sendable {
         }
         for w in due { w.c.resume() }
     }
-    func waitForSleepers(_ n: Int) async { while sleepers < n { await Task.yield() } }
+    /// Bounded: past `limit` yields it records an Issue and returns false instead of hanging the shard.
+    @discardableResult
+    func waitForSleepers(_ n: Int, limit: Int = spinLimit, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+        await spinBounded("sleepers >= \(n)", limit: limit, state: { "sleepers=\(self.sleepers)" },
+                          sourceLocation: sourceLocation) { self.sleepers >= n }
+    }
+}
+
+/// Yield budget of the test spins: far above what a passing run needs, small enough to fail in seconds, not at the 1800 s shard timeout.
+let spinLimit = 200_000
+
+/// Yields until `done` holds, at most `limit` times (no real clock). Past the limit it records an Issue with `state()` and
+/// returns false, so a condition that never comes fails the test and ends it instead of spinning forever.
+@discardableResult
+func spinBounded(_ what: String, limit: Int = spinLimit, state: () async -> String = { "" },
+                 sourceLocation: SourceLocation = #_sourceLocation, _ done: () async -> Bool) async -> Bool {
+    for _ in 0..<limit {
+        if await done() { return true }
+        await Task.yield()
+    }
+    if await done() { return true }
+    let s = await state()
+    Issue.record("\(what): não veio em \(limit) iterações; \(s)", sourceLocation: sourceLocation)
+    return false
+}
+
+/// The state `assistantQueueBounded` reports when a wait runs out.
+func queueState(_ a: WorkAssistant, _ m: FakeModel, _ clock: ManualClock) async -> String {
+    "queued=\(await a.queued) calls=\(await m.count()) cancelled=\(await m.cancelled) sleepers=\(clock.sleepers)"
+}
+
+/// `assistantQueueBounded`'s wait for `n` questions in the queue.
+func waitQueued(_ n: Int, _ a: WorkAssistant, _ m: FakeModel, _ clock: ManualClock, limit: Int = spinLimit) async -> Bool {
+    await spinBounded("queued >= \(n)", limit: limit, state: { await queueState(a, m, clock) }) { await a.queued >= n }
+}
+
+/// `assistantQueueBounded`'s wait for question `n` to be running: `n` calls, the previous `n - 1` cancelled, its two sleeps registered.
+func waitRunning(_ n: Int, _ a: WorkAssistant, _ m: FakeModel, _ clock: ManualClock, limit: Int = spinLimit) async -> Bool {
+    await spinBounded("pergunta \(n) rodando", limit: limit, state: { await queueState(a, m, clock) }) {
+        let (calls, cancelled) = (await m.count(), await m.cancelled)
+        return calls >= n && cancelled >= n - 1 && clock.sleepers >= 2
+    }
 }
 
 actor FakeModel: LocalModel {
@@ -140,7 +181,7 @@ actor FakeModel: LocalModel {
         #expect(await a.rewrite(s, workId: id).reason == "timeout")   // cached: no second call while the first hangs
         #expect(await m.count() == 1)
         clock.advance(by: .seconds(20))   // the stuck call ends late: its answer replaces the cached timeout
-        while await a.rewrite(s, workId: id).text == nil { await Task.yield() }
+        await spinBounded("resposta atrasada no cache", state: { "calls=\(await m.count())" }) { await a.rewrite(s, workId: id).text != nil }
         #expect(await m.count() == 1)
     }
 
@@ -150,7 +191,7 @@ actor FakeModel: LocalModel {
         async let old = a.rewrite(summary("A"), workId: id)
         await clock.waitForSleepers(2)
         async let new = a.rewrite(summary("B"), workId: id)
-        while await m.cancelled < 1 { await Task.yield() }
+        await spinBounded("chamada A cancelada", state: { "cancelled=\(await m.cancelled) sleepers=\(clock.sleepers)" }) { await m.cancelled >= 1 }
         #expect(await old.reason == "cancelado")
         await clock.waitForSleepers(2)   // B's deadline and call (A's timer was cancelled with its answer)
         clock.advance(by: .seconds(10))
@@ -275,7 +316,7 @@ actor FakeModel: LocalModel {
         clock.advance(by: .seconds(10))
         let got = await r
         #expect(got.text == nil && got.reason == "timeout")
-        while await m.cancelled < 1 { await Task.yield() }   // the model call was cancelled
+        await spinBounded("chamada cancelada", state: { "cancelled=\(await m.cancelled)" }) { await m.cancelled >= 1 }   // the model call was cancelled
         #expect(CommandRouter.questionFailure("timeout") == "O assistente não respondeu (o modelo demorou mais de 20 s).")
         #expect(CommandRouter.questionFailure(WorkAssistant.busy) == "O assistente está ocupado, tente de novo em instantes.")
     }
@@ -286,18 +327,14 @@ actor FakeModel: LocalModel {
         let first = Task { await a.answer(question: "1", selected: nil, registry: reg) }
         await clock.waitForSleepers(2)
         let rest = (2...4).map { i in Task { await a.answer(question: "\(i)", selected: nil, registry: reg) } }
-        while await a.queued < 3 { await Task.yield() }
+        guard await waitQueued(3, a, m, clock) else { first.cancel(); rest.forEach { $0.cancel() }; return }
         let fifth = await a.answer(question: "5", selected: nil, registry: reg)
         #expect(fifth.text == nil && fifth.reason == WorkAssistant.busy)
         #expect(await m.count() == 1)   // one running, three waiting
         clock.advance(by: .seconds(20))
         #expect(await first.value.reason == "timeout")
         for n in 2...4 {   // each waits for the previous call to end, then gets its own 20 s
-            while true {
-                let (calls, cancelled) = (await m.count(), await m.cancelled)
-                if calls >= n, cancelled >= n - 1, clock.sleepers >= 2 { break }
-                await Task.yield()
-            }
+            guard await waitRunning(n, a, m, clock) else { rest.forEach { $0.cancel() }; return }
             clock.advance(by: .seconds(20))
         }
         for t in rest { #expect(await t.value.reason == "timeout") }

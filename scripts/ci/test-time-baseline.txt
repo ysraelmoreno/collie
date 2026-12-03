@@ -74,7 +74,6 @@ test-date Tests/VizinhoKitTests/FencesTests.swift 1
 test-poll Tests/CollieAppTests/PaddockActionsTests.swift 1
 test-poll Tests/CollieDaemonKitTests/AdminPeerCheckTests.swift 1
 test-poll Tests/CollieDaemonKitTests/AndroidInstallTests.swift 4
-test-poll Tests/CollieDaemonKitTests/ApprovalTests.swift 31
 test-poll Tests/CollieDaemonKitTests/ArtifactExportTests.swift 1
 test-poll Tests/CollieDaemonKitTests/ArtifactImportTests.swift 15
 test-poll Tests/CollieDaemonKitTests/ArtifactTests.swift 1
@@ -194,7 +193,7 @@ test-sleep Tests/CollieDaemonKitTests/AdminPeerCheckTests.swift 5
 test-sleep Tests/CollieDaemonKitTests/AndroidCommandTests.swift 1
 test-sleep Tests/CollieDaemonKitTests/AndroidInstallTests.swift 4
 test-sleep Tests/CollieDaemonKitTests/AndroidPrepareTests.swift 1
-test-sleep Tests/CollieDaemonKitTests/ApprovalTests.swift 11
+test-sleep Tests/CollieDaemonKitTests/ApprovalTests.swift 6
 test-sleep Tests/CollieDaemonKitTests/AskCheckTests.swift 3
 test-sleep Tests/CollieDaemonKitTests/AskClockTests.swift 1
 test-sleep Tests/CollieDaemonKitTests/AskSubmitRetryTests.swift 2

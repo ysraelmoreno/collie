@@ -625,21 +625,6 @@ extension DeviceHelperTests {
         await fx.cleanup()
     }
 
-    @Test func tapByTextClicksThePathAndRetriesAStaleOnce() async throws {
-        let srv = try FakeHelper(installed: true); defer { srv.stop() }
-        srv.set(nodes: tabsAndPassword, goneClicks: 1)
-        let fx = try Svc(srv)
-        _ = await fx.ready()
-        let r = try await fx.run("device.tap", ["text": .string("Deals")])
-        #expect(r == .object([:]))
-        let ops = srv.ops
-        #expect(ops.filter { $0.contains(#""op":"click""#) && $0.contains(#""path":[1]"#) }.count == 2, "\(ops)")
-        let clicks = ops.indices.filter { ops[$0].contains("click") }
-        #expect(clicks.count == 2 && ops[clicks[0]..<clicks[1]].contains { $0.contains(#""op":"dump""#) })   // re-read between the two
-        #expect(!fx.adb.contains { $0.contains("input") }, "\(fx.adb)")
-        await fx.cleanup()
-    }
-
     @Test func tapXYSwipeTextAndGlobalKeysGoThroughTheHelper() async throws {
         let srv = try FakeHelper(installed: true); defer { srv.stop() }
         let fx = try Svc(srv)

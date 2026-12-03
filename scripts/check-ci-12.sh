@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the CI repair wave 12 (docs/superpowers/specs/ci-12/c12-*.md): scripts/check-ci-12.sh c12-1
+# Checks of the CI repair wave 12 (docs/superpowers/specs/ci-12/c12-*.md): scripts/check-ci-12.sh c12-1|c12-2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?c12-1}"
@@ -13,5 +13,7 @@ swift_min() {
 case "$ID" in
   c12-1) suite CI12FixesTests
         swift_min 30 --filter CI12FixesTests --filter TestTimeRulesTests --filter BayCardCommandsTests --filter BayContainedTests ;;
+  c12-2) suite CI12FlakeTests
+        for i in 1 2 3; do swift_min 20 --filter CI12FlakeTests --filter DeviceHelperTests --filter WorkAssistantTests; done ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

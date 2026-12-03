@@ -53,7 +53,9 @@ import Foundation
 
     @Test func everyEntryIsOneTestNotAWholeSuite() throws {
         for p in try Self.flaky().compactMap({ $0?.0 }) {
-            #expect(p.contains("/") && p.hasSuffix(#"\(\)"#), "one test, Suite/name(): \(p)")
+            // a parameterized test ends in its labels, "name\(_:\)" (c0731b63 quarantined hostileInputStaysLinear(_:))
+            #expect(p.contains("/") && p.range(of: #"\\\([A-Za-z0-9_:]*\\\)$"#, options: .regularExpression) != nil,
+                    "one test, Suite/name() or Suite/name(_:): \(p)")
         }
     }
 

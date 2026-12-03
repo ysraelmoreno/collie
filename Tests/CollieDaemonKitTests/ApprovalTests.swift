@@ -22,7 +22,7 @@ private func approvals(_ d: Daemon, _ p: Paths) async throws -> [Approval] {
     return try dec.decode([Approval].self, from: JSONEncoder().encode(try #require(r.result, "\(r)")))
 }
 private func pending(_ d: Daemon, _ p: Paths, _ t: Term) async -> Approval? {
-    _ = await waitFor(20) { (try? await approvals(d, p))?.contains { $0.terminalId == t.uuid } == true }
+    _ = await onChange(d.changed) { (try? await approvals(d, p))?.contains { $0.terminalId == t.uuid } == true }
     return try? await approvals(d, p).first { $0.terminalId == t.uuid }
 }
 private func approve(_ d: Daemon, _ p: Paths, _ id: UUID, _ allow: Bool) async throws -> (sent: Bool, reason: String?) {
@@ -32,6 +32,7 @@ private func approve(_ d: Daemon, _ p: Paths, _ id: UUID, _ allow: Bool) async t
     return (sent, nil)
 }
 private func history(_ d: Daemon) async throws -> [ChatMessage] { try await d.router.chat.page(before: nil, limit: 200) }
+/// `work.hook` replies only after `hookPermission` ran: the approvals read after it are final (no wait needed).
 private func hook(_ p: Paths, _ t: Term, _ payload: [String: String]) async throws {
     let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
     let r = try await send(p, Request(id: "h", terminalId: t.id, token: t.token, command: "work.hook",
@@ -44,7 +45,7 @@ private func typed(_ d: Daemon, _ p: Paths, _ t: Term, _ key: String) async thro
     let c = try await StreamClient.open(Request(id: "a", token: d.adminToken, command: "ui.attach", args: ["terminal": .string(t.id)]), path: p.socket)
     defer { c.close() }
     try await c.send(.in(Data((key + "\n").utf8)))
-    #expect(await waitFor(10) { await d.scrollbackText(t.uuid).contains("GOT:") })
+    #expect(await onChange(d.changed) { await d.scrollbackText(t.uuid).contains("GOT:") })
     #expect(await d.scrollbackText(t.uuid).contains("GOT:\(key)"))
 }
 private let yesNo = "printf 'Apagar tudo? (y/n) '; read a; echo \"GOT:$a\"; exec cat"
@@ -115,8 +116,8 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let ay = try #require(await pending(d, p, y)), an = try #require(await pending(d, p, n))
             #expect(try await approve(d, p, ay.id, true) == (true, nil))
             #expect(try await approve(d, p, an.id, false) == (true, nil))
-            #expect(await waitFor(10) { await d.scrollbackText(y.uuid).contains("GOT:y") })
-            #expect(await waitFor(10) { await d.scrollbackText(n.uuid).contains("GOT:n") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(y.uuid).contains("GOT:y") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(n.uuid).contains("GOT:n") })
             #expect(try await approvals(d, p).isEmpty)
             #expect(try await approve(d, p, ay.id, true) == (false, "pedido não está mais pendente"))   // answered once
         }
@@ -130,7 +131,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let c = try await StreamClient.open(Request(id: "a", token: d.adminToken, command: "ui.attach", args: ["terminal": .string(u.id)]), path: p.socket)
             defer { c.close() }
             try await c.send(.in(Data("x\n".utf8)))
-            #expect(await waitFor(10) { await d.scrollbackText(u.uuid).contains("GOT:x") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(u.uuid).contains("GOT:x") })
             var before = await d.scrollbackTotalBytes(u.uuid)
             #expect(try await approve(d, p, au.id, true) == (false, "pedido não está mais pendente"))
             try await Task.sleep(for: .milliseconds(500))
@@ -139,18 +140,18 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             // another prompt replaced the captured one: the old id is not answered (the new one still is pending)
             let s = try await term(d, p, "S", "printf 'Primeiro? (y/n) '; sleep 2; printf '\\nSegundo? (y/n) '; read a; echo \"GOT:$a\"; exec cat")
             let first = try #require(await pending(d, p, s))
-            #expect(await waitFor(10) { (try? await approvals(d, p))?.first { $0.terminalId == s.uuid }.map { $0.id != first.id } == true })
+            #expect(await onChange(d.changed) { (try? await approvals(d, p))?.first { $0.terminalId == s.uuid }.map { $0.id != first.id } == true })
             before = await d.scrollbackTotalBytes(s.uuid)
             #expect(try await approve(d, p, first.id, true) == (false, "pedido não está mais pendente"))
-            try await Task.sleep(for: .milliseconds(500))
             #expect(await d.scrollbackTotalBytes(s.uuid) == before)
             #expect(try await approvals(d, p).first { $0.terminalId == s.uuid }?.prompt.hasSuffix("Segundo? (y/n)") == true)
+            try await typed(d, p, s, "z")   // p3-5: nothing was typed before the user's key (was: 500 ms of silence)
 
             // the prompt left the screen (more output, no input): nothing written, but it stays pending (only input
             // clears it), so the chat still refuses to type into it
             let g = try await term(d, p, "G", "printf 'Sair? (y/n) '; sleep 2; seq 1 60; read a; echo \"GOT:$a\"; exec cat")
             let ag = try #require(await pending(d, p, g))
-            #expect(await waitFor(10) { await d.scrollbackText(g.uuid).contains("\n60") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(g.uuid).contains("\n60") })
             before = await d.scrollbackTotalBytes(g.uuid)
             #expect(try await approve(d, p, ag.id, true) == (false, "pedido não está mais pendente"))
             // B2b: no longer on screen, so it is dropped (its card goes) — and nothing was typed: the next line the
@@ -201,7 +202,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
         try await withDaemon { d, p in
             let t = try await term(d, p, "A", "printf 'Go? (y/n) '; sleep 1")
             _ = try #require(await pending(d, p, t))
-            #expect(await waitFor(10) { (try? await approvals(d, p))?.isEmpty == true })
+            #expect(await onChange(d.changed) { (try? await approvals(d, p))?.isEmpty == true })
         }
     }
 
@@ -212,8 +213,8 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             #expect(ay.kind == .menu && ay.reason == "Do you want to proceed?")
             #expect(try await approve(d, p, ay.id, true).sent)
             #expect(try await approve(d, p, an.id, false).sent)
-            #expect(await waitFor(10) { await d.scrollbackText(y.uuid).contains(/KEY: *31/) })
-            #expect(await waitFor(10) { await d.scrollbackText(n.uuid).contains(/KEY: *1b/) })
+            #expect(await onChange(d.changed) { await d.scrollbackText(y.uuid).contains(/KEY: *31/) })
+            #expect(await onChange(d.changed) { await d.scrollbackText(n.uuid).contains(/KEY: *1b/) })
         }
     }
 
@@ -228,17 +229,16 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let first = try #require(await pending(d, p, t))
             let inputs = await d.router.asks.approvalInputs(t.uuid)
             #expect(try await approve(d, p, first.id, true).sent)
-            #expect(await waitFor(10) { (try? await approvals(d, p))?.contains { $0.terminalId == t.uuid && $0.id != first.id } == true })
+            #expect(await onChange(d.changed) { (try? await approvals(d, p))?.contains { $0.terminalId == t.uuid && $0.id != first.id } == true })
             // the approval counted as one input: a second one (through the hub) would drop what was held since
             #expect(await d.router.asks.approvalInputs(t.uuid) == inputs + 1)
             let before = await d.scrollbackTotalBytes(t.uuid)
             #expect(try await admin(d, p, "work.chat.send", ["text": .string("@A hello")]).ok)
-            #expect(await waitFor(10) { (try? await history(d))?.contains { $0.text.hasPrefix("A está esperando uma aprovação") } == true })
-            try await Task.sleep(for: .milliseconds(500))
+            #expect(await onChange(d.changed) { (try? await history(d))?.contains { $0.text.hasPrefix("A está esperando uma aprovação") } == true })
             #expect(await d.scrollbackTotalBytes(t.uuid) == before)
             let second = try #require(try await approvals(d, p).first { $0.terminalId == t.uuid })
             #expect(try await approve(d, p, second.id, false).sent)
-            #expect(await waitFor(10) { await d.scrollbackText(t.uuid).contains(/KEYS: *31 *\/ *1b/) })   // od pads with spaces
+            #expect(await onChange(d.changed) { await d.scrollbackText(t.uuid).contains(/KEYS: *31 *\/ *1b/) })   // od pads with spaces; nothing in between
         }
     }
 
@@ -257,7 +257,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let second = try #require(try await approvals(d, p).first { $0.terminalId == t.uuid })
             #expect(second.id != first.id)
             #expect(try await approve(d, p, second.id, false).sent)
-            #expect(await waitFor(10) { await d.scrollbackText(t.uuid).contains(/KEYS: *31 *\/ *1b/) })   // nothing in between
+            #expect(await onChange(d.changed) { await d.scrollbackText(t.uuid).contains(/KEYS: *31 *\/ *1b/) })   // nothing in between
         }
     }
 
@@ -269,13 +269,13 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let script = dialogText + "k=$(dd bs=1 count=4 2>/dev/null | od -An -tx1); " + next + "exec sleep 100"
             let t = try await term(d, p, "A", preset: "claude", "stty raw -echo; " + script)
             let first = try #require(await pending(d, p, t))
-            #expect(await waitFor(10) { await d.badge(t.uuid) == .attention })
+            #expect(await onChange(d.changed) { await d.badge(t.uuid) == .attention })
             let inputs = await d.router.asks.approvalInputs(t.uuid)
             let c = try await StreamClient.open(Request(id: "a", token: d.adminToken, command: "ui.attach", args: ["terminal": .string(t.id)]), path: p.socket)
             defer { c.close() }
             try await c.send(.in(Data("\u{1B}[I".utf8)))
             try await c.send(.in(Data("1".utf8)))
-            #expect(await waitFor(10) {
+            #expect(await onChange(d.changed) {
                 guard await d.badge(t.uuid) == .attention else { return false }
                 return (try? await approvals(d, p))?.contains { $0.terminalId == t.uuid && $0.id != first.id } == true
             })
@@ -288,7 +288,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
         try await withDaemon(configure: { $0.idleQuietSeconds = 60 }) { d, p in
             let b = try await term(d, p, "B", "read l; printf 'Real? (y/n) '; read x; exec cat")
             #expect(try await admin(d, p, "work.chat.send", ["text": .string("@B seguir")]).ok)
-            #expect(await waitFor(15) { await d.badge(b.uuid) == .attention })
+            #expect(await onChange(d.changed) { await d.badge(b.uuid) == .attention })
             #expect(await d.router.asks.isBusy(b.uuid))
         }
     }
@@ -301,7 +301,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             try await Task.sleep(for: .seconds(1))   // ready
             #expect(try await admin(d, p, "work.chat.send", ["text": .string("@A apagar tudo? (y/n)")]).ok)
             #expect(try await admin(d, p, "work.chat.send", ["text": .string("@B seguir? (y/n)")]).ok)
-            #expect(await waitFor(10) { await d.scrollbackText(a.uuid).contains("apagar tudo? (y/n)") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(a.uuid).contains("apagar tudo? (y/n)") })
             let real = try #require(await pending(d, p, b))
             #expect(real.prompt.hasSuffix("Real? (y/n)"), "\(real.prompt)")
             try await Task.sleep(for: .seconds(2))   // past A's echo window
@@ -317,10 +317,10 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
                                    "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/dev/null); head -c 300000 /dev/zero | tr '\\0' a; exec sleep 100")
             let first = try #require(await pending(d, p, t))
             #expect(try await approve(d, p, first.id, true).sent)
-            #expect(await waitFor(10) { (try? await approvals(d, p))?.first { $0.terminalId == t.uuid }?.reason == "saída demais para conferir" })
+            #expect(await onChange(d.changed) { (try? await approvals(d, p))?.first { $0.terminalId == t.uuid }?.reason == "saída demais para conferir" })
             let over = try #require(try await approvals(d, p).first { $0.terminalId == t.uuid })
             #expect(over.kind == .unknown)
-            #expect(await waitFor(10) { (try? await history(d))?.contains { $0.text == "A pode estar esperando você (saída demais para conferir); olhe o terminal." } == true })
+            #expect(await onChange(d.changed) { (try? await history(d))?.contains { $0.text == "A pode estar esperando você (saída demais para conferir); olhe o terminal." } == true })
             let before = await d.scrollbackTotalBytes(t.uuid)
             // nothing answers it: no keys for allow or deny, and it stays pending
             for allow in [true, false] {
@@ -328,7 +328,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             }
             #expect(try await approvals(d, p).map(\.id).contains(over.id))
             #expect(try await admin(d, p, "work.chat.send", ["text": .string("@A hello")]).ok)
-            #expect(await waitFor(10) { (try? await history(d))?.contains { $0.text.hasPrefix("A está esperando uma aprovação") } == true })
+            #expect(await onChange(d.changed) { (try? await history(d))?.contains { $0.text.hasPrefix("A está esperando uma aprovação") } == true })
             try await Task.sleep(for: .milliseconds(500))
             #expect(await d.scrollbackTotalBytes(t.uuid) == before)
         }
@@ -341,7 +341,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let a = try #require(await pending(d, p, t))
             #expect(try await approve(d, p, a.id, true).sent)
             #expect(try await approvals(d, p).allSatisfy { $0.terminalId != t.uuid })
-            #expect(await waitFor(10) { (try? await approvals(d, p))?.first { $0.terminalId == t.uuid }?.id == a.id })
+            #expect(await onChange(d.changed) { (try? await approvals(d, p))?.first { $0.terminalId == t.uuid }?.id == a.id })
             #expect(try await approve(d, p, a.id, false).sent)   // still answerable: same id, still on screen
         }
     }
@@ -355,7 +355,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let a = try #require(await pending(d, p, t))
             #expect(try await approve(d, p, a.id, true).sent)
             let sentAt = await d.scrollbackTotalBytes(t.uuid)
-            #expect(await waitFor(15) { (try? await approvals(d, p))?.first { $0.terminalId == t.uuid }?.reason == a.reason })   // the redraw may carry a new id
+            #expect(await onChange(d.changed) { (try? await approvals(d, p))?.first { $0.terminalId == t.uuid }?.reason == a.reason })   // the redraw may carry a new id
             try await Task.sleep(for: .milliseconds(500))
             #expect(await d.scrollbackTotalBytes(t.uuid) >= sentAt)   // nothing retyped by the daemon
             #expect(try await approvals(d, p).filter { $0.terminalId == t.uuid }.count == 1)
@@ -379,8 +379,8 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             let panel = await d.router.addWorkPanel()
             let t = try await term(d, p, "A", yesNo)
             let a = try #require(await pending(d, p, t))
-            #expect(await waitFor(10) { (try? await history(d))?.contains { $0.role == .collie && $0.text == "A pede permissão: Apagar tudo? (y/n)" } == true })
-            #expect(await waitFor(10) { await d.router.panelEvents[panel]?.contains { $0.name == "work.approval" } == true })
+            #expect(await onChange(d.changed) { (try? await history(d))?.contains { $0.role == .collie && $0.text == "A pede permissão: Apagar tudo? (y/n)" } == true })
+            #expect(await onChange(d.changed) { await d.router.panelEvents[panel]?.contains { $0.name == "work.approval" } == true })
             let ev = try #require(await d.router.panelEvents[panel]?.first { $0.name == "work.approval" })
             guard case .object(let o) = ev.payload, case .object(let ap)? = o["approval"] else { Issue.record("\(ev.payload)"); return }
             #expect(ap["id"] == .string(a.id.uuidString))
@@ -388,7 +388,7 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
             #expect(try await history(d).first?.text == "Aprovado")
             #expect(try await history(d).filter { $0.text.contains("pede permissão") }.count == 1)
             // answered: the panels are told, so the card goes
-            #expect(await waitFor(10) { await d.router.panelEvents[panel]?.contains { e in
+            #expect(await onChange(d.changed) { await d.router.panelEvents[panel]?.contains { e in
                 guard e.name == "work.approval", case .object(let o) = e.payload else { return false }
                 return o["cleared"] == .bool(true) && o["terminalId"] == .string(t.id.lowercased())
             } == true })
@@ -400,28 +400,26 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
     @Test func hookMarksPending() async throws {
         try await withDaemon(configure: { $0.idleQuietSeconds = 1 }) { d, p in
             let t = try await term(d, p, "A", "echo 'Edit file'; echo '  A.swift'; echo 'Allow this?'; exec cat")
-            #expect(await waitFor(10) { await d.scrollbackText(t.uuid).contains("Allow this?") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(t.uuid).contains("Allow this?") })
             try await hook(p, t, ["notification_type": "idle_prompt", "message": "Claude is waiting for your input"])
-            try await Task.sleep(for: .milliseconds(300))
             #expect(try await approvals(d, p).isEmpty)
             try await hook(p, t, ["hook_event_name": "Notification", "notification_type": "permission_prompt",
                                   "message": "Claude needs your permission to use Edit"])
             let a = try #require(await pending(d, p, t))
             #expect(a.kind == .menu && a.reason == "Claude needs your permission to use Edit" && a.prompt.hasSuffix("Allow this?"))
             try await hook(p, t, ["message": "Claude needs your permission to use Edit"])   // older payload, same dialog
-            try await Task.sleep(for: .milliseconds(300))
             #expect(try await approvals(d, p).map(\.id) == [a.id])
             // the chat refuses to type into it
             let before = await d.scrollbackTotalBytes(t.uuid)
             _ = try await admin(d, p, "work.chat.send", ["text": .string("@A hello")])
-            #expect(await waitFor(10) { (try? await history(d))?.contains { $0.text.hasPrefix("A está esperando uma aprovação") } == true })
+            #expect(await onChange(d.changed) { (try? await history(d))?.contains { $0.text.hasPrefix("A está esperando uma aprovação") } == true })
             #expect(await d.scrollbackTotalBytes(t.uuid) == before)
             #expect(try await approve(d, p, a.id, true).sent)
-            #expect(await waitFor(10) { await d.scrollbackTotalBytes(t.uuid) > before })   // the tty echoes the "1"
+            #expect(await onChange(d.changed) { await d.scrollbackTotalBytes(t.uuid) > before })   // the tty echoes the "1"
             // a hook right after input (here: the approval) is held, not dropped, and raised when the window ends
             try await hook(p, t, ["notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash"])
-            #expect(await waitFor(10) { (try? await approvals(d, p))?.first?.reason == "Claude needs your permission to use Bash" })
-            #expect(await waitFor(10) { await d.badge(t.uuid) == .attention })   // the hook raises the badge too
+            #expect(await onChange(d.changed) { (try? await approvals(d, p))?.first?.reason == "Claude needs your permission to use Bash" })
+            #expect(await onChange(d.changed) { await d.badge(t.uuid) == .attention })   // the hook raises the badge too
         }
     }
 
@@ -433,9 +431,9 @@ private let dialog = "stty raw -echo; " + dialogText + "k=$(dd bs=1 count=1 2>/d
                 let r = try await send(p, Request(id: "x", terminalId: t.id, token: t.token, command: cmd, args: args))
                 #expect(r.error?.code == .unauthorized, "\(cmd): \(r)")
             }
-            try await Task.sleep(for: .milliseconds(300))
             #expect(!(await d.scrollbackText(t.uuid)).contains("GOT:"))
             #expect(try await approvals(d, p).map(\.id) == [a.id])
+            try await typed(d, p, t, "z")   // p3-5: nothing was typed before the user's key (was: 300 ms of silence)
         }
     }
 }

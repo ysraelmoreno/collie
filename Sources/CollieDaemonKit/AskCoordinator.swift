@@ -460,11 +460,11 @@ public actor AskCoordinator {
 
     /// Registers a spawned terminal. Wires output (paste-mode tracking) and exit (fails its asks).
     public func attach(_ rec: TerminalRecord, process: PTYProcess, scrollback: ScrollbackBuffer) {
-        let sink = approvalSink, paste = PasteModeTracker()
-        let approval = ApprovalTracker(terminalId: rec.id, name: rec.name, preset: rec.preset, agent: CommandRouter.agentName(rec), scrollback: scrollback) { sink.yield($0) }
+        let sink = approvalSink, paste = PasteModeTracker(), changed = changed
+        // p3-5: an approval raised, restored or cleared on a timer (no output) is a change too
+        let approval = ApprovalTracker(terminalId: rec.id, name: rec.name, preset: rec.preset, agent: CommandRouter.agentName(rec), scrollback: scrollback) { sink.yield($0); changed.fire() }
         // ponytail: output read between spawn and this assignment isn't scanned; an agent enabling
         // bracketed paste within those microseconds would get plain input. Hook it in PTYProcess.init if seen.
-        let changed = changed
         process.onOutput = { paste.feed($0); approval.feed($0); changed.fire() }
         let prov = provenance, tid = rec.id
         process.onWrite = { origin, d in if origin == .user { prov.typed(tid, d) } else { prov.taint(tid) } }   // R16

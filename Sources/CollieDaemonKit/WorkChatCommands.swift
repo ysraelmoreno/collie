@@ -265,6 +265,7 @@ extension CommandRouter {
     /// Written to the chat, then `work.chat {message}` to every Work panel.
     private func post(_ m: ChatMessage) async throws {
         try await chat.append(m)
+        asks.changed.fire()   // p3-5: a chat line is a change (tests re-check on it, not on a timer)
         await emitToWorkPanels("work.chat", .object(["message": try isoJSON(m)]))
     }
 

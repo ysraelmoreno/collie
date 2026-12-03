@@ -8,24 +8,24 @@ Segundos: soma das suítes do arquivo em `scripts/ci/test-durations.tsv` (baseli
 
 | padrão | ocorrências |
 |---|---|
-| test-sleep | 345 |
-| test-poll | 658 |
-| test-timelimit | 118 |
-| test-date | 239 |
+| test-sleep | 328 |
+| test-poll | 588 |
+| test-timelimit | 108 |
+| test-date | 236 |
 
 ## Arquivos, por segundos de CI (desc)
 
 | arquivo | suítes | segundos | test-sleep | test-poll | test-timelimit | test-date | total |
 |---|---|---|---|---|---|---|---|
-| Tests/CollieDaemonKitTests/DesignCommandTests.swift | DesignCommandTests | 240.3 | 3 | 4 | 5 | 0 | 12 |
+| Tests/CollieDaemonKitTests/DesignCommandTests.swift | DesignCommandTests | 240.3 | 0 | 3 | 0 | 0 | 3 |
 | Tests/CollieDaemonKitTests/HerdApplyTests.swift | HerdApplyTests | 159.2 | 0 | 3 | 0 | 0 | 3 |
-| Tests/CollieDaemonKitTests/AskTests.swift | AskInboxPersistenceTests, AskTests, PasteModeTrackerTests, SoakCompanionTests | 147.3 | 10 | 34 | 0 | 0 | 44 |
+| Tests/CollieDaemonKitTests/AskTests.swift | AskInboxPersistenceTests, AskTests, PasteModeTrackerTests, SoakCompanionTests | 147.3 | 7 | 2 | 0 | 0 | 9 |
 | Tests/CollieDaemonKitTests/DeviceCommandTests.swift | DeviceCommandTests | 143.5 | 1 | 1 | 0 | 0 | 2 |
-| Tests/CollieDaemonKitTests/AutoLandTests.swift | AutoLandTests, AutoLandTestsChain | 131.4 | 0 | 5 | 2 | 3 | 10 |
-| Tests/CollieDaemonKitTests/WorkLoopReviewTests.swift | WorkLoopReviewTests | 124.9 | 6 | 1 | 8 | 0 | 15 |
+| Tests/CollieDaemonKitTests/AutoLandTests.swift | AutoLandTests, AutoLandTestsChain | 131.4 | 0 | 0 | 2 | 0 | 2 |
+| Tests/CollieDaemonKitTests/WorkLoopReviewTests.swift | WorkLoopReviewTests | 124.9 | 0 | 0 | 3 | 0 | 3 |
 | Tests/CollieDaemonKitTests/WorkLoopTests.swift | WorkLoopTests | 103.3 | 3 | 0 | 0 | 0 | 3 |
 | Tests/CollieDaemonKitTests/ChecklistTests.swift | ChecklistTests | 46.1 | 0 | 0 | 0 | 1 | 1 |
-| Tests/CollieDaemonKitTests/ApprovalTests.swift | ApprovalTests, ApprovalTrackerTests | 43.2 | 11 | 31 | 0 | 0 | 42 |
+| Tests/CollieDaemonKitTests/ApprovalTests.swift | ApprovalTests, ApprovalTrackerTests | 43.2 | 6 | 0 | 0 | 0 | 6 |
 | Tests/CollieDaemonKitTests/RemoteAttachTests.swift | RemoteAttachTests | 39.4 | 3 | 0 | 0 | 0 | 3 |
 | Tests/CollieDaemonKitTests/ModelCommandTests.swift | ClaudeModelParseTests, ModelCommandTests | 38.7 | 0 | 3 | 0 | 0 | 3 |
 | Tests/CollieDaemonKitTests/PaddockAppsTests.swift | AppLogTests, AppServiceSandboxLaunchTests, PaddockAppAdoptTests, PaddockAppContextTests, PaddockAppEndTests, PaddockAppEventsTests, PaddockAppNewTests, PaddockAppSameIdTests, PaddockAppServiceTests, PaddockAppsTests | 38.2 | 4 | 21 | 0 | 0 | 25 |

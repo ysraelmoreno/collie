@@ -1190,7 +1190,8 @@ private extension CommandRouter {
                 // the loop's end: its state written, then the paddock freed (`loopEnded`, which still injects the notice)
                 _ = await onChange(d.changed) {
                     let l = (try? await d.router.work.get(w.id))?.loop
-                    return l?.endedAt != nil && l?.state != .running && (await d.router.loopContexts.isEmpty)
+                    guard l?.endedAt != nil, l?.state != .running else { return false }
+                    return await d.router.loopContexts.isEmpty
                 }
                 let l = try await d.router.work.get(w.id)?.loop
                 #expect(l?.autoLand?.baseHead == base, "a run with no attempt keeps the base the last one began on")

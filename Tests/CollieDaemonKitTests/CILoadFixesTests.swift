@@ -46,13 +46,16 @@ import CollieProtocol
     }
 
     @Test func helperTestWaitsForReadyAndSaysWhy() throws {
-        let b = Self.body(try Self.read("Tests/CollieDaemonKitTests/DeviceHelperTests.swift"), "uiAndScreenReadThroughTheHelperWithItsStates")
-        #expect(b.contains("await h.recover(); return await h.state == .ready"))
-        #expect(b.contains("try #require(isReady, \"helper never ready: \\(why)"))
+        let src = try Self.read("Tests/CollieDaemonKitTests/DeviceHelperTests.swift")
+        // c12-3: the wait for `ready` lives in the shared `fx.ready()`, so every DeviceHelper test gets it
+        let ready = Self.body(src, "ready")
+        #expect(ready.contains("await h.recover(); return await h.state == .ready"))
+        #expect(ready.contains("helper never ready: "))
+        let b = Self.body(src, "uiAndScreenReadThroughTheHelperWithItsStates")
         let expects = b.components(separatedBy: "\n").filter { $0.contains("#expect(") }
         #expect(expects.count >= 6 && expects.allSatisfy { $0.contains("why") }, "\(expects)")
-        // the wait comes before the first read of the screen
-        #expect((b.range(of: "isReady")?.lowerBound).map { i in b.range(of: "device.ui").map { i < $0.lowerBound } ?? false } == true)
+        // the helper is made ready before the first read of the screen
+        #expect((b.range(of: "fx.ready()")?.lowerBound).map { i in b.range(of: "device.ui").map { i < $0.lowerBound } ?? false } == true)
     }
 
     @Test func aShortStartTimeoutGivesUpQuickly() async throws {

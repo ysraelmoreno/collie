@@ -15,6 +15,15 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
     }
 }
 
+/// A reviewer act that never answers: parked on a stream nobody feeds, it ends only when its task is cancelled (the
+/// stream's iterator returns nil then), the way a turn cut by the loop's cancel does. No clock involved (p3-4).
+private func parkedUntilCancel() async throws {
+    let (stream, feed) = AsyncStream<Never>.makeStream()
+    defer { feed.finish() }
+    for await _ in stream {}
+    throw CancellationError()
+}
+
 @Suite struct WorkLoopReviewTests {
     private static func persona(_ name: String, model: String, paths: String) -> String {
         "---\nname: \(name)\nmodel: \(model)\npaths: \(paths)\n---\nCorpo \(name) ORIGINAL\n"
@@ -292,7 +301,7 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
     /// (its badge `working`) is never "someone working" to `loopOthersWorking`, even asked about its own folder, where
     /// only the mark keeps it out; `loopDismiss` takes it and its mark. Deleting `reviewers: loopReviewers` from
     /// `loopOthersWorking` fails this test.
-    @Test(.timeLimit(.minutes(2))) func routerNeverCountsABusyReviewer() async throws {
+    @Test func routerNeverCountsABusyReviewer() async throws {
         let repo = try await makeRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
         let scratchRoot = LoopFakeHost.testRoot()
@@ -316,7 +325,7 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
                             args: ["name": "w-a-t1-correcao-rev", "preset": "custom", "command": .string(busy)])
             let id = try await d.router.loopSummon(r, as: s, scratch: scratch)
             #expect(await d.router.loopReviewers.contains(id))
-            #expect(await waitFor(20) { await d.badge(id) == .working }, "the reviewer is in a turn")
+            #expect(await onChange(d.changed) { await d.badge(id) == .working }, "the reviewer is in a turn")
             // unmarked, it would be the one working in its folder: only the mark keeps it out
             let terminals = await d.router.ws.terminals
             #expect(CommandRouter.loopReaching(terminals, paddock: pad.id, starter: s, dir: scratch).map(\.name) == ["w-a-t1-correcao-rev"])
@@ -330,7 +339,7 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
 
     /// F2 Y2a: a reviewer whose summon fails after its launch (here its paddock is being deleted) is neither left
     /// alive nor left marked: no terminal of its name, its id out of `loopReviewers`.
-    @Test(.timeLimit(.minutes(2))) func reviewerSummonFailingAfterTheLaunchLeavesNothing() async throws {
+    @Test func reviewerSummonFailingAfterTheLaunchLeavesNothing() async throws {
         let repo = try await makeRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
         let scratchRoot = LoopFakeHost.testRoot()
@@ -874,7 +883,7 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
     }
 
     /// F2 W2: a leader already gone (its pid reaped, maybe someone else's now): its group is never killed.
-    @Test(.timeLimit(.minutes(1))) func reapSparesTheGroupOfALeaderThatLeft() async throws {
+    @Test func reapSparesTheGroupOfALeaderThatLeft() async throws {
         let leader = Self.spawnSleep(group: 0), other = Self.spawnSleep(group: leader)
         kill(leader, SIGKILL)
         var status: Int32 = 0
@@ -885,20 +894,34 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
     }
 
     /// F2 W2: a descendant in a group of its own (a Bash of Claude Code, `&`) dies with the terminal.
-    @Test(.timeLimit(.minutes(1))) func reapKillsDescendantsOutsideTheGroup() async throws {
-        let p = Process()
+    @Test func reapKillsDescendantsOutsideTheGroup() async throws {
+        let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "set -m; /bin/sleep 600 & wait"]
+        // the shell names its kid once it forked it (`$!`): read that instead of polling the process table (p3-4)
+        p.arguments = ["-c", "set -m; /bin/sleep 600 & echo $!; wait"]
+        p.standardOutput = out
         try p.run()
-        var kids: Set<pid_t> = []
-        for _ in 0..<200 where kids.isEmpty { kids = WorkLoop.descendants(of: [p.processIdentifier]); try await Task.sleep(for: .milliseconds(10)) }
-        let kid = try #require(kids.first)
+        let reader = out.fileHandleForReading
+        let line = try await bounded(30, "the shell named its kid") { () async throws -> String? in
+            for try await l in reader.bytes.lines { return l }
+            return nil
+        }
+        let kid = try #require(line.flatMap { pid_t($0) })
+        let kids = WorkLoop.descendants(of: [p.processIdentifier])
+        #expect(kids.contains(kid), "\(kids)")
         #expect(getpgid(kid) != getpgid(p.processIdentifier))
+        // the kernel tells when the kid exits (kqueue NOTE_EXIT), armed while it is still alive
+        let (exited, tell) = AsyncStream<Void>.makeStream()
+        let watch = DispatchSource.makeProcessSource(identifier: kid, eventMask: .exit, queue: .global())
+        watch.setEventHandler { tell.yield(); tell.finish() }
+        watch.resume(); defer { watch.cancel() }
         WorkLoop.reap(leader: p.processIdentifier, running: true, known: kids)
         var st: Int32 = 0   // c11-1: not waitUntilExit (the run loop of run()'s thread, left behind at the await above)
         while waitpid(p.processIdentifier, &st, 0) < 0 && errno == EINTR {}
-        var gone = false
-        for _ in 0..<200 where !gone { gone = kill(kid, 0) != 0; try await Task.sleep(for: .milliseconds(10)) }
+        let gone = (try? await bounded(30, "the descendant exits") { () async -> Bool in
+            for await _ in exited { return true }
+            return false
+        }) ?? false
         #expect(gone, "the descendant survived")
     }
 
@@ -927,8 +950,8 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
     @Test(.timeLimit(.minutes(1))) func scratchFoldersGoOnCancel() async throws {
         let r = try await Self.rig(); defer { r.cleanup() }
         await Self.works(r, 1)
-        await r.host.setReviewerAct("correcao", { _ in try await Task.sleep(for: .seconds(3600)) })
-        await r.host.setReviewerAct("testes", { _ in try await Task.sleep(for: .seconds(3600)) })
+        await r.host.setReviewerAct("correcao", { _ in try await parkedUntilCancel() })
+        await r.host.setReviewerAct("testes", { _ in try await parkedUntilCancel() })
         let run = Task { await r.run() }
         await r.host.reviewerAsked.wait(for: 2)
         let cwds = await r.host.reviewerCwds
@@ -972,8 +995,8 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
     @Test(.timeLimit(.minutes(1))) func cancelMidReviewWritesNoRefusal() async throws {
         let r = try await Self.rig(); defer { r.cleanup() }
         await Self.works(r, 1)
-        await r.host.setReviewerAct("correcao", { _ in try await Task.sleep(for: .seconds(3600)) })
-        await r.host.setReviewerAct("testes", { _ in try await Task.sleep(for: .seconds(3600)) })
+        await r.host.setReviewerAct("correcao", { _ in try await parkedUntilCancel() })
+        await r.host.setReviewerAct("testes", { _ in try await parkedUntilCancel() })
         let run = Task { await r.run() }
         await r.host.reviewerAsked.wait(for: 2)
         run.cancel()
@@ -1072,7 +1095,7 @@ private func commitAttributes(_ text: String, in dir: URL) async throws {
     /// left in a running loop's paddock (its name's tail, its folder in the daemon's `reviewRoot`) goes, record and
     /// folder; a terminal of the same paddock that is no reviewer stays. `stopLoopsLeftRunning` is what `Daemon.start`
     /// runs; the records are put in by hand because a reviewer of a fallen daemon has no process.
-    @Test(.timeLimit(.minutes(2))) func daemonStartRemovesAnOrphanReviewer() async throws {
+    @Test func daemonStartRemovesAnOrphanReviewer() async throws {
         try await withDaemon { d, _ in
             let root = WorkLoop.reviewRoot(of: await d.router.config.paths.root)
             let paddock = UUID()

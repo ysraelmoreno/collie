@@ -53,8 +53,8 @@ case "$ID" in
           p3-4) F=WorkLoopReviewTests.swift; MAX=4; S=(--filter WorkLoopReviewTests) ;;
           p3-5) F=ApprovalTests.swift; MAX=10; S=(--filter ApprovalTests --filter ApprovalTrackerTests) ;;
         esac
-        scripts/ci/clock-inventory.sh >/dev/null
-        row=$(grep -F "| Tests/CollieDaemonKitTests/$F |" docs/ci-clock-inventory.md || true)
+        INV=$(mktemp); scripts/ci/clock-inventory.sh "$INV" >/dev/null   # fora da arvore: o pre-check do laco nao suja o worktree
+        row=$(grep -F "| Tests/CollieDaemonKitTests/$F |" "$INV" || true); rm -f "$INV"
         n=0; [ -z "$row" ] || n=$(echo "$row" | awk -F'|' '{gsub(/ /,"",$(NF-1)); print $(NF-1)}')
         [ "$n" -le "$MAX" ] || { echo "$F ainda tem $n esperas de relogio, a spec pede no maximo $MAX ($ID)" >&2; exit 1; }
         swift_min 1 "${S[@]}"; swift_min 1 "${S[@]}" ;;

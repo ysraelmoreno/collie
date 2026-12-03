@@ -35,8 +35,9 @@ import Foundation
         #expect(try Self.read("scripts/ci/run-tests.sh").contains("TO=\"${CI_SHARD_TIMEOUT:-1500}\""))
     }
 
-    @Test func theJobTimeoutStays75Minutes() throws {
-        #expect(try Self.read(".github/workflows/ci.yml").contains("timeout-minutes: 75"))
+    @Test func theTestsJobTimeoutIs50Minutes() throws {
+        // ci-perf p2-4: one shard per job, each capped at build + one shard (CIShardJobsTests)
+        #expect(try #require(CIShardJobsTests.job(try Self.read(".github/workflows/ci.yml"), "tests")).contains("timeout-minutes: 50"))
     }
 
     @Test func noTestDiffsAgainstAFixedShaWithoutTheHistoryCheck() throws {

@@ -33,7 +33,9 @@ import Foundation
 
     @Test func testsStepHasRoomAndTheJobKeepsItsCap() throws {
         #expect(try Self.step("Testes").contains("CI_SHARD_TIMEOUT: 1800"))
-        #expect(try Self.read(".github/workflows/ci.yml").contains("timeout-minutes: 75"))
+        // p2-4: one shard per job; the tests job's cap fits the build plus the 1800 s shard (CIShardJobsTests)
+        let t = try #require(CIShardJobsTests.job(try Self.read(".github/workflows/ci.yml"), "tests"))
+        #expect(t.contains("timeout-minutes: 50"))
     }
 
     @Test func quarantineStepKeepsItsOwnTimeout() throws {

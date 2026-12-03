@@ -2,6 +2,7 @@
 # The CI test run, with a verdict that depends on the code only. Run after `swift build --build-tests`:
 #   scripts/ci/run-tests.sh            (SHARDS=4, logs in $OUT, default a temp dir)
 #   CI_LANE=flaky scripts/ci/run-tests.sh   (only scripts/ci/ci-flaky.txt, informative: see below)
+#   SHARD_INDEX=1 SHARDS=4 scripts/ci/run-tests.sh   (only shard 1 of the same split: one shard per CI job, ci-perf p2-4)
 # Knobs: DURATIONS_FILE (per-suite seconds, default scripts/ci/test-durations.tsv), CI_TEST_PARALLEL=1 (no --no-parallel).
 # At the end, pass or fail, it writes $OUT/durations.tsv (same format as the baseline; refresh it with
 # scripts/ci/update-durations.sh) and $OUT/summary.md (time per shard, the 30 slowest tests).
@@ -16,6 +17,11 @@
 # failure or Fatal error, and its last line says "Test run with N tests … passed" with N the count it was given.
 # Each shard also has CI_SHARD_TIMEOUT seconds (default 1500): past it, it fails naming the last suite/test started.
 #
+# SHARD_INDEX=i (0 <= i < SHARDS, p2-4): the same LPT split (deterministic: every CI job computes the same one), but only
+# shard i runs, with the same count check and timeout. Four shards side by side on a 3-core macos-26 runner starved the
+# deadline tests (runs 46990377218, 47017451182, 47024801553), so ci.yml runs one shard per job, each on its own machine.
+# Unset: every shard, side by side (local use). Out of range or not a number: exit 2 before anything runs.
+#
 # Two lanes (p2-1, policy in docs/ci-quarantine.md). The default (required) lane also skips every FLAKY_FILE entry
 # (scripts/ci/ci-flaky.txt, the quarantine). CI_LANE=flaky runs only those entries, one serial process, re-runs the ones
 # that failed up to 2 more times, writes $OUT/flaky-summary.md and exits 0 even when some failed (reported, not fatal);
@@ -27,12 +33,20 @@ SKIP_FILE="${SKIP_FILE:-scripts/ci/ci-skip.txt}"
 SHARDS="${SHARDS:-4}"
 FLAKY_FILE="${FLAKY_FILE:-scripts/ci/ci-flaky.txt}"
 CI_LANE="${CI_LANE:-}"
+SHARD_INDEX="${SHARD_INDEX:-}"
 DURATIONS_FILE="${DURATIONS_FILE:-scripts/ci/test-durations.tsv}"
 # a suite missing from DURATIONS_FILE weighs max(1, tests * this): the baseline mean (4495 s / ~6600 tests)
 SECONDS_PER_UNKNOWN_TEST=0.7
 OUT="${OUT:-$(mktemp -d)}"
 mkdir -p "$OUT"
 fail() { echo "run-tests: $*" >&2; exit 1; }
+[[ "$SHARDS" =~ ^[1-9][0-9]*$ ]] || { echo "run-tests: SHARDS must be a positive integer, got '$SHARDS'" >&2; exit 2; }
+if [ -n "$SHARD_INDEX" ] && { ! [[ "$SHARD_INDEX" =~ ^[0-9]+$ ]] || [ "$((10#$SHARD_INDEX))" -ge "$SHARDS" ]; }; then
+    echo "run-tests: SHARD_INDEX must be an integer in 0..$((SHARDS - 1)) (SHARDS=$SHARDS), got '$SHARD_INDEX'" >&2; exit 2
+fi
+[ -z "$SHARD_INDEX" ] || SHARD_INDEX=$((10#$SHARD_INDEX))
+# mine I: shard I runs here (every shard without SHARD_INDEX, else only that one)
+mine() { [ -z "$SHARD_INDEX" ] || [ "$1" = "$SHARD_INDEX" ]; }
 # the mark that starts swift-testing's final line (and a test's own result line): ✔ passed, ✘ failed, ━ (U+2501) passed
 # or failed with a known issue (withKnownIssue). Run 46311838106 read only ✔|✘ and failed a shard that had passed (p2-2)
 SUMMARY_MARK='✔|✘|━'
@@ -151,7 +165,7 @@ if [ "$CI_LANE" = flaky ]; then
 fi
 
 for ((i = 0; i < SHARDS; i++)); do
-    [ -s "$OUT/suites-$i.txt" ] || continue
+    [ -s "$OUT/suites-$i.txt" ] && mine "$i" || continue
     args=()
     # a suite filters as "^Mod\.Suite/"; a @Test outside any suite is its own group ("Mod.f()", no "/"), filtered by
     # its whole id with the regex characters escaped: "^Mod\.f()/" would match nothing and drop it from every shard
@@ -174,11 +188,13 @@ report() {
     { echo "## Testes: tempo por shard"; echo; echo "| shard | testes | segundos | peso previsto |"; echo "|---|---|---|---|"
       total=0
       for ((i = 0; i < SHARDS; i++)); do
-          [ -s "$OUT/suites-$i.txt" ] || continue
+          [ -s "$OUT/suites-$i.txt" ] && mine "$i" || continue
           secs=?; [ -r "$OUT/rc-$i.txt" ] && read -r _ secs _ < "$OUT/rc-$i.txt"
           [ "$secs" = "?" ] || total=$((total + secs))
           echo "| $i | $(cat "$OUT/count-$i.txt") | $secs | $(cat "$OUT/weight-$i.txt" 2>/dev/null) |"
       done
+      if [ -n "$SHARD_INDEX" ]; then echo; echo "Shard rodado: $SHARD_INDEX de $SHARDS (SHARD_INDEX, um shard por job)."
+      else echo; echo "Shards rodados: todos os $SHARDS, lado a lado."; fi
       echo; echo "Soma: ${total} s em $SHARDS shards."; echo
       echo "### Os 30 testes mais lentos"; echo; echo "| segundos | teste |"; echo "|---|---|"
       sort -t$'\t' -k2,2gr "$OUT/tests.tsv" > "$OUT/tests.sorted"
@@ -187,7 +203,7 @@ report() {
 
 bad=0
 for ((i = 0; i < SHARDS; i++)); do
-    [ -s "$OUT/suites-$i.txt" ] || continue
+    [ -s "$OUT/suites-$i.txt" ] && mine "$i" || continue
     log="$OUT/shard-$i.log"; want=$(cat "$OUT/count-$i.txt"); read -r rc secs timedout < "$OUT/rc-$i.txt"
     touch "$log"
     last=$(grep -E "^($SUMMARY_MARK) Test run with [0-9]+ tests? " "$log" | tail -1 || true)
@@ -222,4 +238,4 @@ done
 # the verdict is settled above; the report is informative: its failure is a warning, never the exit code
 ( report ) || echo "run-tests: the report (summary.md, durations.tsv) failed; the verdict above stands" >&2
 [ "$bad" = 0 ] || { echo "run-tests: full logs in $OUT" >&2; exit 1; }
-echo "run-tests: all shards passed"
+[ -z "$SHARD_INDEX" ] && echo "run-tests: all shards passed" || echo "run-tests: shard $SHARD_INDEX of $SHARDS passed"

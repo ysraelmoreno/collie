@@ -7,17 +7,15 @@ on:
   push:
     branches: [main]
   # run the suite on any branch on demand (gh workflow run ci.yml --ref <branch>), without opening a pull request
-  # inputs.parallel / inputs.shards: measure the test run with parallel shards or another shard count (P2); off by default
+  # inputs.parallel: measure the test run with swift-testing in parallel inside each shard (P2); off by default.
+  # inputs.shards is gone (ci-perf p2-4): each shard is its own job of a fixed matrix, so another shard count is a
+  # change to the matrix and to SHARDS below, not a run-time knob (a shard index past it would exit 2)
   workflow_dispatch:
     inputs:
       parallel:
         description: "CI_TEST_PARALLEL: shards without --no-parallel"
         type: boolean
         default: false
-      shards:
-        description: "SHARDS (empty = run-tests.sh default, 4)"
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -28,17 +26,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
-    # macos-26 = macOS 26 arm64 with Xcode 26 (swift-tools 6.2), same runner as release.yml
+  # ci-perf p2-4: one test shard per job, each on its own machine. Four shards side by side on one 3-core macos-26 runner
+  # starved the deadline tests (runs 46990377218, 47017451182, 47024801553 each fell on a different one).
+  # checks (light, no Swift build) + tests (matrix, one shard each) + flaky (the quarantine, informative) + ci (the verdict)
+
+  checks:
     runs-on: macos-26
-    timeout-minutes: 75
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-
-      - name: Toolchain
-        run: |
-          xcodebuild -version
-          swift --version
 
       - name: Lint
         run: scripts/ci/lint.sh
@@ -52,11 +48,31 @@ jobs:
           scripts/ci/test-lint.sh
           scripts/ci/test-run-tests.sh
 
+  tests:
+    # macos-26 = macOS 26 arm64 with Xcode 26 (swift-tools 6.2), same runner as release.yml
+    runs-on: macos-26
+    # 50 min = a cold build (6-9 min, the cache usually cuts it) + the plug-in (~1 min) + the shard under its 30 min
+    # CI_SHARD_TIMEOUT + checkout, cache and uploads, with room: a hung shard fails by its own watchdog first, naming the test
+    timeout-minutes: 50
+    strategy:
+      # every shard reports, even when another one failed
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
       - name: Versão do Swift
         id: swift
         run: echo "version=$(swift --version 2>&1 | sed -nE 's/.*Swift version ([0-9.]+).*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
 
-      # only this test build's .build: a cold build cost 6-9 min every run. release.yml stays cold (signed build)
+      # only this test build's .build: a cold build cost 6-9 min every run. release.yml stays cold (signed build).
+      # Same key in every job: the first to finish saves it, the others restore it
       - name: Cache .build
         uses: actions/cache@v4
         with:
@@ -72,26 +88,83 @@ jobs:
       - name: Plug-in do Vizinho
         run: scripts/build-vizinho-plugin.sh
 
-      # not a bare `swift test`: its exit code is the test process's, which went green after exiting 0 mid-run, and
-      # all tests at once starve a 3-core runner. run-tests.sh: serial shards balanced by measured duration (LPT over
-      # scripts/ci/test-durations.tsv), each checked by its final test count and under CI_SHARD_TIMEOUT (1800 s here, the
-      # script's default stays 1500; ci-perf p2-3: the slowest shard took 1428 s): a hang
+      # not a bare `swift test`: its exit code is the test process's, which went green after exiting 0 mid-run.
+      # run-tests.sh: serial shards balanced by measured duration (LPT over scripts/ci/test-durations.tsv); this job runs
+      # only shard SHARD_INDEX of SHARDS (the same split in every job), checked by its final test count and under
+      # CI_SHARD_TIMEOUT (1800 s here, the script's default stays 1500; ci-perf p2-3: the slowest shard took 1428 s): a hang
       # fails naming the last test started instead of waiting for cancellation. summary.md goes to the step summary.
-      # The quarantine (scripts/ci/ci-flaky.txt, docs/ci-quarantine.md) is skipped here and runs in the next step
+      # The quarantine (scripts/ci/ci-flaky.txt, docs/ci-quarantine.md) is skipped here and runs in the flaky job
       - name: Testes
         run: |
-          [ -n "$SHARDS" ] || unset SHARDS
           set +e; scripts/ci/run-tests.sh; rc=$?; set -e
           [ ! -f "$OUT/summary.md" ] || cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
         env:
           OUT: ${{ runner.temp }}/tests
           CI_TEST_PARALLEL: ${{ inputs.parallel && '1' || '0' }}
-          SHARDS: ${{ inputs.shards }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARDS: 4
           CI_SHARD_TIMEOUT: 1800
 
-      # informative: only scripts/ci/ci-flaky.txt, one serial process, each failure re-run up to 2 times; it reports
-      # (flaky-summary.md) and never fails the job. Reuses the job's build; capped so it cannot eat the job's 75 minutes
+      - name: Logs dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.shard }}
+          path: ${{ runner.temp }}/tests
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # small: refresh the baseline with scripts/ci/update-durations.sh over every test-durations-* (or test-logs-*, which
+      # have the jsonl): gh run download <run> -p 'test-logs-*' -D /tmp/logs
+      - name: Duracoes dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-durations-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/tests/durations.tsv
+            ${{ runner.temp }}/tests/summary.md
+          retention-days: 14
+          if-no-files-found: ignore
+
+  flaky:
+    # informative: never part of the ci verdict below, and its failure does not fail the run
+    runs-on: macos-26
+    continue-on-error: true
+    # 40 min = the same build as a tests job (~10 min cold) + the lane's own 20 min cap, with room
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Versão do Swift
+        id: swift
+        run: echo "version=$(swift --version 2>&1 | sed -nE 's/.*Swift version ([0-9.]+).*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
+
+      # only this test build's .build: a cold build cost 6-9 min every run. release.yml stays cold (signed build).
+      # Same key in every job: the first to finish saves it, the others restore it
+      - name: Cache .build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: build-${{ runner.os }}-swift${{ steps.swift.outputs.version }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: build-${{ runner.os }}-swift${{ steps.swift.outputs.version }}-
+
+      - name: Build
+        run: swift build --build-tests
+
+      # VizinhoPluginTests runs the real plug-in binary: .build/plugins/vizinho/bin/vizinho (never committed; a release build
+      # of one small product). Without this step that test skips itself ("plug-in do Vizinho não construído")
+      - name: Plug-in do Vizinho
+        run: scripts/build-vizinho-plugin.sh
+
+      # only scripts/ci/ci-flaky.txt, one serial process, each failure re-run up to 2 times; it reports (flaky-summary.md)
+      # and never fails the job; capped at 20 minutes
       - name: Testes frageis (informativo)
         if: always()
         continue-on-error: true
@@ -113,23 +186,18 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - name: Logs dos testes
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-logs
-          path: ${{ runner.temp }}/tests
-          retention-days: 14
-          if-no-files-found: ignore
-
-      # small: refresh the baseline from it with scripts/ci/update-durations.sh (or from test-logs, which has the jsonl)
-      - name: Duracoes dos testes
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-durations
-          path: |
-            ${{ runner.temp }}/tests/durations.tsv
-            ${{ runner.temp }}/tests/summary.md
-          retention-days: 14
-          if-no-files-found: ignore
+  # the status the rest of the project reads is still named ci: green only when checks and every tests shard ended in
+  # success (a failure, a cancel or a skip of any of them fails it). The flaky job is left out on purpose
+  ci:
+    needs: [checks, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Veredito
+        run: |
+          echo "checks: $CHECKS, tests: $TESTS"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ] || { echo "::error::ci: checks=$CHECKS tests=$TESTS"; exit 1; }
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}

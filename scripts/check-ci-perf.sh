@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4|p2-1|p2-2|p2-3|p2-4|p3-0
+# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4|p2-1|p2-2|p2-3|p2-4|p3-0|p3-1..p3-5
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?p1-1}"
@@ -45,5 +45,18 @@ case "$ID" in
         scripts/ci/test-clock-inventory.sh
         [ "$(grep -c '^| Tests/' docs/ci-clock-inventory.md)" -ge 20 ] || { echo "inventario com menos de 20 arquivos (spec p3-0)" >&2; exit 1; }
         [ -z "$(git diff --name-only HEAD -- Sources Tests)" ] || { echo "Sources/ ou Tests/ mudou (spec p3-0)" >&2; exit 1; } ;;
+  p3-1|p3-2|p3-3|p3-4|p3-5)
+        case "$ID" in
+          p3-1) F=DesignCommandTests.swift; MAX=3; S=(--filter DesignCommandTests) ;;
+          p3-2) F=AskTests.swift; MAX=11; S=(--filter AskInboxPersistenceTests --filter AskTests --filter PasteModeTrackerTests --filter SoakCompanionTests) ;;
+          p3-3) F=AutoLandTests.swift; MAX=2; S=(--filter AutoLandTests) ;;
+          p3-4) F=WorkLoopReviewTests.swift; MAX=4; S=(--filter WorkLoopReviewTests) ;;
+          p3-5) F=ApprovalTests.swift; MAX=10; S=(--filter ApprovalTests --filter ApprovalTrackerTests) ;;
+        esac
+        scripts/ci/clock-inventory.sh >/dev/null
+        row=$(grep -F "| Tests/CollieDaemonKitTests/$F |" docs/ci-clock-inventory.md || true)
+        n=0; [ -z "$row" ] || n=$(echo "$row" | awk -F'|' '{gsub(/ /,"",$(NF-1)); print $(NF-1)}')
+        [ "$n" -le "$MAX" ] || { echo "$F ainda tem $n esperas de relogio, a spec pede no maximo $MAX ($ID)" >&2; exit 1; }
+        swift_min 1 "${S[@]}"; swift_min 1 "${S[@]}" ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

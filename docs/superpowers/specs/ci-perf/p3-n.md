@@ -1,0 +1,23 @@
+# p3-1 a p3-5: tirar o relogio real de um arquivo de teste por fatia
+
+Decisao do dono (2026-12-03): P3, tirar o relogio real dos testes. Ordem e mecanismo vem do inventario da p3-0 (`docs/ci-clock-inventory.md`, `## Resultado` de `p3-0.md`). **Cada tarefa mexe em um arquivo** (e nos fakes/fixtures que so ele usa); confira cada nome no codigo antes de mexer.
+
+| tarefa | arquivo | hoje (sleep/poll/timelimit/date = total) | alvo do total | mecanismo sugerido (p3-0) |
+|---|---|---|---|---|
+| p3-1 | `Tests/CollieDaemonKitTests/DesignCommandTests.swift` | 3/4/5/0 = 12 | <= 3 | sleeps de status/join viram esperar a condicao por continuacao/stream do servidor fake; `.timeLimit` cai onde nao houver mais espera |
+| p3-2 | `Tests/CollieDaemonKitTests/AskTests.swift` | 10/34/0/0 = 44 | <= 11 | `waitFor` de `askBusy`/`scrollbackText` viram esperar o evento do fake (mudanca de ocupacao, scrollback) |
+| p3-3 | `Tests/CollieDaemonKitTests/AutoLandTests.swift` | 0/5/2/3 = 10 | <= 2 | `Date().addingTimeInterval`/`hoursAgo` viram relogio injetado; `waitFor` de `appCards`/`loop.endedAt` viram continuacao no fim do laco |
+| p3-4 | `Tests/CollieDaemonKitTests/WorkLoopReviewTests.swift` | 6/1/8/0 = 15 | <= 4 | revisores que dormem e lacos de `kill`/`descendants` viram o relogio do `WorkLoop` (R2) + continuacao do fake na saida do processo |
+| p3-5 | `Tests/CollieDaemonKitTests/ApprovalTests.swift` | 11/31/0/0 = 42 | <= 10 | `waitFor` de `GOT:`/aprovacoes viram stream do fake do terminal; sleeps "para nao chegar nada" viram avancar o `TestClock` do arquivo |
+
+Regras: o teste continua provando **o mesmo comportamento** (nao apague afirmacoes, nao troque um teste por outro mais fraco; um teste que so existia para medir o relogio pode sair, com a razao no `## Resultado`). Um seam novo de producao (relogio injetavel, gancho de evento) e aceito se for pequeno, com valor padrao igual ao de hoje, sem mudar comportamento. As tarefas rodam em paralelo: **nao edite** `scripts/ci/test-time-baseline.txt` nem commite `docs/ci-clock-inventory.md` (o check regera o inventario so para medir; o Pastor abaixa a catraca e regera o inventario depois que as cinco entrarem).
+
+Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a suite inteira nem `SandboxGrantTests`/`SandboxProfileTests`. Check: `scripts/check-ci-perf.sh p3-N` (nao o altere): confere o total do arquivo no inventario regerado <= alvo e roda as suites do arquivo **duas vezes**. O laco preenche so `## Resultado`, com uma secao por tarefa (`### p3-N`).
+
+## Criterios de aceite (por tarefa)
+- Total do arquivo no `docs/ci-clock-inventory.md` regerado <= alvo da tabela.
+- As suites do arquivo passam duas vezes seguidas pelo `--filter`; o tempo delas cai ou fica igual (registre antes/depois no `## Resultado`).
+- `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam; nenhum `Task.sleep`/`waitFor(`/`.timeLimit`/`addingTimeInterval` novo em lugar nenhum.
+
+## Resultado
+(o laco preenche, uma secao `### p3-N` por tarefa)

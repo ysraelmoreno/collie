@@ -166,7 +166,6 @@ test-poll Tests/CollieDaemonKitTests/WorkChatCommandTests.swift 23
 test-poll Tests/CollieDaemonKitTests/WorkCommandTests.swift 9
 test-poll Tests/CollieDaemonKitTests/WorkConfigTamperTests.swift 1
 test-poll Tests/CollieDaemonKitTests/WorkLoopCommandTests.swift 20
-test-poll Tests/CollieDaemonKitTests/WorkLoopReviewTests.swift 1
 test-poll Tests/CollieDaemonKitTests/WorkMemoryTests.swift 4
 test-poll Tests/CollieDaemonKitTests/WorkWaitTests.swift 1
 test-poll Tests/CollieIntegrationTests/CLIHarness.swift 3
@@ -280,7 +279,6 @@ test-sleep Tests/CollieDaemonKitTests/WorkAssistantTests.swift 4
 test-sleep Tests/CollieDaemonKitTests/WorkChatCommandTests.swift 17
 test-sleep Tests/CollieDaemonKitTests/WorkCommandTests.swift 3
 test-sleep Tests/CollieDaemonKitTests/WorkLoopCommandTests.swift 2
-test-sleep Tests/CollieDaemonKitTests/WorkLoopReviewTests.swift 6
 test-sleep Tests/CollieDaemonKitTests/WorkLoopTests.swift 3
 test-sleep Tests/CollieDaemonKitTests/WorkMemoryTests.swift 1
 test-sleep Tests/CollieIntegrationTests/CLIHarness.swift 1
@@ -373,7 +371,7 @@ test-timelimit Tests/CollieDaemonKitTests/ShepherdWaitIntegrationTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/StarterWaitLivenessTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/TwoBayLoopsTests.swift 1
 test-timelimit Tests/CollieDaemonKitTests/WorkLoopCommandTests.swift 1
-test-timelimit Tests/CollieDaemonKitTests/WorkLoopReviewTests.swift 8
+test-timelimit Tests/CollieDaemonKitTests/WorkLoopReviewTests.swift 3
 test-timelimit Tests/CollieDaemonKitTests/WorktreeLockTests.swift 1
 test-timelimit Tests/CollieIntegrationTests/CIHangFixesTests.swift 1
 test-timelimit Tests/CollieIntegrationTests/VizinhoPluginTests.swift 1

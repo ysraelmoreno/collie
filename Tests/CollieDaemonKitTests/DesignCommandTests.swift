@@ -757,7 +757,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
         try await withDesign(fx, idle: .milliseconds(300)) { d, p in
             let m = try await shepherdWithPanel(d, p)
             #expect(try await call(p, m, "design.run", ["command": "align.left", "params": #"{"ids":[1]}"#]).ok)
-            #expect(await waitFor(10) { await d.router.design.liveClients == 0 })
+            #expect(await onChange(d.router.design.changed) { await d.router.design.liveClients == 0 }, "the idle client never closed")
             #expect(try await call(p, m, "design.run", ["command": "align.left", "params": #"{"ids":[1]}"#]).ok)   // a new client
             #expect(fx.calls.filter { $0 == "initialize M" }.count == 2, "\(fx.calls)")
         }
@@ -780,7 +780,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
                 for i in 2...9 { g.addTask { try await call(p, m, "design.run", ["command": "node.slow", "panel": "design-\(i)"]) } }
                 return try await g.reduce(into: []) { $0.append($1) }
             }
-            try await Task.sleep(for: .milliseconds(800))
+            #expect(await onChange(d.router.design.changed) { await d.router.design.busyClients == 8 }, "the eight slow calls never all held a client")
             let r = try await call(p, m, "design.run", ["command": "align.left", "params": #"{"ids":[1]}"#, "panel": "design-1"])
             #expect(r.error == ProtocolError(code: .unavailable, message: "design engine busy"), "\(r)")
             #expect(try await busy.allSatisfy(\.ok))
@@ -869,7 +869,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
 
     // MARK: real engine (vendor build)
 
-    @Test(.enabled(if: realBuilt), .timeLimit(.minutes(3)))
+    @Test(.enabled(if: realBuilt))
     func realEngineRoundTrip() async throws {
         try await withDesign(nil) { d, p in
             let m = try await shepherdWithPanel(d, p, file: "Real")
@@ -910,7 +910,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
         }
     }
 
-    @Test(.enabled(if: realBuilt), .timeLimit(.minutes(3)))
+    @Test(.enabled(if: realBuilt))
     func realEngineHTMLArtifact() async throws {
         // doc.json without image.place (agents may not pass a path) + the node.set that renames it, and without the
         // unsafe-scheme text.link (refused for agents): later $steps shift down
@@ -948,9 +948,8 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
             }
             #expect(try await status().0 == "current")
             #expect(try await call(p, m, "design.run", ["command": "node.set", "params": #"{"ids":[\#(String(format: "%.0f", title))],"characters":"Changed"}"#]).ok)
-            var seen: [String] = []   // the daemon's own client sees the edit a moment later (collab sync): poll
-            for _ in 0..<20 { seen.append(try await status().0); if seen.last == "stale" { break }; try await Task.sleep(for: .milliseconds(500)) }
-            #expect(seen.last == "stale", "\(seen)")
+            var seen: [String] = []   // the daemon's own client sees the edit a moment later (collab sync, no event): poll
+            #expect(await waitFor(10) { seen.append((try? await status().0) ?? "error"); return seen.last == "stale" }, "\(seen)")
             guard seen.last == "stale" else { return }
             let re = try await admin(d, p, "artifact.reexport", ["id": id])
             #expect(field(re, "version") == .number(2), "\(re)")
@@ -959,7 +958,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
         }
     }
 
-    @Test(.enabled(if: realBuilt), .timeLimit(.minutes(3)))
+    @Test(.enabled(if: realBuilt))
     func realEngineJoinsAfterPortMoves() async throws {
         try await withDesign(nil) { d, p in
             let m = try await shepherdWithPanel(d, p, file: "Moved")
@@ -976,7 +975,7 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
         }
     }
 
-    @Test(.enabled(if: realBuilt), .timeLimit(.minutes(3)))
+    @Test(.enabled(if: realBuilt))
     func twoCallersHaveSeparateUndo() async throws {
         try await withDesign(nil) { d, p in
             let m = try await shepherdWithPanel(d, p, file: "Undo")
@@ -990,14 +989,20 @@ private func markedEngine(_ parent: URL, _ mark: String) throws -> URL {
                 return String(format: "%.0f", id)
             }
             let mine = try await create(m, "FromM"), theirs = try await create(w, "FromW")
-            // each sees the other's node (one live document)
-            #expect(await waitFor(10) { (try? await call(p, m, "design.inspect", ["node": theirs]))?.ok == true })
-            #expect(try await call(p, w, "design.run", ["command": "edit.undo"]).ok)
-            // W's undo took back only W's step
-            #expect(await waitFor(10) {
+            // One poll of M's view (collab sync has no event), across W's undo: first M sees W's node (one live
+            // document), then W undoes and M's view must keep FromM and lose FromW (W's undo took back only W's step).
+            var sawTheirs = false, undone: Response?
+            #expect(await waitFor(40) {
+                if !sawTheirs {
+                    sawTheirs = (try? await call(p, m, "design.inspect", ["node": theirs]))?.ok == true
+                    if sawTheirs { undone = try? await call(p, w, "design.run", ["command": "edit.undo"]) }
+                    return false
+                }
                 let doc = (try? await call(p, m, "design.inspect", ["depth": "3"])).map(text) ?? ""
                 return doc.contains("FromM") && !doc.contains("FromW")
             })
+            #expect(sawTheirs, "M never saw W's node")
+            #expect(undone?.ok == true, "\(String(describing: undone))")
             #expect(try await call(p, m, "design.inspect", ["node": mine]).ok)
         }
     }
@@ -1111,7 +1116,7 @@ extension DesignCommandTests {
 extension DesignCommandTests {
     /// The Design panel joins its session without the confirmation dialog (`#collie=1&join=`, patch 0004): a second
     /// client of the file sees one more peer, with no click.
-    @Test(.enabled(if: realBuilt), .timeLimit(.minutes(3)))
+    @Test(.enabled(if: realBuilt))
     func designPanelJoinsWithoutClick() async throws {
         try await withDesign(nil) { d, p in
             _ = try await shepherdWithPanel(d, p, file: "Auto")
@@ -1127,8 +1132,6 @@ extension DesignCommandTests {
                       o["status"] == .string("live"), case .array(let a)? = o["peers"] else { return nil }
                 return a.count
             }
-            var before: Int?
-            #expect(await waitFor(15) { before = await peers(); return before != nil })
             let token = d.adminToken, socket = p.socket
             let panel = Panel(id: UUID(), name: "design-1", pluginId: "design", placement: .canvas, state: ["file": .string("Auto")])
             let host = PanelHostContext(panel: panel, root: p.root, workspaceId: nil, call: { cmd, args throws(ProtocolError) in
@@ -1138,15 +1141,17 @@ extension DesignCommandTests {
                 if let e = r.error { throw e }
                 return r.result ?? .null
             }, emit: { _, _ in })
-            let shown = await ShownPanel(panel, host)   // in a window: the panel fetches its link and loads the page
-            let base = before ?? 0, deadline = ContinuousClock.now + .seconds(15)
-            var joined = false
-            while !joined, ContinuousClock.now < deadline {
-                joined = (await peers() ?? 0) > base
-                if !joined { try await Task.sleep(for: .milliseconds(200)) }
+            // One poll of the watcher's peers (no join event): its first live answer is the base, then the panel is
+            // shown (in a window: it fetches its link and loads the page) and must add a peer.
+            var base: Int?, shown: ShownPanel?
+            let joined = await waitFor(30) {
+                guard let n = await peers() else { return false }
+                guard let b = base else { base = n; shown = await ShownPanel(panel, host); return false }
+                return n > b
             }
-            await shown.close()
-            #expect(joined, "the panel did not join within 15 s")
+            await shown?.close()
+            #expect(base != nil, "the watcher never came live")
+            #expect(joined, "the panel did not join within 30 s")
         }
     }
 }

@@ -53,7 +53,9 @@ actor DesignService {
     private nonisolated let timeoutCap: Mutex<Duration?>
     private var files: [File]?   // loaded on first use
     private var naming: Set<String> = []   // lowercased names being published
-    private var slots: [Key: Slot] = [:]
+    private var slots: [Key: Slot] = [:] { didSet { changed.fire() } }
+    /// Fires when the pool changes (a client opened, taken, released or closed): tests re-check on it (p3-1).
+    nonisolated let changed = ChangePulse()
     private var waiterSeq = 0
     /// Panels closed so far: a command that was awaiting the engine when its panel closed writes nothing afterwards.
     /// ponytail: grows by one UUID per closed design panel for the daemon's life; fine at this scale.
@@ -90,6 +92,7 @@ actor DesignService {
 
     /// Live clients (tests).
     var liveClients: Int { slots.values.filter { $0.client != nil }.count }
+    var busyClients: Int { slots.values.filter(\.busy).count }
 
     // MARK: files
 
@@ -591,7 +594,7 @@ actor DesignService {
             let out = key.caller == Self.systemCaller ? designDir.appendingPathComponent("systems") : exportsDir(f)
             let c = try await client(f, name, ep, out, deadline)
             guard slots[key] === s else { c.close(); throw Self.gone }
-            s.client = c; s.generation = gen
+            s.client = c; s.generation = gen; changed.fire()
         }
         guard let c = s.client else { throw Self.gone }
         do throws(ProtocolError) { return try await body(c) } catch {
@@ -622,7 +625,7 @@ actor DesignService {
 
     private func acquire(_ s: Slot, _ deadline: ContinuousClock.Instant) async throws(ProtocolError) {
         s.idleTimer?.cancel(); s.idleTimer = nil
-        if !s.busy { s.busy = true; return }
+        if !s.busy { s.busy = true; changed.fire(); return }
         waiterSeq += 1
         let id = waiterSeq
         let refused: ProtocolError? = await withCheckedContinuation { c in
@@ -648,7 +651,7 @@ actor DesignService {
     private func release(_ key: Key, _ s: Slot) {
         guard slots[key] === s else { return }
         if !s.waiters.isEmpty { s.waiters.removeFirst().go.resume(returning: nil); return }
-        s.busy = false; s.lastUsed = .now
+        s.busy = false; s.lastUsed = .now; changed.fire()
         let idle = idle, id = ObjectIdentifier(s)
         s.idleTimer = Task { [weak self] in
             try? await Task.sleep(for: idle)

@@ -62,7 +62,8 @@ import Foundation
     @Test func askTestsWaitForBsBootBeforeTheShortAsk() throws {
         for (file, name) in [("AskClockTests.swift", "injectedHeldCapFreesTheSlot"), ("AskTests.swift", "timedOutTurnHoldsSlotForNextQueued")] {
             let b = try Self.body("CollieDaemonKitTests/" + file, name)
-            let boot = try #require(b.range(of: #"waitFor(10, { await d.scrollbackText(bid).contains("up") })"#), "\(name): no boot wait")
+            // waitFor (AskClockTests) or onChange(d.changed, ...) since p3-2 (AskTests): the boot condition itself is what counts
+            let boot = try #require(b.range(of: #"{ await d.scrollbackText(bid).contains("up") }"#), "\(name): no boot wait")
             let ask = try #require(b.range(of: #"ask(p, a, "B", "first-prompt""#))
             #expect(boot.lowerBound < ask.lowerBound, "\(name): the boot wait comes before the ask")
         }

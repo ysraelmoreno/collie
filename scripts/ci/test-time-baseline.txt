@@ -88,7 +88,7 @@ test-poll Tests/CollieDaemonKitTests/BayLandShepherdTests.swift 2
 test-poll Tests/CollieDaemonKitTests/BayLoopBusyTests.swift 2
 test-poll Tests/CollieDaemonKitTests/BayLoopIdentityTests.swift 7
 test-poll Tests/CollieDaemonKitTests/BayShepherdLandRig.swift 2
-test-poll Tests/CollieDaemonKitTests/CIAuditFixesTests.swift 2
+test-poll Tests/CollieDaemonKitTests/CIAuditFixesTests.swift 1
 test-poll Tests/CollieDaemonKitTests/CILoadToleranceTests.swift 2
 test-poll Tests/CollieDaemonKitTests/CIWrapGuardTests.swift 1
 test-poll Tests/CollieDaemonKitTests/ChatLogTests.swift 1

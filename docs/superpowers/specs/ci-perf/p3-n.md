@@ -21,3 +21,6 @@ Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a su
 
 ## Resultado
 Em `p3-1-resultado.md` ... `p3-5-resultado.md`.
+
+## Achado do revisor (p3-1, tentativa 3 recusada)
+`DesignCommandTests.twoCallersHaveSeparateUndo` (~:1001): depois do undo de W, o teste tem de continuar conferindo a **visao de M** (FromM presente e FromW ausente no documento lido por M), nao so a copia local de W. Espere o sync por evento do fake; se nao houver evento, mantenha ali o unico `waitFor` restante (o alvo <= 3 comporta). Nao enfraqueca outra afirmacao para compensar.

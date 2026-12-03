@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4|p2-1|p2-2|p2-3
+# Checks of the test-speed program (docs/superpowers/specs/ci-perf/*.md): scripts/check-ci-perf.sh p1-1|p1-2|p1-3|p1-4|p2-1|p2-2|p2-3|p2-4|p3-0
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?p1-1}"
@@ -35,5 +35,15 @@ case "$ID" in
         [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p2-3: so CI e teste)" >&2; exit 1; }
         scripts/ci/test-run-tests.sh >/dev/null
         swift_min 5 --filter CIShardRoomTests --filter 'ArtifactTests/systemTokensShareTheExportDeadline' --filter CIQuarantineTests --filter CIRunnerVerdictTests --filter CIShardBalanceTests --filter CIShardGuardTests --filter CIGreenFixesTests ;;
+  p2-4) suite CIShardJobsTests
+        grep -q 'SHARD_INDEX' scripts/ci/run-tests.sh || { echo "run-tests.sh nao le SHARD_INDEX (spec p2-4)" >&2; exit 1; }
+        [ -z "$(git diff --name-only HEAD -- Sources)" ] || { echo "Sources/ mudou (spec p2-4: so CI)" >&2; exit 1; }
+        scripts/ci/test-run-tests.sh >/dev/null
+        swift_min 4 --filter CIShardJobsTests --filter CIShardRoomTests --filter CIQuarantineTests --filter CIGreenFixesTests ;;
+  p3-0) [ -x scripts/ci/clock-inventory.sh ] || { echo "falta scripts/ci/clock-inventory.sh executavel (spec p3-0)" >&2; exit 1; }
+        [ -x scripts/ci/test-clock-inventory.sh ] || { echo "falta scripts/ci/test-clock-inventory.sh executavel (spec p3-0)" >&2; exit 1; }
+        scripts/ci/test-clock-inventory.sh
+        [ "$(grep -c '^| Tests/' docs/ci-clock-inventory.md)" -ge 20 ] || { echo "inventario com menos de 20 arquivos (spec p3-0)" >&2; exit 1; }
+        [ -z "$(git diff --name-only HEAD -- Sources Tests)" ] || { echo "Sources/ ou Tests/ mudou (spec p3-0)" >&2; exit 1; } ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

@@ -12,7 +12,7 @@ Decisao do dono (2026-12-03): P3, tirar o relogio real dos testes. Ordem e mecan
 
 Regras: o teste continua provando **o mesmo comportamento** (nao apague afirmacoes, nao troque um teste por outro mais fraco; um teste que so existia para medir o relogio pode sair, com a razao no `## Resultado`). Um seam novo de producao (relogio injetavel, gancho de evento) e aceito se for pequeno, com valor padrao igual ao de hoje, sem mudar comportamento. As tarefas rodam em paralelo: **nao edite** `scripts/ci/test-time-baseline.txt` nem commite `docs/ci-clock-inventory.md` (o check regera o inventario so para medir; o Pastor abaixa a catraca e regera o inventario depois que as cinco entrarem).
 
-Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a suite inteira nem `SandboxGrantTests`/`SandboxProfileTests`. Check: `scripts/check-ci-perf.sh p3-N` (nao o altere): confere o total do arquivo no inventario regerado <= alvo e roda as suites do arquivo **duas vezes**. O laco preenche so `## Resultado`, com uma secao por tarefa (`### p3-N`).
+Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a suite inteira nem `SandboxGrantTests`/`SandboxProfileTests`. Check: `scripts/check-ci-perf.sh p3-N` (nao o altere): confere o total do arquivo no inventario regerado <= alvo e roda as suites do arquivo **duas vezes**. Cada tarefa escreve o resultado em `docs/superpowers/specs/ci-perf/p3-N-resultado.md` (um arquivo por tarefa, para os merges em paralelo nao colidirem); nao edite este arquivo.
 
 ## Criterios de aceite (por tarefa)
 - Total do arquivo no `docs/ci-clock-inventory.md` regerado <= alvo da tabela.
@@ -20,4 +20,4 @@ Sem relogio real nem sleep novo; so `swift test --filter` por nome, **sem** a su
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam; nenhum `Task.sleep`/`waitFor(`/`.timeLimit`/`addingTimeInterval` novo em lugar nenhum.
 
 ## Resultado
-(o laco preenche, uma secao `### p3-N` por tarefa)
+Em `p3-1-resultado.md` ... `p3-5-resultado.md`.

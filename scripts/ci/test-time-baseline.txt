@@ -9,7 +9,6 @@ test-date Tests/CollieAppTests/SidebarFooterTests.swift 3
 test-date Tests/CollieAppTests/TerminalHeaderTests.swift 2
 test-date Tests/CollieCoreTests/PluginCatalogTests.swift 1
 test-date Tests/CollieDaemonKitTests/AttentionTests.swift 4
-test-date Tests/CollieDaemonKitTests/AutoLandTests.swift 3
 test-date Tests/CollieDaemonKitTests/CITestSeamsTests.swift 1
 test-date Tests/CollieDaemonKitTests/ChecklistRankingTests.swift 1
 test-date Tests/CollieDaemonKitTests/ChecklistTests.swift 1
@@ -84,7 +83,6 @@ test-poll Tests/CollieDaemonKitTests/AskClockTests.swift 3
 test-poll Tests/CollieDaemonKitTests/AskSubmitRetryTests.swift 4
 test-poll Tests/CollieDaemonKitTests/AskTests.swift 2
 test-poll Tests/CollieDaemonKitTests/AttentionTests.swift 7
-test-poll Tests/CollieDaemonKitTests/AutoLandTests.swift 5
 test-poll Tests/CollieDaemonKitTests/BayBusyTests.swift 2
 test-poll Tests/CollieDaemonKitTests/BayIntegratorTests.swift 1
 test-poll Tests/CollieDaemonKitTests/BayLandShepherdTests.swift 2

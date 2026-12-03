@@ -95,8 +95,12 @@ extension CommandRouter {
         let stale = ProtocolError(code: .conflict, message: tr("este card não é mais o da baia; recarregue", "this card is no longer the bay's; reload"))
         let busy = ProtocolError(code: .conflict, message: tr("a baia '\(a.name)' já está em andamento", "the bay '\(a.name)' is already in progress"))
         guard let d = a.decision, d.id.uuidString.caseInsensitiveCompare(card) == .orderedSame else { throw stale }
-        guard bayLandTasks[a.id] == nil else { throw busy }
+        guard bayLandTasks[a.id] == nil, !bayAnswering.contains(a.id) else { throw busy }
         guard !bayPushing.contains(a.id) else { throw Self.bayPushBusy(a) }   // p6-3
+        // c12-1: claimed before the first await, so a second answer in a race is `busy` (one already landed has no card:
+        // `stale`), both `conflict`, whatever the order; the contained refusal (bl-4) is left to a bay merged by hand
+        bayAnswering.insert(a.id)
+        defer { bayAnswering.remove(a.id) }
         if deny {
             try await clearCard(a.id)
             return .object(["denied": .bool(true), "name": .string(a.name), "state": .string(a.state.rawValue)])

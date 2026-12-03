@@ -67,6 +67,9 @@ actor CommandRouter {
     /// p6-3: the bays whose branch `admin.bay.pr` is pushing (marked before its first await): land, ready, answer and
     /// drop refused meanwhile, so no flow moves the bay under the push.
     var bayPushing: Set<UUID> = []
+    /// c12-1: the bays whose card `admin.bay.answer` is answering (marked before its first await, to the end of its
+    /// landing): a second answer meanwhile is a `conflict`, never the bl-4 "already in the base" refusal.
+    var bayAnswering: Set<UUID> = []
     /// x4: bay id → summons into it in flight (`bayWanted` to the end of `summon`): `bay drop` refuses meanwhile.
     var baySummoning: [UUID: Int] = [:]
     /// x4: paddock ids with an `bay new` in flight: `paddock.delete` refuses meanwhile.

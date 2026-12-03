@@ -341,3 +341,31 @@ private func strings(_ v: JSONValue?) -> [String] {
         }
     }
 }
+
+/// c12-1 (docs/superpowers/specs/ci-12/c12-1.md): a second answer to a card is a `conflict`, never bl-4's contained
+/// refusal; that refusal stays for a bay merged by hand. The core half of the suite is in `TestTimeRulesTests.swift`.
+struct CI12FixesTests {
+    @Test func aSecondAllowAfterTheLandIsAConflict() async throws {
+        try await withRig { r in
+            let d = try await r.asked()
+            let first = try await r.answer(d.id.uuidString, allow: true)
+            #expect(obj(first)["landed"] == .bool(true), "\(first)")
+            let second = try await r.answer(d.id.uuidString, allow: true)
+            #expect(!second.ok && second.error?.code == .conflict, "\(second)")
+            #expect(second.error?.message.contains("bay drop") == false, "contained refusal: \(second)")
+        }
+    }
+
+    @Test func aBayMergedByHandIsStillRefusedAsContained() async throws {
+        try await withRig { r in
+            #expect(await r.shepherd("bay.new").ok)
+            try r.commit("x.txt", "x\n", in: r.bayDir())
+            let branch = try #require(await r.bay()?.branch)
+            try FakeHome.git(["merge", "-q", "--no-ff", "-m", "by hand", branch], in: r.f.paddock)
+            let out = try await r.admin("admin.bay.land")
+            #expect(!out.ok, "\(out)")
+            let base = try await GitRunner.run(["rev-parse", "--abbrev-ref", "HEAD"], in: r.f.paddock).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            #expect(out.error?.message == BayContained.message(bay: "x", base: base), "\(out)")
+        }
+    }
+}

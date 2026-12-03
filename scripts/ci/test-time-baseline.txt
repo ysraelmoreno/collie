@@ -82,7 +82,7 @@ test-poll Tests/CollieDaemonKitTests/ArtifactTests.swift 1
 test-poll Tests/CollieDaemonKitTests/AskCheckTests.swift 1
 test-poll Tests/CollieDaemonKitTests/AskClockTests.swift 3
 test-poll Tests/CollieDaemonKitTests/AskSubmitRetryTests.swift 4
-test-poll Tests/CollieDaemonKitTests/AskTests.swift 34
+test-poll Tests/CollieDaemonKitTests/AskTests.swift 2
 test-poll Tests/CollieDaemonKitTests/AttentionTests.swift 7
 test-poll Tests/CollieDaemonKitTests/AutoLandTests.swift 5
 test-poll Tests/CollieDaemonKitTests/BayBusyTests.swift 2
@@ -201,7 +201,7 @@ test-sleep Tests/CollieDaemonKitTests/ApprovalTests.swift 11
 test-sleep Tests/CollieDaemonKitTests/AskCheckTests.swift 3
 test-sleep Tests/CollieDaemonKitTests/AskClockTests.swift 1
 test-sleep Tests/CollieDaemonKitTests/AskSubmitRetryTests.swift 2
-test-sleep Tests/CollieDaemonKitTests/AskTests.swift 10
+test-sleep Tests/CollieDaemonKitTests/AskTests.swift 7
 test-sleep Tests/CollieDaemonKitTests/AttentionTests.swift 1
 test-sleep Tests/CollieDaemonKitTests/BoundedProcessTimeoutTests.swift 1
 test-sleep Tests/CollieDaemonKitTests/BusyClaudeSubmitTests.swift 6

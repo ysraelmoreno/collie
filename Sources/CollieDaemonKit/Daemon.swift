@@ -258,6 +258,8 @@ public final class Daemon: Sendable {
     func streamCount() async -> Int { await hub.streamCount }
     func badge(_ id: UUID) async -> StatusBadge? { await hub.currentBadges[id] }
     func askBusy(_ id: UUID) async -> Bool { await asks.isBusy(id) }
+    /// Output, ask state, badges and inbox entries changed (tests wait on it instead of polling).
+    var changed: ChangePulse { asks.changed }
     func counts() async -> (procs: Int, buffers: Int, targets: Int) {
         let r = await registry.counts
         return (r.procs, r.buffers, await asks.targetCount)

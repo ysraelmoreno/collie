@@ -128,6 +128,7 @@ actor StreamHub {
             let now = Date()
             for (k, v) in badges where oldValue[k] != v { badgeSince[k] = now }
             for k in oldValue.keys where badges[k] == nil { badgeSince[k] = nil }
+            if oldValue != badges { asks.changed.fire() }
         }
     }
     private var badgeSince: [UUID: Date] = [:]

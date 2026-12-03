@@ -23,9 +23,11 @@ actor AskInbox {
     static let keep = 20, inlineMax = 300, previewMax = 120
     private var byAsker: [UUID: [Entry]] = [:]   // oldest first
     private let file: URL?
+    /// Told after every change (the coordinator's `changed`, so one subscription sees asks and replies).
+    private let changed: ChangePulse?
 
-    init(file: URL? = nil) {
-        self.file = file
+    init(file: URL? = nil, changed: ChangePulse? = nil) {
+        self.file = file; self.changed = changed
         guard let file, let d = try? Data(contentsOf: file) else { return }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         guard var all = try? dec.decode([UUID: [Entry]].self, from: d) else { return }
@@ -39,6 +41,7 @@ actor AskInbox {
     }
 
     private func save() {
+        changed?.fire()
         guard let file else { return }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         guard let d = try? enc.encode(byAsker) else { return }

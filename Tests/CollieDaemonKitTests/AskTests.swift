@@ -72,16 +72,16 @@ private final class Delivered: @unchecked Sendable {
 /// Watches a fake agent's scrollback for stop markers and reports each through `turn.completed`
 /// with that terminal's own credentials (end-to-end hook path).
 private func hookWatcher(_ d: Daemon, _ p: Paths, _ t: Term, delivered: Delivered? = nil) -> Task<Void, Never> {
-    Task {
+    let changes = d.changed.changes()   // p3-2: re-read on each change (B's output among them), not every 30 ms
+    return Task {
         var seen = 0
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(30))
+        for await _ in changes {
             let text = await d.scrollbackText(UUID(uuidString: t.id)!)
             let msgs = text.matches(of: /<<COLLIE_FAKE_STOP:(.*?)>>/).map { String($0.output.1) }
             for m in msgs.dropFirst(seen) {
                 _ = try? await send(p, Request(id: "h", terminalId: t.id, token: t.token, command: "turn.completed",
                                                args: ["message": .string(m), "source": .string("generic")]))
-                delivered?.add()
+                delivered?.add(); d.changed.fire()   // a waiter on `count` re-checks
             }
             seen = max(seen, msgs.count)
         }
@@ -136,9 +136,22 @@ private func field(_ r: Response, _ k: String) -> String? {
     if case .object(let o)? = r.result, case .string(let s)? = o[k] { return s } else { return nil }
 }
 
+/// p3-2: `cond` re-checked on every change the daemon reports (output, ask state, badge, inbox: `ChangePulse`), never
+/// on a timer. The bound only turns a hang into a failure; a held condition returns at the change that made it true.
+private func onChange(_ pulse: ChangePulse, _ cond: @escaping @Sendable () async -> Bool) async -> Bool {
+    let changes = pulse.changes()   // before the first read: a change in between is kept
+    if await cond() { return true }
+    let held = try? await bounded(30, "condition never held") { () async -> Bool in
+        for await _ in changes { if await cond() { return true } }
+        return false
+    }
+    if held == true { return true }
+    return await cond()
+}
+
 /// The target's turn ends with `message` (its Stop hook), once an ask is in flight on it.
 private func hook(_ d: Daemon, _ p: Paths, _ t: Term, _ message: String) async throws {
-    #expect(await waitFor(10) { await d.askBusy(UUID(uuidString: t.id)!) })
+    #expect(await onChange(d.changed) { await d.askBusy(UUID(uuidString: t.id)!) })
     _ = try await send(p, Request(id: "h", terminalId: t.id, token: t.token, command: "turn.completed",
                                   args: ["message": .string(message), "source": .string("claude")]))
 }
@@ -265,9 +278,9 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             // swallowed as that idle turn's late hook): same state either way once the hook was processed.
             let q1 = result(try await ask(p, a, "B", "q1", timeout: 20))
             #expect(q1.output.split(whereSeparator: \.isNewline).last == "answer:q1", "\(q1)")
-            #expect(await waitFor(20) { hooks.count >= 1 })
+            #expect(await onChange(d.changed) { hooks.count >= 1 })
             #expect(try await ask(p, a, "B", "q2", timeout: idle / 2).error?.code == .timeout)   // hook lost: held, then cap
-            #expect(await waitFor(10) { !(await d.askBusy(UUID(uuidString: b.id)!)) })   // the cap freed the slot
+            #expect(await onChange(d.changed) { !(await d.askBusy(UUID(uuidString: b.id)!)) })   // the cap freed the slot
             var failures = 0
             for n in 3...5 {
                 let r = try await ask(p, a, "B", "q\(n)", timeout: idle * 6)   // a turn ≈ 0.5 idle; the lost one costs this
@@ -391,7 +404,7 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             try await connect(d, p, "A", "B")
             let pending = Task { try await ask(p, a, "B", "never answered", timeout: 30) }
             let bid = try #require(UUID(uuidString: b.id))
-            #expect(await waitFor(10) { await d.askBusy(bid) })   // A's ask is in flight on B
+            #expect(await onChange(d.changed) { await d.askBusy(bid) })   // A's ask is in flight on B
             let t0 = ContinuousClock.now
             let r = try await ask(p, b, "A", "back", timeout: 30)
             #expect(ContinuousClock.now - t0 < .seconds(10))   // refused up front, well before the 30 s timeout
@@ -445,7 +458,7 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             let b = try await spawn(d, p, "B", preset: "claude", command: #"sh -c "echo up; read x; exit 0""#)
             try await connect(d, p, "A", "B")
             // t0 after B's first output: the budget covers the readiness gate's quiet window, not B's startup
-            #expect(await waitFor(5) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("up") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("up") })
             let t0 = ContinuousClock.now
             let r = try await ask(p, a, "B", "bye", timeout: 30)
             #expect(r.error?.code == .notRunning)
@@ -516,7 +529,7 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             // newline-separated so the canonical input queue fills and the PTY stops accepting bytes
             let big = String(repeating: "0123456789abcde\n", count: 5000)
             let stalled = Task { try await ask(p, a, "X", big, timeout: 30) }
-            #expect(await waitFor(20) { await d.askBusy(UUID(uuidString: xs.id)!) })   // X's write is under way
+            #expect(await onChange(d.changed) { await d.askBusy(UUID(uuidString: xs.id)!) })   // X's write is under way
             try await Task.sleep(for: .milliseconds(100))
             let t0 = ContinuousClock.now
             let r = try await ask(p, a, "B", "hello", timeout: 20)
@@ -536,9 +549,9 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             try await connect(d, p, "A", "B")
             let bid = UUID(uuidString: b.id)!
             // the 1 s budget must not pay for B's boot (c10-4): it timed out before typing on a slow runner
-            guard await waitFor(10, { await d.scrollbackText(bid).contains("up") }) else { Issue.record("B never printed up"); return }
+            guard await onChange(d.changed, { await d.scrollbackText(bid).contains("up") }) else { Issue.record("B never printed up"); return }
             let first = Task { try await ask(p, a, "B", "first-prompt", timeout: 1) }
-            #expect(await waitFor(15) { await d.scrollbackText(bid).contains("first-prompt") })   // delivered
+            #expect(await onChange(d.changed) { await d.scrollbackText(bid).contains("first-prompt") })   // delivered
             let second = Task { try await ask(p, a, "B", "second-prompt", timeout: 2) }
             #expect(try await first.value.error?.code == .timeout)   // held: B is still on that turn
             let r = try await second.value
@@ -554,7 +567,7 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             let b = try await spawn(d, p, "B", preset: "claude", command: #"sh -c "echo up; read x; sleep 0.3; exit 0""#)
             try await connect(d, p, "A", "B")
             // t0 after B's first output: the budget covers the readiness gate's quiet window, not B's startup
-            #expect(await waitFor(5) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("up") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("up") })
             let t0 = ContinuousClock.now
             async let r1 = ask(p, a, "B", "one", timeout: 30)
             async let r2 = ask(p, a, "B", "two", timeout: 30)
@@ -569,7 +582,7 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
             let a = try await term(d, p, "A")
             let b = try await spawn(d, p, "B", preset: "custom", command: #"printf 'one\ntwo\nlast\n'; exec sleep 999"#)
             try await connect(d, p, "A", "B")
-            #expect(await waitFor(20) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("last") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(UUID(uuidString: b.id)!).contains("last") })
             let r = try await send(p, Request(id: "k", terminalId: a.id, token: a.token, command: "check",
                                               args: ["target": .string("B"), "lines": .number(1)]))
             let res = result(r)
@@ -651,7 +664,7 @@ extension AskTests {
             try await hook(d, p, b, "done")
             let head = "[collie] Reply from B (ask \(id)"   // ", queued behind a turn" when B was still starting
             let aid = UUID(uuidString: a.id)!
-            #expect(await waitFor(10) { await d.scrollbackText(aid).contains(head) })
+            #expect(await onChange(d.changed) { await d.scrollbackText(aid).contains(head) })
             try await Task.sleep(for: .milliseconds(500))
             let text = await d.scrollbackText(aid)
             #expect(text.components(separatedBy: head).count == 2)   // typed once
@@ -668,11 +681,11 @@ extension AskTests {
             let b = try await term(d, p, "B", preset: "claude", command: silentTarget)
             try await connect(d, p, "A", "B")
             let (id, _) = try await askNoWait(p, a, "B", "hello", timeout: 30)
-            #expect(await waitFor(10) { field(try! await askResult(p, a, id), "deliveredAt") != nil })
+            #expect(await onChange(d.changed) { field(try! await askResult(p, a, id), "deliveredAt") != nil })
             let pending = try await askResult(p, a, id)
             #expect(field(pending, "status") == "pending" && field(pending, "completedAt") == nil && field(pending, "source") == nil)
             try await hook(d, p, b, "done")
-            #expect(await waitFor(10) { field(try! await askResult(p, a, id), "status") == "done" })
+            #expect(await onChange(d.changed) { field(try! await askResult(p, a, id), "status") == "done" })
             let res = try await askResult(p, a, id)
             #expect(field(res, "source") == "hook")
             let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -690,9 +703,9 @@ extension AskTests {
             try await connect(d, p, "A", "B")
             let (id, _) = try await askNoWait(p, a, "B", "hello", timeout: 30)
             try await hook(d, p, b, "done")
-            #expect(await waitFor(10) { await d.router.inbox.get(id: id, from: UUID(uuidString: a.id)!)?.status == .done })
+            #expect(await onChange(d.changed) { await d.router.inbox.get(id: id, from: UUID(uuidString: a.id)!)?.status == .done })
             let aid = UUID(uuidString: a.id)!
-            #expect(await waitFor(20) { await d.scrollbackText(aid).contains("[collie] Reply from B") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(aid).contains("[collie] Reply from B") })
             let text = await d.scrollbackText(aid)
             #expect(text.range(of: "tick", options: .backwards)!.lowerBound < text.range(of: "[collie] Reply from B")!.lowerBound)
         }
@@ -707,7 +720,7 @@ extension AskTests {
             try await connect(d, p, "A", "B")
             let (id, _) = try await askNoWait(p, a, "B", "hello", timeout: 30)
             try await hook(d, p, b, "done")
-            #expect(await waitFor(10) { (try? await askResult(p, a, id)).flatMap { field($0, "status") } == "done" })   // this read marks it
+            #expect(await onChange(d.changed) { (try? await askResult(p, a, id)).flatMap { field($0, "status") } == "done" })   // this read marks it
             try await Task.sleep(for: .seconds(4))   // past the busy stretch and the quiet window
             #expect(!(await d.scrollbackText(UUID(uuidString: a.id)!)).contains("[collie] Reply from B"))
             #expect(field(try await askResult(p, a, id), "readAt") != nil)
@@ -724,7 +737,7 @@ extension AskTests {
             #expect(field(try await askResult(p, a, id), "readAt") == nil)   // pending
             try await hook(d, p, b, "done")
             let aid = UUID(uuidString: a.id)!
-            #expect(await waitFor(10) { await d.scrollbackText(aid).contains("[collie] Reply from B") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(aid).contains("[collie] Reply from B") })
             _ = try await send(p, Request(id: "al", terminalId: a.id, token: a.token, command: "ask.result", args: [:]))
             #expect(await d.router.inbox.get(id: id, from: aid)?.readAt == nil)
         }
@@ -736,7 +749,7 @@ extension AskTests {
             let b = try await term(d, p, "B", preset: "claude", command: silentTarget)
             try await connect(d, p, "A", "B")
             _ = try await askNoWait(p, a, "B", "never answered", timeout: 30)
-            #expect(await waitFor(10) { await d.askBusy(UUID(uuidString: b.id)!) })
+            #expect(await onChange(d.changed) { await d.askBusy(UUID(uuidString: b.id)!) })
             let r = try await ask(p, b, "A", "back", timeout: 0.3)
             #expect(r.error?.code != .deadlock, "\(r)")
         }
@@ -749,11 +762,11 @@ extension AskTests {
             let b = try await term(d, p, "B", preset: "claude", command: silentTarget)
             try await connect(d, p, "A", "B")
             let bid = UUID(uuidString: b.id)!
-            #expect(await waitFor(10) { await d.badge(bid) != .working })
+            #expect(await onChange(d.changed) { await d.badge(bid) != .working })
             let (first, r1) = try await askNoWait(p, a, "B", "one", timeout: 30)
             guard case .object(let o1)? = r1.result else { Issue.record("\(r1)"); return }
             #expect(o1["targetBusy"] == .bool(false))
-            #expect(await waitFor(10) { await d.askBusy(bid) })
+            #expect(await onChange(d.changed) { await d.askBusy(bid) })
             let (second, r2) = try await askNoWait(p, a, "B", "two", timeout: 30)
             guard case .object(let o2)? = r2.result else { Issue.record("\(r2)"); return }
             #expect(o2["targetBusy"] == .bool(true))
@@ -778,7 +791,7 @@ extension AskTests {
             try await connect(d, p, "A", "B")
             let (id, _) = try await askNoWait(p, a, "B", "hi", timeout: 0.3)
             let aid = UUID(uuidString: a.id)!
-            #expect(await waitFor(10) { await d.scrollbackText(aid).contains("[collie] Ask \(id) to B failed: ") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(aid).contains("[collie] Ask \(id) to B failed: ") })
             let res = try await askResult(p, a, id)
             #expect(field(res, "status") == "failed" && field(res, "error") != nil)
         }
@@ -791,7 +804,7 @@ extension AskTests {
             try await connect(d, p, "A", "B")
             let (id, _) = try await askNoWait(p, a, "B", "hello", timeout: 30)
             try await hook(d, p, b, "done")
-            #expect(await waitFor(10) { await d.router.inbox.get(id: id, from: UUID(uuidString: a.id)!)?.status == .done })
+            #expect(await onChange(d.changed) { await d.router.inbox.get(id: id, from: UUID(uuidString: a.id)!)?.status == .done })
             try await Task.sleep(for: .seconds(replyQuiet * 1.5))   // past the quiet window a delivery waits for
             #expect(!(await d.scrollbackText(UUID(uuidString: a.id)!).contains("[collie]")))
             #expect(field(try await askResult(p, a, id), "output") == "done")
@@ -811,12 +824,12 @@ extension AskTests {
             let approval = try #require(await d.router.asks.pendingApproval(aid))
             let (id, _) = try await askNoWait(p, a, "B", "hello", timeout: 30)
             try await hook(d, p, b, "done")
-            #expect(await waitFor(10) { await d.router.inbox.get(id: id, from: UUID(uuidString: a.id)!)?.status == .done })
+            #expect(await onChange(d.changed) { await d.router.inbox.get(id: id, from: UUID(uuidString: a.id)!)?.status == .done })
             try await Task.sleep(for: .seconds(replyQuiet * 1.5))   // past the quiet window a delivery waits for
             #expect(!(await d.scrollbackText(aid).contains("[collie] Reply")))   // never typed into the prompt
             let r = try await send(p, Request(id: "x", token: d.adminToken, command: "work.approval.dismiss", args: ["id": .string(approval.id.uuidString)]))
             #expect(r.ok, "\(r)")
-            #expect(await waitFor(10) { await d.scrollbackText(aid).contains("[collie] Reply from B (ask \(id)") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(aid).contains("[collie] Reply from B (ask \(id)") })
         }
     }
 
@@ -836,7 +849,7 @@ extension AskTests {
             let (id, _) = try await askNoWait(p, a, "B", "long", timeout: 30)
             try await hook(d, p, b, long)
             let aid = UUID(uuidString: a.id)!
-            #expect(await waitFor(10) { await d.scrollbackText(aid).contains("full reply: collie ask result \(id)") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(aid).contains("full reply: collie ask result \(id)") })
             #expect(await d.scrollbackText(aid).components(separatedBy: String(repeating: "x", count: 49)).count == 2, "body typed once, as the preview")
             #expect(field(try await askResult(p, a, id), "output")?.count == 5000)
         }
@@ -872,11 +885,11 @@ extension AskTests {
             let b = try await term(d, p, "B", preset: "claude", command: silentTarget)
             try await connect(d, p, "A", "B")
             _ = try await askNoWait(p, a, "B", "hello", timeout: 30)
-            #expect(await waitFor(10) { await d.askBusy(UUID(uuidString: b.id)!) })
+            #expect(await onChange(d.changed) { await d.askBusy(UUID(uuidString: b.id)!) })
             let k = try await send(p, Request(id: "k", token: d.adminToken, command: "admin.kill", args: ["target": .string("A")]))
             #expect(k.ok)
             try await hook(d, p, b, "done")
-            #expect(await waitFor(10) { !(await d.askBusy(UUID(uuidString: b.id)!)) })
+            #expect(await onChange(d.changed) { !(await d.askBusy(UUID(uuidString: b.id)!)) })
             let l = try await send(p, Request(id: "l", terminalId: b.id, token: b.token, command: "list", args: [:]))
             #expect(l.ok)
         }
@@ -941,8 +954,7 @@ private func waitTarget(_ asks: AskCoordinator, _ name: String) async throws -> 
 }
 
 private func inFlight(_ asks: AskCoordinator, _ id: UUID) async -> Bool {
-    for _ in 0..<200 { if await asks.isBusy(id) { return true }; try? await Task.sleep(for: .milliseconds(25)) }
-    return false
+    await onChange(asks.changed) { await asks.isBusy(id) }
 }
 
 extension AskTests {
@@ -983,7 +995,7 @@ extension AskTests {
         #expect(await inFlight(asks, b))
         let cb = Task { try await asks.ask(from: c, to: b, prompt: "segundo pedido", raw: false, timeout: .seconds(10)) }
         defer { cb.cancel() }
-        for _ in 0..<100 where await asks.queued(b) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        _ = await onChange(asks.changed) { await asks.queued(b) > 0 }
         #expect(await asks.queued(b) == 1)
         let w = try await asks.beginWait(from: c, to: a)   // C -> A, A -> B, C -> B: no cycle
         await asks.endWait(w)
@@ -1007,8 +1019,8 @@ extension AskTests {
             try await connect(d, p, "A", "B")
             let pending = Task { try await ask(p, a, "B", "never answered", timeout: 30) }
             defer { pending.cancel() }
-            #expect(await waitFor(10) { await d.askBusy(UUID(uuidString: b.id)!) })
-            #expect(await waitFor(10) { await d.badge(UUID(uuidString: a.id)!) == .working })
+            #expect(await onChange(d.changed) { await d.askBusy(UUID(uuidString: b.id)!) })
+            #expect(await onChange(d.changed) { await d.badge(UUID(uuidString: a.id)!) == .working })
             let t0 = ContinuousClock.now
             let r = try await send(p, Request(id: "w", terminalId: b.id, token: b.token, command: "wait",
                                               args: ["target": .string("A"), "timeout": .number(30)]), timeoutSeconds: 40)
@@ -1024,7 +1036,7 @@ extension AskTests {
             let a = try await term(d, p, "A", preset: "custom", command: ticks)
             let b = try await term(d, p, "B", preset: "claude", command: silentTarget)
             try await connect(d, p, "A", "B")
-            #expect(await waitFor(10) { await d.badge(UUID(uuidString: a.id)!) == .working })
+            #expect(await onChange(d.changed) { await d.badge(UUID(uuidString: a.id)!) == .working })
             let w = try await send(p, Request(id: "w", terminalId: b.id, token: b.token, command: "wait",
                                               args: ["target": .string("A"), "timeout": .number(0.3)]), timeoutSeconds: 15)
             #expect(w.error?.code == .timeout, "\(w)")
@@ -1136,7 +1148,7 @@ extension AskTests {
             let b = try await term(d, p, "B", preset: "cursor", command: quietAgent)
             try await connect(d, p, "A", "B")
             let pending = Task { try await ask(p, a, "B", "crie o slugify", timeout: 20) }
-            #expect(await waitFor(10) { await d.askBusy(UUID(uuidString: b.id)!) })
+            #expect(await onChange(d.changed) { await d.askBusy(UUID(uuidString: b.id)!) })
             let r = try await send(p, Request(id: "r", terminalId: b.id, token: b.token, command: "reply", args: ["message": .string("feito")]))
             #expect(r.ok, "\(r)")
             let res = result(try await pending.value)
@@ -1184,7 +1196,7 @@ extension AskTests {
             try await connect(d, p, "A", "B")
             let (id, _) = try await askNoWait(p, a, "B", "hello", timeout: 30)
             try await hook(d, p, b, "done")
-            #expect(await waitFor(10) { await d.scrollbackText(UUID(uuidString: a.id)!).contains("[collie] Reply from B (ask \(id)") })
+            #expect(await onChange(d.changed) { await d.scrollbackText(UUID(uuidString: a.id)!).contains("[collie] Reply from B (ask \(id)") })
         }
     }
 

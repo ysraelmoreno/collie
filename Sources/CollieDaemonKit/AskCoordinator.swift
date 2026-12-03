@@ -2,6 +2,22 @@ import Foundation
 import CollieCore
 import CollieProtocol
 import CollieTerminal
+import Synchronization
+
+/// "Something changed": a terminal's output, an ask's state, a badge, an inbox entry. Carries no data: whoever
+/// re-checks a condition on change instead of on a timer (tests, p3-2) reads the state it cares about.
+final class ChangePulse: Sendable {
+    private let subs = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
+    /// Subscribe before reading the state, so a change in between is not missed (one pending pulse is kept).
+    func changes() -> AsyncStream<Void> {
+        let (s, c) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let k = UUID()
+        subs.withLock { $0[k] = c }
+        c.onTermination = { [weak self] _ in self?.subs.withLock { _ = $0.removeValue(forKey: k) } }
+        return s
+    }
+    func fire() { for c in subs.withLock({ Array($0.values) }) { c.yield() } }
+}
 
 public struct AskResult: Sendable, Equatable {
     public enum Source: String, Sendable { case hook, idle }
@@ -408,8 +424,10 @@ public actor AskCoordinator {
     nonisolated let provenance = InputProvenance()
     /// Where an ask's delivery and end go (the router points it at the memory event log; spec 2026-11-17 cursor memory §6).
     nonisolated let askEvents = AskEventSink()
-    private var targets: [UUID: Target] = [:]
-    private var waiters: [UUID: Waiter] = [:]   // queued + in-flight asks; also the deadlock graph (from -> to)
+    /// Fired on every change of `targets`/`waiters` and on every attached terminal's output (after its scrollback append).
+    nonisolated let changed = ChangePulse()
+    private var targets: [UUID: Target] = [:] { didSet { changed.fire() } }
+    private var waiters: [UUID: Waiter] = [:] { didSet { changed.fire() } }   // queued + in-flight asks; also the deadlock graph (from -> to)
     /// `collie wait` callers blocked on a working agent: the deadlock graph's other edges (from -> to).
     private var waitEdges: [UUID: (from: UUID, to: UUID)] = [:]
 
@@ -446,7 +464,8 @@ public actor AskCoordinator {
         let approval = ApprovalTracker(terminalId: rec.id, name: rec.name, preset: rec.preset, agent: CommandRouter.agentName(rec), scrollback: scrollback) { sink.yield($0) }
         // ponytail: output read between spawn and this assignment isn't scanned; an agent enabling
         // bracketed paste within those microseconds would get plain input. Hook it in PTYProcess.init if seen.
-        process.onOutput = { paste.feed($0); approval.feed($0) }
+        let changed = changed
+        process.onOutput = { paste.feed($0); approval.feed($0); changed.fire() }
         let prov = provenance, tid = rec.id
         process.onWrite = { origin, d in if origin == .user { prov.typed(tid, d) } else { prov.taint(tid) } }   // R16
         // a prompt printed before the hook (a trust dialog at launch): scanned on the PTY queue, as the hub does

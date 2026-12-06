@@ -194,7 +194,7 @@ enum MCPServer {
         let o = await Sandbox.run(code: code, specs: ReadOnlyAPI.specs(await visibleSpecs(), shepherd: shepherd), shepherd: shepherd,
                                   executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]),
                                   limits: limits) { command, args in
-            do { return try await Client.call(command, args) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
+            do throws(ProtocolError) { return try await Client.call(command, args) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
         }
         return content(o.text, isError: o.isError)
     }

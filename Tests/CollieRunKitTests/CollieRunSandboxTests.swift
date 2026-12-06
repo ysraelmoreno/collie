@@ -44,9 +44,9 @@ private func value(_ o: Sandbox.Outcome) -> Any? {
     @Test func awaitChainsTwoCallsInOneRun() async {
         let calls = Calls()
         let o = await run("const hits = await collie.memory.search({ query: 'loop' });\nconst m = await collie.memory.get({ id: hits[0].id });\nreturn m.title",
-                          calls: calls) { c, a in
+                          calls: calls, answer: { c, a in
             c == "memory.search" ? .array([.object(["id": .string("ab12cd34")])]) : .object(["title": .string("T"), "id": a["id"] ?? .null])
-        }
+        })
         #expect(o == Sandbox.Outcome(text: #"{"calls":2,"logs":[],"value":"T"}"#, isError: false), "\(o)")
         #expect(calls.commands == ["memory.search", "memory.get"])
         #expect(calls.args.last?["id"] == .string("ab12cd34"))
@@ -68,9 +68,9 @@ private func value(_ o: Sandbox.Outcome) -> Any? {
 
     @Test func daemonRefusalIsACatchableExceptionWithItsText() async {
         let why = "forbidden: admin commands are only accepted from the Collie app"
-        let o = await run("try { await collie.list() } catch (e) { return e.message }") { _, _ in throw Sandbox.Failure(why) }
+        let o = await run("try { await collie.list() } catch (e) { return e.message }", answer: { _, _ in throw Sandbox.Failure(why) })
         #expect(value(o) as? String == why, "\(o)")
-        let uncaught = await run("await collie.work.status()") { _, _ in throw Sandbox.Failure(why) }
+        let uncaught = await run("await collie.work.status()", answer: { _, _ in throw Sandbox.Failure(why) })
         #expect(uncaught.isError && uncaught.text.contains(why), "\(uncaught)")
     }
 

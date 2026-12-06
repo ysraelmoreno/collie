@@ -21,4 +21,21 @@ Leia `README.md` desta pasta e o `## Resultado` da `cr-1.md` (o `DtsGenerator` e
 - `CHANGELOG.md` `## [Unreleased]` (Added: `collie_api` e `collie_run`, leitura) e `docs/feature-map.md`/tour se as guardas do lint exigirem (confira os nomes no codigo).
 
 ## Resultado
-(preencher)
+Tentativa 2 (2026-12-06): feito. `scripts/check-collie-run.sh cr-2` passa (17 testes em `CollieRunSandboxTests` + 12 de
+`CollieRunDtsTests`); `MCPTests/mcpCollieRun` (novo), `mcpCollieApi`, `mcpListsTools` e `mcpListsShepherdToolsWithShepherdEnv`
+passam; `lint.sh` e `check-architecture.sh` passam.
+- `Sandbox` (`Sources/CollieRunKit/Sandbox.swift`): o pai (`collie mcp`) inicia o filho oculto `collie __sandbox` (ambiente
+  vazio, sem `COLLIE_TOKEN`) e fala linhas JSON; o filho cria um `JSContext` novo, monta `collie.*` e `console.log` num
+  preludio (os nativos ficam no fecho, nao no global) e devolve cada chamada ao pai, que confere a lista, exige objeto,
+  aplica `MCPSchema.refusal` e chama o binding (`Client.call` no `MCPServer`). Tempo pelo `Alarm` injetavel (padrao
+  `DispatchSourceTimer`, 20 s = `min(20, CursorMCPPolicy.waitCapSeconds)`), 50 chamadas, 64 KB (`[collie: output truncated]`).
+- Revisao da tentativa 1 (orfao a 100% de CPU): o filho **se encerra sozinho**: um timer na fila global mata o processo no
+  prazo (o do pai + 0,5 s), acima da memoria (`phys_footprint`, padrao 256 MB) ou quando `getppid()` muda; `RLIMIT_CPU`
+  como ultima parada. Testes `endlessLoopEndsItselfAtTheDeadline` (alarme do pai nunca dispara) e `orphanChildEndsItself`
+  (filho sem pai lendo).
+- `ReadOnlyAPI`: lista da spec menos `paddock.status` (o segundo argumento muda o status); todos existem em `Commands.all`
+  (`device.list` vem do plug-in embutido `device`), nenhum e `shepherdOnly`.
+- `collie_run` so e listado e aceito com `COLLIE_TOKEN`; regra `forbid-closure CollieRunKit CollieClient`.
+- Decisoes: erro de binding vira `Error` com o texto `codigo: mensagem` do daemon; a linha so aparece para erros do proprio
+  script (`sourceURL` do script); `import` dinamico nao carrega nada (sem carregador de modulos).
+- Memoria: `collie memory search` para cr-2, javascriptcore, collie_run e collie-run voltou vazio; nenhum id citado.

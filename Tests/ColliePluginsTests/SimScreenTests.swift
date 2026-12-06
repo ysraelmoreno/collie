@@ -135,7 +135,7 @@ import CollieSimScreenKit
     @Test func bundleScriptBuildsCopiesAndSignsTheService() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let sh = try String(contentsOf: root.appendingPathComponent("scripts/bundle-app.sh"), encoding: .utf8)
-        #expect(sh.contains("for p in CollieApp collied collie collie-ctty CollieSimScreen; do"))
+        #expect(sh.contains("for p in CollieApp collied collie collie-ctty collie-simhid CollieSimScreen; do"))
         let copy = #"cp "$BIN/CollieSimScreen" "$XPC/Contents/MacOS/CollieSimScreen""#
         let sign = #"codesign --force -s "$SIGN" --options runtime ${TS[@]+"${TS[@]}"} "$XPC""#
         let app = #"codesign --force --deep -s "$SIGN" --options runtime ${TS[@]+"${TS[@]}"} "$APP""#

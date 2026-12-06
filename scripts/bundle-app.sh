@@ -11,14 +11,14 @@ else SIGN="-"; echo "warning: no \"$ID\" signing identity (run scripts/make-sign
 # COLLIE_TIMESTAMP=1 (scripts/release.sh): secure timestamp, required by notarization; off by default (needs network)
 TS=(); [ "${COLLIE_TIMESTAMP:-}" = 1 ] && TS=(--timestamp)
 # one --product per invocation: repeated flags build only the last
-for p in CollieApp collied collie collie-ctty CollieSimScreen; do swift build -c release --product "$p"; done
+for p in CollieApp collied collie collie-ctty collie-simhid CollieSimScreen; do swift build -c release --product "$p"; done
 BIN="$(swift build -c release --show-bin-path)"
 APP=build/Collie.app
 rm -rf "$APP"
 # collie/collied live in Helpers/: "Collie" and "collie" collide in MacOS/ on case-insensitive APFS
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN/CollieApp" "$APP/Contents/MacOS/Collie"
-cp "$BIN/collied" "$BIN/collie" "$BIN/collie-ctty" "$APP/Contents/Helpers/"
+cp "$BIN/collied" "$BIN/collie" "$BIN/collie-ctty" "$BIN/collie-simhid" "$APP/Contents/Helpers/"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 # COLLIE_VERSION (scripts/release.sh, from the tag) overrides the version; the plist in git stays untouched
 if [ -n "${COLLIE_VERSION:-}" ]; then

@@ -48,6 +48,8 @@ let package = Package(
         .executableTarget(name: "collied", dependencies: ["CollieCore", "CollieDaemonKit", "CollieScreen"]),
         .executableTarget(name: "collie", dependencies: ["CollieClient", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
         .executableTarget(name: "collie-ctty"),
+        // de-1a: the iOS Simulator touch helper (Contents/Helpers, scripts/bundle-app.sh): SimulatorKit's HID client, the logic in CollieDevice
+        .executableTarget(name: "collie-simhid", dependencies: ["CollieDevice"]),
         // the XPC service Contents/XPCServices/CollieSimScreen.xpc (scripts/bundle-app.sh): the only code calling CoreSimulator's screen API
         .executableTarget(name: "CollieSimScreen", dependencies: ["CollieSimScreenKit"]),
         .executableTarget(name: "collie-vizinho", dependencies: ["VizinhoKit"]),

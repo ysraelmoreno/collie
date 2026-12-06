@@ -32,7 +32,7 @@ public enum CodeSignature {
     public static func appAndHelpers(_ app: URL, teamId: String) -> Bool {
         let helpers = app.appendingPathComponent("Contents/Helpers")
         return signedByTeam(app, identifier: "dev.collie.app", teamId: teamId, nested: true)
-            && ["collied", "collie", "collie-ctty"].allSatisfy {
+            && ["collied", "collie", "collie-ctty", "collie-simhid"].allSatisfy {
                 signedByTeam(helpers.appendingPathComponent($0), identifier: $0, teamId: teamId)
             }
     }

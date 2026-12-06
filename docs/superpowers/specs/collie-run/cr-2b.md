@@ -19,4 +19,35 @@ Leia `README.md` desta pasta, `cr-2.md` (com o `## Resultado`) e `Sources/Collie
 - `scripts/check-collie-run.sh cr-2b` passa; `lint.sh` e `check-architecture.sh` passam.
 
 ## Resultado
-(preencher)
+Tentativa 2 (2026-12-06): feito. `scripts/check-collie-run.sh cr-2b` passa (44 testes: 15 em `CollieRunHardeningTests`,
+17 em `CollieRunSandboxTests`, 12 em `CollieRunDtsTests`); `MCPTests/mcpCollieApi` e `mcpCollieRun` passam; `lint.sh` e
+`check-architecture.sh` passam. (A tentativa 1 nao deixou commit.)
+1. **pid reciclado**: `Sandbox.Child` guarda sob um lock o estado da execucao (`over`, `exited` pelo `terminationHandler`)
+   e so mata enquanto o filho e nosso; um alarme depois do fim nao faz nada. `kill` e injetavel (`Sandbox.Kill`, padrao
+   `sigkill`). Decisao: o `Alarm` manteve a assinatura `Void` (o flag `over` no lugar de um cancelamento), entao os
+   alarmes injetados da cr-2 nao mudaram; o `DispatchSourceTimer` padrao ainda acorda aos 20 s, sem efeito. Limite
+   anotado no codigo: o `Foundation` colhe antes do handler, uma janela de microssegundos. Testes `lateAlarmKillsNothing`,
+   `alarmBeforeTheEndKillsTheChild`.
+2. **linhas com teto**: o pai le bytes com teto (1 MB por `call`, `output * 8 + 4 KB` por `done`/`error`, folga do escape
+   JSON), erro `the sandbox sent an oversized line` e o `defer` mata o filho. O filho mede antes de enviar: `call` acima
+   de 1 MB vira excecao no script, resultado acima do teto vira erro `over the output limit`. Testes
+   `oversizedLineEndsTheChild` (filho falso em shell), `oversizedCallNeverLeavesTheChild`, `oversizedResultIsAnError`.
+3. **watchdog**: `die` nunca espera o lock `out` (`try()`) nem o pipe (`O_NONBLOCK`); `_exit` sempre. No pai as respostas
+   saem numa fila propria, a leitura nunca espera uma escrita. Testes `bigRepliesDoNotDeadlock` (10 x 100 KB nos dois
+   sentidos), `watchdogExitsWhileStdoutIsFull` (stdout cheio, ninguem le, sai com 3).
+4. **concorrencia**: `Sandbox.Gate` (`Sandbox.runs`, 3) no `MCPServer.runScript`; a 4a recebe `too many collie_run at
+   once`. O gate fica no `MCPServer`, nao dentro de `run`: os testes rodam em paralelo e bateriam no limite global.
+   Testes `fourthRunAtOnceIsRefused`, `mcpServerGateHoldsThree`.
+5. **lista dentro de `run`**: uma spec fora de `ReadOnlyAPI.commands` falha com `internal: '<nome>' is not on the read
+   list`. So a entrada `internal` (`readList:`) amplia, para o teste `ownerOnlyRefusalComesBeforeTheBinding` da cr-2 (a
+   unica com `ownerOnlyParams` e `paddock.create`, fora da lista): o teste prova o mesmo. Teste `specOffTheReadListIsRefusedInRun`.
+6. **memoria**: amostra a cada 10 ms (`samplePeriod`), `RLIMIT_AS`/`RLIMIT_DATA` em 2x como melhor esforco, documentado que
+   o teto e aproximado; a mensagem diz quanto estava em uso. Testes `allocationLoopEndsUnderTheCeiling`, `memoryIsSampledEvery10ms`.
+7. **registro**: `memory.search` via `collie_run` emite `searched` e incrementa `reads`/`lastReadAt` (`noteRead`); a lista
+   de leitura nao e estritamente sem efeito colateral. Anotado na `cr-2.md`; `memory.search` continua na lista.
+8. **plug-in externo malformado**: `DtsGenerator.catalog` pula a funcao ruim de um plug-in externo (nome invalido ou
+   colisao; os embutidos vao primeiro e vencem) e devolve um aviso por funcao, que o `collie_api` mostra como `// warning:`.
+   O conjunto embutido continua lancando. Testes `malformedExternalPluginKeepsTheGoodFunctionsAndWarns`,
+   `externalCollisionLosesToTheBuiltIn`, `everyBuiltInCommandGeneratesWithoutError`.
+- Swift 6.2 quebrava (`LoadableByAddress`) com um array misto de blocos `@convention(block)`: cada bloco e convertido a parte.
+- Memoria: `collie memory search` para cr-2b, collie_run, cr-2 e collie-run voltou vazio; nenhum id citado.

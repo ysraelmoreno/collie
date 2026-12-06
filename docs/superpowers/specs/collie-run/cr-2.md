@@ -39,3 +39,6 @@ passam; `lint.sh` e `check-architecture.sh` passam.
 - Decisoes: erro de binding vira `Error` com o texto `codigo: mensagem` do daemon; a linha so aparece para erros do proprio
   script (`sourceURL` do script); `import` dinamico nao carrega nada (sem carregador de modulos).
 - Memoria: `collie memory search` para cr-2, javascriptcore, collie_run e collie-run voltou vazio; nenhum id citado.
+- cr-2b (2026-12-06): a lista de leitura **nao e estritamente sem efeito colateral**: `memory.search` (tambem via
+  `collie_run`) emite o evento `searched` e incrementa `reads`/`lastReadAt` (`noteRead`), que alimentam pontuacao e
+  curadoria; 50 buscas numa execucao inflam essa contagem. Fica na lista nesta fatia (decisao da cr-2b).

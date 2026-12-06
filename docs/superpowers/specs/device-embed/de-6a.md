@@ -1,0 +1,25 @@
+# de-6a: servico `CollieEmuScreen.xpc` (gRPC do emulador -> IOSurface nossa, toque direto)
+
+Leia `README.md` desta pasta, o `## Resultado` do `de-2.md` (o `CollieSimScreen.xpc`: copie o desenho, nao reinvente) e do `de-3.md` (o gRPC), e `spikes/device-embed/android-shim/RESULTADO.md`.
+
+## Por que
+O painel Android (de-3) leva cada quadro do emulador ao app assim: PNG codificado dentro do emulador (360 px fixos) -> daemon -> `StreamFrame.image` (JSON + base64) -> socket -> app decodifica JSON e PNG. O toque faz o caminho inverso: app -> mensagem scrcpy em JSON/base64 -> daemon -> traducao -> gRPC. A janela nativa do emulador responde bem; o painel e ~3x pior (medicao do dono). O spike de-5 provou que o emulador nao entrega IOSurface (so `glReadPixels`, ~2 ms/quadro): o ganho esta em tirar conversoes e saltos do **nosso** lado. Esta fatia faz, para o Android, o que o de-2 fez para o iOS: o app recebe uma `IOSurface` e a poe em `CALayer.contents`; o toque sai do servico direto para o emulador. Nada passa pelo daemon.
+
+## O que construir
+1. **Mova a logica pura de gRPC para o alvo que ja a tem**: `EmulatorDiscovery`, `EmulatorInput` (hoje em `Sources/CollieDaemonKit/Devices/EmulatorDiscovery.swift`) vao para `Sources/CollieEmulatorGrpc/` (publicos). O daemon passa a importa-los de la; os testes de descoberta e de traducao de toque continuam verdes sem enfraquecer. Se algo depender de `CollieDaemonKit` (ex.: `DaemonConfig`), receba o valor por parametro.
+2. **Alvo novo `CollieEmuScreenKit`** (so Foundation, IOSurface, `CollieEmulatorGrpc`; regra nova em `architecture-rules.txt` proibe AppKit/SwiftUI nele, como no `CollieSimScreenKit`) e **executableTarget `CollieEmuScreen`** (o servico; `main.swift` so com o `NSXPCListener.service()`; as chamadas reais em um arquivo de runtime; o que decide vive no Kit, atras de protocolos, testado com fakes).
+3. **Contrato XPC** (`NSXPCConnection(serviceName: "dev.collie.app.EmuScreen")`), no Kit: `attach(serial, widthPx)` -> o servico descobre o gRPC (item 1), `getStatus` (tamanho do aparelho; prova porta e token), abre `streamScreenshot` em **imagem crua** (o formato `RAW`/RGBA8888 ou `RGB888` do `ImageFormat`; confira os nomes no `.pb.swift`; sem PNG, sem MMAP) na largura `widthPx` (a do painel em pixels reais), e escreve cada quadro numa `IOSurface` BGRA nossa (conversao de canais com `vImage`/Accelerate, sem laco por pixel em Swift). **Duas IOSurfaces alternadas** (uma em uso pelo app, outra sendo escrita); ao app vai a superficie (o objeto `IOSurface` e transferivel por XPC) quando ela e criada ou muda de tamanho, e um **aviso por quadro novo** com o indice da superficie pronta. Nada de copiar pixels por XPC. Sem sem-superficie-silenciosa (licao do de-2): avise todo quadro, tenha ou nao superficie.
+   - `input(Data)`: recebe as **mesmas mensagens de controle do scrcpy** que o painel ja gera (`in`) e as traduz com `EmulatorInput.events(_:screen:)` para o `streamInputEvent` aberto no `attach`. `move` no maximo um a cada 16 ms (o retido sai com o proximo evento ou antes do `up`; relogio injetado, sem `Task.sleep` nem `asyncAfter` em `Sources/`: o lint proibe; use `Timer` ou o proprio compasso dos eventos).
+   - `detach` e a queda da conexao XPC: cancelam os RPCs, fecham o link e soltam as superficies.
+   - Falha na partida (sem arquivo de descoberta, sem `grpc.token`, porta/token recusados, `getStatus` falhou) = o servico responde ao `attach` com o motivo (`transportReason`), sem superficie, e o app cai no fallback (de-6b).
+4. **Controle de fluxo**: se o app ainda nao consumiu o aviso anterior, o servico descarta o quadro mais velho (o ultimo vence); nunca acumula fila.
+5. **Verificacao na partida**: antes de abrir os streams, confira que o proto tem os campos usados (`ImageFormat.format`/`width`, `streamScreenshot`, `streamInputEvent`); faltou = erro com a lista, nada aberto.
+
+## Criterios de aceite
+- Suite `EmuScreenTests` (>= 12), com **link gRPC fake** (o `EmulatorLink` ja existe) e IOSurface real pequena: quadro cru vira BGRA certo (canais, tamanho, linha); duas superficies alternam e o quadro novo nao escreve na que o app usa; superficie nova quando o tamanho muda; aviso a cada quadro mesmo sem superficie; quadro descartado quando o app atrasa (so o ultimo chega); `attach` com descoberta sem token responde com motivo e sem superficie; `getStatus` falho idem; toque e tecla do scrcpy chegam ao `streamInputEvent` traduzidos (reuse os casos de `EmulatorInput`); `move` coalescido a cada 16 ms com relogio injetado e o `up` nunca perdido; `detach`/queda da conexao cancelam os RPCs e fecham o link uma vez; verificacao do proto recusa campo ausente.
+- Os testes de `EmulatorDiscovery` e de traducao de toque ja existentes continuam verdes, agora no alvo novo.
+- Sem relogio real, sem `sleep`, sem porta fixa em teste novo; sem `Task.sleep`/`asyncAfter` em `Sources/`.
+- `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam (regra: o gRPC nao entra no fecho do `CollieApp`; o `CollieEmuScreen` e executavel separado, como o `CollieSimScreen`).
+
+## Resultado
+(preencher)

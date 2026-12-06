@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks of the embedded device screen/input slices (docs/superpowers/specs/device-embed/de-*.md): scripts/check-device-embed.sh de-1a|de-1b|de-2|de-3|de-4
+# Checks of the embedded device screen/input slices (docs/superpowers/specs/device-embed/de-*.md): scripts/check-device-embed.sh de-1a|de-1b|de-2|de-3|de-4|de-6a|de-6b
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?de-1a|de-1b|de-2|de-3|de-4}"
+ID="${1:?de-1a|de-1b|de-2|de-3|de-4|de-6a|de-6b}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
   local min=$1; shift
@@ -28,5 +28,11 @@ case "$ID" in
         swift_min 10 --filter EmulatorGrpcTests ;;
   de-4) suite DeviceTransportTests
         swift_min 8 --filter DeviceTransportTests --filter SimHIDHelperTests --filter SimHIDSessionTests --filter EmulatorGrpcTests ;;
+  de-6a) suite EmuScreenTests
+        grep -q 'name: "CollieEmuScreen"' Package.swift || { echo "falta o executableTarget CollieEmuScreen" >&2; exit 1; }
+        swift_min 12 --filter EmuScreenTests --filter EmulatorGrpcTests ;;
+  de-6b) suite EmuPanelTests
+        grep -q 'CollieEmuScreen.xpc' scripts/bundle-app.sh || { echo "bundle-app.sh nao monta CollieEmuScreen.xpc" >&2; exit 1; }
+        swift_min 10 --filter EmuPanelTests --filter EmuScreenTests --filter SimScreenTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

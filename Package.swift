@@ -14,6 +14,12 @@ let package = Package(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.0"),
         // the app's updater (spec 2026-11-25): linked by CollieApp only (scripts/ci/architecture-rules.txt)
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        // de-3: the Android emulator's gRPC (screen + input); linked by CollieEmulatorGrpc only, never the app
+        // (scripts/ci/architecture-rules.txt). Generated code is committed (scripts/gen-emulator-grpc.sh): no protoc in the build.
+        .package(url: "https://github.com/grpc/grpc-swift-2", exact: "2.4.4"),
+        .package(url: "https://github.com/grpc/grpc-swift-nio-transport", exact: "2.13.3"),
+        .package(url: "https://github.com/grpc/grpc-swift-protobuf", exact: "2.5.0"),
+        .package(url: "https://github.com/apple/swift-protobuf", exact: "1.42.1"),
     ],
     targets: [
         .target(name: "CollieProtocol"),
@@ -24,7 +30,14 @@ let package = Package(
         // the rendered screen (`check --screen`): SwiftTerm brings AppKit, so only collied links it, never the `collie` CLI
         // (enforced: scripts/ci/architecture-rules.txt)
         .target(name: "CollieScreen", dependencies: [.product(name: "SwiftTerm", package: "SwiftTerm")]),
-        .target(name: "CollieDaemonKit", dependencies: ["CollieProtocol", "CollieCore", "CollieTerminal", "CollieDevice", "CollieNetwork"]),
+        // the emulator_controller.proto client (generated) over HTTP/2
+        .target(name: "CollieEmulatorGrpc", dependencies: [
+            .product(name: "GRPCCore", package: "grpc-swift-2"),
+            .product(name: "GRPCNIOTransportHTTP2Posix", package: "grpc-swift-nio-transport"),
+            .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
+            .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+        ], exclude: ["Proto/emulator_controller.proto"]),
+        .target(name: "CollieDaemonKit", dependencies: ["CollieProtocol", "CollieCore", "CollieTerminal", "CollieDevice", "CollieNetwork", "CollieEmulatorGrpc"]),
         .target(name: "CollieClient", dependencies: ["CollieCore", "CollieProtocol"]),
         .target(name: "CollieCanvas", dependencies: ["CollieCore"]),
         .target(name: "CollieTheme", dependencies: ["CollieCore"]),
@@ -46,7 +59,9 @@ let package = Package(
         .testTarget(name: "CollieNetworkTests", dependencies: ["CollieNetwork"]),
         .testTarget(name: "CollieCoreTests", dependencies: ["CollieCore"]),
         .testTarget(name: "CollieTerminalTests", dependencies: ["CollieTerminal", "collie-ctty"]),
-        .testTarget(name: "CollieDaemonKitTests", dependencies: ["CollieDaemonKit", "CollieClient", "ColliePlugins", "CollieNetwork", "CollieScreen"]),
+        .testTarget(name: "CollieDaemonKitTests", dependencies: ["CollieDaemonKit", "CollieClient", "ColliePlugins", "CollieNetwork", "CollieScreen",
+                                                                "CollieEmulatorGrpc", .product(name: "GRPCCore", package: "grpc-swift-2"),
+                                                                .product(name: "GRPCInProcessTransport", package: "grpc-swift-2")]),
         .testTarget(name: "ColliePluginsTests", dependencies: ["ColliePlugins", "CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieDaemonKit"]),
         .testTarget(name: "CollieClientTests", dependencies: ["CollieClient", "CollieCanvas", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
         .testTarget(name: "CollieIntegrationTests", dependencies: ["CollieDaemonKit", "CollieCore", "CollieProtocol"]),

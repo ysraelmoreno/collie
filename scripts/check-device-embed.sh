@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Checks of the embedded device screen/input slices (docs/superpowers/specs/device-embed/de-*.md): scripts/check-device-embed.sh de-1|de-2|de-3|de-4
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ID="${1:?de-1|de-2|de-3|de-4}"
+suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
+swift_min() {
+  local min=$1; shift
+  local out; out=$(swift test --disable-sandbox --skip MemoryEventEmissionTests "$@" 2>&1) || { echo "$out" | tail -40 >&2; exit 1; }
+  local n; n=$(echo "$out" | sed -nE 's/.*Test run with ([0-9]+) tests.*passed.*/\1/p' | tail -1)
+  [ "${n:-0}" -ge "$min" ] || { echo "${n:-0} testes, a spec pede pelo menos $min" >&2; exit 1; }
+}
+case "$ID" in
+  de-1) suite SimHIDTests
+        grep -q 'name: "collie-simhid"' Package.swift || { echo "falta o executableTarget collie-simhid" >&2; exit 1; }
+        swift_min 10 --filter SimHIDTests ;;
+  de-2) suite SimScreenTests
+        grep -q 'CollieSimScreen.xpc' scripts/bundle-app.sh || { echo "bundle-app.sh nao monta CollieSimScreen.xpc" >&2; exit 1; }
+        swift_min 8 --filter SimScreenTests ;;
+  de-3) suite EmulatorGrpcTests
+        [ -x scripts/gen-emulator-grpc.sh ] || { echo "falta scripts/gen-emulator-grpc.sh" >&2; exit 1; }
+        grep -q 'grpc-swift' Package.swift || { echo "falta a dependencia grpc-swift" >&2; exit 1; }
+        swift_min 10 --filter EmulatorGrpcTests ;;
+  de-4) suite DeviceTransportTests
+        swift_min 8 --filter DeviceTransportTests --filter SimHIDTests --filter EmulatorGrpcTests ;;
+  *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
+esac

@@ -94,10 +94,12 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 - **Para que serve:** a tela de um emulador Android, simulador iOS ou aparelho, com toque e teclado, dentro de uma
   moldura do tipo de aparelho (telefone, dobrável, tablet, iPhone moderno, iPhone com Início, iPad), escolhida
   sozinha. O rodapé tem os botões em pílula (ícones) e o estado da conexão ("ao vivo", "conectando", "offline")
-  com o caminho ativo (de-4, `DevicePath`): "embutido" (iOS: tela pela IOSurface e toque pelo `collie-simhid`) ou
-  `axe` (iOS, alguma parte no AXe); `gRPC` (emulador Android) ou `scrcpy` (aparelho físico, ou o fallback do emulador),
+  com o caminho ativo (de-4, `DevicePath`): "embutido" (iOS: tela pela IOSurface e toque pelo `collie-simhid`;
+  emulador Android: tela e toque pelo serviço `CollieEmuScreen.xpc`, sem o daemon, de-6b, `EmuScreenPath`) ou
+  `axe` (iOS, alguma parte no AXe); `gRPC` (emulador Android pelo daemon) ou `scrcpy` (aparelho físico, ou o último
+  fallback do emulador; a cadeia é embutido → gRPC → scrcpy, com o motivo da queda na dica),
   em verde nos caminhos diretos; o detalhe por parte fica na dica. Lido do `transport` do status (`deviceStatus`,
-  `deviceTransport`). Testes: `--filter DeviceTransportTests`.
+  `deviceTransport`). Testes: `--filter DeviceTransportTests`, `--filter EmuPanelTests` (emulador embutido e a cadeia).
 - **Agente pelo caminho embutido (de-4):** `device tap`/`swipe`/`key` (teclas e botões) do iOS vão pelo `collie-simhid`
   da sessão do painel quando pronto; sem sessão, o daemon sobe um para o agente e o para após 60 s sem uso
   (`DeviceService.agentHIDIdle`); sem helper, `axe`. No emulador Android com gRPC, `tap`/`swipe` vão pelo

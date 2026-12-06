@@ -48,7 +48,7 @@ let package = Package(
         // The XPC contract is its own gRPC-free module so the app can link it (de-6b) without the gRPC (architecture-rules.txt).
         .target(name: "CollieEmuScreenXPC"),
         .target(name: "CollieEmuScreenKit", dependencies: ["CollieEmuScreenXPC", "CollieEmulatorGrpc"]),
-        .target(name: "ColliePlugins", dependencies: ["CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieTheme", "CollieSimScreenKit"]),
+        .target(name: "ColliePlugins", dependencies: ["CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieTheme", "CollieSimScreenKit", "CollieEmuScreenXPC"]),
         .executableTarget(name: "collied", dependencies: ["CollieCore", "CollieDaemonKit", "CollieEmulatorGrpc", "CollieScreen"]),
         .executableTarget(name: "collie", dependencies: ["CollieClient", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
         .executableTarget(name: "collie-ctty"),
@@ -77,7 +77,7 @@ let package = Package(
                                                                 .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
                                                                 .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
         .testTarget(name: "ColliePluginsTests", dependencies: ["ColliePlugins", "CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieDaemonKit",
-                                                               "CollieSimScreenKit"]),
+                                                               "CollieSimScreenKit", "CollieEmuScreenXPC"]),
         .testTarget(name: "CollieEmuScreenKitTests", dependencies: ["CollieEmuScreenKit", "CollieEmuScreenXPC", "CollieEmulatorGrpc", "CollieDevice",
                                                                     .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
         .testTarget(name: "CollieClientTests", dependencies: ["CollieClient", "CollieCanvas", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),

@@ -2,8 +2,10 @@ import AppKit
 import AVFoundation
 import CoreMedia
 import ImageIO
+@preconcurrency import IOSurface
 import CollieCore
 import CollieDevice
+import CollieEmuScreenXPC
 import CollieProtocol
 import CollieTheme
 import SwiftUI
@@ -99,7 +101,9 @@ private final class FrameSlot: @unchecked Sendable {
 /// The Device plug-in's view: the phone's screen from `ui.device` (H.264 → `AVSampleBufferDisplayLayer`) and input back
 /// as scrcpy control messages. iOS Simulator panels (`state["platform"] == "ios"`) send `SimInput` JSON (points) instead,
 /// and show the simulator's IOSurface from CollieSimScreen.xpc (de-2; `ui.device` then runs with `video: false`), or the
-/// daemon's JPEGs (`axe stream-video`) when that service is missing or fails (`SimScreenPath`). Agent commands (`device.*`) run in the daemon, not here. The stream is open while the view
+/// daemon's JPEGs (`axe stream-video`) when that service is missing or fails (`SimScreenPath`). Android emulator panels
+/// (`emulator-<port>`) show the IOSurfaces of CollieEmuScreen.xpc and send their scrcpy messages to it (de-6b; no
+/// `ui.device` at all), or `ui.device` (the daemon's gRPC, else scrcpy) when it is missing or fails (`EmuScreenPath`). Agent commands (`device.*`) run in the daemon, not here. The stream is open while the view
 /// is in a window (culled or closed: the daemon ends the session 5 s after its last viewer).
 @MainActor public final class DevicePanel: PluginPanelView {
     let panel: Panel
@@ -131,18 +135,31 @@ private final class FrameSlot: @unchecked Sendable {
     private let after: @MainActor (Duration, @escaping @MainActor () -> Void) -> Void
     /// No surface this long after the embedded start (attach hung in CoreSimulator, or nothing ever came) = the stream.
     static let surfaceDeadline = Duration.seconds(5)
+    /// Android emulator (de-6b): the screen service, its path, and the attach's state.
+    private let emu: EmbeddedEmuScreen?
+    private(set) var emuPath: EmuScreenPath
+    private var emuOn = false
+    private var emuSurfaces: [IOSurface] = []
+    private var emuDevice = CGSize.zero   // the device in pixels, from the attach (the touches' space)
+    private var emuWidth = 0              // widthPx of the running attach
+    private var resizeTick = 0
+    /// The panel's width stays this long before the attach reopens at the new width (one reattach per settled change).
+    static let resizeSettle = Duration.milliseconds(300)
 
     public var view: NSView { screen }
+    /// The footer's path label and detail, as shown.
+    var footerPath: (label: DevicePath, detail: String) { screen.path }
     /// The footer under the stage (icon row 32 + padding, then the state/transport line, with room): fixed, so the
     /// stage and the touch mapping never depend on font metrics.
     static let footerHeight: CGFloat = 72
 
     public convenience required init(panel: Panel, host: PanelHostContext) {
-        self.init(panel: panel, host: host, embedded: panel.state["platform"] == .string("ios") ? XPCSimScreen.make() : nil)
+        let ios = panel.state["platform"] == .string("ios")
+        self.init(panel: panel, host: host, embedded: ios ? XPCSimScreen.make() : nil, emu: ios ? nil : XPCEmuScreen.make())
     }
 
-    /// `embedded`: the iOS screen service (nil = the daemon's stream from the start).
-    init(panel: Panel, host: PanelHostContext, embedded: EmbeddedScreen?,
+    /// `embedded`: the iOS screen service; `emu`: the Android emulator's (nil = the daemon's stream from the start).
+    init(panel: Panel, host: PanelHostContext, embedded: EmbeddedScreen?, emu: EmbeddedEmuScreen? = nil,
          after: @escaping @MainActor (Duration, @escaping @MainActor () -> Void) -> Void = { d, body in
              // a deadline is a time by nature (nothing to wait on when the service hangs): a one-shot run-loop timer
              let secs = Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
@@ -153,10 +170,15 @@ private final class FrameSlot: @unchecked Sendable {
         self.embedded = ios ? embedded : nil
         let udid = if case .string(let v)? = panel.state["serial"], !v.isEmpty { true } else { false }
         screenPath = SimScreenPath(serviceAvailable: ios && embedded != nil && udid)
+        let serial = if case .string(let v)? = panel.state["serial"] { v } else { "" }
+        let emulator = !ios && EmuScreenPath.isEmulator(serial)
+        self.emu = emulator ? emu : nil
+        emuPath = EmuScreenPath(unavailable: !emulator ? "not an emulator" : emu == nil ? EmuScreenPath.missing : nil)
         frameKind = if case .string(let v)? = panel.state["frame"], let k = DeviceFrame.Kind(rawValue: v) { k } else { .bare }
         screen = Screen(ios: ios)
         screen.owner = self
         if ios { screen.transport = screenPath.transport }
+        if emulator { screen.transport = emuPath.isEmbedded ? "iosurface" : nil; screen.note = emuPath.reason }
     }
 
     public func handle(_ command: String, _ args: [String: JSONValue]) async throws(ProtocolError) -> JSONValue {
@@ -176,10 +198,11 @@ private final class FrameSlot: @unchecked Sendable {
     func reconnect() { disconnect(); connect() }
 
     func connect() {
-        guard !closed, stream == nil else { return }
+        guard !closed, stream == nil, !emuOn else { return }
         gen += 1
         let g = gen, open = host.openStream, id = panel.id
         screen.status(tr("Conectando…", "Connecting…"), retry: false)
+        if emu != nil && emuPath.isEmbedded { return startEmu(g) }   // no ui.device: no EmulatorSession/DeviceSession in the daemon
         var args: [String: JSONValue] = ["panel": .string(id.uuidString)]
         if ios && !screenPath.wantsDaemonVideo { args["video"] = .bool(false); startEmbedded(g) }   // input only: no axe stream-video
         Task { [weak self] in
@@ -209,6 +232,7 @@ private final class FrameSlot: @unchecked Sendable {
         stream?.close(); stream = nil
         touching = false
         if embeddedOn { embeddedOn = false; embedded?.stop() }
+        if emuOn { emuOn = false; emu?.stop() }
     }
 
     // MARK: embedded screen (iOS, de-2)
@@ -245,6 +269,72 @@ private final class FrameSlot: @unchecked Sendable {
             else { let c = screen.image.contents; screen.image.contents = nil; screen.image.contents = c }
             CATransaction.commit()
         case .failed(let m): fallBack(m)
+        }
+    }
+
+    // MARK: embedded screen (Android emulator, de-6b)
+
+    /// The attach's width: the stage's in real pixels (the screen never gets wider), at most the device's once known.
+    var emuWidthPx: Int {
+        let px = Int((screen.stage.width * (screen.window?.backingScaleFactor ?? 2)).rounded())
+        return emuDevice.width > 0 ? min(px, Int(emuDevice.width)) : px
+    }
+
+    private func startEmu(_ g: Int) {
+        guard let emu, case .string(let serial)? = panel.state["serial"] else { return }
+        emuOn = true; emuSurfaces = []
+        emuWidth = emuWidthPx
+        emu.start(serial: serial, widthPx: emuWidth) { [weak self] e in self?.emuEvent(e, g) }
+        after(Self.surfaceDeadline) { [weak self] in   // as iOS: a later connect (new gen) or a shown frame cancels it
+            guard let self, self.gen == g, self.emuOn, self.emuPath.isEmbedded, self.surfaceGen != g else { return }
+            self.emuFallBack("no surface in \(Self.surfaceDeadline)")
+        }
+    }
+
+    private func emuEvent(_ e: EmuScreenEvent, _ g: Int) {
+        guard g == gen, emuOn, emuPath.isEmbedded else { return }
+        switch e {
+        case .attached(let w, let h):
+            emuDevice = CGSize(width: w, height: h)
+            videoSize = emuDevice
+        case .surfaces(let a, let b): emuSurfaces = [a, b]
+        case .frame(let i):
+            guard emuSurfaces.indices.contains(i) else { if emuPath.bareFrame() { emuFallBack(nil) }; return }
+            emuPath.shown(); surfaceGen = g
+            let s = emuSurfaces[i]
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            if (screen.image.contents as AnyObject?) !== s { screen.image.contents = s }
+            else {   // the same surface written again: the layer keeps its first contents unless told they changed
+                let changed = NSSelectorFromString("setContentsChanged")
+                if screen.image.responds(to: changed) { _ = screen.image.perform(changed) }
+                else { screen.image.contents = nil; screen.image.contents = s }
+            }
+            CATransaction.commit()
+            emu?.consumed(i)
+            if screen.hasStatus { screen.status(nil, retry: false) }
+        case .failed(let m): emuFallBack(m)
+        }
+    }
+
+    /// To `ui.device` (the daemon's gRPC, else scrcpy) for the panel's life, the reason in the footer.
+    private func emuFallBack(_ reason: String?) {
+        if let reason { emuPath.fail(reason) }
+        NSLog("Collie device panel %@: daemon stream (%@)", panel.id.uuidString, emuPath.reason ?? "")
+        screen.image.contents = nil
+        emuSurfaces = []
+        screen.transport = nil   // the daemon's status says which (grpc; none = scrcpy)
+        screen.note = emuPath.reason
+        reconnect()
+    }
+
+    /// The stage changed size: reattach at the new width once it has settled (`resizeSettle`).
+    fileprivate func stageChanged() {
+        guard emuOn, emuPath.isEmbedded, emuWidthPx != emuWidth else { return }
+        resizeTick += 1
+        let t = resizeTick
+        after(Self.resizeSettle) { [weak self] in
+            guard let self, t == self.resizeTick, self.emuOn, self.emuPath.isEmbedded, self.emuWidthPx != self.emuWidth else { return }
+            self.reconnect()
         }
     }
 
@@ -330,6 +420,7 @@ private final class FrameSlot: @unchecked Sendable {
     // MARK: input
 
     private func send(_ messages: Data...) {
+        if emuOn, let emu { return messages.forEach(emu.input) }   // embedded: to the service, not the daemon
         guard let s = stream else { return }
         sendQueue.async { for m in messages { try? s.sendBlocking(.in(m), timeoutSeconds: 2) } }
     }
@@ -417,6 +508,8 @@ private final class FrameSlot: @unchecked Sendable {
     var transport: String? { didSet { if transport != oldValue { bar?.rootView = footer() } } }
     /// iOS (de-1b): the input's path from `deviceTransport` ("hid" | "axe"); nil: no helper was tried.
     var input: String? { didSet { if input != oldValue { bar?.rootView = footer() } } }
+    /// Android emulator (de-6b): why the screen is not embedded (in the footer's detail); nil = nothing to say.
+    var note: String? { didSet { if note != oldValue { bar?.rootView = footer() } } }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -461,10 +554,16 @@ private final class FrameSlot: @unchecked Sendable {
         status(tr("Conectando…", "Connecting…"), retry: false)
     }
 
-    private func footer() -> DeviceFooter {
+    /// The footer's path label and its detail (tooltip).
+    var path: (label: DevicePath, detail: String) {
         let screen = transport ?? (ios ? "axe" : "scrcpy")
-        let detail = input.map { "\(screen) · \(tr("toque", "touch")) \($0)" } ?? screen
-        return DeviceFooter(buttons: buttons, path: DevicePath.of(ios: ios, transport: transport, input: input), detail: detail, link: link)
+        let detail = (input.map { "\(screen) · \(tr("toque", "touch")) \($0)" } ?? screen) + (note.map { " · \($0)" } ?? "")
+        return (DevicePath.of(ios: ios, transport: transport, input: input), detail)
+    }
+
+    private func footer() -> DeviceFooter {
+        let p = path
+        return DeviceFooter(buttons: buttons, path: p.label, detail: p.detail, link: link)
     }
 
     /// `cgColor` resolves under the view's appearance, again on theme change (as the canvas nodes).
@@ -507,6 +606,7 @@ private final class FrameSlot: @unchecked Sendable {
         overlay.frame = cover; overlay.layer?.cornerRadius = g.screen.width > 0 ? g.screenRadius : 0
         let w = max(0, min(cover.width - 24, 320)), h = stack.fittingSize.height
         stack.frame = CGRect(x: (cover.width - w) / 2, y: (cover.height - h) / 2, width: w, height: h)
+        owner?.stageChanged()
     }
 
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); owner?.windowChanged() }
@@ -561,15 +661,17 @@ private final class FrameSlot: @unchecked Sendable {
     }
 }
 
-/// de-4: the path the panel's screen and touch take, as the footer labels it: `embutido` (iOS IOSurface + collie-simhid),
-/// `axe` (iOS, either part on AXe), `gRPC` (Android emulator), `scrcpy` (a physical device, or the emulator's fallback).
+/// de-4: the path the panel's screen and touch take, as the footer labels it: `embutido` (iOS IOSurface + collie-simhid;
+/// Android emulator: CollieEmuScreen.xpc's IOSurface and input, de-6b), `axe` (iOS, either part on AXe), `gRPC` (the
+/// daemon's emulator session), `scrcpy` (a physical device, or the emulator's last fallback).
 enum DevicePath: Equatable {
     case embedded, axe, grpc, scrcpy
 
-    /// iOS: embedded only when the screen is `iosurface` and the touch `hid`; Android: the status's `transport`.
+    /// iOS: embedded only when the screen is `iosurface` and the touch `hid`; Android: `iosurface` (the panel's own
+    /// service, screen and touch together), else the daemon status's `transport`.
     static func of(ios: Bool, transport: String?, input: String?) -> DevicePath {
         if ios { return transport == "iosurface" && input == "hid" ? .embedded : .axe }
-        return transport == "grpc" ? .grpc : .scrcpy
+        return transport == "iosurface" ? .embedded : transport == "grpc" ? .grpc : .scrcpy
     }
 
     var text: String {

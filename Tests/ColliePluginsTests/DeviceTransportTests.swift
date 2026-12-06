@@ -13,6 +13,7 @@ import Testing
             (false, "grpc", nil, .grpc, "gRPC"),
             (false, "scrcpy", nil, .scrcpy, "scrcpy"),
             (false, nil, nil, .scrcpy, "scrcpy"),
+            (false, "iosurface", nil, .embedded, nil),   // de-6b: the emulator through CollieEmuScreen.xpc
         ]
         for c in cases {
             let p = DevicePath.of(ios: c.ios, transport: c.transport, input: c.input)

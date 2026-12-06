@@ -160,7 +160,7 @@ public final class SimHIDPump {
     private var replies: [Int: SimHIDReply] = [:]
     private var head = 0, nextLine = 0, nextSend = 0
     private var inFlight: Set<Int> = []
-    private var eof = false, finished = false
+    private var closed = false, finished = false
 
     public init(send: @escaping Send, after: @escaping (Double, @escaping () -> Void) -> Void, now: @escaping () -> Double,
                 write: @escaping (SimHIDReply) -> Void, exit: @escaping (Int32) -> Void) {
@@ -169,7 +169,7 @@ public final class SimHIDPump {
 
     /// One stdin line.
     public func line(_ data: Data) {
-        guard !finished, !eof else { return }
+        guard !finished, !closed else { return }
         let id = nextLine
         nextLine += 1
         guard let e = try? JSONDecoder().decode(SimHIDEvent.self, from: data) else {
@@ -188,8 +188,8 @@ public final class SimHIDPump {
 
     /// stdin closed.
     public func eof() {
-        guard !finished, !eof else { return }
-        eof = true
+        guard !finished, !closed else { return }
+        closed = true
         if let h = coalescer.take() { dispatch(h, takeHeld()) }
         finishIfDrained()
         if !finished { after(SimHID.eofGrace) { [weak self] in self?.finish(0) } }
@@ -232,7 +232,7 @@ public final class SimHIDPump {
         while let r = replies.removeValue(forKey: head) { write(r); head += 1 }
     }
 
-    private func finishIfDrained() { if eof && inFlight.isEmpty && coalescer.held == nil { finish(0) } }
+    private func finishIfDrained() { if closed && inFlight.isEmpty && coalescer.held == nil { finish(0) } }
 
     private func finish(_ code: Int32) {
         guard !finished else { return }

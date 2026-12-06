@@ -85,18 +85,41 @@ public enum Sandbox {
     /// Runs `code` with `specs` as `collie.*` (the caller passes `ReadOnlyAPI.specs`). `executable` is `collie`.
     /// cr-2b: a spec off `ReadOnlyAPI.commands` is refused here too, whatever the caller passes.
     public static func run(code: String, specs: [CommandSpec], shepherd: Bool = false, executable: URL,
-                           limits: Limits = Limits(), alarm: Alarm = timer, kill: Kill = sigkill,
+                           limits: Limits = Limits(), alarm: Alarm = timer, kill: @escaping Kill = sigkill,
                            binding: @escaping Binding) async -> Outcome {
         await run(code: code, specs: specs, shepherd: shepherd, executable: executable, limits: limits, alarm: alarm,
                   kill: kill, readList: Set(ReadOnlyAPI.commands), binding: binding)
     }
 
-    private struct Run {
-        var waiting: CheckedContinuation<Outcome, Never>?
-        /// The run has its outcome: the alarm has nothing left to do.
-        var over = false
-        /// Foundation reaped the child: its pid may already be another process's.
-        var exited = false
+    /// One run's child, under one lock: kill it only while it is still ours.
+    private final class Child: Sendable {
+        private struct State {
+            var waiting: CheckedContinuation<Outcome, Never>?
+            /// The run has its outcome: the alarm has nothing left to do.
+            var over = false
+            /// Foundation reaped the child: its pid may already be another process's.
+            var exited = false
+        }
+        private let state = OSAllocatedUnfairLock(initialState: State())
+        private let kill: Kill
+        let pid: OSAllocatedUnfairLock<pid_t?> = .init(initialState: nil)
+        init(kill: @escaping Kill) { self.kill = kill }
+        func exited() { state.withLock { $0.exited = true } }
+        func wait(_ c: CheckedContinuation<Outcome, Never>) { state.withLock { $0.waiting = c } }
+        /// Kills the child unless Foundation reaped it.
+        func stop() { state.withLock { s in if !s.exited, let p = pid.withLock({ $0 }) { kill(p) } } }
+        /// The run's outcome, once; `stop` first kills a child still running. A late call (the alarm after the end)
+        /// does nothing: the child is gone or someone else's.
+        func finish(_ o: Outcome, stop: Bool) {
+            let c: CheckedContinuation<Outcome, Never>? = state.withLock { s in
+                guard !s.over else { return nil }
+                if stop, !s.exited, let p = pid.withLock({ $0 }) { kill(p) }
+                s.over = true
+                defer { s.waiting = nil }
+                return s.waiting
+            }
+            c?.resume(returning: o)
+        }
     }
 
     /// `readList` is internal: only a test widens it (the owner-only refusal needs a command off the list).
@@ -113,29 +136,22 @@ public enum Sandbox {
         p.environment = [:]   // no COLLIE_TOKEN or anything else in the child
         p.standardInput = input; p.standardOutput = output; p.standardError = FileHandle.nullDevice
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)   // a dead child is an error, not our SIGPIPE
-        let state = OSAllocatedUnfairLock(initialState: Run())
+        let child = Child(kill: kill)
         // ponytail: Foundation reaps before this handler runs, so a recycled pid can slip in between; that needs the
         // pid space to wrap in microseconds. A pidfd-like handle would close it, Darwin has none.
-        p.terminationHandler = { _ in state.withLock { $0.exited = true } }
+        p.terminationHandler = { _ in child.exited() }
         do { try p.run() } catch { return fail("the sandbox did not start: \(error)") }
         let pid = p.processIdentifier
-        defer { state.withLock { if !$0.exited { kill(pid) } }; withExtendedLifetime(p) {} }
+        child.pid.withLock { $0 = pid }
+        defer { child.stop(); withExtendedLifetime(p) {} }
         let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
         guard (try? writer.write(contentsOf: line(start))) != nil else { return fail("the sandbox did not start") }
         let allowed = Set(fns.map(\.command))
         return await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
-            state.withLock { $0.waiting = c }
-            let finish: @Sendable (Outcome, Bool) -> Void = { o, stop in
-                state.withLock { s in
-                    guard !s.over else { return }   // a late alarm: the child is gone or someone else's, kill nothing
-                    if stop, !s.exited { kill(pid) }
-                    s.over = true
-                    s.waiting?.resume(returning: o); s.waiting = nil
-                }
-            }
-            alarm(limits.seconds) { finish(fail(timeLimit(limits.seconds)), true) }
+            child.wait(c)
+            alarm(limits.seconds) { child.finish(fail(timeLimit(limits.seconds)), stop: true) }
             // after a time limit this task only ends when its binding returns (the reply then fails on the dead pipe)
-            Task { finish(await drive(reader, writer, allowed: allowed, limits: limits, binding: binding), false) }
+            Task { child.finish(await drive(reader, writer, allowed: allowed, limits: limits, binding: binding), stop: false) }
         }
     }
 
@@ -238,7 +254,8 @@ public enum Sandbox {
         }
         let fail: @convention(block) (String) -> Void = { s.end = ["error": .string(cap($0, s.limit))] }
         let fns = start.functions.map { ["ns": $0.ns, "name": $0.name, "command": $0.command] }
-        let blocks: [Any] = [sendLine, log, done, fail].map { unsafeBitCast($0, to: AnyObject.self) }
+        // one cast each: `sendLine` has another type, and a mixed array of blocks crashed the compiler (Swift 6.2)
+        let blocks: [Any] = [unsafeBitCast(sendLine, to: AnyObject.self)] + [log, done, fail].map { unsafeBitCast($0, to: AnyObject.self) }
         guard let api = ctx.evaluateScript(prelude)?.call(withArguments: blocks + [fns, sourceURL]), ctx.exception == nil else {
             return finish(["error": .string("internal: the sandbox did not start")], output: start.output)
         }

@@ -206,7 +206,7 @@ struct SimHIDHelperTests {
     @Test func bundleCopiesTheHelperAndTheSignatureCheckIncludesIt() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let sh = try String(contentsOf: root.appendingPathComponent("scripts/bundle-app.sh"), encoding: .utf8)
-        #expect(sh.contains("for p in CollieApp collied collie collie-ctty collie-simhid CollieSimScreen; do"))
+        #expect(sh.contains("for p in CollieApp collied collie collie-ctty collie-simhid CollieSimScreen CollieEmuScreen; do"))
         #expect(sh.contains(#"cp "$BIN/collied" "$BIN/collie" "$BIN/collie-ctty" "$BIN/collie-simhid" "$APP/Contents/Helpers/""#))
         let sig = try String(contentsOf: root.appendingPathComponent("Sources/CollieCore/CodeSignature.swift"), encoding: .utf8)
         #expect(sig.contains(#"["collied", "collie", "collie-ctty", "collie-simhid"].allSatisfy"#))

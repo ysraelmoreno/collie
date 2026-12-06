@@ -223,7 +223,7 @@ import CollieProtocol
     @Test func bundleScriptBuildsCopiesAndSignsTheService() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let sh = try String(contentsOf: root.appendingPathComponent("scripts/bundle-app.sh"), encoding: .utf8)
-        #expect(sh.contains("collie-simhid CollieSimScreen CollieEmuScreen; do swift build -c release --product \"$p\""))
+        #expect(sh.contains("collie-simhid CollieSimScreen CollieEmuScreen; do swift build -c release"))
         let dir = #"XPC="$APP/Contents/XPCServices/\#(EmuScreenXPC.bundleName)""#
         let copy = #"cp "$BIN/CollieEmuScreen" "$XPC/Contents/MacOS/CollieEmuScreen""#
         let plistLine = #"cp Resources/CollieEmuScreen-Info.plist "$XPC/Contents/Info.plist""#

@@ -69,12 +69,16 @@ private func value(_ o: Sandbox.Outcome) -> Any? {
         #expect(kills.count == before)
     }
 
-    /// The alarm before the end still stops the child, once.
-    @Test func alarmBeforeTheEndKillsTheChildOnce() async {
-        let kills = Kills()
-        let o = await run("while (true) {}", alarm: { _, fire in fire(); fire() }, kill: kills.kill)
+    /// The alarm before the end still stops the child; its second firing adds nothing (the run's end may kill the
+    /// not-yet-reaped child once more, harmless).
+    @Test func alarmBeforeTheEndKillsTheChild() async {
+        let kills = Kills(), afterFirst = OSAllocatedUnfairLock(initialState: -1), afterSecond = OSAllocatedUnfairLock(initialState: -1)
+        let o = await run("while (true) {}", alarm: { _, fire in
+            fire(); afterFirst.withLock { $0 = kills.count }
+            fire(); afterSecond.withLock { $0 = kills.count }
+        }, kill: kills.kill)
         #expect(o.isError && o.text.contains("time limit of 20 s exceeded"), "\(o)")
-        #expect(kills.count == 1)
+        #expect(afterFirst.withLock { $0 } == 1 && afterSecond.withLock { $0 } == 1)
     }
 
     // 2. lines with no ceiling

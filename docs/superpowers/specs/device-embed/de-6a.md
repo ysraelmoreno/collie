@@ -22,4 +22,20 @@ O painel Android (de-3) leva cada quadro do emulador ao app assim: PNG codificad
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam (regra: o gRPC nao entra no fecho do `CollieApp`; o `CollieEmuScreen` e executavel separado, como o `CollieSimScreen`).
 
 ## Resultado
-(preencher)
+Tentativa 1 (2026-12-06, laço autônomo). `scripts/check-device-embed.sh de-6a`: 15 testes em `EmuScreenTests` + `EmulatorGrpcTests` (os de descoberta e tradução de toque, intactos), verdes 3 vezes seguidas; `lint.sh` e `check-architecture.sh` passam; `DeviceTransportTests` verdes. Memórias usadas: 76317b02 (gRPC fora do fecho do app: levou o contrato a um módulo próprio), 96df74ae (desenho do `CollieSimScreen.xpc` copiado), 5ea8daed (helper que para não fica mudo: `ended(reason)`).
+
+- **Movido**: `EmulatorDiscovery`, `EmulatorEndpoint` e `EmulatorInput` agora em `Sources/CollieEmulatorGrpc/EmulatorDiscovery.swift`, públicos (`git mv`, mesmo código). O daemon já importava o alvo; o `collied` passou a declará-lo (o `check-architecture.sh` exige import direto). Nada dependia de `DaemonConfig`: `find` já recebia os diretórios.
+- **Alvos**: `CollieEmuScreenXPC` (só Foundation/IOSurface: `EmuScreenXPC.serviceName = dev.collie.app.EmuScreen`, `EmuScreenService`, `EmuScreenClient`), `CollieEmuScreenKit` (Foundation, IOSurface, Accelerate, `CollieEmulatorGrpc`) e o `executableTarget` `CollieEmuScreen` (`main.swift` só com o listener; `Runtime.swift` liga descoberta real, `EmulatorGrpcLink.local` e o proxy XPC). Regras novas: AppKit/SwiftUI proibidos nos dois módulos; gRPC proibido no fecho do `CollieEmuScreenXPC`. Testes em `Tests/CollieEmuScreenKitTests`.
+- **Contrato**: `attach(serial, widthPx, reply(motivo?, w, h))`, `input(Data)`, `consumed(index)`, `detach()`; cliente: `surfacesChanged(a, b)`, `frame(index)` (`EmuScreenXPC.noSurface = -1` quando não há superfície), `ended(motivo)`.
+- **Partida** (`EmuScreenServer.attach`): verificação do proto (`EmuScreenCheck`: `ImageFormat.format/width`, `getStatus`, `streamScreenshot`, `streamInputEvent`, lidos do código gerado por `EmulatorProto`) → descoberta → link → `getStatus`. Qualquer falha = erro com o motivo, link fechado, nada aberto.
+- **Tela**: `EmulatorLink.rawScreenshots` pede `RGB888` (aceita `RGBA8888`) na largura `widthPx`; `FrameWriter` converte com `vImageConvert_RGB888toBGRA8888`/`vImagePermuteChannels_ARGB8888` para uma IOSurface BGRA (`'BGRA'`), respeitando a linha da superfície e linhas com padding. Duas superfícies; a que o app mostra (último `consumed`) nunca é escrita; tamanho novo = par novo + `surfacesChanged`. Sem ack do aviso anterior, o quadro novo reescreve a superfície pronta e não avisa (o último vence, `dropped` conta). Quadro sem superfície ou que não cabe = `frame(-1)`, nunca silêncio.
+- **Toque**: `EmulatorInput.events` + `MoveCoalescer` (relógio injetado): `move` no máximo a cada 16 ms; o retido sai antes do próximo evento que não é `move` ou antes do `up`. Sem timer.
+- **Fim**: `detach`, a queda da conexão XPC (`Connection.close`) e o fim/erro do stream cancelam as tarefas, terminam o input, fecham o link uma vez e soltam as superfícies; o fim do stream manda `ended(motivo)` ao app.
+
+Decisões (sem ninguém para perguntar):
+- **Contrato fora do Kit**: o Kit liga o gRPC e o de-6b precisa do contrato dentro do app, onde a regra proíbe gRPC. Por isso `CollieEmuScreenXPC` separado (o de-6b liga só ele).
+- `consumed(index)` é o ack que faz o controle de fluxo; `ended(motivo)` evita painel congelado quando o stream morre (o de-6b pode tratá-lo como "o serviço caiu").
+- Duas superfícies, como pede a spec: enquanto o app não confirma, a pronta é reescrita; no pior caso um quadro rasgado. Uma terceira superfície, se aparecer no aparelho.
+- `rawScreenshots` tem implementação padrão que falha com `unimplemented` (os fakes do daemon não precisam dela); só `EmulatorGrpcLink` a implementa.
+
+Para o teste de fumaça do Pastor (de-6b monta o bundle): (1) o emulador entrega `RGB888` com linhas sem padding e de cima para baixo (não verificado; se vier invertido, é o `glReadPixels`); (2) `consumed` vindo do app a cada quadro mantém os 2 buffers girando; (3) `ended` quando o emulador fecha.

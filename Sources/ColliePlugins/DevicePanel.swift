@@ -290,7 +290,8 @@ private final class FrameSlot: @unchecked Sendable {
         case nil:   // closed by the daemon (after `ended`/`error`, or it went away)
             stream = nil; touching = false
             if !screen.hasStatus { screen.status(tr("Aparelho desconectado", "Device disconnected"), retry: true) }
-        case .deviceStatus(let state, let message, _)?:
+        case .deviceStatus(let state, let message, let t)?:
+            if !ios { screen.transport = t }   // de-4: "grpc" from an emulator session; scrcpy sends none
             switch state {
             case "connecting": screen.status(tr("Conectando…", "Connecting…"), retry: false)
             case "streaming":
@@ -412,7 +413,7 @@ private final class FrameSlot: @unchecked Sendable {
     private var bar: NSHostingView<DeviceFooter>!
     private var buttons: [DeviceFooter.Action] = []
     private var link = DeviceFooter.Link.connecting
-    /// iOS: which path draws the screen (`SimScreenPath.transport`); nil = the platform's tool.
+    /// iOS: which path draws the screen (`SimScreenPath.transport`); Android: the status's `transport` (de-4); nil = the platform's tool.
     var transport: String? { didSet { if transport != oldValue { bar?.rootView = footer() } } }
     /// iOS (de-1b): the input's path from `deviceTransport` ("hid" | "axe"); nil: no helper was tried.
     var input: String? { didSet { if input != oldValue { bar?.rootView = footer() } } }
@@ -461,8 +462,9 @@ private final class FrameSlot: @unchecked Sendable {
     }
 
     private func footer() -> DeviceFooter {
-        let screen = transport ?? (ios ? "axe" : "adb")
-        return DeviceFooter(buttons: buttons, transport: input.map { "\(screen) · \(tr("toque", "touch")) \($0)" } ?? screen, link: link)
+        let screen = transport ?? (ios ? "axe" : "scrcpy")
+        let detail = input.map { "\(screen) · \(tr("toque", "touch")) \($0)" } ?? screen
+        return DeviceFooter(buttons: buttons, path: DevicePath.of(ios: ios, transport: transport, input: input), detail: detail, link: link)
     }
 
     /// `cgColor` resolves under the view's appearance, again on theme change (as the canvas nodes).
@@ -559,13 +561,37 @@ private final class FrameSlot: @unchecked Sendable {
     }
 }
 
-/// The Device panel's footer (`DeviceFooter`): icon pills, centered, then the link state (a colored dot) and the transport.
-/// The serial is in the panel's header already.
+/// de-4: the path the panel's screen and touch take, as the footer labels it: `embutido` (iOS IOSurface + collie-simhid),
+/// `axe` (iOS, either part on AXe), `gRPC` (Android emulator), `scrcpy` (a physical device, or the emulator's fallback).
+enum DevicePath: Equatable {
+    case embedded, axe, grpc, scrcpy
+
+    /// iOS: embedded only when the screen is `iosurface` and the touch `hid`; Android: the status's `transport`.
+    static func of(ios: Bool, transport: String?, input: String?) -> DevicePath {
+        if ios { return transport == "iosurface" && input == "hid" ? .embedded : .axe }
+        return transport == "grpc" ? .grpc : .scrcpy
+    }
+
+    var text: String {
+        switch self {
+        case .embedded: tr("embutido", "embedded")
+        case .axe: "axe"
+        case .grpc: "gRPC"
+        case .scrcpy: "scrcpy"
+        }
+    }
+    /// The fast path (no process per touch, no video encode): shown in green.
+    var direct: Bool { self == .embedded || self == .grpc }
+}
+
+/// The Device panel's footer (`DeviceFooter`): icon pills, centered, then the link state (a colored dot) and the path
+/// (`DevicePath`, text and color; the per-part detail in its tooltip). The serial is in the panel's header already.
 private struct DeviceFooter: View {
     enum Link { case live, connecting, off }
     struct Action { let title: String; let symbol: String; let run: @MainActor () -> Void }
     let buttons: [Action]
-    let transport: String
+    let path: DevicePath
+    let detail: String
     let link: Link
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -582,7 +608,9 @@ private struct DeviceFooter: View {
                     Text(label)
                 }
                 Spacer()
-                Text(transport)
+                Text(path.text)
+                    .foregroundStyle(path.direct ? Color(nsColor: .systemGreen) : Color.collieTextSecondary)
+                    .help(detail).accessibilityLabel(detail)
             }
             .font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary)
             .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 8)

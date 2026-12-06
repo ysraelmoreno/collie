@@ -97,6 +97,30 @@ final class EmulatorSession: ViewerSession {
         for e in EmulatorInput.events(d, screen: size) { feed.yield(e) }
     }
 
+    /// de-4: an agent touch along `path` (device pixels: what `adb shell input` takes): pressed at each point, released at
+    /// the last, on the open input stream. false (the caller uses adb or the helper): gRPC not streaming (no size yet,
+    /// fallen back, ended). ponytail: the points go out at once, unpaced; a swipe's `ms` is not kept (pace them if the
+    /// emulator reads a fast swipe as a fling).
+    func agentTouch(_ path: [(x: Int, y: Int)]) -> Bool {
+        guard let last = path.last, state.withLock({ !$0.ended && $0.fallback == nil && $0.size != nil }) else { return false }
+        func touch(_ x: Int, _ y: Int, pressure: Int32) -> EmulatorInputEvent {
+            var t = Android_Emulation_Control_Touch()
+            t.x = Int32(x); t.y = Int32(y); t.identifier = 0; t.pressure = pressure
+            var te = Android_Emulation_Control_TouchEvent(); te.touches = [t]
+            var e = EmulatorInputEvent(); e.touchEvent = te
+            return e
+        }
+        for p in path { feed.yield(touch(p.x, p.y, pressure: 1)) }
+        feed.yield(touch(last.x, last.y, pressure: 0))
+        return true
+    }
+
+    /// de-4: a swipe's points for `agentTouch`: one per 16 ms of `ms` (at least the two ends, at most 300 steps).
+    static func swipePath(_ x1: Int, _ y1: Int, _ x2: Int, _ y2: Int, ms: Int) -> [(x: Int, y: Int)] {
+        let n = min(300, max(1, ms / 16))
+        return (0...n).map { i in (x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n) }
+    }
+
     // MARK: stream
 
     func start() {

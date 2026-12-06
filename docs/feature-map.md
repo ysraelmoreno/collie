@@ -94,7 +94,15 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 - **Para que serve:** a tela de um emulador Android, simulador iOS ou aparelho, com toque e teclado, dentro de uma
   moldura do tipo de aparelho (telefone, dobrável, tablet, iPhone moderno, iPhone com Início, iPad), escolhida
   sozinha. O rodapé tem os botões em pílula (ícones) e o estado da conexão ("ao vivo", "conectando", "offline")
-  com o transporte (`adb`/`simctl`).
+  com o caminho ativo (de-4, `DevicePath`): "embutido" (iOS: tela pela IOSurface e toque pelo `collie-simhid`) ou
+  `axe` (iOS, alguma parte no AXe); `gRPC` (emulador Android) ou `scrcpy` (aparelho físico, ou o fallback do emulador),
+  em verde nos caminhos diretos; o detalhe por parte fica na dica. Lido do `transport` do status (`deviceStatus`,
+  `deviceTransport`). Testes: `--filter DeviceTransportTests`.
+- **Agente pelo caminho embutido (de-4):** `device tap`/`swipe`/`key` (teclas e botões) do iOS vão pelo `collie-simhid`
+  da sessão do painel quando pronto; sem sessão, o daemon sobe um para o agente e o para após 60 s sem uso
+  (`DeviceService.agentHIDIdle`); sem helper, `axe`. No emulador Android com gRPC, `tap`/`swipe` vão pelo
+  `streamInputEvent` da sessão; aparelho físico segue no helper/adb. Com o helper embutido, o vigia do simulador
+  chama `simctl list` no máximo a cada 15 s (`DeviceService.simctlEmbedded`) e nenhuma vez sem painel iOS aberto.
 - **Moldura:** o tipo vem do daemon em `state["frame"]` (`DeviceFrame.Kind`: Android pelo `hw.device.name` do
   `config.ini` do AVD; iOS pelo `deviceTypeIdentifier` do `simctl`). Aparelho físico, tipo desconhecido, painel
   antigo sem o campo ou tela com menos de 200 pt → sem moldura (`bare`). Só a tela recebe toque; o botão Início

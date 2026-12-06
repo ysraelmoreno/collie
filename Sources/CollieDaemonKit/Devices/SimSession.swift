@@ -207,6 +207,9 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
         }
     }
 
+    /// de-4: the helper once ready, for the agent's input (`DeviceService.hidLink`); nil: starting, fallen back or ended.
+    var readyLink: (any SimHIDLink)? { lock.withLock { ended ? nil : hid } }
+
     /// Tests: until the inputs queued so far are done.
     func inputsDone() async { await lock.withLock { runner }?.value }
 

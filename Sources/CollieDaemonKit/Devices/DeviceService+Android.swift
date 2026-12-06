@@ -158,7 +158,10 @@ extension DeviceService {
                 return nil
             }
         }
+        // de-4: an emulator panel streaming over gRPC takes the agent's tap and swipe on its input stream
+        let emu = sessions[panel.id] as? EmulatorSession
         func tapAt(_ x: Int, _ y: Int) async throws(ProtocolError) -> JSONValue {
+            if emu?.agentTouch([(x, y)]) == true { return .object([:]) }
             if let line = try await sent(.tap(x: Double(x), y: Double(y))), (try? HelperProtocol.decode(line, as: HelperProtocol.Reply.self)) != nil { return .object([:]) }
             return try await shellInput(["tap", "\(x)", "\(y)"])
         }
@@ -244,6 +247,7 @@ extension DeviceService {
                 return v
             }
             let ms = try Self.int(args, "ms", 1...10_000) ?? 300
+            if emu?.agentTouch(EmulatorSession.swipePath(c[0], c[1], c[2], c[3], ms: ms)) == true { return .object([:]) }
             if let line = try await sent(.swipe(x1: Double(c[0]), y1: Double(c[1]), x2: Double(c[2]), y2: Double(c[3]), ms: ms)),
                (try? HelperProtocol.decode(line, as: HelperProtocol.Reply.self)) != nil { return .object([:]) }
             return try await shellInput(["swipe"] + c.map { "\($0)" } + ["\(ms)"])

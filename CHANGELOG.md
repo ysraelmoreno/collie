@@ -4,6 +4,14 @@ All notable changes to Collie, by version. The format follows [Keep a Changelog]
 
 Names in quotes are labels of the app in Portuguese.
 
+## [Unreleased]
+
+### Added
+- **grpc-swift dependency** (grpc-swift-2, grpc-swift-nio-transport, grpc-swift-protobuf, swift-protobuf; only in `CollieEmulatorGrpc`): the Android emulator's screen and input over its own gRPC.
+
+### Changed
+- **Embedded device panel, live touch:** an iOS simulator panel draws the simulator's IOSurface and touches it live through `collie-simhid` (down, move, up), an Android emulator panel streams over gRPC; `axe` and scrcpy stay as the fallbacks. The footer names the active path ("embutido", `axe`, `gRPC`, `scrcpy`). The agent's `device tap`/`swipe`/`key` take the same path, and with it the simulator watcher calls `simctl list` every 15 s instead of every 2 s (CoreSimulator.log grew ~1 GB/day), and never with no iOS panel open.
+
 ## [1.1.0] — 2026-12-03
 
 Agent-generated cards, a first-use AI onboarding, a harness that is simply what the worktree has committed, and a bay landing that says what is missing. One change is **breaking** for whoever used `harness.adopt` (below).

@@ -58,7 +58,7 @@ actor DeviceService {
     private var online: [String: Bool] = [:]
     private var poller: Task<Void, Never>?
     /// iOS Simulator panels → UDID; last seen booted state per UDID; crash reports seen (oldest first, ≤ 1000); when watching began.
-    private var watchedIOS: [UUID: String] = [:]
+    var watchedIOS: [UUID: String] = [:]
     private var booted: [String: Bool] = [:]
     private var seenIPS: [String] = []
     private var iosSince = Date()
@@ -95,15 +95,24 @@ actor DeviceService {
     private let scrcpyServer: URL?
     /// How long a session outlives its last viewer.
     private let grace: Duration
-    private var sessions: [UUID: any ViewerSession] = [:]
+    var sessions: [UUID: any ViewerSession] = [:]
     /// de-3: where running emulators write their discovery file (`EmulatorDiscovery`); empty: emulators stay on scrcpy.
     private let emulatorDirs: [URL]
     /// de-3: the gRPC link to a discovered emulator (tests: a fake or an in-process server).
     private let emulatorLink: @Sendable (EmulatorEndpoint) throws -> any EmulatorLink
     /// The accessibility helper APK to install (`DeviceHelper`); nil: not bundled.
     let helperApk: @Sendable () -> URL?
-    /// de-1b: `collie-simhid` (next to collied); nil: iOS input stays on `axe`.
-    private let simhid: URL?
+    /// de-1b/de-4: launches a `collie-simhid` for a UDID and screen (points); nil: no helper bundled, iOS input stays on `axe`
+    /// and the simulator watcher on its 2 s `simctl list`.
+    let simHID: SimHIDFactory?
+    /// de-4: the agent's own helper per UDID (no panel session to borrow one from), stopped after `agentHIDIdle` unused.
+    var agentHID: [String: AgentHID] = [:]
+    struct AgentHID { let id: UUID; let link: any SimHIDLink; var ready = false; var usedAt: ContinuousClock.Instant }
+    static let agentHIDIdle: Duration = .seconds(60)
+    /// de-4: with the embedded path the session hears a lost simulator at once; `simctl list` (each call writes to
+    /// CoreSimulator.log, ~1 GB/day at 2 s) then runs at most this often while an iOS panel is open.
+    static let simctlEmbedded: Duration = .seconds(15)
+    private var lastSimctl: ContinuousClock.Instant?
     /// One helper per Android serial, and the panels that started theirs (panel → serial).
     var helpers: [String: DeviceHelper] = [:]
     var helperPanels: [UUID: String] = [:]
@@ -118,7 +127,7 @@ actor DeviceService {
          avdManager: @escaping @Sendable () -> AvdManager? = { AvdManager.locate(env: ProcessInfo.processInfo.environment, home: NSHomeDirectory()) },
          xcrun: URL = URL(fileURLWithPath: "/usr/bin/xcrun"),
          axe: @escaping @Sendable () -> URL? = { nil }, crashReports: URL = Simulator.defaultCrashReports, logCap: Int = 8 << 20,
-         helperApk: @escaping @Sendable () -> URL? = { nil }, simhid: URL? = nil,
+         helperApk: @escaping @Sendable () -> URL? = { nil }, simhid: URL? = nil, simHID: SimHIDFactory? = nil,
          ocr: (any OCRProvider)? = nil, ocrLanguages: [String] = VisionOCR.defaultLanguages,
          wmDensity: (@Sendable (String) async -> String?)? = nil, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          emulatorDirs: [URL] = [],
@@ -128,7 +137,12 @@ actor DeviceService {
         self.root = root; self.runDir = runDir; self.pollInterval = pollInterval; self.adb = adb; self.emulator = emulator; self.emulatorBoot = emulatorBoot; self.emit = emit; self.avdManager = avdManager
         self.emulatorEnv = emulatorEnv ?? ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("COLLIE_") }
         self.xcrun = xcrun; self.axe = axe; self.crashReports = crashReports; self.logCap = logCap
-        self.scrcpyServer = scrcpyServer; self.grace = grace; self.helperApk = helperApk; self.simhid = simhid
+        self.scrcpyServer = scrcpyServer; self.grace = grace; self.helperApk = helperApk
+        self.simHID = simHID ?? simhid.map { exe in
+            { [runDir] udid, size, gone in
+                try? SimHIDProcess(executable: exe, udid: udid, width: Double(size.width), height: Double(size.height), runDir: runDir, onGone: gone)
+            }
+        }
         self.ocr = ocr; self.ocrLanguages = ocrLanguages
         self.wmDensity = wmDensity; self.now = now
     }
@@ -884,13 +898,7 @@ actor DeviceService {
             s = cur
             if video { (cur as? SimSession)?.wantVideo() }
         } else if panel.state["platform"] == .string("ios") {
-            var hid: (@Sendable (CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)?)?
-            if let exe = simhid {
-                let dir = runDir
-                hid = { size, gone in
-                    try? SimHIDProcess(executable: exe, udid: serial, width: Double(size.width), height: Double(size.height), runDir: dir, onGone: gone)
-                }
-            }
+            let hid = simHID.map { make in { @Sendable size, gone in make(serial, size, gone) } }
             let sim = SimSession(panel: panel.id, udid: serial, video: video, hid: hid, onEnd: { s in Task { await self.ended(s) } })
             s = sim
             sessions[panel.id] = sim
@@ -1013,6 +1021,8 @@ actor DeviceService {
         }
         if !hadIOS && !watchedIOS.isEmpty { iosSince = Date() }
         let udids = Set(watchedIOS.values)
+        if udids.isEmpty { lastSimctl = nil }   // a panel opened later gets its first `simctl list` at once
+        reapAgentHID()
         booted = booted.filter { udids.contains($0.key) }
         let wanted = Set(watched.values)
         for s in crash.keys where !wanted.contains(s) { endCrash(s) }
@@ -1049,9 +1059,14 @@ actor DeviceService {
 
     /// One `simctl list devices -j` (booted/shutdown flips, first sighting is the baseline) and one scan of the crash
     /// reports dir. Each applies its state with no await between reading and writing, then emits.
-    private func pollIOS() async {
+    /// de-4: with the embedded path (`simHID`), `simctl list` at most every `simctlEmbedded`; the crash scan stays per tick.
+    func pollIOS() async {
+        reapAgentHID()
         guard !watchedIOS.isEmpty else { return }
-        if let sims = try? await simulators() {
+        let t = now()
+        let listDue = simHID == nil || lastSimctl.map { t - $0 >= Self.simctlEmbedded } ?? true
+        if listDue { lastSimctl = t }
+        if listDue, let sims = try? await simulators() {
             var flips: [(String, Bool)] = []
             for u in Set(watchedIOS.values) {
                 let now = sims.contains { $0.udid == u && $0.state == "booted" }
@@ -1169,6 +1184,7 @@ actor DeviceService {
         flowGen.bumpAll()   // c3: not zeroed: reads in flight stay stale
         watched = [:]; online = [:]; watchedIOS = [:]; booted = [:]
         poller?.cancel(); poller = nil
+        reapAgentHID()
         let live = Array(sessions.values); sessions = [:]
         idle.values.forEach { $0.cancel() }; idle = [:]
         for s in live { s.end("ended", "Collie is shutting down") }

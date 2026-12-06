@@ -3,6 +3,9 @@ import CollieCore
 import CollieDevice
 import CollieProtocol
 
+/// de-4: launches a `collie-simhid` for (UDID, screen in points, onGone).
+typealias SimHIDFactory = @Sendable (String, CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)?
+
 /// The `device.*` commands of an iOS Simulator panel (`serial` is the UDID): simctl for the screen, logs, installs and
 /// launches; AXe for input and the UI tree. Coordinates are points, what AXe and `describe-ui` use.
 extension DeviceService {
@@ -36,6 +39,57 @@ extension DeviceService {
         }
     }
 
+    // MARK: de-4, the agent's input through collie-simhid
+
+    /// The helper an agent touch of `panel` goes through: the panel session's once ready (a session that is starting
+    /// one or fell back to `axe` gives nil: no second HID client); with no session, the agent's own for `udid`, launched
+    /// here for `screen` and kept until `agentHIDIdle` unused. nil: `axe`.
+    func hidLink(panel: UUID, udid: String, screen: () async -> CGSize?) async -> (any SimHIDLink)? {
+        if let s = sessions[panel] as? SimSession, !s.isEnded { return s.readyLink }
+        if let a = agentHID[udid] {
+            agentHID[udid]?.usedAt = now()
+            return a.ready ? a.link : nil   // still starting: this one goes by `axe`
+        }
+        guard let make = simHID, let size = await screen(), agentHID[udid] == nil else { return nil }
+        let gone = UUID(), at = now()
+        guard let link = make(udid, size, { Task { await self.agentHIDGone(udid, gone) } }) else { return nil }
+        agentHID[udid] = AgentHID(id: gone, link: link, usedAt: at)
+        let ok = await link.ready()
+        guard agentHID[udid]?.id == gone else { link.terminate(); return nil }   // reaped or gone meanwhile
+        guard ok else { agentHID[udid] = nil; return nil }
+        agentHID[udid]?.ready = true
+        return link
+    }
+
+    /// The agent's helper `id` for `udid` exited.
+    func agentHIDGone(_ udid: String, _ id: UUID) {
+        if agentHID[udid]?.id == id { agentHID[udid] = nil }
+    }
+
+    /// Stops agent helpers unused for `agentHIDIdle`, or whose simulator no panel shows any more.
+    func reapAgentHID() {
+        let t = now(), shown = Set(watchedIOS.values)
+        for (u, a) in agentHID where t - a.usedAt >= Self.agentHIDIdle || !shown.contains(u) {
+            agentHID[u] = nil
+            a.link.terminate()
+        }
+    }
+
+    /// One agent input: by the helper when one is ready (`hidLink`), else by `axe` with `axeArgs`. A helper that fails
+    /// midway is dropped (terminated: a panel session hears it through its `onGone`) and the whole input goes by `axe`, once.
+    func touch(_ input: SimInput, panel: UUID, udid: String, axeArgs: [String], screen: () async -> CGSize?,
+               axe: ([String]) async throws(ProtocolError) -> Void) async throws(ProtocolError) -> JSONValue {
+        if let events = SimHID.events(input), let link = await hidLink(panel: panel, udid: udid, screen: screen) {
+            var ok = true
+            for e in events where ok { ok = await link.send(e) }
+            if ok { return .object([:]) }
+            link.terminate()
+            if let a = agentHID[udid], a.link === link { agentHID[udid] = nil }
+        }
+        try await axe(axeArgs)
+        return .object([:])
+    }
+
     /// `guarded` (wf1): a guarded tap's node, classified in the read it came from: touched as is, never looked up again.
     /// `checked` (wg2): the caller already ran `requireBooted`, so a guarded tap does no I/O between its read and its touch.
     func runIOS(_ command: String, panel: Panel, udid: String, args: [String: JSONValue], cwd: String?,
@@ -48,6 +102,13 @@ extension DeviceService {
         }
         func input(_ a: [String]) async throws(ProtocolError) -> JSONValue {
             _ = try await axe(a); return .object([:])
+        }
+        /// de-4: tap, swipe, key and button through the helper when ready, `a` by `axe` otherwise.
+        func hid(_ i: SimInput, _ a: [String]) async throws(ProtocolError) -> JSONValue {
+            try await touch(i, panel: panel.id, udid: udid, axeArgs: a, screen: { [self] in
+                if let p = simPoints[panel.id] { return p }
+                return try? await describe().screen
+            }, axe: { a throws(ProtocolError) in _ = try await axe(a) })
         }
         // AXe sometimes fails once ("No translation object returned for simulator"); a second try works
         func describe() async throws(ProtocolError) -> (nodes: [UINode], truncated: Bool, screen: CGSize?) {
@@ -93,32 +154,33 @@ extension DeviceService {
                 guard let n = guarded ?? refs[panel.id]?.first(where: { $0.ref == ref }) else {
                     throw ProtocolError(code: .notFound, message: "Unknown ref \(ref); run device.ui first")
                 }
-                return try await input(["tap", "-x", "\(n.center.x)", "-y", "\(n.center.y)"])
+                return try await hid(.tap(x: Double(n.center.x), y: Double(n.center.y)), ["tap", "-x", "\(n.center.x)", "-y", "\(n.center.y)"])
             }
             guard let x = try Self.int(args, "x"), let y = try Self.int(args, "y") else {
                 throw ProtocolError(code: .invalidArgs, message: "device.tap needs x and y, or --ref")
             }
-            return try await input(["tap", "-x", "\(x)", "-y", "\(y)"])
+            return try await hid(.tap(x: Double(x), y: Double(y)), ["tap", "-x", "\(x)", "-y", "\(y)"])
         case "device.swipe":
-            let c = try ["x1", "y1", "x2", "y2"].map { k throws(ProtocolError) in
+            let v = try ["x1", "y1", "x2", "y2"].map { k throws(ProtocolError) in
                 guard let v = try Self.int(args, k) else { throw ProtocolError(code: .invalidArgs, message: "Missing argument '\(k)'") }
-                return "\(v)"
+                return v
             }
+            let c = v.map { "\($0)" }
             let ms = try Self.int(args, "ms", 1...10_000) ?? 300
-            return try await input(["swipe", "--start-x", c[0], "--start-y", c[1], "--end-x", c[2], "--end-y", c[3],
-                                    "--duration", "\(Double(ms) / 1000)"])
+            return try await hid(.swipe(x1: Double(v[0]), y1: Double(v[1]), x2: Double(v[2]), y2: Double(v[3]), seconds: Double(ms) / 1000),
+                                 ["swipe", "--start-x", c[0], "--start-y", c[1], "--end-x", c[2], "--end-y", c[3], "--duration", "\(Double(ms) / 1000)"])
         case "device.text":
             guard case .string(let t)? = args["text"], !t.isEmpty else { throw ProtocolError(code: .invalidArgs, message: "Missing argument 'text'") }
             try SimText.validate(t)
             return try await input(["type", "--", t])   // `--`: a text starting with "-" is text, not an option
         case "device.key":
             guard case .string(let k)? = args["key"] else { throw ProtocolError(code: .invalidArgs, message: "Missing argument 'key'") }
-            if let b = IOSKeys.button(named: k) { return try await input(["button", b]) }
+            if let b = IOSKeys.button(named: k) { return try await hid(.button(b), ["button", b]) }
             guard let u = IOSKeys.usage(named: k) else {
                 throw ProtocolError(code: .invalidArgs,
                     message: "Key '\(k)' has no iOS equivalent (Enter, Escape, Backspace, Tab, Space, arrows, Home, Lock or a HID usage 0-255)")
             }
-            return try await input(["key", "\(u)"])
+            return try await hid(.key(u), ["key", "\(u)"])
         case "device.logcat":
             let n = try Self.int(args, "lines", 1...2000) ?? 200
             // the cap keeps the oldest part of the output: when a busy simulator hits it, ask for less time so the tail is recent

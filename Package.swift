@@ -24,6 +24,7 @@ let package = Package(
     targets: [
         .target(name: "CollieProtocol"),
         .target(name: "CollieCore", dependencies: ["CollieProtocol"]),
+        .target(name: "CollieRunKit", dependencies: ["CollieProtocol"]),
         .target(name: "CollieDevice", dependencies: ["CollieProtocol"]),
         .target(name: "CollieNetwork"),
         .target(name: "CollieTerminal"),
@@ -50,7 +51,7 @@ let package = Package(
         .target(name: "CollieEmuScreenKit", dependencies: ["CollieEmuScreenXPC", "CollieEmulatorGrpc"]),
         .target(name: "ColliePlugins", dependencies: ["CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieTheme", "CollieSimScreenKit", "CollieEmuScreenXPC"]),
         .executableTarget(name: "collied", dependencies: ["CollieCore", "CollieDaemonKit", "CollieEmulatorGrpc", "CollieScreen"]),
-        .executableTarget(name: "collie", dependencies: ["CollieClient", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
+        .executableTarget(name: "collie", dependencies: ["CollieClient", "CollieCore", "CollieProtocol", "CollieDaemonKit", "CollieRunKit"]),
         .executableTarget(name: "collie-ctty"),
         // de-1a: the iOS Simulator touch helper (Contents/Helpers, scripts/bundle-app.sh): SimulatorKit's HID client, the logic in CollieDevice
         .executableTarget(name: "collie-simhid", dependencies: ["CollieDevice"]),
@@ -67,6 +68,7 @@ let package = Package(
         .testTarget(name: "CollieAppTests", dependencies: ["CollieApp", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .testTarget(name: "CollieCanvasTests", dependencies: ["CollieCanvas"]),
         .testTarget(name: "CollieProtocolTests", dependencies: ["CollieProtocol"]),
+        .testTarget(name: "CollieRunKitTests", dependencies: ["CollieRunKit", "CollieProtocol"]),
         .testTarget(name: "CollieDeviceTests", dependencies: ["CollieDevice", "CollieProtocol"]),
         .testTarget(name: "CollieNetworkTests", dependencies: ["CollieNetwork"]),
         .testTarget(name: "CollieCoreTests", dependencies: ["CollieCore"]),

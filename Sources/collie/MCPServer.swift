@@ -2,6 +2,7 @@ import Foundation
 import CollieProtocol
 import CollieCore
 import CollieClient
+import CollieRunKit
 
 /// JSON-RPC 2.0 over stdio, one message per line. Requests run concurrently; stdout writes are locked.
 enum MCPServer {
@@ -124,7 +125,7 @@ enum MCPServer {
             let listed = MCPSchema.tools(shepherd: shepherd, plugins: now).filter { t in
                 offer || { if case .object(let o) = t { return o["name"] != .string("memory_task") }; return true }()
             }
-            let tools = (try? JSONEncoder().encode(listed)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
+            let tools = (try? JSONEncoder().encode(listed + [apiTool])).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
             reply(id, ["tools": tools])
         case "tools/call":
             await ensurePlugins()
@@ -138,7 +139,39 @@ enum MCPServer {
         ["content": [["type": "text", "text": text]], "isError": isError]
     }
 
+    /// cr-1: the typed API of the commands this terminal sees, on demand (always listed; reads the catalog only).
+    static let apiTool: JSONValue = .object([
+        "name": .string("collie_api"),
+        "description": .string("Collie's commands as a typed TypeScript API (collie.<namespace>.<fn>(args): Promise<any>), on demand: no argument = index of namespaces; namespace = that namespace's declaration; search = functions whose name or summary matches. Reads the catalog, runs nothing."),
+        "inputSchema": .object([
+            "type": .string("object"),
+            "properties": .object([
+                "namespace": .object(["type": .string("string"), "description": .string("e.g. work, memory, paddock; collie = the one-word commands (ask, wait...)")]),
+                "search": .object(["type": .string("string"), "description": .string("text to find in function names and summaries")]),
+            ]),
+            "required": .array([]),
+        ]),
+    ])
+    private static func api(_ arguments: [String: Any]) async -> [String: Any] {
+        // the same tools tools/list gives this terminal (reach included), as specs
+        let visible = Set(MCPSchema.tools(shepherd: shepherd, plugins: await reach()).compactMap { t -> String? in
+            if case .object(let o) = t, case .string(let n)? = o["name"] { n } else { nil }
+        })
+        let fs: [DtsGenerator.Function]
+        do {
+            fs = try DtsGenerator.functions(Commands.all.filter { visible.contains($0.mcpName) }, shepherd: shepherd,
+                                            external: DtsGenerator.externalPlugins())
+        } catch { return content("internal: \(error)", isError: true) }
+        if let ns = arguments["namespace"] as? String, !ns.isEmpty {
+            guard let d = DtsGenerator.namespace(ns, of: fs) else { return content("invalidArgs: no namespace '\(ns)'; call collie_api with no argument for the index", isError: true) }
+            return content(d, isError: false)
+        }
+        if let q = arguments["search"] as? String, !q.isEmpty { return content(DtsGenerator.search(q, in: fs), isError: false) }
+        return content(DtsGenerator.index(of: fs), isError: false)
+    }
+
     private static func call(name: String, arguments: [String: Any]) async -> [String: Any] {
+        if name == "collie_api" { return await api(arguments) }
         guard tools.contains(where: { if case .object(let t) = $0 { return t["name"] == .string(name) }; return false }) else {
             return content("invalidArgs: unknown tool '\(name)'", isError: true)
         }

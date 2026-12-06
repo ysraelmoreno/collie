@@ -51,3 +51,8 @@ forbid-import CollieEmuScreenXPC AppKit
 forbid-import CollieEmuScreenXPC SwiftUI
 forbid-closure CollieEmuScreenXPC CollieEmulatorGrpc
 forbid-closure CollieEmuScreenXPC GRPCCore
+
+# cr-1: CollieRunKit (the typed API generator, later the sandbox) is Foundation + CollieProtocol only: no UI.
+forbid-import CollieRunKit AppKit
+forbid-import CollieRunKit SwiftUI
+forbid-import CollieRunKit Cocoa

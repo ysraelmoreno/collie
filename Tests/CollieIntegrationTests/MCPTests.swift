@@ -183,6 +183,7 @@ private func lines(_ s: String) -> [[String: Any]] {
         "artifact_export",
         "artifact_move",
         "artifact_folders",
+        "collie_api",
     ]
 
     @Test func mcpListsTools() async throws {
@@ -398,6 +399,27 @@ private func lines(_ s: String) -> [[String: Any]] {
             }
             #expect(text.hasSuffix("[collie: output truncated]"))
         }
+    }
+    /// cr-1: `collie_api` is always listed and reads the catalog: index, one namespace, search, unknown namespace.
+    @Test func mcpCollieApi() async throws {
+        func call(_ id: Int, _ args: String) -> String {
+            #"{"jsonrpc":"2.0","id":"# + "\(id)" + #","method":"tools/call","params":{"name":"collie_api","arguments":"# + args + "}}\n"
+        }
+        let input = #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"# + "\n" + call(2, "{}") + call(3, #"{"namespace":"work"}"#)
+            + call(4, #"{"search":"task"}"#) + call(5, #"{"namespace":"nope"}"#)
+        let r = try await runCollie(["mcp"], env: ["COLLIE_SOCKET": "/nonexistent/x.sock"], stdin: input)
+        let m = lines(r.out)
+        #expect(toolNames(m.first { $0["id"] as? Int == 1 }).contains("collie_api"))
+        func text(_ id: Int) -> (String, Bool) {
+            let res = m.first { $0["id"] as? Int == id }?["result"] as? [String: Any]
+            return (((res?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "", res?["isError"] as? Bool ?? true)
+        }
+        let index = text(2), work = text(3), found = text(4), nope = text(5)
+        #expect(!index.1 && index.0.contains("collie.work (") && index.0.contains("collie.memory ("), "\(index.0)")
+        #expect(!work.1 && work.0.contains("  work: {") && work.0.contains("taskAdd(") && !work.0.contains("  memory: {"), "\(work.0)")
+        #expect(!found.1 && found.0.contains("collie.work.taskAdd"), "\(found.0)")
+        #expect(!index.0.contains("summon") && !found.0.contains("collie.summon"))   // not a Shepherd: no shepherdOnly
+        #expect(nope.1 && nope.0.contains("no namespace 'nope'"))
     }
     @Test func mcpInvalidRequest() async throws {
         let r = try await runCollie(["mcp"], env: ["COLLIE_SOCKET": "/nonexistent/x.sock"], stdin: "{\"jsonrpc\":\"2.0\",\"id\":7}\n[1]\n")

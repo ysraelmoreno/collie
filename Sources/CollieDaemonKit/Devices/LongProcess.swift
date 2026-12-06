@@ -36,9 +36,9 @@ final class LongProcess: Sendable {
 
     static let lineCap = 64 * 1024
 
-    convenience init(executable: URL, args: [String], env: [String: String], runDir: URL,
+    convenience init(executable: URL, args: [String], env: [String: String], runDir: URL, stdin: Bool = false,
                      onLine: @escaping @Sendable (String) -> Void, onExit: @escaping @Sendable (Int32) -> Void) throws(ProtocolError) {
-        try self.init(executable: executable, args: args, env: env, runDir: runDir, drain: { Self.readLines($0, onLine) }, onExit: onExit)
+        try self.init(executable: executable, args: args, env: env, runDir: runDir, stdin: stdin, drain: { Self.readLines($0, onLine) }, onExit: onExit)
     }
 
     /// Same, with stdout handed out as it comes, in chunks of up to 64 KiB (binary output: `axe stream-video`).

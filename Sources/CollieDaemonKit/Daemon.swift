@@ -82,6 +82,8 @@ public struct DaemonConfig: Sendable {
     /// `collie-ctty` (next to collied): terminals start through it so the PTY is their controlling terminal
     /// (resizes reach them as SIGWINCH); nil: started directly (tests).
     public var cttyHelper: URL?
+    /// de-1b: `collie-simhid` (next to collied): iOS panel input through a HID client; nil: `axe` (tests, unbundled).
+    public var simhidHelper: URL?
     /// Who may present the admin token besides the session check: the bundled daemon checks the app's signature
     /// (`SignedAppCheck`); nil: off (dev runs, tests).
     public var adminPeerCheck: (any AdminPeerCheck)?

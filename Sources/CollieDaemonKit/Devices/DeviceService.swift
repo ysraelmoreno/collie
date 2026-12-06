@@ -102,6 +102,8 @@ actor DeviceService {
     private let emulatorLink: @Sendable (EmulatorEndpoint) throws -> any EmulatorLink
     /// The accessibility helper APK to install (`DeviceHelper`); nil: not bundled.
     let helperApk: @Sendable () -> URL?
+    /// de-1b: `collie-simhid` (next to collied); nil: iOS input stays on `axe`.
+    private let simhid: URL?
     /// One helper per Android serial, and the panels that started theirs (panel → serial).
     var helpers: [String: DeviceHelper] = [:]
     var helperPanels: [UUID: String] = [:]
@@ -116,7 +118,7 @@ actor DeviceService {
          avdManager: @escaping @Sendable () -> AvdManager? = { AvdManager.locate(env: ProcessInfo.processInfo.environment, home: NSHomeDirectory()) },
          xcrun: URL = URL(fileURLWithPath: "/usr/bin/xcrun"),
          axe: @escaping @Sendable () -> URL? = { nil }, crashReports: URL = Simulator.defaultCrashReports, logCap: Int = 8 << 20,
-         helperApk: @escaping @Sendable () -> URL? = { nil },
+         helperApk: @escaping @Sendable () -> URL? = { nil }, simhid: URL? = nil,
          ocr: (any OCRProvider)? = nil, ocrLanguages: [String] = VisionOCR.defaultLanguages,
          wmDensity: (@Sendable (String) async -> String?)? = nil, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          emulatorDirs: [URL] = [],
@@ -126,7 +128,7 @@ actor DeviceService {
         self.root = root; self.runDir = runDir; self.pollInterval = pollInterval; self.adb = adb; self.emulator = emulator; self.emulatorBoot = emulatorBoot; self.emit = emit; self.avdManager = avdManager
         self.emulatorEnv = emulatorEnv ?? ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("COLLIE_") }
         self.xcrun = xcrun; self.axe = axe; self.crashReports = crashReports; self.logCap = logCap
-        self.scrcpyServer = scrcpyServer; self.grace = grace; self.helperApk = helperApk
+        self.scrcpyServer = scrcpyServer; self.grace = grace; self.helperApk = helperApk; self.simhid = simhid
         self.ocr = ocr; self.ocrLanguages = ocrLanguages
         self.wmDensity = wmDensity; self.now = now
     }
@@ -803,8 +805,17 @@ actor DeviceService {
     static func panelTap(_ d: Data, ios: Bool, down: inout (x: Int32, y: Int32)?,
                          decode: @Sendable (Data) -> SimInput? = decodeSim) -> String? {
         if ios {
-            guard case .tap(let x, let y)? = decode(d) else { return nil }
-            return "\(Int(x)),\(Int(y))"
+            switch decode(d) {
+            case .tap(let x, let y)?: return "\(Int(x)),\(Int(y))"
+            case .touch(let phase, let x, let y)?:   // de-1b: a live touch, like Android's: an up within 16 of its down
+                let p = (x: Int32(clamping: Int(x)), y: Int32(clamping: Int(y)))
+                if phase == .down { down = p; return nil }
+                guard phase == .up else { return nil }
+                defer { down = nil }
+                guard let s = down, abs(s.x - p.x) <= 16, abs(s.y - p.y) <= 16 else { return nil }
+                return "\(p.x),\(p.y)"
+            default: return nil
+            }
         }
         let b = [UInt8](d)
         guard b.count == 32, b[0] == 2, b[1] <= 1 else { return nil }   // touch, down or up
@@ -828,11 +839,15 @@ actor DeviceService {
     }
 
     /// c3: whether viewer frame `d` may change the screen. Android: a scrcpy touch only on its down (a move or the up
-    /// belongs to a touch already counted), any other control message (key, text, scroll) always. iOS: the viewer sends
-    /// whole gestures (`DevicePanel` turns a press, its drag and its lift into one tap or swipe at the lift), so each
-    /// decoded `SimInput` is the gesture's down; a frame that is not one (`SimSession` drops it) changes nothing.
+    /// belongs to a touch already counted), any other control message (key, text, scroll) always. iOS: a live touch
+    /// (de-1b) only on its down, like Android; any other decoded `SimInput` is a whole gesture (tap, swipe, key…); a frame
+    /// that is not one (`SimSession` drops it) changes nothing.
     static func viewerChangesScreen(_ d: Data, ios: Bool, decode: @Sendable (Data) -> SimInput? = decodeSim) -> Bool {
-        if ios { return decode(d) != nil }
+        if ios {
+            guard let i = decode(d) else { return false }
+            if case .touch(let phase, _, _) = i { return phase == .down }
+            return true
+        }
         let b = [UInt8](d)
         guard let type = b.first else { return false }
         if type == 2, b.count == 32 { return b[1] == 0 }
@@ -869,7 +884,12 @@ actor DeviceService {
             s = cur
             if video { (cur as? SimSession)?.wantVideo() }
         } else if panel.state["platform"] == .string("ios") {
-            let sim = SimSession(panel: panel.id, udid: serial, video: video, onEnd: { s in Task { await self.ended(s) } })
+            let hid: (@Sendable (CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)?)? = simhid.map { exe in
+                { [runDir] size, gone in
+                    try? SimHIDProcess(executable: exe, udid: serial, width: size.width, height: size.height, runDir: runDir, onGone: gone)
+                }
+            }
+            let sim = SimSession(panel: panel.id, udid: serial, video: video, hid: hid, onEnd: { s in Task { await self.ended(s) } })
             s = sim
             sessions[panel.id] = sim
             let tools = self.sim, runDir = runDir

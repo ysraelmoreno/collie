@@ -61,11 +61,16 @@ func devicePoint(_ p: CGPoint, screen: CGRect, video: CGSize) -> (x: Int32, y: I
     return (Int32((p.x - r.minX) / r.width * video.width), Int32((p.y - r.minY) / r.height * video.height))
 }
 
-/// iOS Simulator mouse gesture (in points): a short, nearly still press is a tap; anything else one swipe on release.
-enum SimGesture {
-    static func classify(down: CGPoint, up: CGPoint, seconds: Double) -> SimInput {
-        if hypot(up.x - down.x, up.y - down.y) < 8 && seconds < 0.5 { return .tap(x: up.x, y: up.y) }
-        return .swipe(x1: down.x, y1: down.y, x2: up.x, y2: up.y, seconds: min(max(seconds, 0.1), 2))
+/// iOS live touch (de-1b): down, moves and up as they come, a move at most every `SimHID.moveInterval` (the held one goes
+/// out with the next event, so it is never lost before the up). Clock injected.
+struct SimLiveTouch {
+    private var c = SimHIDCoalescer()
+    mutating func event(_ phase: SimHIDEvent.Phase, _ p: CGPoint, at now: Double) -> [SimInput] {
+        let r = c.offer(.touch(phase: phase, x: p.x, y: p.y), at: now)
+        return [r.flushed, r.send].compactMap { e -> SimInput? in
+            guard case .touch(let ph, let x, let y)? = e else { return nil }
+            return .touch(phase: ph, x: x, y: y)
+        }
     }
 }
 
@@ -112,7 +117,7 @@ private final class FrameSlot: @unchecked Sendable {
     private var needKey = false
     private var touching = false
     private let sendQueue = DispatchQueue(label: "collie.device.send")
-    private var pressed: (at: CGPoint, time: ContinuousClock.Instant)?   // iOS: where the mouse went down
+    private var live = SimLiveTouch()   // iOS: the touch being sent
     private var scrolled = ScrollAccumulator()
     private var scrollTick = 0
     private let embedded: EmbeddedScreen?
@@ -202,7 +207,7 @@ private final class FrameSlot: @unchecked Sendable {
     private func disconnect() {
         gen += 1
         stream?.close(); stream = nil
-        touching = false; pressed = nil
+        touching = false
         if embeddedOn { embeddedOn = false; embedded?.stop() }
     }
 
@@ -283,7 +288,7 @@ private final class FrameSlot: @unchecked Sendable {
         guard g == gen else { return }
         switch f {
         case nil:   // closed by the daemon (after `ended`/`error`, or it went away)
-            stream = nil; touching = false; pressed = nil
+            stream = nil; touching = false
             if !screen.hasStatus { screen.status(tr("Aparelho desconectado", "Device disconnected"), retry: true) }
         case .deviceStatus(let state, let message, _)?:
             switch state {
@@ -297,6 +302,7 @@ private final class FrameSlot: @unchecked Sendable {
             case "ended": screen.status(tr("Aparelho desconectado", "Device disconnected"), retry: true)
             default: screen.status(message ?? tr("Erro no aparelho", "Device error"), retry: true)
             }
+        case .deviceTransport(let t)?: screen.input = t
         case .videoMeta(let w, let h)?:   // iOS: the screen in points (no SPS follows)
             let m = CGSize(width: Int(w), height: Int(h))
             if ios { metaPoints = m; videoSize = SimScreenGeometry.points(pixels: surfacePixels, scale: surfaceScale, meta: m) }
@@ -348,12 +354,7 @@ private final class FrameSlot: @unchecked Sendable {
         let r = videoRect(screen: area, video: videoSize)   // points: round (devicePoint truncates to a pixel index)
         let pt = CGPoint(x: min(max(((p.x - r.minX) / r.width * videoSize.width).rounded(), 0), videoSize.width - 1),
                        y: min(max(((p.y - r.minY) / r.height * videoSize.height).rounded(), 0), videoSize.height - 1))   // not past the last point
-        // no move events: a drag is one swipe on release
-        if a == .down { pressed = (pt, .now) }
-        if a == .up, let down = pressed {
-            pressed = nil
-            send(SimGesture.classify(down: down.at, up: pt, seconds: (ContinuousClock.now - down.time) / .seconds(1)))
-        }
+        for i in live.event(a == .down ? .down : a == .up ? .up : .move, pt, at: ProcessInfo.processInfo.systemUptime) { send(i) }
     }
 
     fileprivate func scroll(_ e: NSEvent, at p: CGPoint) {
@@ -394,7 +395,7 @@ private final class FrameSlot: @unchecked Sendable {
 
 /// The stage (theme gradient) with the device frame (`DeviceBezelLayers`) around the video layer (iOS: an image
 /// layer), a blurred status overlay with **Reconectar** over the frame's screen, and a footer: icon pills
-/// (Voltar / Início / Recentes; iOS: Início / Bloquear), then the link state and the transport (adb / simctl).
+/// (Voltar / Início / Recentes; iOS: Início / Bloquear), then the link state and the transport (adb; iOS: the screen's path and the touch's, de-1b).
 /// Typing goes through the input system (`NSTextInputClient`) so dead keys compose accents; mapped keys go as keycodes.
 @MainActor private final class Screen: NSView, @preconcurrency NSTextInputClient {
     weak var owner: DevicePanel?
@@ -413,6 +414,8 @@ private final class FrameSlot: @unchecked Sendable {
     private var link = DeviceFooter.Link.connecting
     /// iOS: which path draws the screen (`SimScreenPath.transport`); nil = the platform's tool.
     var transport: String? { didSet { if transport != oldValue { bar?.rootView = footer() } } }
+    /// iOS (de-1b): the input's path from `deviceTransport` ("hid" | "axe"); nil: no helper was tried.
+    var input: String? { didSet { if input != oldValue { bar?.rootView = footer() } } }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -457,7 +460,10 @@ private final class FrameSlot: @unchecked Sendable {
         status(tr("Conectando…", "Connecting…"), retry: false)
     }
 
-    private func footer() -> DeviceFooter { DeviceFooter(buttons: buttons, transport: transport ?? (ios ? "simctl" : "adb"), link: link) }
+    private func footer() -> DeviceFooter {
+        let screen = transport ?? (ios ? "axe" : "adb")
+        return DeviceFooter(buttons: buttons, transport: input.map { "\(screen) · \(tr("toque", "touch")) \($0)" } ?? screen, link: link)
+    }
 
     /// `cgColor` resolves under the view's appearance, again on theme change (as the canvas nodes).
     private func applyChrome() {

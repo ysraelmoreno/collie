@@ -105,6 +105,8 @@ do {
         ?? collie.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/Fonts")
     let ctty = collie.deletingLastPathComponent().appendingPathComponent("collie-ctty")
     config.cttyHelper = FileManager.default.isExecutableFile(atPath: ctty.path) ? ctty : nil
+    let simhid = collie.deletingLastPathComponent().appendingPathComponent("collie-simhid")   // de-1b
+    config.simhidHelper = FileManager.default.isExecutableFile(atPath: simhid.path) ? simhid : nil
     // every non-free terminal starts sandboxed (R15), whatever the root
     if terminalSandbox { config.sandboxHome = URL(fileURLWithPath: NSHomeDirectory()); config.watchDenials = true }
     FileHandle.standardError.write(Data("collied: terminal sandbox \(terminalSandbox ? "on (home \(NSHomeDirectory()))" : "OFF (--no-terminal-sandbox)")\n".utf8))

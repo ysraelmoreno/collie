@@ -26,6 +26,8 @@ public enum StreamFrame: Codable, Sendable, Equatable {
     case image(Data)                                         // one whole PNG or JPEG (Android emulator over gRPC), decoded by ImageIO
     // connecting | streaming | ended | error; `transport`: the screen's path when it has a choice ("grpc" | "scrcpy")
     case deviceStatus(state: String, message: String?, transport: String? = nil)
+    /// iOS (de-1b): the input's path once a `collie-simhid` was tried: "hid", or "axe" when it failed or died
+    case deviceTransport(String)
 
     private enum K: String, CodingKey { case t, d, truncated, cols, rows, code, e, id, panel, command, args, timeout, result, error, name, payload,
                                  width, height, pts, config, key, state, message, transport }
@@ -50,6 +52,7 @@ public enum StreamFrame: Codable, Sendable, Equatable {
         case "deviceStatus":
             self = .deviceStatus(state: try c.decode(String.self, forKey: .state), message: try c.decodeIfPresent(String.self, forKey: .message),
                                  transport: try c.decodeIfPresent(String.self, forKey: .transport))
+        case "deviceTransport": self = .deviceTransport(try c.decode(String.self, forKey: .transport))
         case "call":
             self = .call(id: try c.decode(String.self, forKey: .id), panel: try c.decode(UUID.self, forKey: .panel),
                          command: try c.decode(String.self, forKey: .command), args: try c.decode([String: JSONValue].self, forKey: .args),
@@ -86,6 +89,7 @@ public enum StreamFrame: Codable, Sendable, Equatable {
         case .deviceStatus(let state, let message, let transport):
             try c.encode("deviceStatus", forKey: .t); try c.encode(state, forKey: .state); try c.encodeIfPresent(message, forKey: .message)
             try c.encodeIfPresent(transport, forKey: .transport)
+        case .deviceTransport(let t): try c.encode("deviceTransport", forKey: .t); try c.encode(t, forKey: .transport)
         case .call(let id, let panel, let command, let args, let timeout):
             try c.encode("call", forKey: .t); try c.encode(id, forKey: .id); try c.encode(panel, forKey: .panel)
             try c.encode(command, forKey: .command); try c.encode(args, forKey: .args); try c.encode(timeout, forKey: .timeout)

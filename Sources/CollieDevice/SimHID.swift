@@ -91,6 +91,8 @@ public enum SimHID {
             return [.key(usage: usage, down: true), .key(usage: usage, down: false)]
         case .button(let name):
             return [.button(name: name, down: true), .button(name: name, down: false)]
+        case .touch(let phase, let x, let y):
+            return [.touch(phase: phase, x: x, y: y)]
         case .text:
             return nil
         }

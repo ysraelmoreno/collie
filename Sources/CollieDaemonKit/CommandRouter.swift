@@ -290,7 +290,7 @@ actor CommandRouter {
             emulator: { emulatorPath ?? Emulator.locate(env: ProcessInfo.processInfo.environment, home: NSHomeDirectory()) }, emulatorBoot: config.emulatorBoot, emulatorEnv: config.emulatorEnv,
             avdManager: config.avdManager ?? { AvdManager.locate(env: ProcessInfo.processInfo.environment, home: NSHomeDirectory()) },
             xcrun: config.xcrunPath, axe: { axePath ?? Simulator.locateAXe(env: ProcessInfo.processInfo.environment) },
-            crashReports: config.crashReportsDir, logCap: config.deviceLogCap, helperApk: { helperApk }, ocr: config.ocr,
+            crashReports: config.crashReportsDir, logCap: config.deviceLogCap, helperApk: { helperApk }, simhid: config.simhidHelper, ocr: config.ocr,
             emulatorDirs: config.emulatorDiscoveryDirs,
             emulatorLink: config.emulatorLink ?? { try EmulatorGrpcLink.local(port: $0.port, token: $0.token) },
             emit: { p, n, pl in await me.router?.pluginEmitted(panel: p, name: n, payload: pl) })

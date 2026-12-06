@@ -138,14 +138,15 @@ private func jpeg(width: Int = 4, height: Int = 4) throws -> Data {
 }
 
 @MainActor @Test func iosPanelSendsSimInput() async throws {
-    try await tapThroughIOSPanel(frame: try jpeg(width: 4, height: 8), expect: .tap(x: 195, y: 422))
+    try await tapThroughIOSPanel(frame: try jpeg(width: 4, height: 8), expect: .touch(phase: .down, x: 195, y: 422))
 }
 
 @MainActor @Test func iosPanelFollowsRotation() async throws {   // meta stays portrait; a landscape frame swaps it
-    try await tapThroughIOSPanel(frame: try jpeg(width: 844, height: 390), expect: .tap(x: 422, y: 195))
+    try await tapThroughIOSPanel(frame: try jpeg(width: 844, height: 390), expect: .touch(phase: .down, x: 422, y: 195))
 }
 
-/// iOS panel on a fake `ui.device` (meta 390×844 + `frame`); a click at the center of a 400×800 video area.
+/// iOS panel on a fake `ui.device` (meta 390×844 + `frame`); a click at the center of a 400×800 video area: its first
+/// input is the live touch's down (de-1b), at the mapped point.
 @MainActor private func tapThroughIOSPanel(frame: Data, expect: SimInput) async throws {
     let fake = FakeDeviceSocket(frames: [.deviceStatus(state: "streaming", message: nil), .videoMeta(width: 390, height: 844), .jpeg(frame)])
     let path = URL(fileURLWithPath: fake.path)

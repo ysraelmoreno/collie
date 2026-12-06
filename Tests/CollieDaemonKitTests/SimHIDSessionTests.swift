@@ -15,20 +15,14 @@ private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 private let fakeHelper = fixtures.appendingPathComponent("fake-simhid.sh")
 private let tools = Simulator(xcrun: fixtures.appendingPathComponent("fake-xcrun.sh"), axe: fixtures.appendingPathComponent("fake-axe.sh"))
 
-/// A sleep that returns only on `fire()` (the deadline passes when the test says so).
-private final class HIDDeadlineClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var fired = false
-    func sleep(_: Duration) async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            let now = lock.withLock { if !fired { waiters.append(c) }; return fired }
-            if now { c.resume() }
-        }
+/// Deadlines that pass only on `fire()` (and at once after it).
+private final class HIDDeadlineClock: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: (fired: false, pending: [@Sendable () -> Void]()))
+    func after(_: Duration, _ f: @escaping @Sendable () -> Void) {
+        if state.withLock({ s in if !s.fired { s.pending.append(f) }; return s.fired }) { f() }
     }
     func fire() {
-        let w = lock.withLock { fired = true; defer { waiters = [] }; return waiters }
-        w.forEach { $0.resume() }
+        state.withLock { s in s.fired = true; defer { s.pending = [] }; return s.pending }.forEach { $0() }
     }
 }
 
@@ -77,10 +71,19 @@ private final class AxeLog: @unchecked Sendable {
 
 private final class Recorder: DeviceViewer, @unchecked Sendable {
     private let lock = NSLock()
-    private var got: [StreamFrame] = []
-    var transports: [String] { lock.withLock { got.compactMap { if case .deviceTransport(let t) = $0 { t } else { nil } } } }
+    private var got: [String] = []
+    private let stream: AsyncStream<String>.Continuation
+    private var it: AsyncStream<String>.Iterator
+    init() { let (s, c) = AsyncStream.makeStream(of: String.self); stream = c; it = s.makeAsyncIterator() }
+    var transports: [String] { lock.withLock { got } }
+    /// The next `deviceTransport` (one reader).
+    func nextTransport() async -> String? { var i = it; defer { it = i }; return await i.next() }
     func send(_ line: Data) {}
-    func send(_ f: StreamFrame) { lock.withLock { got.append(f) } }
+    func send(_ f: StreamFrame) {
+        guard case .deviceTransport(let t) = f else { return }
+        lock.withLock { got.append(t) }
+        stream.yield(t)
+    }
     var queuedBytes: Int { 0 }
     func closeAfterFlush() {}
     func inputQueued(_ n: Int) {}
@@ -94,7 +97,7 @@ private func runDir() throws -> URL {
 }
 
 private func helper(_ mode: String, clock: HIDDeadlineClock, onGone: @escaping @Sendable () -> Void = {}) throws -> SimHIDProcess {
-    try SimHIDProcess(executable: fakeHelper, udid: mode, width: 390, height: 844, runDir: try runDir(), sleep: { await clock.sleep($0) },
+    try SimHIDProcess(executable: fakeHelper, udid: mode, width: 390, height: 844, runDir: try runDir(), after: { clock.after($0, $1) },
                       onGone: onGone)
 }
 
@@ -112,12 +115,15 @@ private func session(launch: (@Sendable (@escaping @Sendable () -> Void) -> (any
     let s = SimSession(panel: UUID(), udid: "U", video: false, hid: hid, runAxe: { await log.run($0, $1) }, onEnd: { _ in })
     _ = s.join(viewer)
     await s.start(sim: tools, runDir: try runDir())
-    if launch != nil { #expect(await waitFor(5) { !viewer.transports.isEmpty }, "the helper's path is announced") }
+    if launch != nil { #expect(await viewer.nextTransport() != nil, "the helper's path is announced") }
     return (s, viewer, log)
 }
 
 private func send(_ s: SimSession, _ i: SimInput) { s.input(try! JSONEncoder().encode(i), from: Recorder()) }
-private func gone(_ pid: pid_t?) async -> Bool { guard let pid else { return true }; return await waitFor(5) { kill(-pid, 0) != 0 } }
+private func gone(_ p: SimHIDProcess, _ pid: pid_t?) async -> Bool {
+    await p.exited()
+    return pid.map { kill($0, 0) != 0 } ?? true
+}
 
 struct SimHIDSessionTests {
     // MARK: SimHIDProcess against the fake helper (veto 2)
@@ -147,7 +153,7 @@ struct SimHIDSessionTests {
         async let ready = p.ready()
         clock.fire()
         #expect(await ready == false)
-        #expect(await gone(pid), "the deadline terminates the helper")
+        #expect(await gone(p, pid), "the deadline terminates the helper")
     }
 
     @Test func okRepliesAreDelivered() async throws {
@@ -166,7 +172,7 @@ struct SimHIDSessionTests {
         let pid = p.pid
         #expect(await p.ready())
         #expect(await p.send(.touch(phase: .down, x: 1, y: 2)) == false)
-        #expect(await gone(pid))
+        #expect(await gone(p, pid))
     }
 
     // MARK: SimSession with the helper
@@ -187,7 +193,10 @@ struct SimHIDSessionTests {
         let clock = HIDDeadlineClock(); defer { clock.fire() }
         let (s, viewer, log) = try await session(launch: { gone in try? helper("readyexit", clock: clock, onGone: gone) })
         defer { s.end("ended", nil) }
-        #expect(await waitFor(5) { viewer.transports.last == "axe" }, "\(viewer.transports)")
+        // "hid" then "axe", or "axe" alone when the exit beat the session keeping the link
+        var last = viewer.transports.last
+        while last != "axe", let t = await viewer.nextTransport() { last = t }
+        #expect(last == "axe", "\(viewer.transports)")
         send(s, .key(4)); await s.inputsDone()
         #expect(log.all == [["key", "4"]], "\(log.all)")
     }
@@ -201,7 +210,7 @@ struct SimHIDSessionTests {
         await s.start(sim: tools, runDir: try runDir())
         let pid = p.pid
         s.end("ended", nil)
-        #expect(await gone(pid), "end kills the helper that never said ready")
+        #expect(await gone(p, pid), "end kills the helper that never said ready")
     }
 
     @Test func routesByEventKind() async throws {

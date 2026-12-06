@@ -1,4 +1,5 @@
 import Foundation
+import os
 import CollieDevice
 import CollieProtocol
 
@@ -14,39 +15,49 @@ protocol SimHIDLink: AnyObject, Sendable {
 }
 
 /// One `collie-simhid --udid --width --height` for a `SimSession` (de-1b): a `LongProcess` with a stdin pipe, in its own
-/// group, ended with the session. The first stdout line decides: `ready` within `readyTimeout` (veto 1; `sleep` injected,
-/// tests use a manual clock) or the link is dead. `onGone` runs when the helper exits after `ready`, never before.
-final class SimHIDProcess: SimHIDLink, @unchecked Sendable {   // state under `lock`
+/// group, ended with the session. The first stdout line decides: `ready` within `readyTimeout` (veto 1; the timer is
+/// injected, tests fire it by hand) or the link is dead. `onGone` runs when the helper exits after `ready`, never before.
+final class SimHIDProcess: SimHIDLink {
     /// The helper loads two frameworks and finds the device: well under a second on a warm Mac.
     static let readyTimeout: Duration = .seconds(5)
 
-    private let lock = NSLock()
-    private var proc: LongProcess?
-    private var readyState: Bool?                           // nil: undecided
-    private var readyWaiter: CheckedContinuation<Bool, Never>?
-    private var replies: [CheckedContinuation<Bool, Never>] = []   // one per line written, in order
-    private var exited = false
+    private struct State {
+        var proc: LongProcess?
+        var ready: Bool?                                  // nil: undecided
+        var readyWaiter: CheckedContinuation<Bool, Never>?
+        var replies: [CheckedContinuation<Bool, Never>] = []   // one per line written, in order
+        var exited = false
+        var exitWaiters: [CheckedContinuation<Void, Never>] = []
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let timeout: Duration
-    private let sleep: @Sendable (Duration) async -> Void
+    private let after: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void
     private let onGone: @Sendable () -> Void
 
-    var pid: pid_t? { lock.withLock { proc?.pid } }
+    var pid: pid_t? { state.withLock { $0.proc?.pid } }
 
     init(executable: URL, udid: String, width: Double, height: Double, runDir: URL, readyTimeout: Duration = SimHIDProcess.readyTimeout,
-         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+         after: @escaping @Sendable (Duration, @escaping @Sendable () -> Void) -> Void = SimHIDProcess.timer,
          onGone: @escaping @Sendable () -> Void) throws(ProtocolError) {
-        self.timeout = readyTimeout; self.sleep = sleep; self.onGone = onGone
+        self.timeout = readyTimeout; self.after = after; self.onGone = onGone
         let p = try LongProcess(executable: executable, args: ["--udid", udid, "--width", String(format: "%g", width), "--height", String(format: "%g", height)],
                                 env: ProcessInfo.processInfo.environment, runDir: runDir, stdin: true,
                                 onLine: { [weak self] in self?.line($0) }, onExit: { [weak self] _ in self?.gone() })
-        lock.withLock { proc = p }
+        state.withLock { $0.proc = p }
+    }
+
+    /// The default deadline: a one-shot dispatch timer.
+    @Sendable static func timer(_ d: Duration, _ fire: @escaping @Sendable () -> Void) {
+        let t = DispatchSource.makeTimerSource(queue: .global())
+        t.schedule(deadline: .now() + Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18)
+        t.setEventHandler { fire(); t.cancel() }
+        t.resume()
     }
 
     func ready() async -> Bool {
-        let timeout = timeout, sleep = sleep
-        Task { [weak self] in await sleep(timeout); self?.decide(false) }
+        after(timeout) { [weak self] in self?.decide(false) }
         let ok = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            let now: Bool? = lock.withLock { if readyState == nil { readyWaiter = c }; return readyState }
+            let now: Bool? = state.withLock { if $0.ready == nil { $0.readyWaiter = c }; return $0.ready }
             if let now { c.resume(returning: now) }
         }
         if !ok { terminate() }
@@ -57,9 +68,9 @@ final class SimHIDProcess: SimHIDLink, @unchecked Sendable {   // state under `l
         guard var line = try? JSONEncoder().encode(e) else { return true }
         line.append(10)
         return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            let p: LongProcess? = lock.withLock {
-                guard !exited, readyState == true, let proc else { return nil }
-                replies.append(c)
+            let p: LongProcess? = state.withLock {
+                guard !$0.exited, $0.ready == true, let proc = $0.proc else { return nil }
+                $0.replies.append(c)
                 return proc
             }
             guard let p else { return c.resume(returning: false) }
@@ -68,14 +79,22 @@ final class SimHIDProcess: SimHIDLink, @unchecked Sendable {   // state under `l
         }
     }
 
-    func terminate() { lock.withLock { proc }?.terminate() }
+    func terminate() { state.withLock { $0.proc }?.terminate() }
+
+    /// Tests: until the helper's leader was reaped.
+    func exited() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let done = state.withLock { if !$0.exited { $0.exitWaiters.append(c) }; return $0.exited }
+            if done { c.resume() }
+        }
+    }
 
     private func decide(_ ok: Bool) {
-        let w: CheckedContinuation<Bool, Never>? = lock.withLock {
-            guard readyState == nil else { return nil }
-            readyState = ok
-            defer { readyWaiter = nil }
-            return readyWaiter
+        let w: CheckedContinuation<Bool, Never>? = state.withLock {
+            guard $0.ready == nil else { return nil }
+            $0.ready = ok
+            defer { $0.readyWaiter = nil }
+            return $0.readyWaiter
         }
         w?.resume(returning: ok)
     }
@@ -88,7 +107,7 @@ final class SimHIDProcess: SimHIDLink, @unchecked Sendable {   // state under `l
         case .missing: decide(false)   // it exits `SimHID.exitMissing`
         case .ok, .error:
             let wedged = r == .error(SimHID.sendTimeoutReason)
-            let c: CheckedContinuation<Bool, Never>? = lock.withLock { replies.isEmpty ? nil : replies.removeFirst() }
+            let c: CheckedContinuation<Bool, Never>? = state.withLock { $0.replies.isEmpty ? nil : $0.replies.removeFirst() }
             c?.resume(returning: !wedged)
             if wedged { terminate() }   // it exits `SimHID.exitWedged` by itself; this makes sure
         }
@@ -97,12 +116,13 @@ final class SimHIDProcess: SimHIDLink, @unchecked Sendable {   // state under `l
     /// The leader was reaped.
     private func gone() {
         decide(false)
-        let (waiting, wasReady): ([CheckedContinuation<Bool, Never>], Bool) = lock.withLock {
-            exited = true
-            defer { replies = [] }
-            return (replies, readyState == true)
+        let (waiting, exits, wasReady) = state.withLock { s in
+            s.exited = true
+            defer { s.replies = []; s.exitWaiters = [] }
+            return (s.replies, s.exitWaiters, s.ready == true)
         }
         for c in waiting { c.resume(returning: false) }
         if wasReady { onGone() }
+        for c in exits { c.resume() }
     }
 }

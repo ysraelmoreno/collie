@@ -305,6 +305,7 @@ private func touches(_ link: FakeEmulator, _ n: Int) async -> [[Int32]] {
         #expect(await !r.svc.polling)
         _ = try await r.run("device.tap", ["x": n(1), "y": n(2)])
         let first = try #require(l.all.first)
+        let lists = r.simctlLists   // the tap's own `requireBooted`
         #expect(await r.svc.polling, "the agent's helper keeps the poller")
         #expect(await bounded("the poller's first poll") { await r.ticks.nextPause() } == true)
         r.clock.advance(DeviceService.agentHIDIdle - .seconds(1)); r.ticks.tick()
@@ -314,7 +315,7 @@ private func touches(_ link: FakeEmulator, _ n: Int) async -> [[Int32]] {
         #expect(await bounded("the agent's helper terminated") { await first.terminatedEvent() } == true)
         #expect(await r.svc.agentHIDCount == 0)
         #expect(await !r.svc.polling, "no panel and no helper: the poller stops")
-        #expect(r.simctlLists == 0, "no simctl list with no panel")
+        #expect(r.simctlLists == lists, "the poller ran no simctl list with no panel")
     }
 
     @Test func theAgentHelperOutlivesClosedPanelsUntilItsIdleTimeOrStop() async throws {

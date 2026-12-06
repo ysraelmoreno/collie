@@ -69,11 +69,9 @@ extension DeviceService {
 
     /// Stops agent helpers unused for `agentHIDIdle` (run by the poller, which `syncPoller` keeps while one is left).
     func reapAgentHID() {
-        let t = now()
-        for (u, a) in agentHID where t - a.usedAt >= Self.agentHIDIdle {
-            agentHID[u] = nil
-            a.link.terminate()
-        }
+        let t = now(), idle = agentHID.filter { t - $0.value.usedAt >= Self.agentHIDIdle }
+        guard !idle.isEmpty else { return }
+        for (u, a) in idle { agentHID[u] = nil; a.link.terminate() }
         syncPoller()
     }
 

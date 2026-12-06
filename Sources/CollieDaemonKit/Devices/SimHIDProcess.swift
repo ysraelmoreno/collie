@@ -90,11 +90,11 @@ final class SimHIDProcess: SimHIDLink {
     }
 
     private func decide(_ ok: Bool) {
-        let w: CheckedContinuation<Bool, Never>? = state.withLock {
-            guard $0.ready == nil else { return nil }
-            $0.ready = ok
-            defer { $0.readyWaiter = nil }
-            return $0.readyWaiter
+        let w: CheckedContinuation<Bool, Never>? = state.withLock { s in
+            guard s.ready == nil else { return nil }
+            s.ready = ok
+            defer { s.readyWaiter = nil }
+            return s.readyWaiter
         }
         w?.resume(returning: ok)
     }

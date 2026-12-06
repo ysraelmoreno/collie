@@ -21,4 +21,36 @@ Leia `README.md` desta pasta, `cr-2b.md` (com o `## Resultado`) e `Sources/Colli
 - `scripts/check-collie-run.sh cr-2c` passa; `lint.sh` e `check-architecture.sh` passam.
 
 ## Resultado
-(preencher)
+Tentativa 1 (2026-12-06): feito. `scripts/check-collie-run.sh cr-2c` passa (20 testes: 7 em `CollieRunCleanupTests`,
+13 em `CollieRunHardeningTests`); com `CollieRunSandboxTests` e `CollieRunDtsTests` sao 49, todos verdes;
+`MCPTests/mcpCollieApi` e `mcpCollieRun` passam; `lint.sh` e `check-architecture.sh` passam.
+1. **task do `drive`**: o `Child` guarda a task (`keep`, que cancela na hora se o alarme ja disparou) e `finish` a
+   cancela. O `binding` roda numa task propria e `bind` espera a primeira entre a resposta e o cancelamento (`Race`):
+   um daemon que nunca responde segura so essa task, nao a da execucao (o `Client.call` nao precisa ouvir o
+   cancelamento). Depois do `drive` o pai fecha o `reader` e, na fila `replies` atras das respostas pendentes, o
+   `writer` (o filho ja foi morto: uma escrita presa no pipe falha). Teste `hungBindingLeavesNoTaskNorPipeAfterTheAlarm`
+   (binding que ignora o cancelamento, alarme a mao, a task termina e os fds mudam de identidade `dev`/`ino`).
+2. **sem `RLIMIT_AS`**: sairam `RLIMIT_AS` e `RLIMIT_DATA` (decisao: o `DATA` tinha o mesmo risco e o mesmo
+   `rlim_t(memory) * 2`; sem eles nao sobra conta que estoure). Ficam `RLIMIT_CPU` e a amostra de `phys_footprint` a
+   cada 10 ms, agora em `Sandbox.sample` (testavel).
+3. **retorno grande: opcao (a)**. Um valor acima do que os logs deixam do teto (64 KB) vira texto cortado com
+   `[collie: output truncated]`, os logs ficam e nao e erro; o erro so sobra como rede acima do teto de linha.
+   Motivo: e menor que parece (3 linhas no filho), volta ao comportamento de antes de 23ff3f43 e da um teste de
+   comportamento; a (b) so daria um teste de texto da descricao. O valor e cortado na metade do espaco livre (aspas
+   podem dobrar o JSON) para o corte do pai na resposta inteira nunca quebrar o JSON. A descricao do `collie_run`
+   diz isso. `oversizedResultIsAnError` virou `oversizedResultStaysUnderTheLimit` (a linha de 1 MB continua sem sair).
+   Teste `bigReturnIsCutAndKeepsTheLogs`.
+4. **testes**: `mcpServerGateHoldsThree` e `memoryIsSampledEvery10ms` apagados. O caminho do `runScript` e do
+   `collie_api` saiu do `MCPServer` para o kit (`Sandbox.script`: argumento `code` + `Sandbox.runs`;
+   `DtsGenerator.answer`: o texto com `// warning:`), para a suite do kit alcancar. Testes `scriptPathRefusesTheFourthRun`,
+   `scriptWithoutCodeIsRefused`, `stopKillsOnlyAChildNotReaped` (`exited` com `kill` injetado que so anota),
+   `memorySampleIsDeterministic`, `collieApiWarnsAboutAMalformedPlugin`. `allocationLoopEndsUnderTheCeiling` ficou
+   como integracao com folga maior (`< 64 * 16` MB); a parte exata e o teste deterministico.
+5. **lembrete para a cr-3**: o gate de 3 e por processo `collie mcp`, nao global, e fica fora de `Sandbox.run`
+   (agora em `Sandbox.script`); quem chamar `run` direto o contorna. A cr-3 precisa do limite dentro de `run` ou de um
+   estado compartilhado antes de abrir bindings que mudam estado.
+6. **`die`**: comentario `ponytail` (O_NONBLOCK no stdout compartilhado, `encoder` estatico de outra thread, sem
+   efeito por causa do `_exit`); codigo igual.
+- Swift 6.2.4 quebrava (assert no type checker) com `async let` + closure final no teste do item 1: virou `Task`.
+- Memoria: `5162a287` (limites conhecidos da cr-2b: itens 2, 3 e 5) e `7e526e7d` (cancelar task e fechar fds depois
+  do alarme: item 1).

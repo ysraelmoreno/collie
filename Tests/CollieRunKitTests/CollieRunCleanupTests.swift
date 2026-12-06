@@ -41,6 +41,23 @@ private func identity(_ fd: Int32) -> (dev_t, ino_t)? {
     return fstat(fd, &st) == 0 ? (st.st_dev, st.st_ino) : nil
 }
 
+/// What the probe saw as the run started: its drive task, and its pipe ends with their identity then.
+private final class Seen: Sendable {
+    struct Fd: Sendable { let fd: Int32, dev: dev_t, ino: ino_t }
+    private let state = OSAllocatedUnfairLock<(task: Task<Void, Never>?, fds: [Fd])>(initialState: (nil, []))
+    var task: Task<Void, Never>? { state.withLock { $0.task } }
+    var fds: [Fd] { state.withLock { $0.fds } }
+    var probe: Sandbox.Probe {
+        { [state] task, fds in
+            let ids = fds.compactMap { fd -> Fd? in
+                guard let i = identity(fd) else { return nil }
+                return Fd(fd: fd, dev: i.0, ino: i.1)
+            }
+            state.withLock { $0 = (task, ids) }
+        }
+    }
+}
+
 /// cr-2c: leftovers of the second independent review of cr-2b (docs/superpowers/specs/collie-run/cr-2c.md).
 @Suite struct CollieRunCleanupTests {
     // 1. the drive task and the pipe after the alarm
@@ -49,28 +66,29 @@ private func identity(_ fd: Int32) -> (dev_t, ino_t)? {
     /// the parent's pipe ends are closed.
     @Test func hungBindingLeavesNoTaskNorPipeAfterTheAlarm() async throws {
         let fire = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
-        let seen = OSAllocatedUnfairLock<(task: Task<Void, Never>?, fds: [(Int32, dev_t, ino_t)])>(initialState: (nil, []))
-        let never = Latch()
+        let seen = Seen(), never = Latch()
         defer { never.open() }
         let (entered, inside) = AsyncStream<Void>.makeStream()
-        async let o = Sandbox.run(code: "return await collie.memory.get({ id: 'x' })", specs: readOnly, shepherd: false,
-                                  executable: collie, limits: .init(), alarm: { _, f in fire.withLock { $0 = f } },
-                                  kill: Sandbox.sigkill, readList: Set(ReadOnlyAPI.commands),
-                                  probe: { task, fds in
-                                      let ids = fds.compactMap { fd in identity(fd).map { (fd, $0.0, $0.1) } }
-                                      seen.withLock { $0 = (task, ids) }
-                                  }) { _, _ in inside.yield(); await never.wait(); return .null }
+        let alarm: Sandbox.Alarm = { _, f in fire.withLock { $0 = f } }
+        let binding: Sandbox.Binding = { _, _ in inside.yield(); await never.wait(); return .null }
+        let run = Task {
+            await Sandbox.run(code: "return await collie.memory.get({ id: 'x' })", specs: readOnly, shepherd: false,
+                              executable: collie, limits: Sandbox.Limits(), alarm: alarm, kill: Sandbox.sigkill,
+                              readList: Set(ReadOnlyAPI.commands), probe: seen.probe, binding: binding)
+        }
         var it = entered.makeAsyncIterator()
-        await it.next()
-        try #require(fire.withLock { $0 })()
-        let out = await o
+        _ = await it.next()
+        let f = try #require(fire.withLock { $0 })
+        f()
+        let out = await run.value
         #expect(out.isError && out.text.contains("time limit of 20 s exceeded"), "\(out)")
-        let (task, fds) = seen.withLock { $0 }
-        await try #require(task).value   // hangs (and the run times out) if the task waits on the binding
+        let task = try #require(seen.task)
+        await task.value   // hangs if the task still waits on the binding
+        let fds = seen.fds
         #expect(fds.count == 2)
-        for (fd, dev, ino) in fds {
-            let now = identity(fd)
-            #expect(now == nil || now! != (dev, ino), "fd \(fd) is still our pipe")
+        for fd in fds {
+            let now = identity(fd.fd)
+            #expect(now == nil || now?.0 != fd.dev || now?.1 != fd.ino, "fd \(fd.fd) is still our pipe")
         }
     }
 

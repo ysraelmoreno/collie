@@ -19,7 +19,7 @@ private final class FakeLink: EmulatorLink {
     let widths = Mutex<[UInt32]>([])
     let screen: AsyncStream<Screen>, push: AsyncStream<Screen>.Continuation
     let inputs: AsyncStream<EmulatorInputEvent>, gotInput: AsyncStream<EmulatorInputEvent>.Continuation
-    /// "screen-open", "screen-done", "input-done"
+    /// "screen-open", "delivered" (after each frame), "screen-done", "input-done"
     let log: AsyncStream<String>, note: AsyncStream<String>.Continuation
 
     init(size: (width: Int, height: Int)? = (1080, 2400)) {
@@ -40,7 +40,7 @@ private final class FakeLink: EmulatorLink {
         defer { note.yield("screen-done") }
         for await s in screen {   // ends on cancellation
             switch s {
-            case .frame(let f): await each(f)
+            case .frame(let f): await each(f); note.yield("delivered")
             case .fail: throw Boom()
             }
         }
@@ -179,13 +179,14 @@ private func server(_ sink: Sink, link: FakeLink? = FakeLink(), clock: Clock = C
 
     @Test func aLateAppGetsOnlyTheLastFrame() async throws {
         let sink = Sink(), link = FakeLink(), s = server(sink, link: link)
-        var calls = sink.calls.makeAsyncIterator()
+        var calls = sink.calls.makeAsyncIterator(), log = link.log.makeAsyncIterator()
         _ = try await s.attach(serial: "emulator-5554", widthPx: 2)
         link.push.yield(.frame(rgb(2, 2, fill: 1)))
         #expect(await next(&calls, 2) == [.surfaces(2, 2), .frame(0)])
         // not consumed: the next two overwrite surface 0 and send nothing
         link.push.yield(.frame(rgb(2, 2, fill: 2)))
         link.push.yield(.frame(rgb(2, 2, fill: 3)))
+        #expect(await next(&log, 4) == ["screen-open", "delivered", "delivered", "delivered"])
         s.consumed(0)
         link.push.yield(.frame(rgb(2, 2, fill: 4)))
         #expect(await next(&calls) == [.frame(1)])     // no queued .frame(0)s came before it
@@ -280,8 +281,7 @@ private func server(_ sink: Sink, link: FakeLink? = FakeLink(), clock: Clock = C
         _ = try await s.attach(serial: "emulator-5554", widthPx: 2)
         #expect(await next(&log) == ["screen-open"])
         link.push.yield(.frame(rgb(2, 2)))
-        var calls = sink.calls.makeAsyncIterator()
-        _ = await next(&calls, 2)
+        #expect(await next(&log) == ["delivered"])
         s.detach()
         #expect(Set(await next(&log, 2)) == ["screen-done", "input-done"])
         s.detach()

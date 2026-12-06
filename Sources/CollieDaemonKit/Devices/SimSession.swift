@@ -215,11 +215,11 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
     /// failed on its own drops the link and sends the input by `axe`, once (veto 5).
     private func run(_ j: Job) async {
         guard let at = lock.withLock({ () -> (sim: Simulator, link: (any SimHIDLink)?)? in
-            guard !ended, let sim else { return nil }
+            guard !ended, let tools = self.sim else { return nil }
             if case .touch(.down, let x, let y) = j.input { touchDown = (x, y, Date()) }
-            return (sim, hid)
+            return (tools, hid)
         }) else { return }
-        let sim = at.sim
+        let tools = at.sim
         if let link = at.link, let events = SimHID.events(j.input) {
             var failed = false
             for e in events {
@@ -233,7 +233,7 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
             if !failed { return }
         }
         guard let args = lock.withLock({ axeArgs(j) }), !isEnded else { return }
-        if let runAxe { await runAxe(sim, args) } else { _ = try? await sim.axe(args, udid: udid, timeout: .seconds(10)) }
+        if let runAxe { await runAxe(tools, args) } else { _ = try? await tools.axe(args, udid: udid, timeout: .seconds(10)) }
     }
 
     /// Under `lock`: the `axe` arguments of `j`; a live touch has some only at its up (a tap or a swipe from its down).

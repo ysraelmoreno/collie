@@ -884,9 +884,11 @@ actor DeviceService {
             s = cur
             if video { (cur as? SimSession)?.wantVideo() }
         } else if panel.state["platform"] == .string("ios") {
-            let hid: (@Sendable (CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)?)? = simhid.map { exe in
-                { [runDir] size, gone in
-                    try? SimHIDProcess(executable: exe, udid: serial, width: size.width, height: size.height, runDir: runDir, onGone: gone)
+            var hid: (@Sendable (CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)?)?
+            if let exe = simhid {
+                let dir = runDir
+                hid = { size, gone in
+                    try? SimHIDProcess(executable: exe, udid: serial, width: Double(size.width), height: Double(size.height), runDir: dir, onGone: gone)
                 }
             }
             let sim = SimSession(panel: panel.id, udid: serial, video: video, hid: hid, onEnd: { s in Task { await self.ended(s) } })

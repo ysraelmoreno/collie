@@ -16,7 +16,7 @@ private let fakeHelper = fixtures.appendingPathComponent("fake-simhid.sh")
 private let tools = Simulator(xcrun: fixtures.appendingPathComponent("fake-xcrun.sh"), axe: fixtures.appendingPathComponent("fake-axe.sh"))
 
 /// A sleep that returns only on `fire()` (the deadline passes when the test says so).
-private final class ManualClock: @unchecked Sendable {
+private final class HIDDeadlineClock: @unchecked Sendable {
     private let lock = NSLock()
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var fired = false
@@ -93,7 +93,7 @@ private func runDir() throws -> URL {
     return d
 }
 
-private func helper(_ mode: String, clock: ManualClock, onGone: @escaping @Sendable () -> Void = {}) throws -> SimHIDProcess {
+private func helper(_ mode: String, clock: HIDDeadlineClock, onGone: @escaping @Sendable () -> Void = {}) throws -> SimHIDProcess {
     try SimHIDProcess(executable: fakeHelper, udid: mode, width: 390, height: 844, runDir: try runDir(), sleep: { await clock.sleep($0) },
                       onGone: onGone)
 }
@@ -101,7 +101,8 @@ private func helper(_ mode: String, clock: ManualClock, onGone: @escaping @Senda
 /// A started session (`video: false`: no stream) with `link` as its helper, a viewer, and its `axe` log.
 private func session(_ link: (any SimHIDLink)?, tried: Bool = true) async throws -> (SimSession, Recorder, AxeLog) {
     let log = AxeLog(), viewer = Recorder()
-    let s = SimSession(panel: UUID(), udid: "U", video: false, hid: tried ? { _, _ in link } : nil, runAxe: { await log.run($0, $1) },
+    let launch: @Sendable (CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)? = { _, _ in link }
+    let s = SimSession(panel: UUID(), udid: "U", video: false, hid: tried ? launch : nil, runAxe: { await log.run($0, $1) },
                        onEnd: { _ in })
     _ = s.join(viewer)
     await s.start(sim: tools, runDir: try runDir())
@@ -116,14 +117,14 @@ struct SimHIDSessionTests {
     // MARK: SimHIDProcess against the fake helper (veto 2)
 
     @Test func missingAndExitThreeIsNotReady() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let p = try helper("missing", clock: clock)
         #expect(await p.ready() == false)
         #expect(await p.send(.key(usage: 4, down: true)) == false, "a link that never got ready sends nothing")
     }
 
     @Test func readyThenExitRunsOnGone() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let (goneStream, goneC) = AsyncStream.makeStream(of: Void.self)
         let p = try helper("readyexit", clock: clock, onGone: { goneC.yield() })
         #expect(await p.ready() == true)
@@ -134,7 +135,7 @@ struct SimHIDSessionTests {
 
     /// Veto 1: a helper stuck before `ready` is killed at the deadline.
     @Test func neverAnswersDeadlineKillsIt() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let p = try helper("silent", clock: clock)
         let pid = p.pid
         async let ready = p.ready()
@@ -144,7 +145,7 @@ struct SimHIDSessionTests {
     }
 
     @Test func okRepliesAreDelivered() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let p = try helper("ok", clock: clock)
         defer { p.terminate() }
         #expect(await p.ready())
@@ -154,7 +155,7 @@ struct SimHIDSessionTests {
 
     /// Veto 5: `error send-timeout` is a dead helper, not a delivered event.
     @Test func sendTimeoutReplyIsNotDelivered() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let p = try helper("timeout", clock: clock)
         let pid = p.pid
         #expect(await p.ready())
@@ -166,7 +167,7 @@ struct SimHIDSessionTests {
 
     /// (a) through the session: the helper that is missing a symbol leaves input on axe, and says so.
     @Test func missingHelperSessionUsesAxe() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let p = try helper("missing", clock: clock)
         let (s, viewer, log) = try await session(p)
         defer { s.end("ended", nil) }
@@ -177,7 +178,7 @@ struct SimHIDSessionTests {
 
     /// (b) through the session: ready, then the helper exits: the panel goes to axe and so does the next input.
     @Test func helperExitAfterReadyGoesToAxe() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let p = try helper("readyexit", clock: clock)
         let (s, viewer, log) = try await session(p)
         defer { s.end("ended", nil) }
@@ -188,7 +189,7 @@ struct SimHIDSessionTests {
 
     /// Veto 1 through the session: `end` before `ready` kills the helper still starting.
     @Test func endCancelsAStartWithoutReady() async throws {
-        let clock = ManualClock(); defer { clock.fire() }
+        let clock = HIDDeadlineClock(); defer { clock.fire() }
         let p = try helper("silent", clock: clock)
         let log = AxeLog()
         let s = SimSession(panel: UUID(), udid: "U", video: false, hid: { _, _ in p }, runAxe: { await log.run($0, $1) }, onEnd: { _ in })

@@ -13,4 +13,18 @@ Decisao do dono (2026-12-06): a de-1 foi recusada duas vezes em duas rodadas (ve
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam.
 
 ## Resultado
-(preencher)
+Tentativa 1 (2026-12-06). Commits 7b20e5ae (codigo e testes) e o seguinte (nome da flag de EOF).
+- `Sources/CollieDevice/SimHID.swift`: `SimHIDEvent`, `SimHIDReply` (linhas `{"ready":true,"xcode":…}`, `{"missing":[…],"xcode":…}`, `{"ok":true}`, `{"error":…}`), `SimHID.ratio`/`events`/`line`, `SimHIDCoalescer`, `SimHIDPump`.
+- `Sources/collie-simhid/main.swift`: `executableTarget` so com `CollieDevice`; confere os 2 frameworks, 5 seletores e 3 simbolos Indigo antes de abrir o `SimDeviceLegacyHIDClient`; usa o `SimHIDPump` na fila principal (timers por `DispatchSourceTimer`).
+- Bundle: `scripts/bundle-app.sh` compila e copia para `Contents/Helpers/`; `CodeSignature.appAndHelpers` confere `collie-simhid`.
+- Testes: `SimHIDHelperTests`, 17 passando (`scripts/check-device-embed.sh de-1a` ok); `lint.sh` e `check-architecture.sh` ok.
+- Fumaça local (sem toque): UDID falso -> `{"missing":["SimDevice …"]}` e saida 3; simulador ligado (iPhone 16e, Xcode 26.3) -> `{"ready":true,"xcode":"26.3 (17C529)"}` e saida 0 no EOF. Toque, teclas e botoes ficam para o teste do Pastor.
+
+Decisoes (laco autonomo):
+- Uma resposta por linha da entrada, na ordem da entrada; o movimento coalescido e respondido junto com o que o substituiu.
+- Envio sem conclusao em 2 s: toda linha sem resposta recebe `error send-timeout` e o helper sai com `exitWedged` (4); faltou algo = `exitMissing` (3); argumentos ruins = 2.
+- EOF: o movimento retido sai, e o helper sai com 0 quando tudo concluir ou depois de `eofGrace` (1 s, menor que o prazo de envio: o daemon fechou a entrada, e saida ordenada, nao travamento).
+- O argumento do bloco de conclusao e ignorado (tipo nao verificado): conclusao = entregue. Linha que nao decodifica = `error bad-event`.
+- Ponto enviado ao Indigo em pontos ja cortados pelo `SimHID.ratio` com o tamanho real (como o probe medido no de-0), nao razao com tamanho 1.
+
+Memoria: 5ea8daed (prazo estourado = helper morto: base do `exitWedged`).

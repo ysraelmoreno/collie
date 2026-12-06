@@ -43,3 +43,11 @@ forbid-closure CollieApp SwiftProtobuf
 # de-2: CollieSimScreen.xpc has no UI: the module it shares with the app stays off AppKit/SwiftUI.
 forbid-import CollieSimScreenKit AppKit
 forbid-import CollieSimScreenKit SwiftUI
+
+# de-6a: CollieEmuScreen.xpc has no UI either; its XPC contract (linked by the app in de-6b) carries no gRPC.
+forbid-import CollieEmuScreenKit AppKit
+forbid-import CollieEmuScreenKit SwiftUI
+forbid-import CollieEmuScreenXPC AppKit
+forbid-import CollieEmuScreenXPC SwiftUI
+forbid-closure CollieEmuScreenXPC CollieEmulatorGrpc
+forbid-closure CollieEmuScreenXPC GRPCCore

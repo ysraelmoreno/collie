@@ -2,6 +2,7 @@ import Foundation
 import Dispatch
 import CollieCore
 import CollieDaemonKit
+import CollieEmulatorGrpc
 import CollieScreen
 
 var root = Paths.defaultRoot

@@ -44,14 +44,20 @@ let package = Package(
         .target(name: "VizinhoKit"),
         // de-2: the iOS Simulator screen (IOSurface) contract and logic shared by the app and CollieSimScreen.xpc
         .target(name: "CollieSimScreenKit"),
+        // de-6a: the Android emulator screen (raw gRPC frames into our IOSurfaces) and input of CollieEmuScreen.xpc.
+        // The XPC contract is its own gRPC-free module so the app can link it (de-6b) without the gRPC (architecture-rules.txt).
+        .target(name: "CollieEmuScreenXPC"),
+        .target(name: "CollieEmuScreenKit", dependencies: ["CollieEmuScreenXPC", "CollieEmulatorGrpc"]),
         .target(name: "ColliePlugins", dependencies: ["CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieTheme", "CollieSimScreenKit"]),
-        .executableTarget(name: "collied", dependencies: ["CollieCore", "CollieDaemonKit", "CollieScreen"]),
+        .executableTarget(name: "collied", dependencies: ["CollieCore", "CollieDaemonKit", "CollieEmulatorGrpc", "CollieScreen"]),
         .executableTarget(name: "collie", dependencies: ["CollieClient", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
         .executableTarget(name: "collie-ctty"),
         // de-1a: the iOS Simulator touch helper (Contents/Helpers, scripts/bundle-app.sh): SimulatorKit's HID client, the logic in CollieDevice
         .executableTarget(name: "collie-simhid", dependencies: ["CollieDevice"]),
         // the XPC service Contents/XPCServices/CollieSimScreen.xpc (scripts/bundle-app.sh): the only code calling CoreSimulator's screen API
         .executableTarget(name: "CollieSimScreen", dependencies: ["CollieSimScreenKit"]),
+        // de-6a: the XPC service Contents/XPCServices/CollieEmuScreen.xpc: the emulator's gRPC straight to the panel, not via the daemon
+        .executableTarget(name: "CollieEmuScreen", dependencies: ["CollieEmuScreenKit", "CollieEmuScreenXPC", "CollieEmulatorGrpc"]),
         .executableTarget(name: "collie-vizinho", dependencies: ["VizinhoKit"]),
         .executableTarget(name: "CollieApp", dependencies: ["CollieClient", "CollieCanvas", "CollieCore", "ColliePlugins", "CollieProtocol", "CollieTheme", .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "Sparkle", package: "Sparkle")],
                           // the framework sits in Contents/Frameworks (scripts/bundle-app.sh), the binary in Contents/MacOS
@@ -72,6 +78,8 @@ let package = Package(
                                                                 .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
         .testTarget(name: "ColliePluginsTests", dependencies: ["ColliePlugins", "CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieDaemonKit",
                                                                "CollieSimScreenKit"]),
+        .testTarget(name: "CollieEmuScreenKitTests", dependencies: ["CollieEmuScreenKit", "CollieEmuScreenXPC", "CollieEmulatorGrpc", "CollieDevice",
+                                                                    .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
         .testTarget(name: "CollieClientTests", dependencies: ["CollieClient", "CollieCanvas", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
         .testTarget(name: "CollieIntegrationTests", dependencies: ["CollieDaemonKit", "CollieCore", "CollieProtocol"]),
     ],

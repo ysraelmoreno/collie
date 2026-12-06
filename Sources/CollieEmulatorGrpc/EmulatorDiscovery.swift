@@ -1,16 +1,17 @@
 import Foundation
-import CollieEmulatorGrpc
 
 /// A running emulator's gRPC endpoint on this machine, with the Bearer token of `-grpc-use-token` (Android Studio).
-struct EmulatorEndpoint: Equatable, Sendable {
-    let port: Int
-    let token: String
+public struct EmulatorEndpoint: Equatable, Sendable {
+    public let port: Int
+    public let token: String
+    public init(port: Int, token: String) { self.port = port; self.token = token }
 }
 
 /// Which screen an Android serial gets (de-3): the emulator's gRPC, or scrcpy (a physical device, or an emulator
-/// whose gRPC this slice cannot use, with the reason for the panel's status).
+/// whose gRPC this slice cannot use, with the reason for the panel's status). Shared by the daemon (de-3) and
+/// CollieEmuScreen.xpc (de-6a).
 public enum EmulatorDiscovery {
-    enum Found: Equatable, Sendable {
+    public enum Found: Equatable, Sendable {
         case notEmulator
         case grpc(EmulatorEndpoint)
         case noGrpc(String)
@@ -25,10 +26,10 @@ public enum EmulatorDiscovery {
     }
 
     /// The emulator runs as the user, so `kill(pid, 0)` succeeds while it lives; EPERM means the pid was reused.
-    static func alive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
+    public static func alive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
 
     /// `emulator-<console port>` → the discovery file whose `port.serial` matches and whose process lives.
-    static func find(serial: String, dirs: [URL], alive: (pid_t) -> Bool = EmulatorDiscovery.alive) -> Found {
+    public static func find(serial: String, dirs: [URL], alive: (pid_t) -> Bool = EmulatorDiscovery.alive) -> Found {
         guard serial.hasPrefix("emulator-"), let console = Int(serial.dropFirst("emulator-".count)) else { return .notEmulator }
         var gone: pid_t?
         for dir in dirs {
@@ -53,7 +54,7 @@ public enum EmulatorDiscovery {
     }
 
     /// `key=value` lines; the first `=` splits.
-    static func parse(_ ini: String) -> [String: String] {
+    public static func parse(_ ini: String) -> [String: String] {
         var kv: [String: String] = [:]
         for line in ini.split(whereSeparator: \.isNewline) {
             guard let eq = line.firstIndex(of: "=") else { continue }
@@ -65,9 +66,9 @@ public enum EmulatorDiscovery {
 
 /// The panel's scrcpy control messages (`Scrcpy.touch`/`key`/`text`/`scroll`/`backOrScreenOn`, what the app already sends)
 /// as the emulator's `InputEvent`s. Touch coordinates are scaled from the message's screen size to the device's.
-enum EmulatorInput {
+public enum EmulatorInput {
     /// Android keycodes the panel sends (`AndroidKeys`) → W3C key names the emulator understands (KeyboardEvent.key).
-    static let keys: [Int32: String] = [
+    public static let keys: [Int32: String] = [
         3: "GoHome", 4: "GoBack", 187: "AppSwitch", 26: "Power", 24: "AudioVolumeUp", 25: "AudioVolumeDown",
         66: "Enter", 160: "Enter", 23: "Enter", 67: "Backspace", 112: "Delete", 61: "Tab", 111: "Escape", 62: " ",
         19: "ArrowUp", 20: "ArrowDown", 21: "ArrowLeft", 22: "ArrowRight", 122: "Home", 123: "End", 92: "PageUp", 93: "PageDown",
@@ -76,7 +77,7 @@ enum EmulatorInput {
 
     /// Every whole message in `d`, in order; an unknown or cut message stops the walk (what was read still goes).
     /// ponytail: a keycode outside `keys` is dropped (the panel sends only those today)
-    static func events(_ d: Data, screen: (width: Int, height: Int)) -> [EmulatorInputEvent] {
+    public static func events(_ d: Data, screen: (width: Int, height: Int)) -> [EmulatorInputEvent] {
         let b = [UInt8](d)
         var out: [EmulatorInputEvent] = [], i = 0
         func be(_ at: Int, _ n: Int) -> UInt64 { b[at..<at + n].reduce(0) { $0 << 8 | UInt64($1) } }
@@ -119,7 +120,7 @@ enum EmulatorInput {
         return out
     }
 
-    static func key(_ name: String, down: Bool) -> EmulatorInputEvent {
+    public static func key(_ name: String, down: Bool) -> EmulatorInputEvent {
         var k = Android_Emulation_Control_KeyboardEvent()
         k.key = name
         k.eventType = down ? .keydown : .keyup

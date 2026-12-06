@@ -12,10 +12,45 @@ public protocol EmulatorLink: Sendable {
     /// `streamScreenshot` as PNG scaled to `width`: `each` gets every non-empty image, in order. Returns when the emulator
     /// ends the stream, throws when it fails.
     func screenshots(width: UInt32, _ each: @escaping @Sendable (Data) async -> Void) async throws
+    /// de-6a: `streamScreenshot` as raw pixels (RGB888 asked; RGBA8888 also taken) scaled to `width`, for CollieEmuScreen.xpc.
+    func rawScreenshots(width: UInt32, _ each: @escaping @Sendable (EmulatorRawFrame) async -> Void) async throws
     /// One open `streamInputEvent`, fed by `events` until it finishes.
     func input(_ events: AsyncStream<EmulatorInputEvent>) async throws
     /// Idempotent.
     func close()
+}
+
+/// One raw `streamScreenshot` image: rows packed tight, `bytesPerPixel` 3 (RGB888) or 4 (RGBA8888), channels in that order.
+public struct EmulatorRawFrame: Sendable, Equatable {
+    public let width: Int
+    public let height: Int
+    public let bytesPerPixel: Int
+    public let pixels: Data
+    public init(width: Int, height: Int, bytesPerPixel: Int, pixels: Data) {
+        self.width = width; self.height = height; self.bytesPerPixel = bytesPerPixel; self.pixels = pixels
+    }
+}
+
+extension EmulatorLink {
+    /// ponytail: the daemon's links (de-3 fakes) never stream raw; only `EmulatorGrpcLink` does.
+    public func rawScreenshots(width: UInt32, _ each: @escaping @Sendable (EmulatorRawFrame) async -> Void) async throws {
+        throw RPCError(code: .unimplemented, message: "raw screenshots not offered by this link")
+    }
+}
+
+/// What CollieEmuScreen.xpc uses of the generated code, read from it (de-6a start check): the `ImageFormat` fields set and
+/// the `EmulatorController` methods called. A regenerated proto that loses one fails the check, not a stream.
+public enum EmulatorProto {
+    public static func imageFormatFields() -> Set<String> {
+        var f = Android_Emulation_Control_ImageFormat()
+        f.format = .rgb888; f.width = 1   // set, so the JSON names them (defaults are left out)
+        guard let json = try? f.jsonUTF8Data(),
+              let o = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return [] }
+        return Set(o.keys)
+    }
+    public static func methods() -> Set<String> {
+        Set(Android_Emulation_Control_EmulatorController.Method.descriptors.map(\.method))
+    }
 }
 
 /// One emulator's `EmulatorController` over a transport, every call carrying `authorization: Bearer <token>`.
@@ -49,6 +84,23 @@ public final class EmulatorGrpcLink<Transport: ClientTransport>: EmulatorLink {
         try await service.streamScreenshot(f, metadata: metadata) { response in
             // the first image may be empty (0x0) until the screen changes
             for try await img in response.messages where img.format.width > 0 && !img.image.isEmpty { await each(img.image) }
+        }
+    }
+
+    public func rawScreenshots(width: UInt32, _ each: @escaping @Sendable (EmulatorRawFrame) async -> Void) async throws {
+        var f = Android_Emulation_Control_ImageFormat()
+        f.format = .rgb888   // 3 bytes a pixel: the least to move; no PNG to encode in the emulator, no MMAP
+        f.width = width
+        try await service.streamScreenshot(f, metadata: metadata) { response in
+            for try await img in response.messages where img.format.width > 0 && img.format.height > 0 && !img.image.isEmpty {
+                let bpp: Int
+                switch img.format.format {
+                case .rgb888: bpp = 3
+                case .rgba8888: bpp = 4
+                default: continue
+                }
+                await each(EmulatorRawFrame(width: Int(img.format.width), height: Int(img.format.height), bytesPerPixel: bpp, pixels: img.image))
+            }
         }
     }
 

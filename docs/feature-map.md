@@ -112,7 +112,11 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   grava `<cercado>/.collie/flows/actions.jsonl` (senha `•••`, texto até 80, rodízio 5 MiB × 3, 30 dias, 0600/0700).
   Arquivo: `Sources/CollieDaemonKit/Devices/FlowActionLog.swift`. Testes: `--filter FlowActionLogTests`.
   Toque iOS por HID (de-1a): helper `collie-simhid --udid --width --height` (`Contents/Helpers`), cliente `SimDeviceLegacyHIDClient`;
-  logica pura em `Sources/CollieDevice/SimHID.swift` (`SimHIDPump`, `SimHIDCoalescer`). Testes: `--filter SimHIDHelperTests`. Sessao e painel: de-1b.
+  logica pura em `Sources/CollieDevice/SimHID.swift` (`SimHIDPump`, `SimHIDCoalescer`). Testes: `--filter SimHIDHelperTests`.
+  Sessao e painel (de-1b): `SimHIDProcess` (`Sources/CollieDaemonKit/Devices/SimHIDProcess.swift`, prazo do `ready`) atras de
+  `SimHIDLink`; `SimSession` manda tap/swipe/key/button/`SimInput.touch` pelo helper, `text` no `axe type`, cai para o `axe`
+  (uma vez) quando o helper falha; quadro `StreamFrame.deviceTransport("hid"|"axe")`; painel manda o toque ao vivo
+  (`SimLiveTouch`); `SimGesture` (em `CollieDevice`) e o fallback `axe` do toque ao vivo. Testes: `--filter SimHIDSessionTests`.
   Registro das ações (d5): com o log ligado, `device tap|text|swipe|key|launch` de agente (`origin: agent:<nome>`) e o toque
   do painel (`origin: panel`) viram linhas; `sigBefore` do último `device screen`, `sigAfter` da tela devolvida (`--then screen`).
   Escrita fora do comando (falha só no log do daemon). Em `DeviceService.run(flow:)`. Testes: `--filter FlowActionRecordingTests`.

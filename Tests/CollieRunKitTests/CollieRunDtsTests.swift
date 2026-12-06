@@ -32,7 +32,7 @@ import CollieProtocol
         #expect(f.declaration.contains("/** Does y */") && f.declaration.contains("/** which one */"))
         // a comment never closes early: `*/` in the text is escaped, newlines flattened
         let g = try #require(try one(CommandSpec(name: "x.z", summary: "a */ declare const evil: 1;\nb")))
-        #expect(!g.declaration.dropFirst(5).dropLast(30).contains("*/ declare") && g.declaration.contains("a *\\/ declare const evil: 1; b"))
+        #expect(!g.declaration.contains("*/ declare") && g.declaration.contains("a *\\/ declare const evil: 1; b"))
     }
 
     @Test func camelCaseOfDottedAndHyphenatedNames() throws {
@@ -50,8 +50,8 @@ import CollieProtocol
     @Test func ownerOnlyParamsLeftOut() throws {
         let spec = try #require(Commands.all.first { $0.name == "paddock.create" })
         #expect(spec.params.contains { $0.name == "factory" })   // the catalog has it; the type must not
-        let f = try #require(try one(spec))
-        #expect(!f.declaration.contains("factory"))
+        let f = try #require(try one(spec, shepherd: true))   // paddock.create is Shepherd-only
+        #expect(!f.declaration.contains("factory") && f.declaration.contains("name: string;"))
     }
 
     @Test func shepherdOnlyAndHiddenCommands() throws {
@@ -79,10 +79,13 @@ import CollieProtocol
         #expect(throws: DtsGenerator.Failure.self) { try DtsGenerator.functions([CommandSpec(name: "x.9lives", summary: "s")]) }
         #expect(throws: DtsGenerator.Failure.self) { try DtsGenerator.functions([CommandSpec(name: "x.a b", summary: "s")]) }
         #expect(throws: DtsGenerator.Failure.self) { try DtsGenerator.functions([CommandSpec(name: "x..y", summary: "s")]) }
-        // a one-word command and a namespace of the same name both claim collie.<x>
         #expect(throws: DtsGenerator.Failure.self) {
-            try DtsGenerator.functions([CommandSpec(name: "work", summary: "a"), CommandSpec(name: "work.status", summary: "b")])
+            try DtsGenerator.functions([CommandSpec(name: "design-system.list", summary: "a"), CommandSpec(name: "designSystem.list", summary: "b")])
         }
+        // a one-word command beside its namespace is no collision: it is the namespace's call signature
+        let fs = try? DtsGenerator.functions([CommandSpec(name: "ask", summary: "a"), CommandSpec(name: "ask.result", summary: "b")])
+        #expect(fs?.map(\.path) == ["collie.ask", "collie.ask.result"])
+        #expect(fs.map { DtsGenerator.declaration(of: $0) }?.contains("  ask: {\n    /** a */\n    (): Promise<any>;\n    /** b */\n    result(): Promise<any>;\n  };") == true)
     }
 
     @Test func coversAllCommands() throws {
@@ -111,10 +114,10 @@ import CollieProtocol
         let idx = DtsGenerator.index(of: fs).split(separator: "\n").map(String.init)
         #expect(idx.contains("collie.work (2 functions): status, taskAdd"))
         #expect(idx.contains("collie.memory (1 function): save"))
-        #expect(idx.contains("collie (1 function): ask"))
+        #expect(idx.contains("collie.ask (1 function): ()"))
         let work = try #require(DtsGenerator.namespace("work", of: fs))
         #expect(work.contains("  work: {") && work.contains("taskAdd") && !work.contains("save"))
-        #expect(DtsGenerator.namespace("collie", of: fs)?.contains("  ask(): Promise<any>;") == true)
+        #expect(DtsGenerator.namespace("ask", of: fs)?.contains("  ask: {\n    /** s */\n    (): Promise<any>;") == true)
         #expect(DtsGenerator.namespace("nope", of: fs) == nil)
     }
 

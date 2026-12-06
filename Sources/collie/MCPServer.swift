@@ -146,7 +146,7 @@ enum MCPServer {
         "inputSchema": .object([
             "type": .string("object"),
             "properties": .object([
-                "namespace": .object(["type": .string("string"), "description": .string("e.g. work, memory, paddock; collie = the one-word commands (ask, wait...)")]),
+                "namespace": .object(["type": .string("string"), "description": .string("e.g. work, memory, paddock, ask (a one-word command is its namespace's call signature)")]),
                 "search": .object(["type": .string("string"), "description": .string("text to find in function names and summaries")]),
             ]),
             "required": .array([]),

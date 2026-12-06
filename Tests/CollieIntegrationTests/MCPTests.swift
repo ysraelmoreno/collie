@@ -418,7 +418,7 @@ private func lines(_ s: String) -> [[String: Any]] {
         #expect(!index.1 && index.0.contains("collie.work (") && index.0.contains("collie.memory ("), "\(index.0)")
         #expect(!work.1 && work.0.contains("  work: {") && work.0.contains("taskAdd(") && !work.0.contains("  memory: {"), "\(work.0)")
         #expect(!found.1 && found.0.contains("collie.work.taskAdd"), "\(found.0)")
-        #expect(!index.0.contains("summon") && !found.0.contains("collie.summon"))   // not a Shepherd: no shepherdOnly
+        #expect(!index.0.contains("collie.summon") && !found.0.contains("collie.summon"))   // not a Shepherd: no shepherdOnly
         #expect(nope.1 && nope.0.contains("no namespace 'nope'"))
     }
     @Test func mcpInvalidRequest() async throws {

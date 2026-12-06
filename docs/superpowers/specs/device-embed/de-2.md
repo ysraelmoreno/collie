@@ -18,4 +18,19 @@ Leia `README.md` desta pasta e `spikes/device-embed/ios/RESULTADO.md`. Hoje a te
 - `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam.
 
 ## Resultado
-(preencher)
+Feito em 2026-12-05 (laço autônomo, tentativa 1). `scripts/check-device-embed.sh de-2`: 12 testes em `SimScreenTests`, verdes; `lint.sh` e `check-architecture.sh` passam; `SimSessionTests` (com o teste novo `withoutVideoNoStreamUntilAViewerAsks`) e os testes do painel (`DevicePanelTests`, `iosPanel*`) continuam verdes. Memórias usadas: 630c7618 (superfície nil sem consumidor; display pelo maior `displaySize`), 21823427 (lógica de registro/encerramento num tipo testável, não no executável).
+
+- **Módulos**: `CollieSimScreenKit` (alvo novo, só Foundation/IOSurface; regra nova proíbe AppKit/SwiftUI nele) tem o contrato XPC (`SimScreenService`/`SimScreenClient`, `SimScreenXPC.serviceName = dev.collie.app.SimScreen`), a verificação na partida (`SimScreenCheck`), `MainDisplay.pick` e `SimScreenServer` (registra, manda a superfície e os avisos de quadro, desregistra), atrás de `SimScreenProbe`/`SimScreenBackend`. O `executableTarget` `CollieSimScreen` é o serviço: `Runtime.swift` com as chamadas ObjC reais (`objc_msgSend` por `dlsym`, `conformsToProtocol:` porque os descritores ROCK respondem NO a `respondsToSelector:`), `main.swift` só com o `NSXPCListener.service()`.
+- **Verificação**: imagens (CoreSimulator; SimulatorKit do `xcode-select -p`), classes e seletores (`SimServiceContext`, `SimDeviceSet devicesByUDID`, `SimDevice io`, `SimDeviceIOClient ioPorts`), protocolos (`SimDisplayIOSurfaceRenderable framebufferSurface`, `SimDisplayRenderable displaySize`) e o `SimScreen` com **3 argumentos de bloco** na codificação do register; sem `SimScreen` (ou assinatura diferente) usa os callbacks antigos. Faltou = erro com a lista, nada registrado.
+- **Registro**: os três callbacks são blocos `^{}`; no callback de superfície/propriedades lê `framebufferSurface`; no de quadro, se ainda não mandou superfície, tenta ler (headless) e só então avisa. `detach` e a queda da conexão chamam `unregisterScreenCallbacksWithUUID:`.
+- **Painel**: com o serviço no bundle, abre `ui.device` com `video: false` e mostra a `IOSurface` na camada `image`; a geometria usa pixels / `mainScreenScale` do `SimDeviceType` (pontos do daemon quando a escala não vem). Rodapé: `iosurface` ou `axe`. Fallback (por toda a vida do painel): serviço ausente, verificação falhou, 30 avisos sem superfície, ou o serviço caiu/invalidou = para o serviço e reabre `ui.device` pedindo vídeo.
+- **Daemon**: `ui.device` aceita `video` (padrão true). `SimSession(video: false)` fica `streaming` depois do meta e só sobe o `axe stream-video` em `wantVideo()` (um viewer que pede vídeo).
+- **Bundle**: `scripts/bundle-app.sh` compila `CollieSimScreen`, monta `Contents/XPCServices/CollieSimScreen.xpc` com `Resources/CollieSimScreen-Info.plist` (`XPC!`) e assina com as mesmas opções antes da assinatura do app.
+
+Decisões (sem ninguém para perguntar):
+- Sem timer para "o serviço não responde": a catraca do lint proíbe sleep novo. Serviço mudo numa tela parada deixa o painel em "Conectando" até o **Reconectar**.
+- Redesenho por quadro: `setContentsChanged` se a camada responder, senão reatribui `contents` (não há API pública para "a IOSurface mudou").
+- `unregisterCallbackWithUUID:` (caminho antigo) só se o protocolo declarar: não foi verificado no de-0.
+- Hardened runtime sem `disable-library-validation`: CoreSimulator e SimulatorKit são assinados pela Apple, o que a validação aceita.
+
+Para o teste de fumaça do Pastor: (1) o app abre o serviço e a tela aparece com `axe stream-video` ausente do `ps`; (2) a camada redesenha a cada quadro (se congelar, é o `setContentsChanged`); (3) carregar SimulatorKit com hardened runtime dentro do `.xpc`; (4) rotação: só relê a superfície no callback de propriedades, não verificado; (5) matar o `CollieSimScreen` volta para o `axe` com o rodapé em `axe`.

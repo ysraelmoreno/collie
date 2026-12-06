@@ -245,9 +245,11 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
         return Self.argv(g)
     }
 
-    /// The helper is gone (failed, wedged or dead): `axe` from now on. `link` nil: whichever is current.
+    /// The helper is gone (failed, wedged or dead): `axe` from now on. `link` nil (its exit): whichever is current, or the
+    /// one still starting (an exit right after `ready`, before `startHID` keeps it).
     private func dropHID(_ link: (any SimHIDLink)?) {
         let dropped: (any SimHIDLink)? = lock.withLock {
+            if link == nil, hid == nil, let s = hidStarting { hidStarting = nil; return s }
             guard let cur = hid, link == nil || cur === link else { return nil }
             hid = nil
             return cur
@@ -277,7 +279,7 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
                 if ok { self.hid = link }
                 return true
             } ?? false
-            guard live else { return link.terminate() }
+            guard live else { link.terminate(); self?.setTransport("axe"); return }   // ended (no-op), or gone meanwhile
             self?.setTransport(ok ? "hid" : "axe")
         }
     }

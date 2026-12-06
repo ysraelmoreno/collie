@@ -91,14 +91,28 @@ public enum Sandbox {
                   kill: kill, readList: Set(ReadOnlyAPI.commands), binding: binding)
     }
 
+    /// cr-2c: `collie_run`'s path from the MCP server: the code argument, then this process's gate (`runs`), then `run`.
+    public static func script(code: String?, specs: [CommandSpec], shepherd: Bool, executable: URL, limits: Limits,
+                              binding: @escaping Binding) async -> Outcome {
+        guard let code else { return Outcome(text: "invalidArgs: code is required", isError: true) }
+        return await runs.run {
+            await run(code: code, specs: specs, shepherd: shepherd, executable: executable, limits: limits, binding: binding)
+        }
+    }
+
+    /// cr-2c: what a test sees of one run as it starts: the drive task and the parent's pipe ends.
+    typealias Probe = @Sendable (_ drive: Task<Void, Never>, _ fds: [Int32]) -> Void
+
     /// One run's child, under one lock: kill it only while it is still ours.
-    private final class Child: Sendable {
+    final class Child: Sendable {
         private struct State {
             var waiting: CheckedContinuation<Outcome, Never>?
             /// The run has its outcome: the alarm has nothing left to do.
             var over = false
             /// Foundation reaped the child: its pid may already be another process's.
             var exited = false
+            /// cr-2c: the task reading the child; cancelled with the run's outcome (a binding may hang forever).
+            var task: Task<Void, Never>?
         }
         private let state = OSAllocatedUnfairLock(initialState: State())
         private let kill: Kill
@@ -106,25 +120,30 @@ public enum Sandbox {
         init(kill: @escaping Kill) { self.kill = kill }
         func exited() { state.withLock { $0.exited = true } }
         func wait(_ c: CheckedContinuation<Outcome, Never>) { state.withLock { $0.waiting = c } }
+        /// Keeps the drive task, or cancels it at once when the run is already over (an alarm that fired first).
+        func keep(_ t: Task<Void, Never>) {
+            if state.withLock({ s -> Bool in if s.over { return true }; s.task = t; return false }) { t.cancel() }
+        }
         /// Kills the child unless Foundation reaped it.
         func stop() { state.withLock { s in if !s.exited, let p = pid.withLock({ $0 }) { kill(p) } } }
         /// The run's outcome, once; `stop` first kills a child still running. A late call (the alarm after the end)
         /// does nothing: the child is gone or someone else's.
         func finish(_ o: Outcome, stop: Bool) {
-            let c: CheckedContinuation<Outcome, Never>? = state.withLock { s in
-                guard !s.over else { return nil }
+            let (c, t) = state.withLock { s -> (CheckedContinuation<Outcome, Never>?, Task<Void, Never>?) in
+                guard !s.over else { return (nil, nil) }
                 if stop, !s.exited, let p = pid.withLock({ $0 }) { kill(p) }
                 s.over = true
-                defer { s.waiting = nil }
-                return s.waiting
+                defer { s.waiting = nil; s.task = nil }
+                return (s.waiting, s.task)
             }
+            t?.cancel()
             c?.resume(returning: o)
         }
     }
 
     /// `readList` is internal: only a test widens it (the owner-only refusal needs a command off the list).
     static func run(code: String, specs: [CommandSpec], shepherd: Bool, executable: URL, limits: Limits, alarm: Alarm,
-                    kill: @escaping Kill, readList: Set<String>, binding: @escaping Binding) async -> Outcome {
+                    kill: @escaping Kill, readList: Set<String>, probe: Probe? = nil, binding: @escaping Binding) async -> Outcome {
         if let bad = specs.first(where: { !readList.contains($0.name) }) { return fail("internal: '\(bad.name)' is not on the read list") }
         let fns: [DtsGenerator.Function]
         do { fns = try DtsGenerator.functions(specs, shepherd: shepherd) } catch { return fail("internal: \(error)") }
@@ -146,21 +165,28 @@ public enum Sandbox {
         defer { child.stop(); withExtendedLifetime(p) {} }
         let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
         guard (try? writer.write(contentsOf: line(start))) != nil else { return fail("the sandbox did not start") }
-        let allowed = Set(fns.map(\.command))
+        let allowed = Set(fns.map(\.command)), replies = DispatchQueue(label: "collie.sandbox.replies")
         return await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
             child.wait(c)
             alarm(limits.seconds) { child.finish(fail(timeLimit(limits.seconds)), stop: true) }
-            // after a time limit this task only ends when its binding returns (the reply then fails on the dead pipe)
-            Task { child.finish(await drive(reader, writer, allowed: allowed, limits: limits, binding: binding), stop: false) }
+            // cr-2c: the outcome cancels this task (a hung binding is abandoned); then the parent's ends close, the
+            // writer behind any pending reply (the child is killed by then: a reply stuck on its pipe fails)
+            let task = Task {
+                child.finish(await drive(reader, writer, replies: replies, allowed: allowed, limits: limits, binding: binding), stop: false)
+                try? reader.close()
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in replies.async { try? writer.close(); done.resume() } }
+            }
+            child.keep(task)
+            probe?(task, [reader.fileDescriptor, writer.fileDescriptor])
         }
     }
 
     /// Reads the child's lines, each under its ceiling, and answers its calls. Replies go out on their own queue:
     /// reading never waits on a write (a child writing calls while we write a big reply would block both).
-    private static func drive(_ reader: FileHandle, _ writer: FileHandle, allowed: Set<String>, limits: Limits,
-                              binding: Binding) async -> Outcome {
+    private static func drive(_ reader: FileHandle, _ writer: FileHandle, replies: DispatchQueue, allowed: Set<String>,
+                              limits: Limits, binding: @escaping Binding) async -> Outcome {
         var calls = 0, text = [UInt8]()
-        let replies = DispatchQueue(label: "collie.sandbox.replies"), most = max(callLine, resultLine(limits.output))
+        let most = max(callLine, resultLine(limits.output))
         do {
             for try await byte in reader.bytes {
                 guard byte == 0x0A else {
@@ -179,6 +205,7 @@ public enum Sandbox {
                     var reply: [String: JSONValue] = ["id": c["id"] ?? .null]
                     do { reply["value"] = try await bind(c, allowed: allowed, binding: binding) }
                     catch { reply["error"] = .string((error as? Failure)?.message ?? "\(error)") }
+                    if Task.isCancelled { return fail("the run was stopped") }   // the outcome is already out
                     let data = line(JSONValue.object(reply))
                     replies.async { _ = try? writer.write(contentsOf: data) }   // a dead child: the write fails, no SIGPIPE
                 } else if case .object(let d)? = msg["done"] {
@@ -194,11 +221,35 @@ public enum Sandbox {
     }
 
     /// One call from the script: only a listed command, object arguments, `MCPSchema.refusal` first.
-    private static func bind(_ c: [String: JSONValue], allowed: Set<String>, binding: Binding) async throws -> JSONValue {
+    private static func bind(_ c: [String: JSONValue], allowed: Set<String>, binding: @escaping Binding) async throws -> JSONValue {
         guard case .string(let command)? = c["command"], allowed.contains(command) else { throw Failure("not a collie_run function") }
         guard case .object(let args)? = c["args"] else { throw Failure("invalidArgs: the arguments must be one object") }
         if let why = MCPSchema.refusal(command: command, args: args) { throw Failure("invalidArgs: " + why) }
-        return try await binding(command, args)
+        // cr-2c: the binding runs on its own task; cancelling the run stops waiting for it (and cancels it), so a
+        // daemon that never answers holds that task only, not the run's
+        let inner = Task { try await binding(command, args) }, race = Race()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<JSONValue, Error>) in
+                race.wait(c)
+                Task { race.end(await inner.result) }
+            }
+        } onCancel: { inner.cancel(); race.end(.failure(CancellationError())) }
+    }
+
+    /// The first result wins: the binding's or the cancellation's.
+    private final class Race: Sendable {
+        private let state = OSAllocatedUnfairLock<(c: CheckedContinuation<JSONValue, Error>?, r: Result<JSONValue, Error>?)>(initialState: (nil, nil))
+        func wait(_ c: CheckedContinuation<JSONValue, Error>) {
+            if let r = state.withLock({ s -> Result<JSONValue, Error>? in if let r = s.r { return r }; s.c = c; return nil }) { c.resume(with: r) }
+        }
+        func end(_ r: Result<JSONValue, Error>) {
+            state.withLock { s -> CheckedContinuation<JSONValue, Error>? in
+                guard s.r == nil else { return nil }
+                s.r = r
+                defer { s.c = nil }
+                return s.c
+            }?.resume(with: r)
+        }
     }
 
     static func timeLimit(_ s: Double) -> String { "time limit of \(String(format: "%g", s)) s exceeded; the script was stopped" }
@@ -225,6 +276,8 @@ public enum Sandbox {
     private static func send(_ data: Data) { out.withLock { try? FileHandle.standardOutput.write(contentsOf: data + Data("\n".utf8)) } }
     /// The watchdog's way out: it never waits on `out` (the main thread may hold it, blocked on a pipe nobody reads)
     /// nor on the pipe. The notice goes only if the lock is free and the pipe has room; `_exit` always.
+    /// ponytail (cr-2c): it sets O_NONBLOCK on the shared stdout and uses the static `encoder` from the timer's thread;
+    /// harmless today, `_exit` follows at once.
     private static func die(_ notice: String) -> Never {
         if out.try(), let data = try? encoder.encode(["fatal": notice]) {
             _ = fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK)
@@ -248,8 +301,10 @@ public enum Sandbox {
             return true
         }
         let log: @convention(block) (String) -> Void = { s.log($0) }
+        // cr-2c: a value over the output limit is cut and marked, as text; the logs stay
         let done: @convention(block) (String) -> Void = { json in
-            let value = (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
+            let value = json.utf8.count > s.limit ? .string(cap(json, s.limit))
+                : (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
             s.end = ["done": .object(["logs": .array(s.logs.map(JSONValue.string)), "value": value])]
         }
         let fail: @convention(block) (String) -> Void = { s.end = ["error": .string(cap($0, s.limit))] }
@@ -291,15 +346,12 @@ public enum Sandbox {
     /// Deadline, memory and parent checks on a timer queue (the main thread may be stuck in JavaScript); RLIMIT_CPU
     /// as the last stop.
     /// The memory ceiling is approximate: the footprint is sampled every `samplePeriod` ms, so one period of
-    /// allocation can pass it. RLIMIT_AS/RLIMIT_DATA are set as best effort only: on Darwin RLIMIT_AS is RLIMIT_RSS
-    /// and neither binds the mmap'd JavaScript heap, so the sample stays the real ceiling.
+    /// allocation can pass it. cr-2c: no RLIMIT_AS/RLIMIT_DATA: Darwin does not enforce them on the mmap'd JavaScript
+    /// heap, and if it ever did, `JSContext()` reserves far more address space than it uses and every run would fail.
     private static func watch(_ start: Start) {
         let cpu = rlim_t(start.seconds.rounded(.up)) + 1
         var rl = rlimit(rlim_cur: cpu, rlim_max: cpu + 1)
         _ = setrlimit(RLIMIT_CPU, &rl)
-        var mem = rlimit(rlim_cur: rlim_t(start.memory) * 2, rlim_max: rlim_t(start.memory) * 2)
-        _ = setrlimit(RLIMIT_AS, &mem)
-        _ = setrlimit(RLIMIT_DATA, &mem)
         let parent = getppid(), deadline = DispatchTime.now() + start.seconds, memory = start.memory
         let late = timeLimit(start.seconds - grace)
         let t = DispatchSource.makeTimerSource(queue: .global())
@@ -307,11 +359,15 @@ public enum Sandbox {
         t.setEventHandler {
             _ = t   // the handler keeps the source alive (never cancelled: the process ends)
             if getppid() != parent { _exit(4) }
-            let used = footprint()
-            if used > memory { die("memory limit of \(memory >> 20) MB exceeded (\(used >> 20) MB in use); the script was stopped") }
-            if DispatchTime.now() >= deadline { die(late) }
+            if let why = sample(used: footprint(), memory: memory, now: .now(), deadline: deadline, late: late) { die(why) }
         }
         t.resume()
+    }
+
+    /// One sample of the watchdog: why the child must stop now, if it must.
+    static func sample(used: UInt64, memory: UInt64, now: DispatchTime, deadline: DispatchTime, late: String) -> String? {
+        if used > memory { return "memory limit of \(memory >> 20) MB exceeded (\(used >> 20) MB in use); the script was stopped" }
+        return now >= deadline ? late : nil
     }
 
     private static func footprint() -> UInt64 {

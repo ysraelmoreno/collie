@@ -76,6 +76,21 @@ public enum DtsGenerator {
     }
 
     /// The declaration of one namespace; nil when it has no function.
+    /// cr-2c: `collie_api`'s answer: index, one namespace or a search over the specs this terminal sees. A malformed
+    /// external plug-in loses only its own function, said once per function (cr-2b).
+    public static func answer(namespace ns: String?, search q: String?, specs: [CommandSpec], shepherd: Bool,
+                              external: [String: String]) -> (text: String, isError: Bool) {
+        let catalog: Catalog
+        do { catalog = try self.catalog(specs, shepherd: shepherd, external: external) } catch { return ("internal: \(error)", true) }
+        let fs = catalog.functions, note = catalog.warnings.map { "// warning: \($0)\n" }.joined()
+        if let ns, !ns.isEmpty {
+            guard let d = namespace(ns, of: fs) else { return (note + "invalidArgs: no namespace '\(ns)'; call collie_api with no argument for the index", true) }
+            return (note + d, false)
+        }
+        if let q, !q.isEmpty { return (note + search(q, in: fs), false) }
+        return (note + index(of: fs), false)
+    }
+
     public static func namespace(_ ns: String, of fs: [Function]) -> String? {
         let mine = fs.filter { $0.namespace == ns }
         return mine.isEmpty ? nil : header + "declare const collie: {\n" + block(ns, mine) + "};\n"

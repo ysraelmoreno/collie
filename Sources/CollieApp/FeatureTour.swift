@@ -75,7 +75,7 @@ enum FeatureTour {
              how: "collie panel open browser", art: .browser, shortcut: Shortcut(label: tr("Abrir Navegador", "Open Browser"), action: .panel("browser")),
              panels: ["BrowserPanel"]),
         Card(id: "device", group: .paineis, title: tr("Dispositivo", "Device"),
-             text: tr("A tela de um emulador Android, de um simulador iOS ou de um aparelho, com toque e teclado, para o agente testar o app.", "The screen of an Android emulator, an iOS simulator or a physical device, with touch and keyboard, so the agent can test the app."),
+             text: tr("A tela de um emulador Android, de um simulador iOS ou de um aparelho, com toque e teclado, para o agente testar o app. O rodapé mostra o caminho do toque: embutido, axe, gRPC ou scrcpy.", "The screen of an Android emulator, an iOS simulator or a physical device, with touch and keyboard, so the agent can test the app. The footer shows the touch path: embutido (embedded), axe, gRPC or scrcpy."),
              how: "collie panel open device", art: .device, shortcut: Shortcut(label: tr("Abrir Dispositivo", "Open Device"), action: .panel("device")),
              panels: ["DevicePanel"]),
         Card(id: "network", group: .paineis, title: tr("Rede", "Network"),

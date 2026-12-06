@@ -205,10 +205,12 @@ import CollieProtocol
 
     @Test func pathCountsOnlyNoticesInARow() {
         var p = EmuScreenPath(unavailable: nil)
-        for _ in 1..<EmuScreenPath.maxFramesWithoutSurface { #expect(!p.bareFrame()) }
+        var moved = (1..<EmuScreenPath.maxFramesWithoutSurface).map { _ in p.bareFrame() }
         p.shown()
-        for _ in 1..<EmuScreenPath.maxFramesWithoutSurface { #expect(!p.bareFrame()) }
-        #expect(p.bareFrame() && !p.isEmbedded)
+        moved += (1..<EmuScreenPath.maxFramesWithoutSurface).map { _ in p.bareFrame() }
+        #expect(!moved.contains(true))
+        let last = p.bareFrame()
+        #expect(last && !p.isEmbedded)
         p.fail("later")
         #expect(p.reason == "no surface after \(EmuScreenPath.maxFramesWithoutSurface) frames")
         #expect(EmuScreenPath.isEmulator("emulator-5554") && !EmuScreenPath.isEmulator("emulator-x") && !EmuScreenPath.isEmulator("R58M"))

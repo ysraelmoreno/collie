@@ -56,3 +56,6 @@ forbid-closure CollieEmuScreenXPC GRPCCore
 forbid-import CollieRunKit AppKit
 forbid-import CollieRunKit SwiftUI
 forbid-import CollieRunKit Cocoa
+
+# cr-2: the sandbox reaches the daemon only through the binding the MCP server hands it: no client of its own.
+forbid-closure CollieRunKit CollieClient

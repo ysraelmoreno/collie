@@ -7,6 +7,7 @@ Names in quotes are labels of the app in Portuguese.
 ## [Unreleased]
 
 ### Added
+- **`collie_api` and `collie_run` (MCP, reads only):** `collie_api` gives Collie's commands as a typed TypeScript API on demand; `collie_run` runs an agent's JavaScript against a closed list of read commands (`memory.search/get/list`, `work.status/get/list`, `list`, `paddock.list`, `device.list`, `lot.list/board`, `card.list`, `events`), so several reads chain in one call. The script runs in a fresh JavaScriptCore context in a child process (no network, files, timers or environment), every call goes through the same daemon permissions as the tools, and a run stops at 20 s, 50 calls or 64 KB of output. Listed only in a Collie terminal.
 - **grpc-swift dependency** (grpc-swift-2, grpc-swift-nio-transport, grpc-swift-protobuf, swift-protobuf; only in `CollieEmulatorGrpc`): the Android emulator's screen and input over its own gRPC.
 
 ### Changed

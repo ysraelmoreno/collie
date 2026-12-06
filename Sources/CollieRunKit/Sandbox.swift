@@ -1,0 +1,261 @@
+import Foundation
+import Darwin
+import os
+import JavaScriptCore
+import CollieProtocol
+
+/// cr-2: `collie_run`'s sandbox. The script runs as the body of an `async` function in a fresh `JSContext`, **in a
+/// child process** (the hidden `collie __sandbox`): the public JavaScriptCore has no time limit, so an endless loop
+/// only ends by killing the process. The child has nothing but JavaScript's own globals, `console.log` and
+/// `collie.<namespace>.<fn>(args) -> Promise`; every call goes back to the parent as a JSON line and the parent runs it
+/// through `binding` (the MCP server's `Client.call`, same token) after `MCPSchema.refusal`. No other way to the daemon.
+///
+/// Lines, child -> parent: `{"call":{id,command,args}}`, `{"done":{logs,value}}`, `{"error":text}`, `{"fatal":text}`;
+/// parent -> child: the `Start`, then `{"id":n,"value":v}` or `{"id":n,"error":text}` per call.
+public enum Sandbox {
+    public struct Limits: Sendable {
+        /// Wall time of the whole run (`CursorMCPPolicy` cuts a call near 60 s: the caller passes the lower ceiling).
+        public var seconds: Double
+        public var calls: Int, output: Int
+        /// The child's physical footprint.
+        public var memory: UInt64
+        public init(seconds: Double = 20, calls: Int = 50, output: Int = 65_536, memory: UInt64 = 256 << 20) {
+            self.seconds = seconds; self.calls = calls; self.output = output; self.memory = memory
+        }
+    }
+    /// A binding's failure: its message is the script's exception, verbatim.
+    public struct Failure: Error, Equatable {
+        public let message: String
+        public init(_ message: String) { self.message = message }
+    }
+    public struct Outcome: Sendable, Equatable {
+        public let text: String, isError: Bool
+    }
+    public typealias Binding = @Sendable (_ command: String, _ args: [String: JSONValue]) async throws -> JSONValue
+    /// Calls `fire` once, `seconds` from now (tests inject their own).
+    public typealias Alarm = @Sendable (_ seconds: Double, _ fire: @escaping @Sendable () -> Void) -> Void
+
+    public static let childArgument = "__sandbox"
+    public static let truncated = "[collie: output truncated]"
+    /// The child's own deadline is the parent's plus this: it ends itself even when nobody kills it.
+    static let grace = 0.5
+    static let sourceURL = "collie-run.js"
+
+    public static let timer: Alarm = { seconds, fire in
+        let t = DispatchSource.makeTimerSource(queue: .global())
+        t.schedule(deadline: .now() + seconds)
+        t.setEventHandler { t.cancel(); fire() }   // the handler keeps the source alive until cancel
+        t.resume()
+    }
+
+    struct Start: Codable {
+        struct Fn: Codable { var ns: String, name: String, command: String }
+        var code: String, functions: [Fn], seconds: Double, memory: UInt64, output: Int
+    }
+
+    // MARK: parent
+
+    /// Runs `code` with `specs` as `collie.*` (the caller passes `ReadOnlyAPI.specs`). `executable` is `collie`.
+    public static func run(code: String, specs: [CommandSpec], shepherd: Bool = false, executable: URL,
+                           limits: Limits = Limits(), alarm: Alarm = timer, binding: @escaping Binding) async -> Outcome {
+        let fns: [DtsGenerator.Function]
+        do { fns = try DtsGenerator.functions(specs, shepherd: shepherd) } catch { return fail("internal: \(error)") }
+        let start = Start(code: code, functions: fns.map { .init(ns: $0.namespace, name: $0.name, command: $0.command) },
+                          seconds: limits.seconds + grace, memory: limits.memory, output: limits.output)
+        let p = Process(), input = Pipe(), output = Pipe()
+        p.executableURL = executable
+        p.arguments = [childArgument]
+        p.environment = [:]   // no COLLIE_TOKEN or anything else in the child
+        p.standardInput = input; p.standardOutput = output; p.standardError = FileHandle.nullDevice
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)   // a dead child is an error, not our SIGPIPE
+        do { try p.run() } catch { return fail("the sandbox did not start: \(error)") }
+        let pid = p.processIdentifier
+        defer { kill(pid, SIGKILL); withExtendedLifetime(p) {} }
+        let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
+        guard (try? writer.write(contentsOf: line(start))) != nil else { return fail("the sandbox did not start") }
+        let allowed = Set(fns.map(\.command))
+        return await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
+            let once = OSAllocatedUnfairLock<CheckedContinuation<Outcome, Never>?>(initialState: c)
+            let finish: @Sendable (Outcome) -> Void = { o in once.withLock { $0?.resume(returning: o); $0 = nil } }
+            alarm(limits.seconds) { kill(pid, SIGKILL); finish(fail(timeLimit(limits.seconds))) }
+            // after a time limit this task only ends when its binding returns (the reply then fails on the dead pipe)
+            Task { finish(await drive(reader, writer, allowed: allowed, limits: limits, binding: binding)) }
+        }
+    }
+
+    private static func drive(_ reader: FileHandle, _ writer: FileHandle, allowed: Set<String>, limits: Limits,
+                              binding: Binding) async -> Outcome {
+        var calls = 0
+        do {
+            for try await text in reader.bytes.lines {
+                guard let msg = try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8)) else {
+                    return fail("the sandbox sent a bad line")
+                }
+                if case .object(let c)? = msg["call"] {
+                    calls += 1
+                    guard calls <= limits.calls else { return fail("more than \(limits.calls) collie calls in one run; split the work") }
+                    var reply: [String: JSONValue] = ["id": c["id"] ?? .null]
+                    do { reply["value"] = try await bind(c, allowed: allowed, binding: binding) }
+                    catch { reply["error"] = .string((error as? Failure)?.message ?? "\(error)") }
+                    try writer.write(contentsOf: line(JSONValue.object(reply)))
+                } else if case .object(let d)? = msg["done"] {
+                    var o = d
+                    o["calls"] = .number(Double(calls))
+                    return Outcome(text: cap((try? String(decoding: encoder.encode(JSONValue.object(o)), as: UTF8.self)) ?? "null", limits.output), isError: false)
+                } else if case .string(let e)? = msg["error"] ?? msg["fatal"] {
+                    return fail(cap(e, limits.output))
+                }
+            }
+        } catch {}
+        return fail("the sandbox ended without an answer")
+    }
+
+    /// One call from the script: only a listed command, object arguments, `MCPSchema.refusal` first.
+    private static func bind(_ c: [String: JSONValue], allowed: Set<String>, binding: Binding) async throws -> JSONValue {
+        guard case .string(let command)? = c["command"], allowed.contains(command) else { throw Failure("not a collie_run function") }
+        guard case .object(let args)? = c["args"] else { throw Failure("invalidArgs: the arguments must be one object") }
+        if let why = MCPSchema.refusal(command: command, args: args) { throw Failure("invalidArgs: " + why) }
+        return try await binding(command, args)
+    }
+
+    static func timeLimit(_ s: Double) -> String { "time limit of \(String(format: "%g", s)) s exceeded; the script was stopped" }
+    private static func fail(_ text: String) -> Outcome { Outcome(text: "collie_run: " + text, isError: true) }
+    private static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return e }()
+    private static func line<T: Encodable>(_ v: T) -> Data { ((try? encoder.encode(v)) ?? Data("null".utf8)) + Data("\n".utf8) }
+    static func cap(_ s: String, _ limit: Int) -> String {
+        s.utf8.count <= limit ? s : String(decoding: s.utf8.prefix(limit), as: UTF8.self) + "\n" + truncated
+    }
+
+    // MARK: child
+
+    private final class State {
+        var logs: [String] = [], bytes = 0, cut = false, end: [String: JSONValue]?
+        let limit: Int
+        init(limit: Int) { self.limit = limit }
+        func log(_ s: String) {
+            guard !cut else { return }
+            bytes += s.utf8.count
+            if bytes > limit { cut = true; logs.append(Sandbox.truncated) } else { logs.append(s) }
+        }
+    }
+    private static let out = NSLock()
+    private static func send(_ data: Data) { out.withLock { try? FileHandle.standardOutput.write(contentsOf: data + Data("\n".utf8)) } }
+
+    /// `collie __sandbox`: one run. Ends itself at its deadline, past its memory, or when its parent is gone (a killed
+    /// `collie mcp` must not leave an orphan spinning in `while(true){}`).
+    public static func child() -> Int32 {
+        guard let first = readLine(), let start = try? JSONDecoder().decode(Start.self, from: Data(first.utf8)),
+              let ctx = JSContext() else { return 2 }
+        watch(start)
+        let s = State(limit: start.output)
+        let sendLine: @convention(block) (String) -> Void = { send(Data($0.utf8)) }
+        let log: @convention(block) (String) -> Void = { s.log($0) }
+        let done: @convention(block) (String) -> Void = { json in
+            let value = (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
+            s.end = ["done": .object(["logs": .array(s.logs.map(JSONValue.string)), "value": value])]
+        }
+        let fail: @convention(block) (String) -> Void = { s.end = ["error": .string($0)] }
+        let fns = start.functions.map { ["ns": $0.ns, "name": $0.name, "command": $0.command] }
+        let blocks: [Any] = [sendLine, log, done, fail].map { unsafeBitCast($0, to: AnyObject.self) }
+        guard let api = ctx.evaluateScript(prelude)?.call(withArguments: blocks + [fns, sourceURL]), ctx.exception == nil else {
+            return finish(["error": .string("internal: the sandbox did not start")])
+        }
+        let p = ctx.evaluateScript("(async () => {\n" + start.code + "\n})()", withSourceURL: URL(string: sourceURL))
+        if let e = ctx.exception {
+            let line = e.forProperty("line").flatMap { $0.isNumber ? " (line \(Int($0.toInt32()) - 1))" : nil } ?? ""
+            return finish(["error": .string((e.toString() ?? "error") + line)])
+        }
+        api.invokeMethod("finish", withArguments: [(p ?? JSValue(undefinedIn: ctx)) as Any])
+        while s.end == nil {
+            guard api.invokeMethod("waiting", withArguments: [])?.toInt32() ?? 0 > 0 else {
+                s.end = ["error": .string("the script waits on something that never settles (no collie call is pending)")]
+                break
+            }
+            guard let reply = readLine() else { return 0 }   // the parent is gone
+            api.invokeMethod("settle", withArguments: [reply])
+        }
+        return finish(s.end ?? [:])
+    }
+
+    private static func finish(_ o: [String: JSONValue]) -> Int32 { send((try? encoder.encode(o)) ?? Data("{}".utf8)); return 0 }
+
+    /// Deadline, memory and parent checks on a timer queue (the main thread may be stuck in JavaScript); RLIMIT_CPU
+    /// as the last stop.
+    private static func watch(_ start: Start) {
+        let cpu = rlim_t(start.seconds.rounded(.up)) + 1
+        var rl = rlimit(rlim_cur: cpu, rlim_max: cpu + 1)
+        _ = setrlimit(RLIMIT_CPU, &rl)
+        let parent = getppid(), deadline = DispatchTime.now() + start.seconds, memory = start.memory
+        let late = timeLimit(start.seconds - grace)
+        let t = DispatchSource.makeTimerSource(queue: .global())
+        t.schedule(deadline: .now(), repeating: .milliseconds(50))
+        t.setEventHandler {
+            _ = t   // the handler keeps the source alive (never cancelled: the process ends)
+            if getppid() != parent { _exit(4) }
+            if footprint() > memory {
+                send((try? encoder.encode(["fatal": "memory limit of \(memory >> 20) MB exceeded; the script was stopped"])) ?? Data())
+                _exit(3)
+            }
+            if DispatchTime.now() >= deadline {
+                send((try? encoder.encode(["fatal": late])) ?? Data())
+                _exit(3)
+            }
+        }
+        t.resume()
+    }
+
+    private static func footprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    /// Builds `collie` and `console` from the natives and returns the run's controls; the natives stay in this closure.
+    /// Errors raised here carry no `sourceURL`, so only the script's own get a line.
+    private static let prelude = #"""
+    (function (send, log, done, fail, fns, url) {
+      const parse = JSON.parse, stringify = JSON.stringify, pending = new Map();
+      let next = 0;
+      const call = (command, args) => new Promise((resolve, reject) => {
+        const id = ++next;
+        pending.set(id, [resolve, reject]);
+        send(stringify({ call: { id, command, args: args === undefined ? {} : args } }));
+      });
+      const show = x => {
+        if (typeof x === 'string') return x;
+        try { const s = stringify(x); return s === undefined ? String(x) : s; } catch (e) { return String(x); }
+      };
+      const describe = e => {
+        const at = e !== null && typeof e === 'object' && e.sourceURL === url && typeof e.line === 'number' ? ' (line ' + (e.line - 1) + ')' : '';
+        let text;
+        try { text = String(e); } catch (x) { text = 'uncaught exception'; }
+        return text + at;
+      };
+      const c = {};
+      for (const f of fns) {
+        const fn = args => call(f.command, args);
+        if (f.name === '') c[f.ns] = fn; else (c[f.ns] = c[f.ns] || {})[f.name] = fn;
+      }
+      for (const k of Object.keys(c)) Object.freeze(c[k]);
+      globalThis.collie = Object.freeze(c);
+      globalThis.console = Object.freeze({ log: (...a) => log(a.map(show).join(' ')) });
+      return {
+        finish: p => { Promise.resolve(p).then(v => {
+          let s;
+          try { s = stringify(v); } catch (e) { fail('the return value is not JSON: ' + String(e)); return; }
+          done(s === undefined ? 'null' : s);
+        }, e => fail(describe(e))); },
+        settle: line => {
+          const r = parse(line), p = pending.get(r.id);
+          if (!p) return;
+          pending.delete(r.id);
+          if ('error' in r) p[1](new Error(r.error)); else p[0](r.value);
+        },
+        waiting: () => pending.size,
+      };
+    })
+    """#
+}

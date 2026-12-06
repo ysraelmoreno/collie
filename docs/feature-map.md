@@ -537,6 +537,10 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 - **API tipada (cr-1):** a ferramenta MCP `collie_api` (sempre listada) dá os comandos como TypeScript
   (`collie.work.taskAdd(args): Promise<any>`): sem argumento o índice por namespace, `namespace` a declaração, `search`
   a busca. Gerador puro `DtsGenerator` em `Sources/CollieRunKit/`; teste `CollieRunDtsTests` e `MCPTests/mcpCollieApi`.
+- **Script de leitura (cr-2):** a ferramenta MCP `collie_run` (só com `COLLIE_TOKEN`) roda JavaScript contra
+  `collie.<namespace>.<fn>(args)` da lista fechada `ReadOnlyAPI`, num `JSContext` novo dentro do filho oculto
+  `collie __sandbox` (`Sandbox` em `Sources/CollieRunKit/`); cada chamada volta ao pai e vai por `Client.call` depois de
+  `MCPSchema.refusal`. Limites: 20 s, 50 chamadas, 64 KB, memória do filho. Teste `CollieRunSandboxTests`.
 
 | Grupo | Para que serve | Superfície ligada |
 | --- | --- | --- |

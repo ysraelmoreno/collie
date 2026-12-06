@@ -90,15 +90,19 @@ import CollieSimScreenKit
     @Test func pathFallsBackWithoutSurfaceOrOnFailure() {
         var p = SimScreenPath(serviceAvailable: true)
         #expect(p.isEmbedded && !p.wantsDaemonVideo && p.transport == "iosurface")
-        for _ in 1..<SimScreenPath.maxFramesWithoutSurface { #expect(!p.on(.frame)) }
-        #expect(p.on(.frame) && p.wantsDaemonVideo && p.transport == "axe")
+        var moved = (1..<SimScreenPath.maxFramesWithoutSurface).map { _ in p.on(.frame) }
+        #expect(!moved.contains(true))
+        let last = p.on(.frame)
+        #expect(last && p.wantsDaemonVideo && p.transport == "axe")
 
         var q = SimScreenPath(serviceAvailable: true)
-        #expect(!q.on(.surface))
-        for _ in 0..<100 { #expect(!q.on(.frame)) }
+        moved = [q.on(.surface)] + (0..<100).map { _ in q.on(.frame) }
+        #expect(!moved.contains(true))
         #expect(q.isEmbedded)
-        #expect(q.on(.failed("CollieSimScreen.xpc stopped")) && q.mode == .stream(reason: "CollieSimScreen.xpc stopped"))
-        #expect(!q.on(.surface) && !q.isEmbedded)   // once on the stream, for the panel's life
+        let failed = q.on(.failed("CollieSimScreen.xpc stopped"))
+        #expect(failed && q.mode == .stream(reason: "CollieSimScreen.xpc stopped"))
+        let again = q.on(.surface)
+        #expect(!again && !q.isEmbedded)   // once on the stream, for the panel's life
 
         #expect(SimScreenPath(serviceAvailable: false).mode == .stream(reason: SimScreenPath.missing))
     }

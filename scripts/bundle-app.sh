@@ -11,7 +11,11 @@ else SIGN="-"; echo "warning: no \"$ID\" signing identity (run scripts/make-sign
 # COLLIE_TIMESTAMP=1 (scripts/release.sh): secure timestamp, required by notarization; off by default (needs network)
 TS=(); [ "${COLLIE_TIMESTAMP:-}" = 1 ] && TS=(--timestamp)
 # one --product per invocation: repeated flags build only the last
-for p in CollieApp collied collie collie-ctty collie-simhid CollieSimScreen CollieEmuScreen; do swift build -c release --product "$p"; done
+# Dependencies at our deployment target too (Package.swift platforms): SwiftPM builds them at their own (gRPC's: macOS 11), and
+# then the stdlib's inlined generics they and we both emit (e.g. Clock.sleep(for:)) differ under one weak symbol; the linker mixed
+# one module's body with another's async context size, and collied aborted in swift_task_dealloc on every Task.sleep.
+TARGET=(-Xswiftc -target -Xswiftc "$(uname -m)-apple-macosx15.0")
+for p in CollieApp collied collie collie-ctty collie-simhid CollieSimScreen CollieEmuScreen; do swift build -c release "${TARGET[@]}" --product "$p"; done
 BIN="$(swift build -c release --show-bin-path)"
 APP=build/Collie.app
 rm -rf "$APP"
@@ -86,6 +90,15 @@ for x in "$SPK"/XPCServices/*.xpc "$SPK/Updater.app" "$SPK/Autoupdate"; do
 done
 codesign --force -s "$SIGN" --options runtime ${TS[@]+"${TS[@]}"} "$APP/Contents/Frameworks/Sparkle.framework"
 codesign --force --deep -s "$SIGN" --options runtime ${TS[@]+"${TS[@]}"} "$APP"
+# Local/ad-hoc identities have no Team ID: hardened runtime's library validation then refuses Sparkle.framework at launch
+# ("mapping process and mapped file (non-platform) have different Team IDs"). Developer ID shares one team: untouched.
+if [[ "$SIGN" != "Developer ID Application:"* ]]; then
+  ENT="$(mktemp)"; trap 'rm -f "$ENT"' EXIT
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+    '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' > "$ENT"
+  codesign --force -s "$SIGN" --options runtime --entitlements "$ENT" ${TS[@]+"${TS[@]}"} "$APP"
+fi
 codesign -v "$APP"
 echo "ok: $APP"
 echo "Instalar: copie $APP para /Applications antes do primeiro uso (collied iniciado pelo launchd a partir de ~/Documents, ~/Desktop ou ~/Downloads trava no TCC)."

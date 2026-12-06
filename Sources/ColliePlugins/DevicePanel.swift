@@ -139,7 +139,9 @@ private final class FrameSlot: @unchecked Sendable {
     /// `embedded`: the iOS screen service (nil = the daemon's stream from the start).
     init(panel: Panel, host: PanelHostContext, embedded: EmbeddedScreen?,
          after: @escaping @MainActor (Duration, @escaping @MainActor () -> Void) -> Void = { d, body in
-             Task { @MainActor in try? await Task.sleep(for: d); body() }
+             // a deadline is a time by nature (nothing to wait on when the service hangs): a one-shot run-loop timer
+             let secs = Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+             Timer.scheduledTimer(withTimeInterval: secs, repeats: false) { _ in MainActor.assumeIsolated { body() } }
          }) {
         self.panel = panel; self.host = host; self.after = after
         ios = panel.state["platform"] == .string("ios")

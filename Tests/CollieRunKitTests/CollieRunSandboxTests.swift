@@ -25,10 +25,10 @@ private final class Calls: Sendable {
 private let readOnly = ReadOnlyAPI.specs(Commands.all, shepherd: false)
 private let never: Sandbox.Alarm = { _, _ in }
 
-private func run(_ code: String, specs: [CommandSpec] = readOnly, limits: Sandbox.Limits = .init(), alarm: @escaping Sandbox.Alarm = never,
+private func run(_ code: String, specs: [CommandSpec] = readOnly, shepherd: Bool = false, limits: Sandbox.Limits = .init(), alarm: @escaping Sandbox.Alarm = never,
                  calls: Calls = Calls(),
                  answer: @escaping @Sendable (String, [String: JSONValue]) throws -> JSONValue = { _, _ in .null }) async -> Sandbox.Outcome {
-    await Sandbox.run(code: code, specs: specs, executable: collie, limits: limits, alarm: alarm) { c, a in
+    await Sandbox.run(code: code, specs: specs, shepherd: shepherd, executable: collie, limits: limits, alarm: alarm) { c, a in
         calls.add(c, a)
         return try answer(c, a)
     }
@@ -55,7 +55,7 @@ private func value(_ o: Sandbox.Outcome) -> Any? {
     @Test func forbiddenGlobalsAreUndefined() async {
         let names = ["fetch", "XMLHttpRequest", "WebSocket", "require", "module", "exports", "process", "setTimeout", "setInterval",
                      "setImmediate", "importScripts", "Deno", "Bun", "print", "readFile", "load", "os", "std", "$vm"]
-        let o = await run("return \(names.map { "'\($0)'" }).map(n => n + ':' + typeof globalThis[n])")
+        let o = await run("return \(names).map(n => n + ':' + typeof globalThis[n])")
         #expect(value(o) as? [String] == names.map { $0 + ":undefined" }, "\(o)")
     }
 
@@ -76,8 +76,8 @@ private func value(_ o: Sandbox.Outcome) -> Any? {
 
     @Test func ownerOnlyRefusalComesBeforeTheBinding() async {
         let calls = Calls()
-        let o = await run("try { await collie.paddock.create({ name: 'x', factory: 'y' }) } catch (e) { return e.message }",
-                          specs: Commands.all.filter { $0.name == "paddock.create" }, calls: calls)
+        let o = await run("try { await collie.paddock.create({ name: 'x', factory: true }) } catch (e) { return e.message }",
+                          specs: Commands.all.filter { $0.name == "paddock.create" }, shepherd: true, calls: calls)   // Shepherd-only
         #expect((value(o) as? String)?.contains("owner's alone") == true, "\(o)")
         #expect(calls.commands.isEmpty)
     }

@@ -90,7 +90,7 @@ actor DeviceService {
     /// The `adb shell wm density` output of a serial (nil: failed); nil here: the real adb.
     private let wmDensity: (@Sendable (String) async -> String?)?
     /// The clock of the density backoff (injected by tests).
-    private let now: @Sendable () -> ContinuousClock.Instant
+    let now: @Sendable () -> ContinuousClock.Instant
 
     private let scrcpyServer: URL?
     /// How long a session outlives its last viewer.
@@ -139,7 +139,7 @@ actor DeviceService {
         self.xcrun = xcrun; self.axe = axe; self.crashReports = crashReports; self.logCap = logCap
         self.scrcpyServer = scrcpyServer; self.grace = grace; self.helperApk = helperApk
         self.simHID = simHID ?? simhid.map { exe in
-            { [runDir] udid, size, gone in
+            { @Sendable [runDir] udid, size, gone in
                 try? SimHIDProcess(executable: exe, udid: udid, width: Double(size.width), height: Double(size.height), runDir: runDir, onGone: gone)
             }
         }

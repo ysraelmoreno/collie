@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks of the collie-run slices (docs/superpowers/specs/collie-run/cr-*.md): scripts/check-collie-run.sh cr-1|cr-2|cr-2b
+# Checks of the collie-run slices (docs/superpowers/specs/collie-run/cr-*.md): scripts/check-collie-run.sh cr-1|cr-2|cr-2b|cr-2c
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="${1:?cr-1|cr-2|cr-2b}"
+ID="${1:?cr-1|cr-2|cr-2b|cr-2c}"
 suite() { grep -rq "struct $1" Tests || { echo "falta a suíte $1 (spec ${ID})" >&2; exit 1; }; }
 swift_min() {
   local min=$1; shift
@@ -20,5 +20,7 @@ case "$ID" in
         swift_min 14 --filter CollieRunSandboxTests --filter CollieRunDtsTests ;;
   cr-2b) suite CollieRunHardeningTests
         swift_min 10 --filter CollieRunHardeningTests --filter CollieRunSandboxTests --filter CollieRunDtsTests ;;
+  cr-2c) suite CollieRunCleanupTests
+        swift_min 15 --filter CollieRunCleanupTests --filter CollieRunHardeningTests ;;
   *) echo "tarefa desconhecida: $ID" >&2; exit 2 ;;
 esac

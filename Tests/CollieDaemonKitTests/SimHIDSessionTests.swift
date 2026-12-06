@@ -100,13 +100,18 @@ private func helper(_ mode: String, clock: HIDDeadlineClock, onGone: @escaping @
 
 /// A started session (`video: false`: no stream) with `link` as its helper, a viewer, and its `axe` log.
 private func session(_ link: (any SimHIDLink)?, tried: Bool = true) async throws -> (SimSession, Recorder, AxeLog) {
+    try await session(launch: tried ? { _ in link } : nil)
+}
+
+/// Same, the helper made by `launch` with the session's `onGone`.
+private func session(launch: (@Sendable (@escaping @Sendable () -> Void) -> (any SimHIDLink)?)?) async throws -> (SimSession, Recorder, AxeLog) {
     let log = AxeLog(), viewer = Recorder()
-    let launch: @Sendable (CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)? = { _, _ in link }
-    let s = SimSession(panel: UUID(), udid: "U", video: false, hid: tried ? launch : nil, runAxe: { await log.run($0, $1) },
-                       onEnd: { _ in })
+    var hid: (@Sendable (CGSize, @escaping @Sendable () -> Void) -> (any SimHIDLink)?)?
+    if let launch { hid = { _, gone in launch(gone) } }
+    let s = SimSession(panel: UUID(), udid: "U", video: false, hid: hid, runAxe: { await log.run($0, $1) }, onEnd: { _ in })
     _ = s.join(viewer)
     await s.start(sim: tools, runDir: try runDir())
-    if link != nil { #expect(await waitFor(5) { !viewer.transports.isEmpty }, "the helper's path is announced") }
+    if launch != nil { #expect(await waitFor(5) { !viewer.transports.isEmpty }, "the helper's path is announced") }
     return (s, viewer, log)
 }
 
@@ -179,8 +184,7 @@ struct SimHIDSessionTests {
     /// (b) through the session: ready, then the helper exits: the panel goes to axe and so does the next input.
     @Test func helperExitAfterReadyGoesToAxe() async throws {
         let clock = HIDDeadlineClock(); defer { clock.fire() }
-        let p = try helper("readyexit", clock: clock)
-        let (s, viewer, log) = try await session(p)
+        let (s, viewer, log) = try await session(launch: { gone in try? helper("readyexit", clock: clock, onGone: gone) })
         defer { s.end("ended", nil) }
         #expect(await waitFor(5) { viewer.transports.last == "axe" }, "\(viewer.transports)")
         send(s, .key(4)); await s.inputsDone()

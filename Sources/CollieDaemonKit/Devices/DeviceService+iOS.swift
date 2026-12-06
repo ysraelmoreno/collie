@@ -54,25 +54,27 @@ extension DeviceService {
         let gone = UUID(), at = now()
         guard let link = make(udid, size, { Task { await self.agentHIDGone(udid, gone) } }) else { return nil }
         agentHID[udid] = AgentHID(id: gone, link: link, usedAt: at)
+        syncPoller()   // its idle time is checked per tick, panel or not
         let ok = await link.ready()
         guard agentHID[udid]?.id == gone else { link.terminate(); return nil }   // reaped or gone meanwhile
-        guard ok else { agentHID[udid] = nil; return nil }
+        guard ok else { agentHID[udid] = nil; link.terminate(); syncPoller(); return nil }
         agentHID[udid]?.ready = true
         return link
     }
 
     /// The agent's helper `id` for `udid` exited.
     func agentHIDGone(_ udid: String, _ id: UUID) {
-        if agentHID[udid]?.id == id { agentHID[udid] = nil }
+        if agentHID[udid]?.id == id { agentHID[udid] = nil; syncPoller() }
     }
 
-    /// Stops agent helpers unused for `agentHIDIdle`, or whose simulator no panel shows any more.
+    /// Stops agent helpers unused for `agentHIDIdle` (run by the poller, which `syncPoller` keeps while one is left).
     func reapAgentHID() {
-        let t = now(), shown = Set(watchedIOS.values)
-        for (u, a) in agentHID where t - a.usedAt >= Self.agentHIDIdle || !shown.contains(u) {
+        let t = now()
+        for (u, a) in agentHID where t - a.usedAt >= Self.agentHIDIdle {
             agentHID[u] = nil
             a.link.terminate()
         }
+        syncPoller()
     }
 
     /// One agent input: by the helper when one is ready (`hidLink`), else by `axe` with `axeArgs`. A helper that fails
@@ -84,7 +86,7 @@ extension DeviceService {
             for e in events where ok { ok = await link.send(e) }
             if ok { return .object([:]) }
             link.terminate()
-            if let a = agentHID[udid], a.link === link { agentHID[udid] = nil }
+            if let a = agentHID[udid], a.link === link { agentHID[udid] = nil; syncPoller() }
         }
         try await axe(axeArgs)
         return .object([:])

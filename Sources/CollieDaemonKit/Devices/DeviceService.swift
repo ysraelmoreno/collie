@@ -56,7 +56,9 @@ actor DeviceService {
     /// Watched panels → their serial; the last seen online state per watched serial (nil: not polled yet).
     private var watched: [UUID: String] = [:]
     private var online: [String: Bool] = [:]
-    private var poller: Task<Void, Never>?
+    var poller: Task<Void, Never>?
+    /// The poller's wait between ticks (tests: one tick per call they release).
+    private let pause: @Sendable (Duration) async -> Void
     /// iOS Simulator panels → UDID; last seen booted state per UDID; crash reports seen (oldest first, ≤ 1000); when watching began.
     var watchedIOS: [UUID: String] = [:]
     private var booted: [String: Bool] = [:]
@@ -130,6 +132,7 @@ actor DeviceService {
          helperApk: @escaping @Sendable () -> URL? = { nil }, simhid: URL? = nil, simHID: SimHIDFactory? = nil,
          ocr: (any OCRProvider)? = nil, ocrLanguages: [String] = VisionOCR.defaultLanguages,
          wmDensity: (@Sendable (String) async -> String?)? = nil, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+         pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
          emulatorDirs: [URL] = [],
          emulatorLink: @escaping @Sendable (EmulatorEndpoint) throws -> any EmulatorLink = { try EmulatorGrpcLink.local(port: $0.port, token: $0.token) },
          emit: @escaping @Sendable (UUID, String, JSONValue) async -> Void) {
@@ -144,7 +147,7 @@ actor DeviceService {
             }
         }
         self.ocr = ocr; self.ocrLanguages = ocrLanguages
-        self.wmDensity = wmDensity; self.now = now
+        self.wmDensity = wmDensity; self.now = now; self.pause = pause
     }
 
     var screens: URL { root.appendingPathComponent("screens") }
@@ -899,6 +902,7 @@ actor DeviceService {
             if video { (cur as? SimSession)?.wantVideo() }
         } else if panel.state["platform"] == .string("ios") {
             let hid = simHID.map { make in { @Sendable size, gone in make(serial, size, gone) } }
+            if let a = agentHID.removeValue(forKey: serial) { a.link.terminate() }   // one HID client per simulator: the panel's
             let sim = SimSession(panel: panel.id, udid: serial, video: video, hid: hid, onEnd: { s in Task { await self.ended(s) } })
             s = sim
             sessions[panel.id] = sim
@@ -1027,11 +1031,23 @@ actor DeviceService {
         let wanted = Set(watched.values)
         for s in crash.keys where !wanted.contains(s) { endCrash(s) }
         online = online.filter { wanted.contains($0.key) }
-        if wanted.isEmpty && udids.isEmpty {
+        syncPoller()
+    }
+
+    /// Polls while a panel is watched or an agent helper waits out its idle time (de-4: with no panel, nothing else
+    /// stops it); cancelled when neither is left.
+    func syncPoller() {
+        if watched.isEmpty && watchedIOS.isEmpty && agentHID.isEmpty {
             poller?.cancel(); poller = nil
         } else if poller == nil {
-            let interval = pollInterval
-            poller = Task { while !Task.isCancelled { await self.poll(); try? await Task.sleep(for: interval) } }
+            let interval = pollInterval, pause = pause
+            poller = Task {
+                while !Task.isCancelled {
+                    await self.poll()
+                    guard !Task.isCancelled else { break }
+                    await pause(interval)
+                }
+            }
         }
     }
 
@@ -1184,7 +1200,8 @@ actor DeviceService {
         flowGen.bumpAll()   // c3: not zeroed: reads in flight stay stale
         watched = [:]; online = [:]; watchedIOS = [:]; booted = [:]
         poller?.cancel(); poller = nil
-        reapAgentHID()
+        let agents = agentHID.values; agentHID = [:]
+        agents.forEach { $0.link.terminate() }
         let live = Array(sessions.values); sessions = [:]
         idle.values.forEach { $0.cancel() }; idle = [:]
         for s in live { s.end("ended", "Collie is shutting down") }

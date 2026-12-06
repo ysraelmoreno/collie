@@ -22,7 +22,13 @@ private final class FakeHID: SimHIDLink, @unchecked Sendable {
     private var sent: [SimHIDEvent] = []
     private var dead = false
     private let readyOK: Bool, failAt: Int?
-    init(ready: Bool = true, failAt: Int? = nil) { readyOK = ready; self.failAt = failAt }
+    private let ended: AsyncStream<Void>, endedC: AsyncStream<Void>.Continuation
+    init(ready: Bool = true, failAt: Int? = nil) {
+        readyOK = ready; self.failAt = failAt
+        (ended, endedC) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+    }
+    /// Returns once `terminate` was called (false: cancelled first).
+    func terminatedEvent() async -> Bool { for await _ in ended { return true }; return false }
     var events: [SimHIDEvent] { lock.withLock { sent } }
     var terminated: Bool { lock.withLock { dead } }
     func ready() async -> Bool { readyOK }
@@ -33,7 +39,7 @@ private final class FakeHID: SimHIDLink, @unchecked Sendable {
             return sent.count - 1 != failAt
         }
     }
-    func terminate() { lock.withLock { dead = true } }
+    func terminate() { lock.withLock { dead = true }; endedC.yield() }
 }
 
 /// The helpers a `DeviceService` launched (its `simHID`), each made by `make`.
@@ -52,12 +58,54 @@ private final class TestClock: Sendable {
     func advance(_ d: Duration) { t.withLock { $0 += d } }
 }
 
+/// The poller's pause: each tick waits for `tick()` (a tick released early is kept), and `paused` hears each wait.
+private final class Ticks: Sendable {
+    private let state = Mutex<(credit: Int, waiting: CheckedContinuation<Void, Never>?)>((0, nil))
+    private let paused: AsyncStream<Void>, pausedC: AsyncStream<Void>.Continuation
+    init() { (paused, pausedC) = AsyncStream.makeStream(of: Void.self) }
+    var pause: @Sendable (Duration) async -> Void {
+        { [self] _ in
+            pausedC.yield()
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let go = state.withLock { s -> Bool in
+                    if s.credit > 0 { s.credit -= 1; return true }
+                    s.waiting = c; return false
+                }
+                if go { c.resume() }
+            }
+        }
+    }
+    func tick() {
+        let c = state.withLock { s -> CheckedContinuation<Void, Never>? in
+            if let w = s.waiting { s.waiting = nil; return w }
+            s.credit += 1; return nil
+        }
+        c?.resume()
+    }
+    /// Returns once the poller finished a poll and waits for its next tick (false: cancelled first).
+    func nextPause() async -> Bool { for await _ in paused { return true }; return false }
+}
+
+/// `op`'s result, or nil and an issue naming `what` if it has not come after `limit` yields: a deadline with no clock
+/// and no sleep. `op` must end on cancellation (an `AsyncStream` wait does).
+private func bounded<T: Sendable>(_ what: String, limit: Int = 1_000_000, _ op: @escaping @Sendable () async -> T) async -> T? {
+    await withTaskGroup(of: T?.self) { g in
+        g.addTask { await op() }
+        g.addTask { for _ in 0..<limit { await Task.yield() }; return nil }
+        let first = await g.next() ?? nil
+        g.cancelAll()
+        if first == nil { Issue.record("never came: \(what)") }
+        return first
+    }
+}
+
 /// A `DeviceService` on xcrun/axe/adb scripts that log to the test's dir (`simctl list` shows `udid` booted; `adb
 /// devices -l` shows an emulator and a physical device).
 private struct Rig {
     let dir = URL(fileURLWithPath: "/tmp/collie-de4-\(UUID().uuidString.prefix(8))")
     let svc: DeviceService
     let clock = TestClock()
+    let ticks = Ticks()
     let ios = Panel(id: UUID(), name: "i", pluginId: "device", placement: .canvas, state: ["serial": .string(udid), "platform": .string("ios")])
 
     init(hid: SimHIDFactory?) throws {
@@ -89,7 +137,7 @@ private struct Rig {
         for f in [xcrun, axe, adb] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path) }
         let dir = dir
         svc = DeviceService(root: dir, runDir: dir, adb: { adb }, xcrun: xcrun, axe: { axe }, crashReports: dir.appendingPathComponent("reports"),
-                            simHID: hid, now: clock.now) { _, _, _ in }
+                            simHID: hid, now: clock.now, pause: ticks.pause) { _, _, _ in }
     }
     private func log(_ name: String) -> [String] {
         ((try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
@@ -101,7 +149,7 @@ private struct Rig {
     func run(_ c: String, _ a: [String: JSONValue], panel: Panel? = nil) async throws -> JSONValue {
         try await svc.run(c, panel: panel ?? ios, args: a, cwd: nil)
     }
-    func cleanup() async { await svc.stop(); try? FileManager.default.removeItem(at: dir) }
+    func cleanup() async { await svc.stop(); ticks.tick(); try? FileManager.default.removeItem(at: dir) }
 }
 
 extension DeviceService {
@@ -114,6 +162,7 @@ extension DeviceService {
         })
     }
     var agentHIDCount: Int { agentHID.count }
+    var polling: Bool { poller != nil }
 }
 
 private func n(_ v: Int) -> JSONValue { .number(Double(v)) }
@@ -154,26 +203,30 @@ private final class FakeEmulator: EmulatorLink {
 }
 
 /// An emulator panel's gRPC session, streaming (its viewer saw `streaming` over grpc).
-private func streamingEmulator(panel: UUID, link: FakeEmulator) async -> EmulatorSession {
+private func streamingEmulator(panel: UUID, link: FakeEmulator) async -> EmulatorSession? {
     let s = EmulatorSession(panel: panel, link: link, makeFallback: { _ in DeviceSession(panel: panel, serial: "emulator-5554", onEnd: { _ in }) },
                             onEnd: { _ in })
     let v = Viewer()
     _ = s.join(v)
     s.start()
-    for await f in v.frames {
-        if case .deviceStatus("streaming", _, "grpc") = f { break }
+    let streaming = await bounded("the emulator session's streaming over grpc") {
+        for await f in v.frames { if case .deviceStatus("streaming", _, "grpc") = f { return true } }
+        return false
     }
+    guard streaming == true else { s.end("ended", nil); return nil }
     return s
 }
 
 /// The (x, y, pressure) of the next `n` touch events.
-private func touches(_ link: FakeEmulator, _ n: Int) async -> [(Int32, Int32, Int32)] {
-    var out: [(Int32, Int32, Int32)] = []
-    for await e in link.inputs {
-        if let t = e.touchEvent.touches.first { out.append((t.x, t.y, t.pressure)) }
-        if out.count == n { break }
-    }
-    return out
+private func touches(_ link: FakeEmulator, _ n: Int) async -> [[Int32]] {
+    await bounded("\(n) touch events on the emulator's input stream") {
+        var out: [[Int32]] = []
+        for await e in link.inputs {
+            if let t = e.touchEvent.touches.first { out.append([t.x, t.y, t.pressure]) }
+            if out.count == n { break }
+        }
+        return out
+    } ?? []
 }
 
 @Suite struct DeviceTransportTests {
@@ -244,13 +297,35 @@ private func touches(_ link: FakeEmulator, _ n: Int) async -> [(Int32, Int32, In
         #expect(l.all.count == 2, "the next input launches a new one")
     }
 
-    @Test func theAgentHelperStopsWhenNoPanelShowsItsSimulator() async throws {
+    /// Veto 1/2 (attempt 2): with no panel open the poller runs for the agent's helper alone and stops it after the idle time.
+    @Test func withNoPanelOpenTheAgentHelperStopsAfterItsIdleTimeByThePoller() async throws {
         let l = Launches()
         let r = try Rig(hid: l.factory); defer { Task { await r.cleanup() } }
-        await r.svc.watchIOSForTest([r.ios])
-        _ = try await r.run("device.tap", ["x": n(1), "y": n(2)])
         await r.svc.watch(panels: [])
-        #expect(l.all.first?.terminated == true)
+        #expect(await !r.svc.polling)
+        _ = try await r.run("device.tap", ["x": n(1), "y": n(2)])
+        let first = try #require(l.all.first)
+        #expect(await r.svc.polling, "the agent's helper keeps the poller")
+        #expect(await bounded("the poller's first poll") { await r.ticks.nextPause() } == true)
+        r.clock.advance(DeviceService.agentHIDIdle - .seconds(1)); r.ticks.tick()
+        #expect(await bounded("the poll at idle - 1 s") { await r.ticks.nextPause() } == true)
+        #expect(!first.terminated, "used within the idle time: kept")
+        r.clock.advance(.seconds(1)); r.ticks.tick()
+        #expect(await bounded("the agent's helper terminated") { await first.terminatedEvent() } == true)
+        #expect(await r.svc.agentHIDCount == 0)
+        #expect(await !r.svc.polling, "no panel and no helper: the poller stops")
+        #expect(r.simctlLists == 0, "no simctl list with no panel")
+    }
+
+    @Test func theAgentHelperOutlivesClosedPanelsUntilItsIdleTimeOrStop() async throws {
+        let l = Launches()
+        let r = try Rig(hid: l.factory); defer { Task { await r.cleanup() } }
+        _ = try await r.run("device.tap", ["x": n(1), "y": n(2)])
+        let first = try #require(l.all.first)
+        await r.svc.watch(panels: [])
+        #expect(!first.terminated, "closing panels does not stop it: only the idle time does")
+        await r.svc.stop()
+        #expect(first.terminated, "stop ends it")
     }
 
     // MARK: iOS: the simulator watcher
@@ -290,14 +365,14 @@ private func touches(_ link: FakeEmulator, _ n: Int) async -> [(Int32, Int32, In
         let r = try Rig(hid: nil); defer { Task { await r.cleanup() } }
         let panel = Panel(id: UUID(), name: "e", pluginId: "device", placement: .canvas, state: ["serial": .string("emulator-5554")])
         let link = FakeEmulator()
-        let s = await streamingEmulator(panel: panel.id, link: link)
+        let s = try #require(await streamingEmulator(panel: panel.id, link: link))
         defer { s.end("ended", nil) }
         await r.svc.adoptForTest(s)
         _ = try await r.run("device.tap", ["x": n(100), "y": n(200)], panel: panel)
-        #expect(await touches(link, 2).map { [$0.0, $0.1, $0.2] } == [[100, 200, 1], [100, 200, 0]])
+        #expect(await touches(link, 2) == [[100, 200, 1], [100, 200, 0]])
         _ = try await r.run("device.swipe", ["x1": n(0), "y1": n(0), "x2": n(0), "y2": n(320), "ms": n(64)], panel: panel)
         let sw = await touches(link, 6)   // 4 steps of 16 ms: 5 points pressed, then the release
-        #expect(sw.first.map { [$0.0, $0.1, $0.2] } == [0, 0, 1] && sw.last.map { [$0.0, $0.1, $0.2] } == [0, 320, 0])
+        #expect(sw.count == 6 && sw.first == [0, 0, 1] && sw.last == [0, 320, 0], "\(sw)")
         #expect(!r.adb.contains { $0.contains("input tap") || $0.contains("input swipe") }, "\(r.adb)")
     }
 

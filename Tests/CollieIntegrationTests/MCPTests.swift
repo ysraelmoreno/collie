@@ -421,6 +421,23 @@ private func lines(_ s: String) -> [[String: Any]] {
         #expect(!index.0.contains("collie.summon") && !found.0.contains("collie.summon"))   // not a Shepherd: no shepherdOnly
         #expect(nope.1 && nope.0.contains("no namespace 'nope'"))
     }
+    /// cr-2: `collie_run` only in a Collie terminal (a token); a call goes to the daemon through the binding.
+    @Test func mcpCollieRun() async throws {
+        let d = try FakeDaemon([])
+        let run = #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"collie_run","arguments":{"code":"const a = await collie.list();\nreturn [a, 1 + 1]"}}}"#
+        let input = #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"# + "\n" + run + "\n"
+        let r = try await runCollie(["mcp"], env: d.env, stdin: input)
+        let m = lines(r.out)
+        #expect(toolNames(m.first { $0["id"] as? Int == 1 }).contains("collie_run"))
+        let res = m.first { $0["id"] as? Int == 2 }?["result"] as? [String: Any]
+        let text = ((res?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        #expect(res?["isError"] as? Bool == false && text == #"{"calls":1,"logs":[],"value":[null,2]}"#, "\(r.out)")
+        #expect(d.calls.contains { $0.command == "list" })
+        let bare = try await runCollie(["mcp"], env: ["COLLIE_SOCKET": "/nonexistent/x.sock"], stdin: input)
+        let bm = lines(bare.out)
+        #expect(!toolNames(bm.first { $0["id"] as? Int == 1 }).contains("collie_run"))
+        #expect(((bm.first { $0["id"] as? Int == 2 }?["result"] as? [String: Any])?["isError"] as? Bool) == true)
+    }
     @Test func mcpInvalidRequest() async throws {
         let r = try await runCollie(["mcp"], env: ["COLLIE_SOCKET": "/nonexistent/x.sock"], stdin: "{\"jsonrpc\":\"2.0\",\"id\":7}\n[1]\n")
         let m = lines(r.out)

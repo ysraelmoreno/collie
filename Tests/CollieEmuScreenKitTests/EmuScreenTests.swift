@@ -74,8 +74,9 @@ private func next<T>(_ it: inout AsyncStream<T>.Iterator, _ n: Int = 1) async ->
 
 /// `w`×`h` RGB888, pixel i = (i, 2i, 3i) mod 256.
 private func rgb(_ w: Int, _ h: Int, fill: UInt8? = nil) -> EmulatorRawFrame {
-    let px = (0..<w * h).flatMap { i -> [UInt8] in
-        fill.map { [$0, $0, $0] } ?? [UInt8(i % 256), UInt8(2 * i % 256), UInt8(3 * i % 256)]
+    var px: [UInt8] = []
+    for i in 0..<w * h {
+        if let fill { px += [fill, fill, fill] } else { px += [UInt8(i % 256), UInt8(2 * i % 256), UInt8(3 * i % 256)] }
     }
     return EmulatorRawFrame(width: w, height: h, bytesPerPixel: 3, pixels: Data(px))
 }

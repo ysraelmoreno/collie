@@ -153,13 +153,15 @@ public final class EmuScreenServer: Sendable {
             return true
         }
         guard live else { link.close(); throw EmuScreenError("CollieEmuScreen: detached while attaching") }
-        let input = Task { try? await link.input(events) }
-        let screen = Task { [weak self] in
+        let input = Task { _ = try? await link.input(events) }
+        let deliver: @Sendable (EmulatorRawFrame) -> Void = { [weak self] f in self?.deliver(f, gen) }
+        let end: @Sendable (String) -> Void = { [weak self] why in self?.end(gen, why) }
+        let screen = Task {
             do {
-                try await link.rawScreenshots(width: UInt32(max(1, widthPx))) { f in self?.deliver(f, gen) }
-                self?.end(gen, "gRPC screen stream ended")
+                try await link.rawScreenshots(width: UInt32(max(1, widthPx))) { deliver($0) }
+                end("gRPC screen stream ended")
             } catch {
-                self?.end(gen, "gRPC dropped (\(String(describing: error).prefix(200)))")
+                end("gRPC dropped (\(String(describing: error).prefix(200)))")
             }
         }
         let cancel = state.withLock { s -> Bool in

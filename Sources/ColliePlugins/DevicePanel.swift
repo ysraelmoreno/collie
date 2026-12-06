@@ -178,21 +178,23 @@ private final class FrameSlot: @unchecked Sendable {
     }
 
     /// Read on its own thread (long-lived blocking read, as `DaemonClient` does for events); frames hop to main in order.
-    /// nil = the stream ended. JPEGs decode here into `slot` and main shows the newest (`show`).
+    /// nil = the stream ended. Whole images (JPEG, PNG) decode here into `slot` and main shows the newest (`show`).
     private nonisolated static func read(_ s: StreamClient, _ slot: FrameSlot, _ deliver: @escaping @MainActor @Sendable (StreamFrame?) -> Void,
                                          show: @escaping @MainActor @Sendable () -> Void) {
         // Typed on purpose: release (whole-module) builds inferred `@MainActor` for an untyped closure here, and its
         // executor check trapped on this thread at the first iOS frame.
+        let decode: @Sendable (Data) -> Void = { d in   // a whole JPEG (iOS) or PNG (Android emulator over gRPC)
+            guard let src = CGImageSourceCreateWithData(d as CFData, nil),
+                  let i = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+            else { return }
+            if slot.put(i) { DispatchQueue.main.async { MainActor.assumeIsolated { show() } } }
+        }
         let loop: @Sendable () -> Void = {
             while let f = try? s.nextBlocking(timeoutSeconds: 1e9) {
-                if case .jpeg(let d) = f {
-                    guard let src = CGImageSourceCreateWithData(d as CFData, nil),
-                          let i = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-                    else { continue }
-                    if slot.put(i) { DispatchQueue.main.async { MainActor.assumeIsolated { show() } } }
-                    continue
+                switch f {
+                case .jpeg(let d), .image(let d): decode(d)
+                default: DispatchQueue.main.async { MainActor.assumeIsolated { deliver(f) } }
                 }
-                DispatchQueue.main.async { MainActor.assumeIsolated { deliver(f) } }
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { deliver(nil) } }
         }
@@ -206,7 +208,7 @@ private final class FrameSlot: @unchecked Sendable {
         case nil:   // closed by the daemon (after `ended`/`error`, or it went away)
             stream = nil; touching = false; pressed = nil
             if !screen.hasStatus { screen.status(tr("Aparelho desconectado", "Device disconnected"), retry: true) }
-        case .deviceStatus(let state, let message)?:
+        case .deviceStatus(let state, let message, _)?:
             switch state {
             case "connecting": screen.status(tr("Conectando…", "Connecting…"), retry: false)
             case "streaming": screen.status(nil, retry: false); retried = false
@@ -220,6 +222,7 @@ private final class FrameSlot: @unchecked Sendable {
             if videoSize == .zero || ios { videoSize = CGSize(width: Int(w), height: Int(h)) }
         case .video(let d, let pts, let config, let key)?:
             if config {   // SPS/PPS: a new format (also after a rotation); the next keyframe starts it
+                screen.image.contents = nil   // the emulator's gRPC fell back to scrcpy: its last image goes
                 guard let ps = AnnexB.parameterSets(d), let f = VideoFormat.description(sps: ps.sps, pps: ps.pps) else { return }
                 format = f
                 let dim = CMVideoFormatDescriptionGetDimensions(f)
@@ -344,6 +347,7 @@ private final class FrameSlot: @unchecked Sendable {
         backdrop.type = .radial   // the prototype's radial-gradient(120% 80% at 50% 0%, surface-2, bg)
         backdrop.startPoint = CGPoint(x: 0.5, y: 0); backdrop.endPoint = CGPoint(x: 1.7, y: 0.8)
         for l in [backdrop, bezel.back, ios ? image : display, bezel.front] { layer?.addSublayer(l) }
+        if !ios { display.addSublayer(image) }   // Android emulator over gRPC: whole images over the (empty) video layer
         label.textColor = CollieColor.text; label.alignment = .center
         retry.target = self; retry.action = #selector(reconnect)
         stack.orientation = .vertical; stack.alignment = .centerX
@@ -401,6 +405,7 @@ private final class FrameSlot: @unchecked Sendable {
         var border = CGColor(gray: 0.5, alpha: 1)
         effectiveAppearance.performAsCurrentDrawingAppearance { border = CollieColor.border.cgColor }
         bezel.apply(g, video: ios ? image : display, bareBorder: border)
+        if !ios { image.frame = display.bounds }
         CATransaction.commit()
         if let h = DeviceBezel.homeButton(g) {
             homeKey.frame = h; homeKey.layer?.cornerRadius = h.width / 2; homeKey.isHidden = false

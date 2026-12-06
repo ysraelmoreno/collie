@@ -3,7 +3,22 @@ import CollieCore
 import CollieDevice
 import CollieProtocol
 
-/// What `DeviceService` drives of a panel's screen: `DeviceSession` (Android, scrcpy) or `SimSession` (iOS Simulator).
+/// One `ui.device` viewer as a session sees it: a `StreamConn` (tests: a recorder).
+protocol DeviceViewer: AnyObject, Sendable {
+    func send(_ line: Data)
+    func send(_ f: StreamFrame)
+    /// Bytes queued and not sent yet.
+    var queuedBytes: Int { get }
+    func closeAfterFlush()
+    /// Input backpressure (`DeviceSession`): bytes taken from this viewer and not written to the device yet.
+    func inputQueued(_ n: Int)
+    func inputDone(_ n: Int)
+}
+
+extension StreamConn: DeviceViewer {}
+
+/// What `DeviceService` drives of a panel's screen: `DeviceSession` (Android, scrcpy), `EmulatorSession` (Android
+/// emulator, gRPC) or `SimSession` (iOS Simulator).
 protocol ViewerSession: AnyObject, Sendable {
     var panel: UUID { get }
     var isEnded: Bool { get }
@@ -12,10 +27,10 @@ protocol ViewerSession: AnyObject, Sendable {
     /// Work the end left running (Android's `forward --remove`); the daemon stop waits for it.
     var cleanup: Task<Void, Never>? { get }
     /// Adds an open viewer; false when the session already ended.
-    func join(_ c: StreamConn) -> Bool
+    func join(_ c: any DeviceViewer) -> Bool
     /// Viewers left.
-    func leave(_ c: StreamConn) -> Int
-    func input(_ d: Data, from c: StreamConn)
+    func leave(_ c: any DeviceViewer) -> Int
+    func input(_ d: Data, from c: any DeviceViewer)
     /// Idempotent, from any thread.
     func end(_ st: String, _ message: String?)
 }
@@ -45,7 +60,7 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
     static let maxRunaways = 3
 
     private let lock = NSLock()
-    private var viewers: [ObjectIdentifier: StreamConn] = [:]
+    private var viewers: [ObjectIdentifier: any DeviceViewer] = [:]
     private var state = "connecting"
     private var meta: StreamFrame?
     private var last: Data?              // the last frame's line: a viewer joining mid-stream sees the screen at once
@@ -115,7 +130,7 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
 
     // MARK: viewers
 
-    func join(_ c: StreamConn) -> Bool {
+    func join(_ c: any DeviceViewer) -> Bool {
         lock.withLock {
             guard !ended else { return false }
             if let meta { c.send(meta) }
@@ -126,11 +141,11 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
         }
     }
 
-    func leave(_ c: StreamConn) -> Int { lock.withLock { viewers[ObjectIdentifier(c)] = nil; return viewers.count } }
+    func leave(_ c: any DeviceViewer) -> Int { lock.withLock { viewers[ObjectIdentifier(c)] = nil; return viewers.count } }
 
     /// Queued behind the previous input; dropped when it is not a valid `SimInput`, before `start`, or past `maxPending`.
     /// Typed characters join a `type` still waiting (one `axe type` per keystroke would back up and drop text).
-    func input(_ d: Data, from c: StreamConn) {
+    func input(_ d: Data, from c: any DeviceViewer) {
         guard let i = try? JSONDecoder().decode(SimInput.self, from: d), let args = Self.argv(i) else { return }
         lock.withLock {
             guard !ended, let sim else { return }

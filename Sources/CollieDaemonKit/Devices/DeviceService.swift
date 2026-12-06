@@ -2,13 +2,15 @@ import Foundation
 import os
 import CollieCore
 import CollieDevice
+import CollieEmulatorGrpc
 import CollieProtocol
 
 /// Runs the `device.*` agent commands: through adb for an Android panel, simctl + AXe for an iOS Simulator one
 /// (`state["platform"]`, "android" when absent). Per-panel state (UI refs) lives here; the panel's serial is in
 /// its `state`. Screenshots go to `<root>/screens/<panelId>-<epochMs>.png` and die with the panel.
 /// While a device panel is open its serial is watched (`watch(panels:)`): connection changes and crashes become events.
-/// A panel's screen is one `ViewerSession` (`DeviceSession` on Android, `SimSession` on iOS), shared by its `ui.device` viewers (`attach`).
+/// A panel's screen is one `ViewerSession` (`DeviceSession` on Android, `EmulatorSession` on an Android emulator with gRPC,
+/// `SimSession` on iOS), shared by its `ui.device` viewers (`attach`).
 actor DeviceService {
     private let root: URL
     let runDir: URL
@@ -94,6 +96,10 @@ actor DeviceService {
     /// How long a session outlives its last viewer.
     private let grace: Duration
     private var sessions: [UUID: any ViewerSession] = [:]
+    /// de-3: where running emulators write their discovery file (`EmulatorDiscovery`); empty: emulators stay on scrcpy.
+    private let emulatorDirs: [URL]
+    /// de-3: the gRPC link to a discovered emulator (tests: a fake or an in-process server).
+    private let emulatorLink: @Sendable (EmulatorEndpoint) throws -> any EmulatorLink
     /// The accessibility helper APK to install (`DeviceHelper`); nil: not bundled.
     let helperApk: @Sendable () -> URL?
     /// One helper per Android serial, and the panels that started theirs (panel → serial).
@@ -113,7 +119,10 @@ actor DeviceService {
          helperApk: @escaping @Sendable () -> URL? = { nil },
          ocr: (any OCRProvider)? = nil, ocrLanguages: [String] = VisionOCR.defaultLanguages,
          wmDensity: (@Sendable (String) async -> String?)? = nil, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+         emulatorDirs: [URL] = [],
+         emulatorLink: @escaping @Sendable (EmulatorEndpoint) throws -> any EmulatorLink = { try EmulatorGrpcLink.local(port: $0.port, token: $0.token) },
          emit: @escaping @Sendable (UUID, String, JSONValue) async -> Void) {
+        self.emulatorDirs = emulatorDirs; self.emulatorLink = emulatorLink
         self.root = root; self.runDir = runDir; self.pollInterval = pollInterval; self.adb = adb; self.emulator = emulator; self.emulatorBoot = emulatorBoot; self.emit = emit; self.avdManager = avdManager
         self.emulatorEnv = emulatorEnv ?? ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("COLLIE_") }
         self.xcrun = xcrun; self.axe = axe; self.crashReports = crashReports; self.logCap = logCap
@@ -862,15 +871,13 @@ actor DeviceService {
             sessions[panel.id] = sim
             let tools = self.sim, runDir = runDir
             Task { await sim.start(sim: tools, runDir: runDir) }
+        } else if let emu = emulatorSession(panel: panel.id, serial: serial) {
+            s = emu
+            sessions[panel.id] = emu
+            emu.start()
         } else {
-            let dev = DeviceSession(panel: panel.id, serial: serial, onEnd: { s in Task { await self.ended(s) } })
-            s = dev
-            sessions[panel.id] = dev
-            let jar = scrcpyServer, runDir = runDir
-            Task {
-                do throws(ProtocolError) { await dev.start(adb: try await self.tool(), jar: jar, runDir: runDir) }
-                catch { dev.end("error", error.message) }
-            }
+            s = scrcpySession(panel: panel.id, serial: serial, onEnd: { s in Task { await self.ended(s) } })
+            sessions[panel.id] = s
         }
         let ios = panel.state["platform"] == .string("ios"), down = OSAllocatedUnfairLock<(x: Int32, y: Int32)?>(initialState: nil), id = panel.id
         let gen = flowGen
@@ -886,6 +893,46 @@ actor DeviceService {
         if !s.join(conn) {   // ended between the check and the join (another thread): tell the viewer, it reconnects
             conn.send(.deviceStatus(state: "ended", message: nil)); conn.closeAfterFlush()
         }
+    }
+
+    /// A started scrcpy session (`DeviceSession`).
+    private func scrcpySession(panel: UUID, serial: String, onEnd: @escaping @Sendable (DeviceSession) -> Void) -> DeviceSession {
+        let dev = DeviceSession(panel: panel, serial: serial, onEnd: onEnd)
+        let jar = scrcpyServer, runDir = runDir
+        Task {
+            do throws(ProtocolError) { await dev.start(adb: try await self.tool(), jar: jar, runDir: runDir) }
+            catch { dev.end("error", error.message) }
+        }
+        return dev
+    }
+
+    /// de-3: an emulator serial with discovery on gets an `EmulatorSession` (gRPC, or straight to scrcpy with the reason
+    /// in its status); nil: a physical device, or discovery off (the plain `DeviceSession`).
+    private func emulatorSession(panel: UUID, serial: String) -> EmulatorSession? {
+        guard !emulatorDirs.isEmpty else { return nil }
+        let link: (any EmulatorLink)?, reason: String
+        switch EmulatorDiscovery.find(serial: serial, dirs: emulatorDirs) {
+        case .notEmulator: return nil
+        case .noGrpc(let r): (link, reason) = (nil, r)
+        case .grpc(let ep):
+            do { (link, reason) = (try emulatorLink(ep), "") } catch { (link, reason) = (nil, "gRPC client failed (\(error)): scrcpy") }
+        }
+        return EmulatorSession(panel: panel, link: link, noLinkReason: reason,
+                               makeFallback: { onEnd in self.fallbackSession(panel: panel, serial: serial, onEnd: onEnd) },
+                               onEnd: { s in Task { await self.ended(s) } })
+    }
+
+    /// The scrcpy session an `EmulatorSession` falls back to; its end ends the emulator session (`onEnd`).
+    nonisolated private func fallbackSession(panel: UUID, serial: String, onEnd: @escaping @Sendable () -> Void) -> any ViewerSession {
+        let dev = DeviceSession(panel: panel, serial: serial, onEnd: { _ in onEnd() })
+        Task { await self.startFallback(dev) }
+        return dev
+    }
+
+    private func startFallback(_ dev: DeviceSession) async {
+        let jar = scrcpyServer, runDir = runDir
+        do throws(ProtocolError) { await dev.start(adb: try await tool(), jar: jar, runDir: runDir) }
+        catch { dev.end("error", error.message) }
     }
 
     /// The last viewer gone: the session ends after `grace` unless one comes back.

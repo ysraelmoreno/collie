@@ -1,5 +1,6 @@
 import Foundation
 import CollieCore
+import CollieEmulatorGrpc
 import CollieProtocol
 import CollieTerminal
 
@@ -290,6 +291,8 @@ actor CommandRouter {
             avdManager: config.avdManager ?? { AvdManager.locate(env: ProcessInfo.processInfo.environment, home: NSHomeDirectory()) },
             xcrun: config.xcrunPath, axe: { axePath ?? Simulator.locateAXe(env: ProcessInfo.processInfo.environment) },
             crashReports: config.crashReportsDir, logCap: config.deviceLogCap, helperApk: { helperApk }, ocr: config.ocr,
+            emulatorDirs: config.emulatorDiscoveryDirs,
+            emulatorLink: config.emulatorLink ?? { try EmulatorGrpcLink.local(port: $0.port, token: $0.token) },
             emit: { p, n, pl in await me.router?.pluginEmitted(panel: p, name: n, payload: pl) })
         self.android = config.androidInstaller ?? AndroidInstaller(root: config.paths.root, env: ProcessInfo.processInfo.environment,
                                                                    home: NSHomeDirectory(), runDir: config.paths.runDir)

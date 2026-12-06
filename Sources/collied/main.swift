@@ -90,6 +90,7 @@ do {
     var config = DaemonConfig(paths: Paths(root: root), collieExecutable: collie, workspaceId: workspace!)
     config.setsProcessLanguage = true
     config.scrcpyServer = FileManager.default.fileExists(atPath: scrcpy.path) ? scrcpy : nil
+    config.emulatorDiscoveryDirs = EmulatorDiscovery.defaultDirs(home: NSHomeDirectory(), tmp: NSTemporaryDirectory())   // de-3
     let helperApk = ProcessInfo.processInfo.environment["COLLIE_HELPER_APK"].map { URL(fileURLWithPath: $0) }
         ?? resources.appendingPathComponent("collie-helper.apk")
     config.helperApk = FileManager.default.fileExists(atPath: helperApk.path) ? helperApk : nil

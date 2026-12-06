@@ -34,3 +34,8 @@ forbid-closure collied Sparkle
 forbid-closure collie Sparkle
 forbid-import CollieCore Sparkle
 forbid-import CollieProtocol Sparkle
+
+# de-3: the emulator's gRPC (grpc-swift, NIO) stays in the daemon: never the app.
+forbid-closure CollieApp CollieEmulatorGrpc
+forbid-closure CollieApp GRPCCore
+forbid-closure CollieApp SwiftProtobuf

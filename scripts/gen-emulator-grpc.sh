@@ -2,7 +2,7 @@
 # Regenerates the Android emulator gRPC client (de-3): Sources/CollieEmulatorGrpc/Proto/emulator_controller.{pb,grpc}.swift
 # from the committed emulator_controller.proto. Run by hand after updating the proto; the build and the CI never run protoc.
 #   scripts/gen-emulator-grpc.sh [--from-sdk]   --from-sdk: first copy the proto from $ANDROID_HOME (default ~/Library/Android/sdk)/emulator/lib
-# Needs protoc (brew install protobuf). The two plugins are built from the pinned packages (Package.resolved), so the
+# Client only: the tests fake the three methods they need by hand (EmulatorGrpcTests). Needs protoc (brew install protobuf). The two plugins are built from the pinned packages (Package.resolved), so the
 # generated code matches the runtime versions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,6 +18,6 @@ BIN="$(swift build -c release --show-bin-path)"
 protoc -I "$DIR" \
   --plugin=protoc-gen-swift="$BIN/protoc-gen-swift" --swift_out="$DIR" --swift_opt=Visibility=Public \
   --plugin=protoc-gen-grpc-swift="$BIN/protoc-gen-grpc-swift-2" --grpc-swift_out="$DIR" \
-  --grpc-swift_opt=Visibility=Public,Server=true,Client=true \
+  --grpc-swift_opt=Visibility=Public,Server=false,Client=true \
   "$DIR/emulator_controller.proto"
 echo "gerado: $DIR/emulator_controller.pb.swift $DIR/emulator_controller.grpc.swift"

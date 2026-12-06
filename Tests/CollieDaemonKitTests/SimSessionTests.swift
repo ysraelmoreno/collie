@@ -92,7 +92,7 @@ private func read(_ c: StreamClient, until stop: (StreamFrame) -> Bool, timeout:
     }
 }
 private func isStatus(_ s: String) -> (StreamFrame) -> Bool {
-    { if case .deviceStatus(let st, _) = $0 { st == s } else { false } }
+    { if case .deviceStatus(let st, _, _) = $0 { st == s } else { false } }
 }
 private func isJpeg(_ f: StreamFrame) -> Bool { if case .jpeg = f { true } else { false } }
 private func dead(_ pid: pid_t) -> Bool { kill(pid, 0) != 0 }

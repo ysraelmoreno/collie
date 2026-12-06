@@ -1,6 +1,7 @@
 import Foundation
 import CollieCore
 import CollieDevice
+import CollieEmulatorGrpc
 import CollieProtocol
 import CollieTerminal
 
@@ -67,6 +68,11 @@ public struct DaemonConfig: Sendable {
     public var deviceLogCap = 8 << 20
     /// How often the device watcher polls `adb devices -l` while a device panel is open.
     public var devicePollInterval: Duration = .seconds(2)
+    /// de-3: where running Android emulators write `pid_<pid>.ini` (`EmulatorDiscovery.defaultDirs`, set by collied);
+    /// empty: emulator panels stay on scrcpy (tests, unless they bring their own).
+    public var emulatorDiscoveryDirs: [URL] = []
+    /// Tests: the gRPC link to a discovered emulator (nil: the real HTTP/2 one).
+    var emulatorLink: (@Sendable (EmulatorEndpoint) throws -> any EmulatorLink)?
     /// The scrcpy-server jar pushed to devices for video; nil/missing: device panels report it is not bundled.
     public var scrcpyServer: URL?
     /// The device helper APK (`Resources/collie-helper.apk`) installed on Android devices; nil: not bundled (uiautomator only).

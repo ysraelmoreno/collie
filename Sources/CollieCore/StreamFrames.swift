@@ -23,10 +23,12 @@ public enum StreamFrame: Codable, Sendable, Equatable {
     case videoMeta(width: UInt32, height: UInt32)
     case video(Data, pts: UInt64, config: Bool, key: Bool)   // one H.264 packet (Annex B)
     case jpeg(Data)                                          // one whole JPEG (iOS Simulator)
-    case deviceStatus(state: String, message: String?)      // connecting | streaming | ended | error
+    case image(Data)                                         // one whole PNG or JPEG (Android emulator over gRPC), decoded by ImageIO
+    // connecting | streaming | ended | error; `transport`: the screen's path when it has a choice ("grpc" | "scrcpy")
+    case deviceStatus(state: String, message: String?, transport: String? = nil)
 
     private enum K: String, CodingKey { case t, d, truncated, cols, rows, code, e, id, panel, command, args, timeout, result, error, name, payload,
-                                 width, height, pts, config, key, state, message }
+                                 width, height, pts, config, key, state, message, transport }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -44,8 +46,10 @@ public enum StreamFrame: Codable, Sendable, Equatable {
             self = .video(try c.decode(Data.self, forKey: .d), pts: try c.decode(UInt64.self, forKey: .pts),
                           config: try c.decode(Bool.self, forKey: .config), key: try c.decode(Bool.self, forKey: .key))
         case "jpeg": self = .jpeg(try c.decode(Data.self, forKey: .d))
+        case "image": self = .image(try c.decode(Data.self, forKey: .d))
         case "deviceStatus":
-            self = .deviceStatus(state: try c.decode(String.self, forKey: .state), message: try c.decodeIfPresent(String.self, forKey: .message))
+            self = .deviceStatus(state: try c.decode(String.self, forKey: .state), message: try c.decodeIfPresent(String.self, forKey: .message),
+                                 transport: try c.decodeIfPresent(String.self, forKey: .transport))
         case "call":
             self = .call(id: try c.decode(String.self, forKey: .id), panel: try c.decode(UUID.self, forKey: .panel),
                          command: try c.decode(String.self, forKey: .command), args: try c.decode([String: JSONValue].self, forKey: .args),
@@ -78,8 +82,10 @@ public enum StreamFrame: Codable, Sendable, Equatable {
             try c.encode("video", forKey: .t); try c.encode(d, forKey: .d); try c.encode(pts, forKey: .pts)
             try c.encode(config, forKey: .config); try c.encode(key, forKey: .key)
         case .jpeg(let d): try c.encode("jpeg", forKey: .t); try c.encode(d, forKey: .d)
-        case .deviceStatus(let state, let message):
+        case .image(let d): try c.encode("image", forKey: .t); try c.encode(d, forKey: .d)
+        case .deviceStatus(let state, let message, let transport):
             try c.encode("deviceStatus", forKey: .t); try c.encode(state, forKey: .state); try c.encodeIfPresent(message, forKey: .message)
+            try c.encodeIfPresent(transport, forKey: .transport)
         case .call(let id, let panel, let command, let args, let timeout):
             try c.encode("call", forKey: .t); try c.encode(id, forKey: .id); try c.encode(panel, forKey: .panel)
             try c.encode(command, forKey: .command); try c.encode(args, forKey: .args); try c.encode(timeout, forKey: .timeout)

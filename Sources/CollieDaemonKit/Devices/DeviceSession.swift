@@ -20,7 +20,7 @@ final class DeviceSession: @unchecked Sendable {   // state under `lock`; contro
     static let notBundled = "scrcpy-server is not bundled (run scripts/fetch-scrcpy-server.sh and rebuild)"
 
     private let lock = NSLock()
-    private struct Viewer { let conn: StreamConn; var waitKey: Bool }
+    private struct Viewer { let conn: any DeviceViewer; var waitKey: Bool }
     private var viewers: [ObjectIdentifier: Viewer] = [:]
     private var state = "connecting"
     private var meta: StreamFrame?
@@ -53,7 +53,7 @@ final class DeviceSession: @unchecked Sendable {   // state under `lock`; contro
 
     /// Adds `c` (already open). Mid-stream it gets meta, status and the last config, and a keyframe is asked for.
     /// False when the session already ended.
-    func join(_ c: StreamConn) -> Bool {
+    func join(_ c: any DeviceViewer) -> Bool {
         lock.withLock {
             guard !ended else { return false }
             var v = Viewer(conn: c, waitKey: false)
@@ -72,10 +72,10 @@ final class DeviceSession: @unchecked Sendable {   // state under `lock`; contro
     }
 
     /// Viewers left.
-    func leave(_ c: StreamConn) -> Int { lock.withLock { viewers[ObjectIdentifier(c)] = nil; return viewers.count } }
+    func leave(_ c: any DeviceViewer) -> Int { lock.withLock { viewers[ObjectIdentifier(c)] = nil; return viewers.count } }
 
     /// A viewer's control message, written in order; bounded by `c`'s input backpressure. Dropped without a control socket.
-    func input(_ d: Data, from c: StreamConn) {
+    func input(_ d: Data, from c: any DeviceViewer) {
         c.inputQueued(d.count)
         writeControl(d) { c.inputDone(d.count) }
     }

@@ -38,7 +38,8 @@ count() {
   : > "$T/cur.$d"
   for i in "${!NAMES[@]}"; do
     [ "${DIRS[$i]}" = "$d" ] || continue
-    grep -rcE --include='*.swift' -- "${REGEX[$i]}" "$d" 2>/dev/null \
+    # protoc output (*.pb.swift, *.grpc.swift; scripts/gen-emulator-grpc.sh) is the generator's, not ours: not counted
+    grep -rcE --include='*.swift' --exclude='*.pb.swift' --exclude='*.grpc.swift' -- "${REGEX[$i]}" "$d" 2>/dev/null \
       | awk -F: -v r="${NAMES[$i]}" '{n=$NF; sub(/:[0-9]+$/,""); if (n>0) print r" "$0" "n}' >> "$T/cur.$d" || true
   done
   sort -o "$T/cur.$d" "$T/cur.$d"

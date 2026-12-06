@@ -11,8 +11,11 @@ Leia `README.md` desta pasta e `spikes/device-embed/ios/RESULTADO.md` (nomes ver
 
 ## Criterios de aceite
 - Suite `SimHIDTests` (>= 10): codificacao/decodificacao do protocolo; razao do ponto com tamanhos diferentes; coalescer de movimento com relogio injetado (ultimo vence, nada perdido no `up`); `SimSession` com helper fake roteia tap/swipe/key/button pelo helper e `text` pelo axe; helper que sai na verificacao ou morre no meio = fallback para axe com o evento entregue uma vez; painel gera down/move/up ao vivo.
-- Ajuste as guardas que liam o caminho antigo (ex.: testes de `SimGesture`) sem enfraquecer o que provavam; liste-as no `## Resultado`.
-- `scripts/ci/lint.sh` e `scripts/ci/check-architecture.sh` passam.
+- Ajuste as guardas que liam o caminho antigo (ex.: testes de `SimGesture`) sem enfraquecer o que provavam; liste-as no `## Vetos das tentativas 1 e 2 (corrija todos; cada um com um teste que falha sem a correcao)
+1. **Prazo do `ready`** (motor-concorrencia, t1, `SimHIDProcess.swift` ~:53): a espera da primeira linha do helper nao tinha prazo (`readyTimeout` declarado e nao usado). Um helper que trava dentro do CoreSimulator antes do `ready` segura o `SimSession.start` ate o fim da sessao e o painel nunca recebe `deviceTransport`. Correcao: correr a primeira linha contra o prazo (relogio injetado nos testes); no prazo, `terminate()` e transporte `axe` em segundos.
+2. **`SimHIDProcess.start` sem teste** (testes, t1): teste contra um helper fake (script em `Tests/Fixtures`) que (a) imprime `{"missing":[...]}` e sai com 3 -> `start` devolve nil; (b) imprime `ready` e depois sai -> `onGone` roda e a sessao vai para `axe`; (c) nunca responde -> o prazo e o cancelamento matam o processo.
+3. **`end()` no meio de um swipe HID** (motor-concorrencia, t2, `SimSession.swift` ~:231): `end()` zera `hid` enquanto o executor dorme no `pause(gap)`; o passo seguinte ve `hid` nil, acha que o helper morreu e roda o swipe inteiro pelo `axe` **depois** do fim da sessao, repetindo um gesto ja meio entregue. Correcao: conferir `ended` sob o lock no laco e sair sem fallback quando a sessao acabou; fallback so quando o helper morreu de fato.
+4. **Achado do teste de fumaca do Pastor** (aparelho real): com stdin fechado logo depois de `down`+`up`, o helper respondeu `ok` e saiu antes de o simulador aplicar o toque (a tela nao mudou); com stdin aberto 0,8 s o mesmo toque funcionou. No EOF, o helper espera as conclusoes pendentes de `sendWithMessage` (com prazo) antes de sair; e o `ok` de cada evento so sai na conclusao do envio, nao na escrita.
 
 ## Resultado
 (preencher)

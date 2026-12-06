@@ -100,7 +100,8 @@ private func helper(_ mode: String, clock: HIDDeadlineClock, onGone: @escaping @
 
 /// A started session (`video: false`: no stream) with `link` as its helper, a viewer, and its `axe` log.
 private func session(_ link: (any SimHIDLink)?, tried: Bool = true) async throws -> (SimSession, Recorder, AxeLog) {
-    try await session(launch: tried ? { _ in link } : nil)
+    let launch: @Sendable (@escaping @Sendable () -> Void) -> (any SimHIDLink)? = { _ in link }
+    return try await session(launch: tried ? launch : nil)
 }
 
 /// Same, the helper made by `launch` with the session's `onGone`.

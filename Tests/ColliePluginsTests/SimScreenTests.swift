@@ -34,7 +34,7 @@ import CollieSimScreenKit
         let backend = FakeBackend(), sink = Sink()
         let probe = FakeProbe(missingSelectors: ["devicesByUDID"])
         let s = SimScreenServer(probe: probe, backend: backend, sink: sink, developerDir: Self.dev)
-        let e = try #require(throwing(SimScreenError.self) { try s.attach(udid: "U") })
+        let e = try #require(throwing(SimScreenError.self) { () throws(SimScreenError) in try s.attach(udid: "U") })
         #expect(e.message.contains("-[SimDeviceSet devicesByUDID]"), "\(e.message)")
         #expect(backend.calls.isEmpty && !s.isAttached)
     }
@@ -44,7 +44,7 @@ import CollieSimScreenKit
         let probe = FakeProbe(protocols: FakeProbe.all.filter { $0.key.p != "SimScreen" && $0.key.p != "SimDisplayRenderable" },
                               images: [SimScreenCheck.coreSimulator])
         let s = SimScreenServer(probe: probe, backend: backend, sink: Sink(), developerDir: Self.dev)
-        let e = try #require(throwing(SimScreenError.self) { try s.attach(udid: "U") })
+        let e = try #require(throwing(SimScreenError.self) { () throws(SimScreenError) in try s.attach(udid: "U") })
         for name in ["<SimDisplayRenderable> displaySize", "<SimScreen> unregisterScreenCallbacksWithUUID:",
                      "<SimDisplayRenderable> registerCallbackWithUUID:damageRectanglesCallback:",
                      "image \(SimScreenCheck.simulatorKit(developerDir: Self.dev))"] {

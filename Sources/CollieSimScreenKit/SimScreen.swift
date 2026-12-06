@@ -143,7 +143,7 @@ public protocol SimScreenSink: AnyObject, Sendable {
 }
 
 /// One attached simulator: check → main display → register → surface to the sink (at once if there is one, then on every
-/// surface change) and a `frame()` per frame; `detach` unregisters. Callbacks after `detach` do nothing.
+/// surface change) and a `frame()` per frame, with or without a surface; `detach` unregisters. Callbacks after `detach` do nothing.
 public final class SimScreenServer: Sendable {
     private struct Attached { let display: SimDisplay; let api: SimScreenCheck.API; let id: UUID; let scale: Double; var sent = false }
     private let state = Mutex<Attached?>(nil)
@@ -182,7 +182,8 @@ public final class SimScreenServer: Sendable {
     func frame() {
         guard let a = state.withLock({ $0 }) else { return }
         if !a.sent { surfacesChanged() }   // headless: the surface can show up with the first frame
-        guard state.withLock({ $0?.id == a.id && $0?.sent == true }) else { return }
+        // sent even before any surface: the app counts frames without one (`SimScreenPath`) and falls back to the stream
+        guard state.withLock({ $0?.id == a.id }) else { return }
         sink.frame()
     }
 

@@ -72,17 +72,30 @@ import CollieSimScreenKit
         try s.attach(udid: "U")
         #expect(backend.calls == ["register 1 screen"])
         #expect(sink.log.withLock { $0 }.isEmpty)       // headless: no surface until a callback
-        backend.fireFrame()                              // the surface shows up with the first frame
-        #expect(sink.log.withLock { $0 }.isEmpty)
+        backend.fireFrame()                              // a frame without a surface still reaches the app (it counts them)
+        #expect(sink.log.withLock { $0 } == ["frame"])
         backend.surface.withLock { $0 = surface(1170, 2532) }
-        backend.fireFrame()
+        backend.fireFrame()                              // the surface shows up with a frame
         backend.fireFrame()
         backend.fireSurfaces()
-        #expect(sink.log.withLock { $0 } == ["surface 1170x2532 @3.0", "frame", "frame", "surface 1170x2532 @3.0"])
+        #expect(sink.log.withLock { $0 } == ["frame", "surface 1170x2532 @3.0", "frame", "frame", "surface 1170x2532 @3.0"])
         s.detach()
         #expect(backend.calls == ["register 1 screen", "unregister 1 screen"])
         backend.fireFrame()                              // late callback after detach: nothing
-        #expect(sink.log.withLock { $0 }.count == 4)
+        #expect(sink.log.withLock { $0 }.count == 5)
+    }
+
+    /// Server and panel path together: the simulator draws frames but its surface never shows up, so after
+    /// `maxFramesWithoutSurface` notices the panel is on the daemon's stream (attempt 1's server dropped those notices).
+    @Test func framesWithoutASurfaceMoveThePanelToTheStream() throws {
+        let backend = FakeBackend(), sink = PathSink()
+        let s = SimScreenServer(probe: FakeProbe(), backend: backend, sink: sink, developerDir: Self.dev)
+        try s.attach(udid: "U")
+        for _ in 1..<SimScreenPath.maxFramesWithoutSurface { backend.fireFrame() }
+        #expect(sink.path.withLock { $0 }.isEmbedded)
+        backend.fireFrame()
+        #expect(sink.path.withLock { $0 }.mode == .stream(reason: "no surface after \(SimScreenPath.maxFramesWithoutSurface) frames"))
+        #expect(sink.moved.withLock { $0 } == 1)
     }
 
     // MARK: path
@@ -172,6 +185,43 @@ import CollieSimScreenKit
         #expect(fake.started.count == 1)   // never restarted on the stream path
     }
 
+    /// The attach hangs (or nothing ever comes): at the deadline the service stops and `ui.device` reopens asking for video.
+    @MainActor @Test func panelFallsBackWhenNoSurfaceArrivesByTheDeadline() async throws {
+        let rig = PanelRig(), fake = FakeEmbedded(), timers = Timers()
+        let v = DevicePanel(panel: rig.panel, host: rig.host, embedded: fake, after: timers.after)
+        defer { v.close() }
+        v.connect()
+        #expect(await rig.opens.next() == false)
+        #expect(timers.pending.map(\.0) == [DevicePanel.surfaceDeadline])
+        timers.fire()
+        #expect(v.screenPath.mode == .stream(reason: "no surface in \(DevicePanel.surfaceDeadline)") && fake.stopped == 1)
+        #expect(await rig.opens.next() == true)
+        #expect(timers.pending.isEmpty)   // the stream path sets no deadline
+    }
+
+    /// A surface before the deadline keeps the screen embedded; a deadline of an earlier connect does nothing.
+    @MainActor @Test func panelDeadlineIsCancelledByASurfaceOrALaterConnect() async throws {
+        let rig = PanelRig(), fake = FakeEmbedded(), timers = Timers()
+        let v = DevicePanel(panel: rig.panel, host: rig.host, embedded: fake, after: timers.after)
+        defer { v.close() }
+        v.connect()
+        #expect(await rig.opens.next() == false)
+        fake.send(.surface(surface(750, 1334), scale: 2))
+        timers.fire()
+        #expect(v.screenPath.isEmbedded && fake.stopped == 0)
+
+        v.reconnect()                       // a new connect: its own deadline; the surface of the earlier one does not count
+        #expect(await rig.opens.next() == false)
+        let stale = timers.pending
+        #expect(stale.count == 1)
+        v.reconnect()
+        #expect(await rig.opens.next() == false)
+        stale[0].1()                        // the second connect's deadline, after a third connect: ignored
+        #expect(v.screenPath.isEmbedded)
+        timers.fire()                       // the third's own: no surface for it, so the stream
+        #expect(v.screenPath.wantsDaemonVideo)
+    }
+
     @MainActor @Test func panelWithoutTheServiceAsksForTheStream() async throws {
         let rig = PanelRig()
         let v = DevicePanel(panel: rig.panel, host: rig.host, embedded: nil)
@@ -237,6 +287,24 @@ private final class Sink: SimScreenSink {
     let log = Mutex<[String]>([])
     func surface(_ s: IOSurface, scale: Double) { log.withLock { $0.append("surface \(s.width)x\(s.height) @\(scale)") } }
     func frame() { log.withLock { $0.append("frame") } }
+}
+
+/// A sink that feeds the panel's path, as the XPC client does.
+private final class PathSink: SimScreenSink {
+    let path = Mutex(SimScreenPath(serviceAvailable: true))
+    let moved = Mutex(0)
+    func surface(_ s: IOSurface, scale: Double) { _ = path.withLock { $0.on(.surface) } }
+    func frame() { if path.withLock({ $0.on(.frame) }) { moved.withLock { $0 += 1 } } }
+}
+
+/// The panel's deadline scheduler, fired by hand (no real time in the test).
+@MainActor private final class Timers {
+    var pending: [(Duration, @MainActor () -> Void)] = []
+    var after: @MainActor (Duration, @escaping @MainActor () -> Void) -> Void {
+        { [unowned self] d, body in pending.append((d, body)) }
+    }
+    /// Runs and removes every pending deadline.
+    func fire() { let p = pending; pending = []; p.forEach { $0.1() } }
 }
 
 @MainActor private final class FakeEmbedded: EmbeddedScreen {

@@ -120,6 +120,12 @@ private final class FrameSlot: @unchecked Sendable {
     private var embeddedOn = false
     private var surfacePixels = CGSize.zero, surfaceScale = 0.0
     private var metaPoints = CGSize.zero
+    /// The connect generation whose embedded start delivered a surface (the deadline below checks it).
+    private var surfaceGen = -1
+    /// Runs `body` after the embedded start's deadline (tests: fired by hand).
+    private let after: @MainActor (Duration, @escaping @MainActor () -> Void) -> Void
+    /// No surface this long after the embedded start (attach hung in CoreSimulator, or nothing ever came) = the stream.
+    static let surfaceDeadline = Duration.seconds(5)
 
     public var view: NSView { screen }
     /// The footer under the stage (icon row 32 + padding, then the state/transport line, with room): fixed, so the
@@ -131,8 +137,11 @@ private final class FrameSlot: @unchecked Sendable {
     }
 
     /// `embedded`: the iOS screen service (nil = the daemon's stream from the start).
-    init(panel: Panel, host: PanelHostContext, embedded: EmbeddedScreen?) {
-        self.panel = panel; self.host = host
+    init(panel: Panel, host: PanelHostContext, embedded: EmbeddedScreen?,
+         after: @escaping @MainActor (Duration, @escaping @MainActor () -> Void) -> Void = { d, body in
+             Task { @MainActor in try? await Task.sleep(for: d); body() }
+         }) {
+        self.panel = panel; self.host = host; self.after = after
         ios = panel.state["platform"] == .string("ios")
         self.embedded = ios ? embedded : nil
         let udid = if case .string(let v)? = panel.state["serial"], !v.isEmpty { true } else { false }
@@ -157,7 +166,7 @@ private final class FrameSlot: @unchecked Sendable {
 
     fileprivate func windowChanged() { if screen.window != nil { connect() } else { disconnect() } }
 
-    fileprivate func reconnect() { disconnect(); connect() }
+    func reconnect() { disconnect(); connect() }
 
     func connect() {
         guard !closed, stream == nil else { return }
@@ -201,13 +210,18 @@ private final class FrameSlot: @unchecked Sendable {
         guard let embedded, !embeddedOn, case .string(let udid)? = panel.state["serial"] else { return }
         embeddedOn = true
         embedded.start(udid: udid) { [weak self] e in self?.embeddedEvent(e, g) }
+        // the attach reply, the surface or the frames may never come: a later connect (new gen) or a surface cancels it
+        after(Self.surfaceDeadline) { [weak self] in
+            guard let self, self.gen == g, self.embeddedOn, self.screenPath.isEmbedded, self.surfaceGen != g else { return }
+            self.fallBack("no surface in \(Self.surfaceDeadline)")
+        }
     }
 
     private func embeddedEvent(_ e: SimScreenEvent, _ g: Int) {
         guard g == gen, embeddedOn else { return }
         switch e {
         case .surface(let s, let scale):
-            _ = screenPath.on(.surface)
+            _ = screenPath.on(.surface); surfaceGen = g
             surfacePixels = CGSize(width: s.width, height: s.height); surfaceScale = scale
             videoSize = SimScreenGeometry.points(pixels: surfacePixels, scale: surfaceScale, meta: metaPoints)
             CATransaction.begin(); CATransaction.setDisableActions(true)

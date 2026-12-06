@@ -435,7 +435,8 @@ actor CommandRouter {
                       let p = ws.panels.first(where: { $0.id == id && $0.pluginId == "device" }) else {
                     throw ProtocolError(code: .notFound, message: "No device panel '\(str(req, "panel") ?? "")'")
                 }
-                await devices.attach(panel: p, conn: conn, ok: ok, flowLog: flowLog(p.paddockId))
+                // de-2: `video: false` = the panel shows the simulator's IOSurface itself (CollieSimScreen.xpc): input only, no axe stream-video
+                await devices.attach(panel: p, conn: conn, ok: ok, flowLog: flowLog(p.paddockId), video: req.args["video"] != .bool(false))
             case "ui.snapshot": return Response(id: req.id, ok: true, result: try await snapshot())
             case "ui.usage":
                 let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601

@@ -39,3 +39,7 @@ forbid-import CollieProtocol Sparkle
 forbid-closure CollieApp CollieEmulatorGrpc
 forbid-closure CollieApp GRPCCore
 forbid-closure CollieApp SwiftProtobuf
+
+# de-2: CollieSimScreen.xpc has no UI: the module it shares with the app stays off AppKit/SwiftUI.
+forbid-import CollieSimScreenKit AppKit
+forbid-import CollieSimScreenKit SwiftUI

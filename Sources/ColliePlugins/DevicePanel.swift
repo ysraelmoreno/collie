@@ -92,8 +92,9 @@ private final class FrameSlot: @unchecked Sendable {
 }
 
 /// The Device plug-in's view: the phone's screen from `ui.device` (H.264 → `AVSampleBufferDisplayLayer`) and input back
-/// as scrcpy control messages. iOS Simulator panels (`state["platform"] == "ios"`) get whole JPEGs and send `SimInput`
-/// JSON (points) instead. Agent commands (`device.*`) run in the daemon, not here. The stream is open while the view
+/// as scrcpy control messages. iOS Simulator panels (`state["platform"] == "ios"`) send `SimInput` JSON (points) instead,
+/// and show the simulator's IOSurface from CollieSimScreen.xpc (de-2; `ui.device` then runs with `video: false`), or the
+/// daemon's JPEGs (`axe stream-video`) when that service is missing or fails (`SimScreenPath`). Agent commands (`device.*`) run in the daemon, not here. The stream is open while the view
 /// is in a window (culled or closed: the daemon ends the session 5 s after its last viewer).
 @MainActor public final class DevicePanel: PluginPanelView {
     let panel: Panel
@@ -114,18 +115,32 @@ private final class FrameSlot: @unchecked Sendable {
     private var pressed: (at: CGPoint, time: ContinuousClock.Instant)?   // iOS: where the mouse went down
     private var scrolled = ScrollAccumulator()
     private var scrollTick = 0
+    private let embedded: EmbeddedScreen?
+    private(set) var screenPath: SimScreenPath
+    private var embeddedOn = false
+    private var surfacePixels = CGSize.zero, surfaceScale = 0.0
+    private var metaPoints = CGSize.zero
 
     public var view: NSView { screen }
     /// The footer under the stage (icon row 32 + padding, then the state/transport line, with room): fixed, so the
     /// stage and the touch mapping never depend on font metrics.
     static let footerHeight: CGFloat = 72
 
-    public required init(panel: Panel, host: PanelHostContext) {
+    public convenience required init(panel: Panel, host: PanelHostContext) {
+        self.init(panel: panel, host: host, embedded: panel.state["platform"] == .string("ios") ? XPCSimScreen.make() : nil)
+    }
+
+    /// `embedded`: the iOS screen service (nil = the daemon's stream from the start).
+    init(panel: Panel, host: PanelHostContext, embedded: EmbeddedScreen?) {
         self.panel = panel; self.host = host
         ios = panel.state["platform"] == .string("ios")
+        self.embedded = ios ? embedded : nil
+        let udid = if case .string(let v)? = panel.state["serial"], !v.isEmpty { true } else { false }
+        screenPath = SimScreenPath(serviceAvailable: ios && embedded != nil && udid)
         frameKind = if case .string(let v)? = panel.state["frame"], let k = DeviceFrame.Kind(rawValue: v) { k } else { .bare }
         screen = Screen(ios: ios)
         screen.owner = self
+        if ios { screen.transport = screenPath.transport }
     }
 
     public func handle(_ command: String, _ args: [String: JSONValue]) async throws(ProtocolError) -> JSONValue {
@@ -149,14 +164,16 @@ private final class FrameSlot: @unchecked Sendable {
         gen += 1
         let g = gen, open = host.openStream, id = panel.id
         screen.status(tr("Conectando…", "Connecting…"), retry: false)
+        var args: [String: JSONValue] = ["panel": .string(id.uuidString)]
+        if ios && !screenPath.wantsDaemonVideo { args["video"] = .bool(false); startEmbedded(g) }   // input only: no axe stream-video
         Task { [weak self] in
             do throws(ProtocolError) {
-                let s = try await open("ui.device", ["panel": .string(id.uuidString)])
+                let s = try await open("ui.device", args)
                 guard let self, self.gen == g else { s.close(); return }
                 self.stream = s
                 let slot = FrameSlot()
                 Self.read(s, slot) { [weak self] f in self?.frame(f, g) } show: { [weak self] in
-                    guard let self, self.gen == g, let i = slot.take() else { return }
+                    guard let self, self.gen == g, let i = slot.take(), !(self.ios && self.screenPath.isEmbedded) else { return }
                     // the meta (points) comes once, at session start: follow a rotation by the frame's orientation
                     let v = self.videoSize
                     if (i.width > i.height) != (v.width > v.height) { self.videoSize = CGSize(width: v.height, height: v.width) }
@@ -175,6 +192,50 @@ private final class FrameSlot: @unchecked Sendable {
         gen += 1
         stream?.close(); stream = nil
         touching = false; pressed = nil
+        if embeddedOn { embeddedOn = false; embedded?.stop() }
+    }
+
+    // MARK: embedded screen (iOS, de-2)
+
+    private func startEmbedded(_ g: Int) {
+        guard let embedded, !embeddedOn, case .string(let udid)? = panel.state["serial"] else { return }
+        embeddedOn = true
+        embedded.start(udid: udid) { [weak self] e in self?.embeddedEvent(e, g) }
+    }
+
+    private func embeddedEvent(_ e: SimScreenEvent, _ g: Int) {
+        guard g == gen, embeddedOn else { return }
+        switch e {
+        case .surface(let s, let scale):
+            _ = screenPath.on(.surface)
+            surfacePixels = CGSize(width: s.width, height: s.height); surfaceScale = scale
+            videoSize = SimScreenGeometry.points(pixels: surfacePixels, scale: surfaceScale, meta: metaPoints)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            screen.image.contents = s
+            CATransaction.commit()
+            screen.status(nil, retry: false)
+        case .frame:
+            if screenPath.on(.frame) { return fallBack(nil) }
+            guard screenPath.hasSurface else { return }
+            // the layer keeps showing the surface's first contents unless told they changed
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            let changed = NSSelectorFromString("setContentsChanged")
+            if screen.image.responds(to: changed) { _ = screen.image.perform(changed) }
+            else { let c = screen.image.contents; screen.image.contents = nil; screen.image.contents = c }
+            CATransaction.commit()
+        case .failed(let m): fallBack(m)
+        }
+    }
+
+    /// To the daemon's stream for the panel's life: the service stops and `ui.device` reopens asking for video.
+    private func fallBack(_ reason: String?) {
+        if let reason { _ = screenPath.on(.failed(reason)) }
+        if case .stream(let r) = screenPath.mode { NSLog("Collie device panel %@: daemon stream (%@)", panel.id.uuidString, r) }
+        screen.image.contents = nil
+        surfacePixels = .zero
+        if metaPoints != .zero { videoSize = metaPoints }
+        screen.transport = screenPath.transport
+        reconnect()
     }
 
     /// Read on its own thread (long-lived blocking read, as `DaemonClient` does for events); frames hop to main in order.
@@ -211,7 +272,9 @@ private final class FrameSlot: @unchecked Sendable {
         case .deviceStatus(let state, let message, _)?:
             switch state {
             case "connecting": screen.status(tr("Conectando…", "Connecting…"), retry: false)
-            case "streaming": screen.status(nil, retry: false); retried = false
+            case "streaming":
+                retried = false
+                if !(ios && screenPath.isEmbedded && !screenPath.hasSurface) { screen.status(nil, retry: false) }   // embedded: the surface clears it
             case "ended" where message == nil && !retried:   // ended as we joined: the next viewer gets a new session
                 retried = true
                 Task { [weak self] in self?.reconnect() }
@@ -219,7 +282,9 @@ private final class FrameSlot: @unchecked Sendable {
             default: screen.status(message ?? tr("Erro no aparelho", "Device error"), retry: true)
             }
         case .videoMeta(let w, let h)?:   // iOS: the screen in points (no SPS follows)
-            if videoSize == .zero || ios { videoSize = CGSize(width: Int(w), height: Int(h)) }
+            let m = CGSize(width: Int(w), height: Int(h))
+            if ios { metaPoints = m; videoSize = SimScreenGeometry.points(pixels: surfacePixels, scale: surfaceScale, meta: m) }
+            else if videoSize == .zero { videoSize = m }
         case .video(let d, let pts, let config, let key)?:
             if config {   // SPS/PPS: a new format (also after a rotation); the next keyframe starts it
                 screen.image.contents = nil   // the emulator's gRPC fell back to scrcpy: its last image goes
@@ -251,7 +316,7 @@ private final class FrameSlot: @unchecked Sendable {
     private func send(_ input: SimInput) { if let d = try? JSONEncoder().encode(input) { send(d) } }
 
     /// The frame's screen in the view (top-left origin): the touch mapping's rectangle.
-    fileprivate var geometry: DeviceBezel.Geometry { DeviceBezel.resolve(kind: frameKind, area: screen.stage, video: videoSize) }
+    var geometry: DeviceBezel.Geometry { DeviceBezel.resolve(kind: frameKind, area: screen.stage, video: videoSize) }
 
     func mouse(_ a: Scrcpy.Action, at p: CGPoint) {
         let area = geometry.screen
@@ -330,6 +395,8 @@ private final class FrameSlot: @unchecked Sendable {
     private var bar: NSHostingView<DeviceFooter>!
     private var buttons: [DeviceFooter.Action] = []
     private var link = DeviceFooter.Link.connecting
+    /// iOS: which path draws the screen (`SimScreenPath.transport`); nil = the platform's tool.
+    var transport: String? { didSet { if transport != oldValue { bar?.rootView = footer() } } }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -374,7 +441,7 @@ private final class FrameSlot: @unchecked Sendable {
         status(tr("Conectando…", "Connecting…"), retry: false)
     }
 
-    private func footer() -> DeviceFooter { DeviceFooter(buttons: buttons, transport: ios ? "simctl" : "adb", link: link) }
+    private func footer() -> DeviceFooter { DeviceFooter(buttons: buttons, transport: transport ?? (ios ? "simctl" : "adb"), link: link) }
 
     /// `cgColor` resolves under the view's appearance, again on theme change (as the canvas nodes).
     private func applyChrome() {

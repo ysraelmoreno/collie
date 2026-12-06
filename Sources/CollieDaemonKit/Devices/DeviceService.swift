@@ -859,14 +859,17 @@ actor DeviceService {
 
     /// A `ui.device` viewer of `panel`: opens `conn` and joins the panel's session, starting one if there is none.
     /// `flowLog`: the panel's paddock log (d5), where its taps are recorded when it is on.
-    func attach(panel: Panel, conn: StreamConn, ok: Response, flowLog: FlowActionLog? = nil) {
+    /// `video` false (iOS, de-2): the panel draws the simulator's IOSurface; the session runs no `axe stream-video` until a
+    /// viewer asks for video (the panel's fallback).
+    func attach(panel: Panel, conn: StreamConn, ok: Response, flowLog: FlowActionLog? = nil, video: Bool = true) {
         idle.removeValue(forKey: panel.id)?.cancel()
         let s: any ViewerSession
         let serial = { if case .string(let v)? = panel.state["serial"] { v } else { "" } }()
         if let cur = sessions[panel.id], !cur.isEnded {
             s = cur
+            if video { (cur as? SimSession)?.wantVideo() }
         } else if panel.state["platform"] == .string("ios") {
-            let sim = SimSession(panel: panel.id, udid: serial, onEnd: { s in Task { await self.ended(s) } })
+            let sim = SimSession(panel: panel.id, udid: serial, video: video, onEnd: { s in Task { await self.ended(s) } })
             s = sim
             sessions[panel.id] = sim
             let tools = self.sim, runDir = runDir

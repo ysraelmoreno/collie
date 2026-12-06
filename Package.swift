@@ -42,10 +42,14 @@ let package = Package(
         .target(name: "CollieCanvas", dependencies: ["CollieCore"]),
         .target(name: "CollieTheme", dependencies: ["CollieCore"]),
         .target(name: "VizinhoKit"),
-        .target(name: "ColliePlugins", dependencies: ["CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieTheme"]),
+        // de-2: the iOS Simulator screen (IOSurface) contract and logic shared by the app and CollieSimScreen.xpc
+        .target(name: "CollieSimScreenKit"),
+        .target(name: "ColliePlugins", dependencies: ["CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieTheme", "CollieSimScreenKit"]),
         .executableTarget(name: "collied", dependencies: ["CollieCore", "CollieDaemonKit", "CollieScreen"]),
         .executableTarget(name: "collie", dependencies: ["CollieClient", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
         .executableTarget(name: "collie-ctty"),
+        // the XPC service Contents/XPCServices/CollieSimScreen.xpc (scripts/bundle-app.sh): the only code calling CoreSimulator's screen API
+        .executableTarget(name: "CollieSimScreen", dependencies: ["CollieSimScreenKit"]),
         .executableTarget(name: "collie-vizinho", dependencies: ["VizinhoKit"]),
         .executableTarget(name: "CollieApp", dependencies: ["CollieClient", "CollieCanvas", "CollieCore", "ColliePlugins", "CollieProtocol", "CollieTheme", .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "Sparkle", package: "Sparkle")],
                           // the framework sits in Contents/Frameworks (scripts/bundle-app.sh), the binary in Contents/MacOS
@@ -64,7 +68,8 @@ let package = Package(
                                                                 .product(name: "GRPCInProcessTransport", package: "grpc-swift-2"),
                                                                 .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
                                                                 .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
-        .testTarget(name: "ColliePluginsTests", dependencies: ["ColliePlugins", "CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieDaemonKit"]),
+        .testTarget(name: "ColliePluginsTests", dependencies: ["ColliePlugins", "CollieCore", "CollieProtocol", "CollieDevice", "CollieNetwork", "CollieDaemonKit",
+                                                               "CollieSimScreenKit"]),
         .testTarget(name: "CollieClientTests", dependencies: ["CollieClient", "CollieCanvas", "CollieCore", "CollieProtocol", "CollieDaemonKit"]),
         .testTarget(name: "CollieIntegrationTests", dependencies: ["CollieDaemonKit", "CollieCore", "CollieProtocol"]),
     ],

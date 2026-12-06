@@ -42,6 +42,8 @@ extension DeviceSession: ViewerSession {}
 /// Viewers' `in` frames are `SimInput` JSON, each run as one `axe` invocation, in order.
 /// Ends once (stream exit, panel closed, daemon stop, idle grace): status to the viewers, stream terminated.
 /// The stream alone is replaced when it passes `memoryLimit`; viewers keep the last frame meanwhile.
+/// Without `video` (de-2: the panel draws the IOSurface from CollieSimScreen.xpc) the session is `streaming` once the meta
+/// is out and runs no `axe stream-video` until `wantVideo` (a viewer on the fallback path).
 final class SimSession: ViewerSession, @unchecked Sendable {   // state under `lock`
     let panel: UUID
     let udid: String
@@ -71,13 +73,25 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
     private var running = false
     private var stream = 0               // the current `axe stream-video`; an older one's frames and exit are ignored
     private var runaways = 0
+    private var video: Bool
+    private var launch: (axe: URL, runDir: URL)?   // set at start: what `wantVideo` needs to start the stream later
     private let onEnd: @Sendable (SimSession) -> Void
     private let memoryLimit: UInt64
     private let memoryOf: @Sendable (pid_t) -> UInt64?
 
-    init(panel: UUID, udid: String, memoryLimit: UInt64 = SimSession.memoryLimit,
+    init(panel: UUID, udid: String, video: Bool = true, memoryLimit: UInt64 = SimSession.memoryLimit,
          memoryOf: @escaping @Sendable (pid_t) -> UInt64? = SimSession.footprint, onEnd: @escaping @Sendable (SimSession) -> Void) {
-        self.panel = panel; self.udid = udid; self.memoryLimit = memoryLimit; self.memoryOf = memoryOf; self.onEnd = onEnd
+        self.panel = panel; self.udid = udid; self.video = video; self.memoryLimit = memoryLimit; self.memoryOf = memoryOf; self.onEnd = onEnd
+    }
+
+    /// A viewer wants the JPEG stream (the panel fell back from the IOSurface): starts it once, now or when the meta is out.
+    func wantVideo() {
+        let go: (axe: URL, runDir: URL)? = lock.withLock {
+            guard !ended, !video else { return nil }
+            video = true
+            return meta == nil ? nil : launch   // before the meta: `start` launches it
+        }
+        if let go { launchStream(axe: go.axe, runDir: go.runDir) }
     }
 
     /// What the process costs the machine, compressed pages included (a resident size shrinks just when memory runs out).
@@ -202,8 +216,16 @@ final class SimSession: ViewerSession, @unchecked Sendable {   // state under `l
         }
         guard let screen, screen.width >= 1, screen.height >= 1 else { return end("error", failure) }
         let f = StreamFrame.videoMeta(width: UInt32(screen.width.rounded()), height: UInt32(screen.height.rounded()))
-        guard own({ meta = f; for c in viewers.values { c.send(f) } }) else { return }
-        launchStream(axe: axe, runDir: runDir)
+        var stream = true
+        guard own({
+            meta = f; launch = (axe, runDir); stream = video
+            for c in viewers.values { c.send(f) }
+            if !video {   // input is ready; the screen comes from the panel's IOSurface
+                state = "streaming"
+                for c in viewers.values { c.send(.deviceStatus(state: state, message: nil)) }
+            }
+        }) else { return }
+        if stream { launchStream(axe: axe, runDir: runDir) }
     }
 
     private func launchStream(axe: URL, runDir: URL) {

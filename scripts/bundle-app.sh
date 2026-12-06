@@ -11,7 +11,7 @@ else SIGN="-"; echo "warning: no \"$ID\" signing identity (run scripts/make-sign
 # COLLIE_TIMESTAMP=1 (scripts/release.sh): secure timestamp, required by notarization; off by default (needs network)
 TS=(); [ "${COLLIE_TIMESTAMP:-}" = 1 ] && TS=(--timestamp)
 # one --product per invocation: repeated flags build only the last
-for p in CollieApp collied collie collie-ctty; do swift build -c release --product "$p"; done
+for p in CollieApp collied collie collie-ctty CollieSimScreen; do swift build -c release --product "$p"; done
 BIN="$(swift build -c release --show-bin-path)"
 APP=build/Collie.app
 rm -rf "$APP"
@@ -62,6 +62,13 @@ if [ -f vendor/weblibs/manifest.json ]; then
   rsync -a --delete vendor/weblibs/ "$APP/Contents/Resources/weblibs/"
 elif [ "${COLLIE_ALLOW_NO_WEBLIBS:-}" = 1 ]; then echo "warning: vendor/weblibs missing: pages get no offline libraries" >&2
 else echo "error: vendor/weblibs missing (run scripts/fetch-weblibs.sh; COLLIE_ALLOW_NO_WEBLIBS=1 bundles without)" >&2; exit 1; fi
+# de-2: the iOS Simulator screen service (IOSurface over XPC). Its own process: a crash in CoreSimulator's private API ends it,
+# not the app; missing = iOS panels use the daemon's axe stream-video. Signed before the app, like Sparkle's services.
+XPC="$APP/Contents/XPCServices/CollieSimScreen.xpc"
+mkdir -p "$XPC/Contents/MacOS"
+cp "$BIN/CollieSimScreen" "$XPC/Contents/MacOS/CollieSimScreen"
+cp Resources/CollieSimScreen-Info.plist "$XPC/Contents/Info.plist"
+codesign --force -s "$SIGN" --options runtime ${TS[@]+"${TS[@]}"} "$XPC"
 # Sparkle (the app's updater): the framework next to the binary, signed inside out (its XPC services and helper app, then the
 # framework) before the app, with the same hardened runtime and timestamp the notarization needs
 mkdir -p "$APP/Contents/Frameworks"

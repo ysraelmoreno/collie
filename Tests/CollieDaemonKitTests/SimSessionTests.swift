@@ -278,6 +278,20 @@ extension DeviceCommandTests { @Suite struct SimSessionTests {
         #expect(s.pid.map { kill($0, 0) == 0 } == true, "the new stream runs")
     }
 
+    /// de-2: `video: false` (the panel draws the simulator's IOSurface) runs no `axe stream-video` until a viewer asks for it.
+    @Test func withoutVideoNoStreamUntilAViewerAsks() async throws {
+        let fx = try Fx(); defer { fx.cleanup() }
+        let s = SimSession(panel: UUID(), udid: udid, video: false, onEnd: { _ in })
+        defer { s.end("ended", nil) }
+        let run = fx.dir.appendingPathComponent("run")
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
+        let tools = Simulator(xcrun: fixtures.appendingPathComponent("fake-xcrun.sh"), axe: fixtures.appendingPathComponent("fake-axe.sh"))
+        await s.start(sim: tools, runDir: run)
+        #expect(!s.isEnded && s.pid == nil, "no stream-video with video off")
+        s.wantVideo()
+        #expect(s.pid != nil, "the fallback's viewer starts it")
+    }
+
     /// The real incident: `axe stream-video` grows inside, with its stdout being read. A runaway must end the session.
     @Test func runawayStreamEndsTheSession() async throws {
         let fx = try Fx(); defer { fx.cleanup() }

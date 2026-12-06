@@ -301,9 +301,11 @@ public enum Sandbox {
             return true
         }
         let log: @convention(block) (String) -> Void = { s.log($0) }
-        // cr-2c: a value over the output limit is cut and marked, as text; the logs stay
+        // cr-2c: a value over what the logs leave of the output limit is cut and marked, as text, so the parent's own
+        // cut of the whole answer never splits it; the logs stay. Half the room: quoting may double the JSON text.
         let done: @convention(block) (String) -> Void = { json in
-            let value = json.utf8.count > s.limit ? .string(cap(json, s.limit))
+            let room = max(0, s.limit - s.bytes - 256)
+            let value = json.utf8.count > room ? .string(cap(json, room / 2))
                 : (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
             s.end = ["done": .object(["logs": .array(s.logs.map(JSONValue.string)), "value": value])]
         }

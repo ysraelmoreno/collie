@@ -160,17 +160,20 @@ enum MCPServer {
         return Commands.all.filter { visible.contains($0.mcpName) }
     }
     private static func api(_ arguments: [String: Any]) async -> [String: Any] {
-        let fs: [DtsGenerator.Function]
+        let catalog: DtsGenerator.Catalog
         do {
-            fs = try DtsGenerator.functions(await visibleSpecs(), shepherd: shepherd,
-                                            external: DtsGenerator.externalPlugins())
+            catalog = try DtsGenerator.catalog(await visibleSpecs(), shepherd: shepherd,
+                                               external: DtsGenerator.externalPlugins())
         } catch { return content("internal: \(error)", isError: true) }
+        let fs = catalog.functions
+        // cr-2b: a malformed external plug-in loses only its own function, said once per function
+        let note = catalog.warnings.map { "// warning: \($0)\n" }.joined()
         if let ns = arguments["namespace"] as? String, !ns.isEmpty {
-            guard let d = DtsGenerator.namespace(ns, of: fs) else { return content("invalidArgs: no namespace '\(ns)'; call collie_api with no argument for the index", isError: true) }
-            return content(d, isError: false)
+            guard let d = DtsGenerator.namespace(ns, of: fs) else { return content(note + "invalidArgs: no namespace '\(ns)'; call collie_api with no argument for the index", isError: true) }
+            return content(note + d, isError: false)
         }
-        if let q = arguments["search"] as? String, !q.isEmpty { return content(DtsGenerator.search(q, in: fs), isError: false) }
-        return content(DtsGenerator.index(of: fs), isError: false)
+        if let q = arguments["search"] as? String, !q.isEmpty { return content(note + DtsGenerator.search(q, in: fs), isError: false) }
+        return content(note + DtsGenerator.index(of: fs), isError: false)
     }
 
     private static var hasToken: Bool { ProcessInfo.processInfo.environment["COLLIE_TOKEN"] != nil }
@@ -191,10 +194,14 @@ enum MCPServer {
         guard let code = arguments["code"] as? String else { return content("invalidArgs: code is required", isError: true) }
         // the script inherits the lower ceiling: Cursor drops a call near 60 s
         let limits = Sandbox.Limits(seconds: min(20, Double(CursorMCPPolicy.waitCapSeconds)))
-        let o = await Sandbox.run(code: code, specs: ReadOnlyAPI.specs(await visibleSpecs(), shepherd: shepherd), shepherd: shepherd,
-                                  executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]),
-                                  limits: limits) { command, args in
-            do throws(ProtocolError) { return try await Client.call(command, args) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
+        let specs = ReadOnlyAPI.specs(await visibleSpecs(), shepherd: shepherd)
+        // cr-2b: at most 3 children at once (each up to 256 MB) in this process shared with the agent
+        let o = await Sandbox.runs.run {
+            await Sandbox.run(code: code, specs: specs, shepherd: shepherd,
+                              executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]),
+                              limits: limits) { command, args in
+                do throws(ProtocolError) { return try await Client.call(command, args) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
+            }
         }
         return content(o.text, isError: o.isError)
     }

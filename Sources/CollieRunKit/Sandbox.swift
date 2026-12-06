@@ -32,14 +32,41 @@ public enum Sandbox {
         public let text: String, isError: Bool
     }
     public typealias Binding = @Sendable (_ command: String, _ args: [String: JSONValue]) async throws -> JSONValue
-    /// Calls `fire` once, `seconds` from now (tests inject their own).
+    /// Calls `fire` once, `seconds` from now (tests inject their own). `fire` does nothing once the run has ended
+    /// (cr-2b: the flag stands in for cancelling the timer).
     public typealias Alarm = @Sendable (_ seconds: Double, _ fire: @escaping @Sendable () -> Void) -> Void
+    /// Kills the child by pid (tests inject their own, like the alarm).
+    public typealias Kill = @Sendable (_ pid: pid_t) -> Void
+    public static let sigkill: Kill = { _ = Darwin.kill($0, SIGKILL) }
 
     public static let childArgument = "__sandbox"
     public static let truncated = "[collie: output truncated]"
     /// The child's own deadline is the parent's plus this: it ends itself even when nobody kills it.
     static let grace = 0.5
     static let sourceURL = "collie-run.js"
+    /// cr-2b: the longest line either side sends. A call's line: 1 MB; a `done`/`error` line: the output limit with
+    /// room for JSON escaping (a control character takes 6 bytes).
+    static let callLine = 1 << 20
+    static func resultLine(_ output: Int) -> Int { output * 8 + 4096 }
+    static let oversized = "the sandbox sent an oversized line"
+    /// How often the child samples its memory, in ms (cr-2b: 50 ms let a doubling loop pass the limit by GBs).
+    static let samplePeriod = 10
+
+    /// cr-2b: at most `limit` runs at once (each child may take `Limits.memory`); the rest get an error at once.
+    public final class Gate: Sendable {
+        public let limit: Int
+        private let running = OSAllocatedUnfairLock(initialState: 0)
+        public init(limit: Int) { self.limit = limit }
+        public func run(_ body: () async -> Outcome) async -> Outcome {
+            guard running.withLock({ n -> Bool in guard n < limit else { return false }; n += 1; return true }) else {
+                return fail("too many collie_run at once (at most \(limit)); wait for one to end")
+            }
+            defer { running.withLock { $0 -= 1 } }
+            return await body()
+        }
+    }
+    /// The `collie mcp` process's gate.
+    public static let runs = Gate(limit: 3)
 
     public static let timer: Alarm = { seconds, fire in
         let t = DispatchSource.makeTimerSource(queue: .global())
@@ -56,8 +83,26 @@ public enum Sandbox {
     // MARK: parent
 
     /// Runs `code` with `specs` as `collie.*` (the caller passes `ReadOnlyAPI.specs`). `executable` is `collie`.
+    /// cr-2b: a spec off `ReadOnlyAPI.commands` is refused here too, whatever the caller passes.
     public static func run(code: String, specs: [CommandSpec], shepherd: Bool = false, executable: URL,
-                           limits: Limits = Limits(), alarm: Alarm = timer, binding: @escaping Binding) async -> Outcome {
+                           limits: Limits = Limits(), alarm: Alarm = timer, kill: Kill = sigkill,
+                           binding: @escaping Binding) async -> Outcome {
+        await run(code: code, specs: specs, shepherd: shepherd, executable: executable, limits: limits, alarm: alarm,
+                  kill: kill, readList: Set(ReadOnlyAPI.commands), binding: binding)
+    }
+
+    private struct Run {
+        var waiting: CheckedContinuation<Outcome, Never>?
+        /// The run has its outcome: the alarm has nothing left to do.
+        var over = false
+        /// Foundation reaped the child: its pid may already be another process's.
+        var exited = false
+    }
+
+    /// `readList` is internal: only a test widens it (the owner-only refusal needs a command off the list).
+    static func run(code: String, specs: [CommandSpec], shepherd: Bool, executable: URL, limits: Limits, alarm: Alarm,
+                    kill: @escaping Kill, readList: Set<String>, binding: @escaping Binding) async -> Outcome {
+        if let bad = specs.first(where: { !readList.contains($0.name) }) { return fail("internal: '\(bad.name)' is not on the read list") }
         let fns: [DtsGenerator.Function]
         do { fns = try DtsGenerator.functions(specs, shepherd: shepherd) } catch { return fail("internal: \(error)") }
         let start = Start(code: code, functions: fns.map { .init(ns: $0.namespace, name: $0.name, command: $0.command) },
@@ -68,36 +113,58 @@ public enum Sandbox {
         p.environment = [:]   // no COLLIE_TOKEN or anything else in the child
         p.standardInput = input; p.standardOutput = output; p.standardError = FileHandle.nullDevice
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)   // a dead child is an error, not our SIGPIPE
+        let state = OSAllocatedUnfairLock(initialState: Run())
+        // ponytail: Foundation reaps before this handler runs, so a recycled pid can slip in between; that needs the
+        // pid space to wrap in microseconds. A pidfd-like handle would close it, Darwin has none.
+        p.terminationHandler = { _ in state.withLock { $0.exited = true } }
         do { try p.run() } catch { return fail("the sandbox did not start: \(error)") }
         let pid = p.processIdentifier
-        defer { kill(pid, SIGKILL); withExtendedLifetime(p) {} }
+        defer { state.withLock { if !$0.exited { kill(pid) } }; withExtendedLifetime(p) {} }
         let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
         guard (try? writer.write(contentsOf: line(start))) != nil else { return fail("the sandbox did not start") }
         let allowed = Set(fns.map(\.command))
         return await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
-            let once = OSAllocatedUnfairLock<CheckedContinuation<Outcome, Never>?>(initialState: c)
-            let finish: @Sendable (Outcome) -> Void = { o in once.withLock { $0?.resume(returning: o); $0 = nil } }
-            alarm(limits.seconds) { kill(pid, SIGKILL); finish(fail(timeLimit(limits.seconds))) }
+            state.withLock { $0.waiting = c }
+            let finish: @Sendable (Outcome, Bool) -> Void = { o, stop in
+                state.withLock { s in
+                    guard !s.over else { return }   // a late alarm: the child is gone or someone else's, kill nothing
+                    if stop, !s.exited { kill(pid) }
+                    s.over = true
+                    s.waiting?.resume(returning: o); s.waiting = nil
+                }
+            }
+            alarm(limits.seconds) { finish(fail(timeLimit(limits.seconds)), true) }
             // after a time limit this task only ends when its binding returns (the reply then fails on the dead pipe)
-            Task { finish(await drive(reader, writer, allowed: allowed, limits: limits, binding: binding)) }
+            Task { finish(await drive(reader, writer, allowed: allowed, limits: limits, binding: binding), false) }
         }
     }
 
+    /// Reads the child's lines, each under its ceiling, and answers its calls. Replies go out on their own queue:
+    /// reading never waits on a write (a child writing calls while we write a big reply would block both).
     private static func drive(_ reader: FileHandle, _ writer: FileHandle, allowed: Set<String>, limits: Limits,
                               binding: Binding) async -> Outcome {
-        var calls = 0
+        var calls = 0, text = [UInt8]()
+        let replies = DispatchQueue(label: "collie.sandbox.replies"), most = max(callLine, resultLine(limits.output))
         do {
-            for try await text in reader.bytes.lines {
-                guard let msg = try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8)) else {
+            for try await byte in reader.bytes {
+                guard byte == 0x0A else {
+                    text.append(byte)
+                    if text.count > most { return fail(oversized) }   // the caller's defer kills the child
+                    continue
+                }
+                defer { text.removeAll(keepingCapacity: true) }
+                guard let msg = try? JSONDecoder().decode([String: JSONValue].self, from: Data(text)) else {
                     return fail("the sandbox sent a bad line")
                 }
+                if msg["call"] != nil ? text.count > callLine : text.count > resultLine(limits.output) { return fail(oversized) }
                 if case .object(let c)? = msg["call"] {
                     calls += 1
                     guard calls <= limits.calls else { return fail("more than \(limits.calls) collie calls in one run; split the work") }
                     var reply: [String: JSONValue] = ["id": c["id"] ?? .null]
                     do { reply["value"] = try await bind(c, allowed: allowed, binding: binding) }
                     catch { reply["error"] = .string((error as? Failure)?.message ?? "\(error)") }
-                    try writer.write(contentsOf: line(JSONValue.object(reply)))
+                    let data = line(JSONValue.object(reply))
+                    replies.async { _ = try? writer.write(contentsOf: data) }   // a dead child: the write fails, no SIGPIPE
                 } else if case .object(let d)? = msg["done"] {
                     var o = d
                     o["calls"] = .number(Double(calls))
@@ -119,7 +186,7 @@ public enum Sandbox {
     }
 
     static func timeLimit(_ s: Double) -> String { "time limit of \(String(format: "%g", s)) s exceeded; the script was stopped" }
-    private static func fail(_ text: String) -> Outcome { Outcome(text: "collie_run: " + text, isError: true) }
+    static func fail(_ text: String) -> Outcome { Outcome(text: "collie_run: " + text, isError: true) }
     private static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return e }()
     private static func line<T: Encodable>(_ v: T) -> Data { ((try? encoder.encode(v)) ?? Data("null".utf8)) + Data("\n".utf8) }
     static func cap(_ s: String, _ limit: Int) -> String {
@@ -140,6 +207,15 @@ public enum Sandbox {
     }
     private static let out = NSLock()
     private static func send(_ data: Data) { out.withLock { try? FileHandle.standardOutput.write(contentsOf: data + Data("\n".utf8)) } }
+    /// The watchdog's way out: it never waits on `out` (the main thread may hold it, blocked on a pipe nobody reads)
+    /// nor on the pipe. The notice goes only if the lock is free and the pipe has room; `_exit` always.
+    private static func die(_ notice: String) -> Never {
+        if out.try(), let data = try? encoder.encode(["fatal": notice]) {
+            _ = fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK)
+            (data + Data("\n".utf8)).withUnsafeBytes { _ = write(STDOUT_FILENO, $0.baseAddress, $0.count) }
+        }
+        _exit(3)
+    }
 
     /// `collie __sandbox`: one run. Ends itself at its deadline, past its memory, or when its parent is gone (a killed
     /// `collie mcp` must not leave an orphan spinning in `while(true){}`).
@@ -148,22 +224,28 @@ public enum Sandbox {
               let ctx = JSContext() else { return 2 }
         watch(start)
         let s = State(limit: start.output)
-        let sendLine: @convention(block) (String) -> Void = { send(Data($0.utf8)) }
+        // a call over the ceiling never leaves: the script gets an exception
+        let sendLine: @convention(block) (String) -> Bool = { s in
+            let data = Data(s.utf8)
+            guard data.count <= callLine else { return false }
+            send(data)
+            return true
+        }
         let log: @convention(block) (String) -> Void = { s.log($0) }
         let done: @convention(block) (String) -> Void = { json in
             let value = (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
             s.end = ["done": .object(["logs": .array(s.logs.map(JSONValue.string)), "value": value])]
         }
-        let fail: @convention(block) (String) -> Void = { s.end = ["error": .string($0)] }
+        let fail: @convention(block) (String) -> Void = { s.end = ["error": .string(cap($0, s.limit))] }
         let fns = start.functions.map { ["ns": $0.ns, "name": $0.name, "command": $0.command] }
         let blocks: [Any] = [sendLine, log, done, fail].map { unsafeBitCast($0, to: AnyObject.self) }
         guard let api = ctx.evaluateScript(prelude)?.call(withArguments: blocks + [fns, sourceURL]), ctx.exception == nil else {
-            return finish(["error": .string("internal: the sandbox did not start")])
+            return finish(["error": .string("internal: the sandbox did not start")], output: start.output)
         }
         let p = ctx.evaluateScript("(async () => {\n" + start.code + "\n})()", withSourceURL: URL(string: sourceURL))
         if let e = ctx.exception {
             let line = e.forProperty("line").flatMap { $0.isNumber ? " (line \(Int($0.toInt32()) - 1))" : nil } ?? ""
-            return finish(["error": .string((e.toString() ?? "error") + line)])
+            return finish(["error": .string(cap((e.toString() ?? "error") + line, start.output))], output: start.output)
         }
         api.invokeMethod("finish", withArguments: [(p ?? JSValue(undefinedIn: ctx)) as Any])
         while s.end == nil {
@@ -174,32 +256,43 @@ public enum Sandbox {
             guard let reply = readLine() else { return 0 }   // the parent is gone
             api.invokeMethod("settle", withArguments: [reply])
         }
-        return finish(s.end ?? [:])
+        return finish(s.end ?? [:], output: start.output)
     }
 
-    private static func finish(_ o: [String: JSONValue]) -> Int32 { send((try? encoder.encode(o)) ?? Data("{}".utf8)); return 0 }
+    /// Sends the last line, measured against the parent's ceiling first: a result over it becomes an error.
+    private static func finish(_ o: [String: JSONValue], output: Int) -> Int32 {
+        let data = (try? encoder.encode(o)) ?? Data("{}".utf8)
+        guard data.count <= resultLine(output) else {
+            let why = "the result is over the output limit of \(output) bytes; return less"
+            send((try? encoder.encode(["error": why])) ?? Data("{}".utf8))
+            return 0
+        }
+        send(data)
+        return 0
+    }
 
     /// Deadline, memory and parent checks on a timer queue (the main thread may be stuck in JavaScript); RLIMIT_CPU
     /// as the last stop.
+    /// The memory ceiling is approximate: the footprint is sampled every `samplePeriod` ms, so one period of
+    /// allocation can pass it. RLIMIT_AS/RLIMIT_DATA are set as best effort only: on Darwin RLIMIT_AS is RLIMIT_RSS
+    /// and neither binds the mmap'd JavaScript heap, so the sample stays the real ceiling.
     private static func watch(_ start: Start) {
         let cpu = rlim_t(start.seconds.rounded(.up)) + 1
         var rl = rlimit(rlim_cur: cpu, rlim_max: cpu + 1)
         _ = setrlimit(RLIMIT_CPU, &rl)
+        var mem = rlimit(rlim_cur: rlim_t(start.memory) * 2, rlim_max: rlim_t(start.memory) * 2)
+        _ = setrlimit(RLIMIT_AS, &mem)
+        _ = setrlimit(RLIMIT_DATA, &mem)
         let parent = getppid(), deadline = DispatchTime.now() + start.seconds, memory = start.memory
         let late = timeLimit(start.seconds - grace)
         let t = DispatchSource.makeTimerSource(queue: .global())
-        t.schedule(deadline: .now(), repeating: .milliseconds(50))
+        t.schedule(deadline: .now(), repeating: .milliseconds(samplePeriod))
         t.setEventHandler {
             _ = t   // the handler keeps the source alive (never cancelled: the process ends)
             if getppid() != parent { _exit(4) }
-            if footprint() > memory {
-                send((try? encoder.encode(["fatal": "memory limit of \(memory >> 20) MB exceeded; the script was stopped"])) ?? Data())
-                _exit(3)
-            }
-            if DispatchTime.now() >= deadline {
-                send((try? encoder.encode(["fatal": late])) ?? Data())
-                _exit(3)
-            }
+            let used = footprint()
+            if used > memory { die("memory limit of \(memory >> 20) MB exceeded (\(used >> 20) MB in use); the script was stopped") }
+            if DispatchTime.now() >= deadline { die(late) }
         }
         t.resume()
     }
@@ -222,7 +315,10 @@ public enum Sandbox {
       const call = (command, args) => new Promise((resolve, reject) => {
         const id = ++next;
         pending.set(id, [resolve, reject]);
-        send(stringify({ call: { id, command, args: args === undefined ? {} : args } }));
+        if (!send(stringify({ call: { id, command, args: args === undefined ? {} : args } }))) {
+          pending.delete(id);
+          reject(new Error('the arguments of a collie call are over 1 MB; send less'));
+        }
       });
       const show = x => {
         if (typeof x === 'string') return x;

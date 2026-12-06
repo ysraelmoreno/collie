@@ -76,8 +76,12 @@ private func value(_ o: Sandbox.Outcome) -> Any? {
 
     @Test func ownerOnlyRefusalComesBeforeTheBinding() async {
         let calls = Calls()
-        let o = await run("try { await collie.paddock.create({ name: 'x', factory: true }) } catch (e) { return e.message }",
-                          specs: Commands.all.filter { $0.name == "paddock.create" }, shepherd: true, calls: calls)   // Shepherd-only
+        // paddock.create is off the read list (cr-2b refuses it in run): only this test widens the list, through the
+        // internal entry point
+        let o = await Sandbox.run(code: "try { await collie.paddock.create({ name: 'x', factory: true }) } catch (e) { return e.message }",
+                                  specs: Commands.all.filter { $0.name == "paddock.create" }, shepherd: true,   // Shepherd-only
+                                  executable: collie, limits: .init(), alarm: never, kill: Sandbox.sigkill,
+                                  readList: ["paddock.create"]) { c, a in calls.add(c, a); return .null }
         #expect((value(o) as? String)?.contains("owner's alone") == true, "\(o)")
         #expect(calls.commands.isEmpty)
     }

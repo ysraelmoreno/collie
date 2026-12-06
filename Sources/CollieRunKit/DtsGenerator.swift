@@ -29,22 +29,44 @@ public enum DtsGenerator {
     }
 
     /// The visible functions, sorted by namespace then name (the call signature first). Throws on a name that is no
-    /// identifier after the camelCase or that collides with another (never silenced).
+    /// identifier after the camelCase or that collides with another (never silenced). An external plug-in's bad
+    /// function is left out instead (`catalog` says which).
     public static func functions(_ specs: [CommandSpec], shepherd: Bool = false, external: [String: String] = [:]) throws -> [Function] {
+        try catalog(specs, shepherd: shepherd, external: external).functions
+    }
+
+    /// The functions and one warning per external plug-in function left out.
+    public struct Catalog: Sendable {
+        public let functions: [Function], warnings: [String]
+    }
+
+    /// cr-2b: a malformed external plug-in (a name that is no identifier, or a collision) costs only its own
+    /// function, with a warning; the built-in commands still throw. Built-ins go first, so a plug-in never pushes one out.
+    public static func catalog(_ specs: [CommandSpec], shepherd: Bool = false, external: [String: String] = [:]) throws -> Catalog {
         var seen: [String: String] = [:]   // path -> command
-        var out: [Function] = []
-        for c in specs where c.exposedToMCP && (shepherd || !c.shepherdOnly) {
-            let parts = c.name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-            if parts.contains(where: \.isEmpty) { throw Failure(message: "'\(c.name)' has an empty part") }
-            let ns = try identifier(camel(parts[0]), of: c.name)
-            let name = parts.count == 1 ? "" : try identifier(camel(parts.dropFirst().joined(separator: "-")), of: c.name)
-            let f = Function(command: c.name, namespace: ns, name: name, summary: text(c.summary, external[c.name]),
-                             declaration: declaration(c, name: name, external: external[c.name]))
-            if let other = seen[f.path] { throw Failure(message: "'\(c.name)' and '\(other)' both become \(f.path)") }
-            seen[f.path] = c.name
-            out.append(f)
+        var out: [Function] = [], warnings: [String] = []
+        let visible = specs.filter { $0.exposedToMCP && (shepherd || !$0.shepherdOnly) }
+        for c in visible.filter({ external[$0.name] == nil }) + visible.filter({ external[$0.name] != nil }) {
+            do {
+                let f = try function(c, external: external[c.name])
+                if let other = seen[f.path] { throw Failure(message: "'\(c.name)' and '\(other)' both become \(f.path)") }
+                seen[f.path] = c.name
+                out.append(f)
+            } catch let e as Failure {
+                guard let plugin = external[c.name] else { throw e }
+                warnings.append(String(text("left out of plug-in \(plugin): \(e.message)", nil).prefix(300)))
+            }
         }
-        return out.sorted { ($0.namespace, $0.name) < ($1.namespace, $1.name) }
+        return Catalog(functions: out.sorted { ($0.namespace, $0.name) < ($1.namespace, $1.name) }, warnings: warnings)
+    }
+
+    private static func function(_ c: CommandSpec, external: String?) throws -> Function {
+        let parts = c.name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        if parts.contains(where: \.isEmpty) { throw Failure(message: "'\(c.name)' has an empty part") }
+        let ns = try identifier(camel(parts[0]), of: c.name)
+        let name = parts.count == 1 ? "" : try identifier(camel(parts.dropFirst().joined(separator: "-")), of: c.name)
+        return Function(command: c.name, namespace: ns, name: name, summary: text(c.summary, external),
+                        declaration: declaration(c, name: name, external: external))
     }
 
     /// The whole `.d.ts`.

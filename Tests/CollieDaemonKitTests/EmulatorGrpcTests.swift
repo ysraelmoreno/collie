@@ -310,7 +310,7 @@ private final class FakeEmulator: RegistrableRPCService, Sendable {
         #expect(s.isEnded)
         #expect(ended.withLock { $0 } == 1)
         s.end("ended", nil)
-        #expect(fbs.first?.ends.withLock { $0 } == 0, "already ended: the end does not run twice")
+        #expect(fbs.first?.ends.withLock { $0 } == 1, "the end reaches the (idempotent) scrcpy session once, not again")
     }
 
     @Test func emulatorWithoutGrpcStaysOnScrcpyWithTheReason() async {

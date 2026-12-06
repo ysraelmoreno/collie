@@ -20,4 +20,18 @@ Leia `README.md` desta pasta e `Sources/CollieProtocol/MCPSchema.swift` (como os
 - `scripts/check-collie-run.sh cr-1` passa; `lint.sh` e `check-architecture.sh` passam.
 
 ## Resultado
-(preencher)
+Tentativa 2 (2026-12-06): feito. `scripts/check-collie-run.sh cr-1` passa (12 testes em `CollieRunDtsTests`);
+`MCPTests/mcpCollieApi`, `mcpListsTools` (a lista esperada ganhou `collie_api`) e `mcpListsShepherdToolsWithShepherdEnv`
+passam; `lint.sh` e `check-architecture.sh` passam.
+- Alvo `CollieRunKit` (`DtsGenerator`), regras `forbid-import CollieRunKit AppKit|SwiftUI|Cocoa`.
+- `collie_api` em `MCPServer`: as specs vistas sao as de `MCPSchema.tools(shepherd:plugins: reach)` (o mesmo alcance de
+  `tools/list`), entao o gerador recebe ja filtrado e refiltra `exposedToMCP`/`shepherdOnly` por conta propria.
+- Decisoes (laco autonomo, ninguem para perguntar):
+  - o catalogo tem `ask` e `ask.result`: comando de uma palavra vira a **assinatura de chamada** do proprio namespace
+    (`collie.ask(args)` ao lado de `collie.ask.result(args)`); no indice aparece como `()`.
+  - forma `declare const collie: { ns: { fn(args): Promise<any> } }` e nao `declare namespace`: palavra reservada
+    (`artifact.new`) continua membro valido.
+  - hifen tambem vira camelCase (`artifact.import-claude` -> `importClaude`); parte vazia, nao-identificador ou colisao
+    lanca `DtsGenerator.Failure`. Parametro com hifen fica entre aspas (o daemon espera o nome original).
+  - `*/` no texto de comentario e escapado e quebras de linha achatadas: texto de plug-in externo nao fecha o comentario.
+- Memoria: `collie memory search` para cr-1, collie_api e collie-run voltou vazio; nenhum id citado.

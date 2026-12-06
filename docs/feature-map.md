@@ -534,6 +534,9 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 - **Arquivos:** `Sources/collie/CLI.swift`, `Sources/collie/MCPServer.swift`,
   `Sources/CollieDaemonKit/CommandRouter.swift`; texto em `docs/referencia.md`.
 - **Como verificar:** `collie <grupo> --help` e o próprio comando com `--json`.
+- **API tipada (cr-1):** a ferramenta MCP `collie_api` (sempre listada) dá os comandos como TypeScript
+  (`collie.work.taskAdd(args): Promise<any>`): sem argumento o índice por namespace, `namespace` a declaração, `search`
+  a busca. Gerador puro `DtsGenerator` em `Sources/CollieRunKit/`; teste `CollieRunDtsTests` e `MCPTests/mcpCollieApi`.
 
 | Grupo | Para que serve | Superfície ligada |
 | --- | --- | --- |

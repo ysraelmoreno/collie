@@ -18,4 +18,22 @@ Leia `README.md` desta pasta, `de-6a.md` e o `## Resultado` dele (o servico, o c
 (1) com o painel aberto, `ps` nao mostra gRPC no daemon para a tela; (2) a camada redesenha a cada quadro (se congelar, e o `setContentsChanged`); (3) matar o `CollieEmuScreen` volta para o gRPC do daemon com o rodapé em `gRPC`; (4) emulador sem token (aberto pela linha de comando) cai no gRPC/scrcpy com o motivo.
 
 ## Resultado
-(preencher)
+Tentativa 1 (2026-12-06, laço autônomo). `scripts/check-device-embed.sh de-6b` passa (`EmuPanelTests` 15 + `EmuScreenTests` + `SimScreenTests`); `lint.sh` e `check-architecture.sh` passam; `DevicePanelTests`, `iosPanel*` e `DeviceTransportTests` (painel e daemon) verdes. Memórias usadas: ff1e2758 (cadeia embutido → gRPC → scrcpy, rótulo no rodapé), 96df74ae (desenho do painel iOS do de-2 copiado: serviço por `NSXPCConnection`, fallback por toda a vida), 5ea8daed (serviço que para ou não responde cai no fallback na hora).
+
+- **Painel** (`DevicePanel` + `Sources/ColliePlugins/EmuScreenEmbed.swift`): Android com serial `emulator-<porta>` e `CollieEmuScreen.xpc` no bundle (`XPCEmuScreen.make`) não abre `ui.device`: `startEmu` chama `attach(serial, widthPx)`; `attached(w, h)` vira `videoSize` (o toque scrcpy sai nesse tamanho em pixels do aparelho); `surfacesChanged` guarda o par; cada `frame(i)` põe a superfície em `image.contents` (a mesma: `setContentsChanged`, como no iOS) e manda `consumed(i)`. `send` (todo `in` do scrcpy: toque, rolagem, teclas, botões, texto) vai a `emu.input` enquanto o embutido está ligado, nunca ao daemon.
+- **Largura**: `emuWidthPx` = largura do palco × `backingScaleFactor` (sem janela: 2), no máximo a largura do aparelho depois do `attach`. Em `layout`, largura diferente da do `attach` agenda `resizeSettle` (300 ms) no mesmo agendador injetável do prazo; só o último agendamento age (contador), e reabre por `reconnect` (para o serviço e faz novo `attach`, geração nova).
+- **Fallback** (`EmuScreenPath`, `emuFallBack`): serviço ausente (`CollieEmuScreen.xpc missing`), `attach` com motivo, sem quadro mostrado em 5 s (`surfaceDeadline` por geração), 30 avisos seguidos sem superfície (`noSurface` ou índice sem par), `ended`/interrupção/invalidação = para o serviço e abre `ui.device` como hoje (gRPC do daemon, que cai no scrcpy sozinho). Aparelho físico nunca tenta o serviço.
+- **Rodapé**: com o embutido o `transport` é `iosurface` e `DevicePath.of(ios: false, ...)` dá `.embedded` ("embutido", verde); depois da queda, o `transport` do status do daemon (`gRPC`/`scrcpy`). O motivo da queda vai no detalhe do rodapé (dica e rótulo de acessibilidade, `Screen.note`).
+- **Bundle**: `scripts/bundle-app.sh` compila `CollieEmuScreen` e monta/assina `Contents/XPCServices/CollieEmuScreen.xpc` com `Resources/CollieEmuScreen-Info.plist` (`XPC!`, `dev.collie.app.EmuScreen`) antes da assinatura do app; `bundleScriptBuildsCopiesAndSignsTheService` confere por `#filePath`.
+- `ColliePlugins` liga só `CollieEmuScreenXPC` (sem gRPC no fecho do app). CHANGELOG (Changed), `docs/feature-map.md` e o cartão `device` do tour citam o embutido do Android.
+
+Guardas ajustadas (sem enfraquecer): `SimScreenTests.bundleScriptBuildsCopiesAndSignsTheService` (a linha do laço de build agora termina em `CollieSimScreen CollieEmuScreen; do`); `DeviceTransportTests.footerLabelForEachTransport` ganhou o caso Android `iosurface` → `.embedded` (os casos antigos ficam).
+
+Decisões (sem ninguém para perguntar):
+- `widthPx` pelo palco, não pela tela da moldura: não depende do aspecto do aparelho (que só chega no `attach`), então não reabre logo depois da primeira resposta; o teto na largura do aparelho evita pedir mais pixels que ele tem.
+- O prazo de 5 s conta até o primeiro **quadro mostrado** (não só o par de superfícies): superfícies sem aviso de quadro também é tela parada.
+- 30 avisos **seguidos** sem superfície (zera a cada quadro mostrado), porque o serviço pode mandar `noSurface` depois de já ter superfícies.
+- O motivo fica no detalhe do rodapé (dica), onde o de-4 já põe o detalhe por parte; o rótulo visível continua curto.
+
+Para o teste de fumaça do Pastor: os quatro itens acima; também (5) a tela não fica esticada ao redimensionar (a camada usa `resizeAspect`) e reabre o `attach` uma vez ao soltar.
+

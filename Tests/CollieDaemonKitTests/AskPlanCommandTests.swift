@@ -120,7 +120,7 @@ private func json(_ plan: AskPlan) throws -> JSONValue {
             guard case .object(let o)? = r.result else { Issue.record("\(r)"); return }
             #expect(o["plan"] == (try json(showon)))
             guard case .array(let repos)? = o["repos"] else { Issue.record("\(o)"); return }
-            #expect(Set(repos) == Set([root, root + "/react", root + "/api"].map(JSONValue.string)))
+            #expect(Set(repos.compactMap { if case .string(let s) = $0 { s } else { nil } }) == [root, root + "/react", root + "/api"] && repos.count == 3)
             // the model got the paddock's repo and its children, the paddock and the dead terminal; sonnet
             let input = try #require(fake.inputs.first)
             let world = try JSONDecoder().decode(AskWorld.self, from: Data(input.utf8))

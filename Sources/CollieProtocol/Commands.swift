@@ -767,8 +767,9 @@ public enum Commands {
                              ParamSpec("paddock", .string, help: "Paddock name (sets paddock and default cwd)"),
                              ParamSpec("shepherd", .flag),
                              ParamSpec("sandbox", .string, help: "sandboxed|free (free: no sandbox, no leash reaches it)"),
-                             ParamSpec("bay", .string, help: "Into the bay <name> (its worktree, strict sandbox); no --paddock/--cwd/--field/free")],
-                    exposedToMCP: false),
+                             ParamSpec("bay", .string, help: "Into the bay <name> (its worktree, strict sandbox); no --paddock/--cwd/--field/free"),
+                             ParamSpec("prompt", .string, help: "First task, typed as summon does; a refusal comes back as promptError")],
+                    timeoutSeconds: 60, exposedToMCP: false),
         // Bays, wave 2: the app's own bay.* on a paddock it names (the Shepherd's bay.* derive it from the caller)
         CommandSpec(name: "admin.bay.list", summary: "List a paddock's bays: branch, state, commits past the base, open terminals (app only)",
                     params: [ParamSpec("paddock", .string, required: true, help: "Paddock id")],

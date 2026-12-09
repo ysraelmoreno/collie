@@ -277,6 +277,30 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
         }
         return id
     }
+    /// Ask Collie: a sandboxed agent (not a Shepherd) in `paddock`, its first task typed by the daemon. Returns the
+    /// `promptError` (the terminal is open, the task was not delivered) or nil.
+    public func openAgent(name: String, preset: Preset, cwd: String, paddock: String, task: String) async throws -> String? {
+        var args = Self.spawnArgs(name: name, preset: preset, command: nil, cwd: cwd, shepherd: false, paddock: paddock,
+                                  sandbox: .sandboxed, bay: nil)
+        args["prompt"] = .string(task)
+        guard case .object(let o)? = try await admin("admin.spawn", args, timeout: 60), case .string? = o["id"] else {
+            throw ProtocolError(code: .internal, message: "malformed spawn reply")
+        }
+        if case .string(let e)? = o["promptError"] { return e }
+        return nil
+    }
+    /// Ask Collie: the plan for `request` (`admin.ask.plan`, already validated by the daemon).
+    public func planAsk(_ request: String, folder: String?) async throws -> AskPlan {
+        var args: [String: JSONValue] = ["request": .string(request)]
+        if let folder { args["folder"] = .string(folder) }
+        guard case .object(let o)? = try await admin("admin.ask.plan", args, timeout: 75), let p = o["plan"],
+              let plan = try? JSONDecoder().decode(AskPlan.self, from: JSONEncoder().encode(p)) else {
+            throw ProtocolError(code: .internal, message: "malformed admin.ask.plan reply")
+        }
+        return plan
+    }
+    /// Ends a pending `planAsk` (its late answer is the bar's to drop).
+    public func cancelAsk() async { _ = try? await admin("admin.ask.cancel", [:]) }
     /// The `admin.spawn` arguments `spawn` sends.
     static func spawnArgs(name: String, preset: Preset, command: String?, cwd: String, shepherd: Bool, paddock: String?,
                           sandbox: TerminalSandbox, bay: Bay?) -> [String: JSONValue] {

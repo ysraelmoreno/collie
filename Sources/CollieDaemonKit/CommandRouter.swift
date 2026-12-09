@@ -973,13 +973,19 @@ actor CommandRouter {
                 lot = ws.lot(of: old.id)?.id
                 if lot != nil { try await place([old.id], in: nil) }
             }
-            let result: [String: JSONValue]
+            var result: [String: JSONValue]
             do { result = try await launch(rec) } catch {
                 for c in dropped { try? await link(c.a, c.b) }
                 if let lot, let old { try? await place([old.id], in: lot) }
                 throw error
             }
             try await ensurePaddock(of: rec)
+            // ask-5: the first task, as `summon` types it; the terminal exists either way, so report, don't fail
+            if let p = str(r, "prompt"), !p.isEmpty {
+                do { try await asks.inject(to: rec.id, prompt: p) } catch {
+                    result["promptError"] = .string("\(error.code.rawValue): \(error.message)")
+                }
+            }
             return .object(result)
         case "admin.restart":
             let t = try find(try need("name"))

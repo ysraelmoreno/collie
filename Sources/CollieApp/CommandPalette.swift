@@ -27,8 +27,8 @@ struct CommandPalette: View {
         let query = ask.bar.text
         let matches = ask.active ? [] : Self.filter(commands, query)
         VStack(spacing: 0) {
-            TextField(tr("Comando", "Command"), text: Binding(get: { ask.bar.text }, set: { ask.edit($0) }), axis: .vertical,
-                      prompt: Text(tr("Comando, ou @ para pedir ao Collie…", "Command, or @ to ask Collie…")))
+            TextField(tr("Comando", "Command"), text: Binding(get: { ask.bar.text }, set: { ask.edit($0) }),
+                      prompt: Text(tr("Comando, ou @ para pedir ao Collie…", "Command, or @ to ask Collie…")), axis: .vertical)
                 .lineLimit(1...6)
                 .textFieldStyle(.plain).font(.collieUI(16)).foregroundStyle(Color.collieText)
                 .padding(16)

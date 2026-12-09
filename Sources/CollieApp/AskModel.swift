@@ -57,7 +57,7 @@ import CollieProtocol
         case .plan(let text, let ticket):
             planTask = Task { [backend, folder] in
                 do { send(.planned(ticket: ticket, try await backend.planAsk(text, folder: folder()))) }
-                catch { send(.planFailed(ticket: ticket, AskRunner.message(error))) }
+                catch { send(.planFailed(ticket: ticket, (error as? ProtocolError)?.message ?? error.localizedDescription)) }
             }
         case .cancelPlan:
             planTask?.cancel()

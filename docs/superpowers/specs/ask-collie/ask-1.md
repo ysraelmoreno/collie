@@ -13,4 +13,15 @@ registre a diferenca em `## Resultado`.
 - Textos do app pelo `tr("pt", "en")`.
 - `scripts/check-ask-collie.sh ask-1` passa; `lint.sh` e `check-architecture.sh` passam. Nao mude o script de check.
 
+## Regras que a revisao ja cobrou (valem sobre o plano)
+1. **Repositorio "escrito no pedido"** (`repo` fora dos candidatos): so vale o caminho inteiro. Antes dele: inicio do
+   texto, espaco ou aspas. Depois: fim, espaco, aspas ou pontuacao de fim de frase, com uma `/` final opcional. Com o
+   pedido trazendo `/x/y/z`, `/x/y.old` ou `/a/x/y`, o repo `/x/y` e **recusado**; `/code/app` nao e liberado por
+   `/Users/me/code/app`, nem a home inteira por `~/code/app`; `/x/y.` no fim da frase e aceito. Teste cada caso.
+2. **Preset exato**: so `claude`, `codex` ou `cursor`, sem aparar nem mudar caixa (`Claude` e ` codex` sao recusados),
+   porque `admin.spawn` le o valor cru.
+3. **Nome em uso, com teste que pode falhar**: `create("old")` com paddock `old` existente e recusado; dois
+   `paddock.create` com o mesmo nome no plano sao recusados; e `create("OLD")` e recusado mesmo com um `validName` que
+   aceita tudo (prova a comparacao sem caixa).
+
 ## Resultado

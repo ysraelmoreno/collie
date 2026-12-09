@@ -370,10 +370,16 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
 
     /// `worktree`: a git worktree of `folder`'s repo; else a folder paddock on `folder` itself.
     /// `factory`: created marked cercado fábrica (A3; the daemon refuses it over a profile the doctor fails).
-    public func createPaddock(name: String, folder: String, worktree: Bool = true, factory: Bool = false) async throws {
+    /// Returns the created record (the reply): the mirror gets it from the event stream, maybe later.
+    @discardableResult
+    public func createPaddock(name: String, folder: String, worktree: Bool = true, factory: Bool = false) async throws -> Paddock {
         var args: [String: JSONValue] = ["name": .string(name), (worktree ? "repo" : "folder"): .string(folder)]
         if factory { args["factory"] = .bool(true) }
-        _ = try await admin("paddock.create", args, timeout: 300)
+        guard let r = try await admin("paddock.create", args, timeout: 300) else {
+            throw ProtocolError(code: .internal, message: "malformed paddock.create reply")
+        }
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        return try d.decode(Paddock.self, from: JSONEncoder().encode(r))
     }
     /// A3: `paddock factory <name> on|off` (the owner's admin path). A refusal comes back as the daemon's `ProtocolError`.
     public func setPaddockFactory(_ name: String, _ on: Bool) async throws {

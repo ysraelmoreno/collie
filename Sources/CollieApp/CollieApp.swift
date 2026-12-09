@@ -127,9 +127,12 @@ enum Config {
                 Button(tr("Exportar dados do Collie…", "Export Collie data…")) { DataBackupMenu.export(client) }
                 Button(tr("Importar dados do Collie…", "Import Collie data…")) { DataBackupMenu.import(client) }
             }
+            CommandGroup(replacing: .printItem) {}   // the system's Print… takes ⌘P, which asks Collie here
             CommandGroup(before: .toolbar) {   // ⌘K: no other menu item, nor the terminal (it takes no ⌘ keys), uses it
                 // over any sheet or dialog (consent, panels' own, alerts) ⌘K is dropped: it would pop up once that one closes
                 Button(tr("Comandos…", "Commands…")) { if !NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) { paletteOpen = true } }.keyboardShortcut("k")
+                // ⌘P: the same palette, for a request to Collie (`@…`); ⌘K is unchanged
+                Button(tr("Pedir ao Collie…", "Ask Collie…")) { if !NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) { paletteOpen = true } }.keyboardShortcut("p")
                 Divider()
             }
             CommandMenu("Canvas") {
@@ -255,6 +258,8 @@ struct ContentView: View {
     /// The page last shown in the sheet: it is unmounted on close, so reopening would otherwise restart on the first page.
     @State private var preferencesPage = PreferencePage.aparencia
     @State private var paddocks: PaddockActions
+    /// The palette's `@` mode; here, not in the sheet, so closing the bar does not stop a run.
+    @State private var ask: AskModel
     @State private var usage = UsageFeed()
     @State private var paletteRun: PaletteCommand?   // run once the palette sheet is gone
     @State private var viewport = CGSize(width: 800, height: 600)
@@ -312,7 +317,9 @@ struct ContentView: View {
         _preferencesOpen = preferencesOpen
         _herds = StateObject(wrappedValue: HerdsModel(call: { cmd, args throws(ProtocolError) in try await client.adminCall(cmd, args) },
                                                                 nodeName: { client.nodeName($0) }))
-        _paddocks = State(initialValue: PaddockActions(client: client))
+        let paddockActions = PaddockActions(client: client)
+        _paddocks = State(initialValue: paddockActions)
+        _ask = State(initialValue: AskModel(backend: paddockActions))
         let tabs = TabViewport()
         _tabs = State(initialValue: tabs)
         _bayActions = State(initialValue: BayActions(client: client, tabs: tabs))
@@ -528,8 +535,9 @@ struct ContentView: View {
         }
         .paddockDialogs(paddocks)
         .sheet(isPresented: $paletteOpen, onDismiss: { paletteRun?.run(); paletteRun = nil }) {
-            CommandPalette(commands: paletteCommands) { paletteRun = $0; paletteOpen = false }
+            CommandPalette(commands: paletteCommands, ask: ask) { paletteRun = $0; paletteOpen = false }
         }
+        .task { ask.onClose = { paletteOpen = false } }
         .task(id: client.state == .connected) { if client.state == .connected { _ = await LanguagePreference.sync(client) } }
         .task(id: client.state == .connected) { if client.state == .connected { await usage.poll(client) } }
         .task { bundledBuild = await Task.detached { BuildID.of(URL(fileURLWithPath: Config.collied)) }.value }

@@ -8,12 +8,13 @@ struct PaletteCommand: Identifiable {
     let run: () -> Void
 }
 
-/// ⌘K sheet: a field over the filtered commands; ↑/↓ choose, ↩ runs, Esc closes. `pick` gets the chosen command;
-/// the caller runs it once the sheet is gone (a sheet presented while this one closes would be dropped).
+/// ⌘K / ⌘P sheet: a field over the filtered commands; ↑/↓ choose, ↩ runs, Esc closes. `pick` gets the chosen command;
+/// the caller runs it once the sheet is gone (a sheet presented while this one closes would be dropped). Text that
+/// starts with `@` is a request to Collie: `AskView` takes the list's place and ↩ / Esc go to `ask`.
 struct CommandPalette: View {
     let commands: [PaletteCommand]
+    let ask: AskModel
     let pick: (PaletteCommand?) -> Void
-    @State private var query = ""
     @State private var selected = 0
     @FocusState private var focused: Bool
 
@@ -23,17 +24,36 @@ struct CommandPalette: View {
     }
 
     var body: some View {
-        let matches = Self.filter(commands, query)
+        let query = ask.bar.text
+        let matches = ask.active ? [] : Self.filter(commands, query)
         VStack(spacing: 0) {
-            TextField(tr("Comando", "Command"), text: $query, prompt: Text(tr("Chamar, abrir painel, ir para cercado…", "Summon, open panel, go to paddock…")))
+            TextField(tr("Comando", "Command"), text: Binding(get: { ask.bar.text }, set: { ask.edit($0) }), axis: .vertical,
+                      prompt: Text(tr("Comando, ou @ para pedir ao Collie…", "Command, or @ to ask Collie…")))
+                .lineLimit(1...6)
                 .textFieldStyle(.plain).font(.collieUI(16)).foregroundStyle(Color.collieText)
                 .padding(16)
                 .focused($focused)
                 .onKeyPress(.upArrow) { selected = max(selected - 1, 0); return .handled }
                 .onKeyPress(.downArrow) { selected = min(selected + 1, max(matches.count - 1, 0)); return .handled }
-                .onSubmit { if matches.indices.contains(selected) { pick(matches[selected]) } }
-                .onExitCommand { pick(nil) }
+                .onSubmit {
+                    if ask.active { ask.submit() } else if matches.indices.contains(selected) { pick(matches[selected]) }
+                }
+                .onExitCommand { if ask.active { ask.escape() } else { pick(nil) } }
             Rectangle().fill(Color.collieBorder).frame(height: 1)
+            if ask.active { AskView(model: ask) } else { list(matches) }
+        }
+        .frame(width: 560)
+        .background(Color.collieSurface)
+        .onChange(of: query) { selected = 0 }
+        .onAppear {
+            if case .typing = ask.bar.phase { ask.edit("") }   // a command typed last time is not kept
+            ask.open = true
+            focused = true
+        }
+        .onDisappear { ask.open = false }
+    }
+
+    private func list(_ matches: [PaletteCommand]) -> some View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
@@ -57,11 +77,6 @@ struct CommandPalette: View {
                 .onChange(of: selected) { _, i in if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) } }
             }
             .frame(height: 320)
-        }
-        .frame(width: 560)
-        .background(Color.collieSurface)
-        .onChange(of: query) { selected = 0 }
-        .onAppear { focused = true }
     }
 }
 

@@ -1,6 +1,6 @@
 # Ask Collie: pedir em texto livre na paleta (`⌘P` + `@`)
 
-Data: 2026-12-09. Estado: aguardando aprovação do dono.
+Data: 2026-12-09. Estado: aprovado pelo dono (2026-12-09), com catálogo de ações e ondas.
 
 ## Intenção
 
@@ -15,12 +15,44 @@ cada paddock, abrir cada terminal e colar cada tarefa à mão.
 - Um pedido pode criar vários paddocks, de repositórios diferentes, com um ou mais agentes em cada, cada um com sua
   tarefa.
 
-## Fora do escopo (v1)
+## Fora do escopo (onda 1)
 
 - Apagar, land, merge, push, dismiss ou qualquer ação destrutiva.
 - Um agente permanente "Ask Collie" ou conversa de ida e volta na barra.
 - Executar sem confirmação. Dar poder novo a agentes ou Shepherds.
-- Ligar os agentes criados entre si (conexões) e marcar algum como Shepherd.
+- Ligar os agentes criados entre si (conexões; onda 2) e marcar algum como Shepherd.
+
+## Catálogo de ações
+
+A barra e o planejador não conhecem funcionalidades, só um catálogo. O plano é uma lista **ordenada** de passos, cada um
+uma ação do catálogo com seus parâmetros. Funcionalidade nova = uma entrada, sem mexer na barra nem no planejador.
+
+Cada entrada declara: id, descrição e parâmetros (o que o modelo lê; o JSON Schema e as instruções saem do catálogo),
+nível, validação (pura), linha de prévia e execução (no app, como dono). Um passo pode usar o que um anterior criou
+(abrir agente num paddock do mesmo plano), e a validação considera isso.
+
+| Nível | Confirmação |
+|---|---|
+| leitura | roda direto |
+| cria ou envia | um `↩` para o plano inteiro |
+| destrutiva | confirmação item a item |
+
+Ação fora do catálogo é recusada. Nada entra no catálogo em bloco a partir de `Commands.all`: alguns comandos são só de
+Shepherd e o app roda como dono, então cada ação é escolhida e adaptada uma a uma.
+
+Onda 1: `paddock.create`, `agent.open` (com tarefa), `go.to`. Os outros níveis entram no tipo quando a primeira ação
+deles chegar.
+
+## Ondas
+
+1. **Catálogo e barra**, com o caso que motivou (esta spec).
+2. Delegar em agente já aberto, conectar agentes (e quadro de recados), abrir painéis e dispositivos.
+3. Perguntas só de leitura. Pedem duas chamadas (uma escolhe o que ler, outra responde); a lista do `collie_run`
+   (`ReadOnlyAPI.commands`) é a base.
+4. Rebanhos, cartões do quadro, laço, fechar o dia (land e excluir, nível destrutivo).
+
+Ditado por voz e menções com autocompletar (`@back`) ficam para depois das ondas. Cada onda tem sua própria spec curta e
+só começa depois do uso real da anterior.
 
 ## Abordagens consideradas
 
@@ -51,14 +83,14 @@ cada paddock, abrir cada terminal e colar cada tarefa à mão.
 - Cobrança (decisão minha, segue a regra do curador): passa pelo mesmo portão (`Curator.admit`). Login cobrado por uso
   ou não reconhecido só roda depois do consentimento do dono; sem ele a barra diz onde confirmar. Usar o runner direto
   pularia a regra.
-- Saída (formato fixo):
+- Saída (formato fixo, gerado do catálogo):
   ```json
-  {"paddocks": [{"name": "front", "repo": "/abs/live-show-react", "existing": false,
-                 "agents": [{"name": "front", "preset": "claude", "task": "…"}]}],
+  {"steps": [{"action": "paddock.create", "name": "front", "repo": "/abs/live-show-react"},
+             {"action": "agent.open", "paddock": "front", "name": "front", "preset": "claude", "task": "…"}],
    "question": null}
   ```
-  `question` preenchida (pedido ambíguo, repositório não achado, ação fora do escopo): a barra mostra o texto e volta ao
-  campo, sem plano. As instruções mandam a tarefa seguir as palavras do dono, sem inventar requisito.
+  `question` preenchida (pedido ambíguo, repositório não achado, ação fora do catálogo): a barra mostra o texto e volta
+  ao campo, sem plano. As instruções mandam a tarefa seguir as palavras do dono, sem inventar requisito.
 
 ### Repositórios candidatos
 
@@ -69,14 +101,15 @@ o caminho no pedido.
 
 ### Validação (daemon, antes de mostrar; função pura, testável)
 
-Plano rejeitado com mensagem clara se: repositório fora dos candidatos e não escrito no pedido, ou não é git; nome de
-paddock inválido (`PaddockManager.validate`) ou já em uso com `existing: false`; `existing: true` sem paddock; nome de
+Plano rejeitado com mensagem clara se: repositório fora dos candidatos e não escrito no pedido, ou não é git; ação fora do
+catálogo; nome de paddock inválido (`PaddockManager.validate`) ou já em uso em `paddock.create`; `agent.open`
+em paddock que não existe nem é criado por um passo anterior; nome de
 terminal repetido no plano ou já registrado, **vivo ou morto** (`admin.spawn` relança e substitui um registro morto de
 mesmo nome); preset desconhecido; tarefa vazia; mais de 4 paddocks ou 8 agentes.
 
 ### Execução (app)
 
-Para cada paddock, em ordem: `DaemonClient.createPaddock` (worktree), depois `DaemonClient.spawn` de cada agente no
+Passos em ordem: `paddock.create` usa `DaemonClient.createPaddock` (worktree); `agent.open` usa `DaemonClient.spawn` no
 paddock, `cwd` = a pasta do paddock, `sandboxed`, não Shepherd. A tarefa é entregue pelo daemon: `admin.spawn` ganha um
 argumento `prompt`, injetado como o `summon` já faz (`asks.inject`, que recusa num pedido de aprovação aberto). Falha de
 injeção volta como `promptError` e aparece no passo, com a tarefa disponível para copiar.
@@ -86,8 +119,7 @@ Diálogo de confiança do Claude (decisão minha): a confiança de uma pasta val
 diálogo aparece, `inject` recusa e o passo vira `promptError`. A v1 **não** confia pastas sozinha nem segura a tarefa.
 Risco com Codex: o detector não reconhece um diálogo de confiança dele; conferir na verificação manual.
 
-Falha num passo não desfaz o que já foi criado. Os agentes daquele paddock são pulados se o paddock falhou; os outros
-paddocks seguem.
+Falha num passo não desfaz o que já foi criado. Passos que dependem do que falhou são pulados; os outros seguem.
 
 ### Paleta
 
@@ -102,7 +134,8 @@ barra mostra a mensagem e mantém o texto digitado.
 
 ## Testes
 
-Sem gastar token: o runner é injetado (`CuratorRunner` falso). Validação do plano, candidatos (árvore temporária),
+Sem gastar token: o runner é injetado (`CuratorRunner` falso). Catálogo (esquema gerado, ação desconhecida
+recusada), validação do plano, candidatos (árvore temporária),
 máquina de estados da barra, executor com cliente falso (ordem, falha parcial, `promptError`), `ask.plan` recusado para
 token de terminal e ausente do MCP, `admin.spawn` com `prompt`. Rodar só por `--filter`. Verificação final manual pelo
 dono com o caso do showon.

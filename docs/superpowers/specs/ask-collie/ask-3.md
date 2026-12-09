@@ -14,3 +14,21 @@ registre a diferenca em `## Resultado`.
 - `scripts/check-ask-collie.sh ask-3` passa; `lint.sh` e `check-architecture.sh` passam. Nao mude o script de check.
 
 ## Resultado
+
+Feito em `26e38d75` (`feat(ask): runner and bar state`). Memória usada: `685c98ce` (o modelo só planeja, o app executa).
+
+- `Sources/CollieCore/Ask/AskRunner.swift`: `AskStepState` e `AskRunner.run` com as assinaturas do plano. A dependência sai
+  de `makes`/`needs` do catálogo: passo que precisa de uma chave feita por um passo que falhou ou foi pulado é pulado, e
+  propaga o pulo. Ação fora do catálogo vira `failed`. A mensagem de erro usa `ProtocolError.message` (o `DaemonClient`
+  lança `ProtocolError`, que não é `LocalizedError`), como em `BayActions.swift`.
+- `Sources/CollieCore/Ask/AskBarState.swift`: fases, eventos e efeitos do plano. `submit` exige texto começando com `@`
+  e manda o pedido sem o `@`. Resposta de ticket velho é ignorada. `finished` limpo → `close` + `goTo` do primeiro
+  `paddock.create` (ou do `go.to`) e a barra recomeça; com `failed`/`undelivered` fica aberta, e o `esc` seguinte fecha e
+  recomeça (texto vazio, `typing`).
+- Testes: `AskRunnerTests` (5) e `AskBarStateTests` (12), 17 no total; os do plano mais `daemonErrorKeepsItsMessage`
+  (host falso lança `ProtocolError`) e `escapeAfterAFailedFinishStartsOver` (os dois pontos da revisão da tentativa 1),
+  `escapeOnThePlanGoesBackToTheText`, `planFailureKeepsTheTextAndRetries`, `cleanFinishGoesToTheGoToPaddock`.
+- Decisões (laço autônomo): `edit` em `question`/`failed` só muda o texto, a mensagem continua visível até o próximo
+  `submit`; `esc` em `question`/`failed` volta a `typing`; plano sem passos e sem `question` vira `failed`; `edit` e
+  `submit` são ignorados em `planning`, `plan` e `running`.
+- Verificação: `scripts/check-ask-collie.sh ask-3` passa (17 testes); `lint.sh` e `check-architecture.sh` passam.

@@ -14,3 +14,21 @@ registre a diferenca em `## Resultado`.
 - `scripts/check-ask-collie.sh ask-4` passa; `lint.sh` e `check-architecture.sh` passam. Nao mude o script de check.
 
 ## Resultado
+
+Feito em `feat(ask): planner command` (+ `test(ask): compare repo paths as strings`). Memória usada: decisão 685c98ce
+(o modelo só planeja, o app executa).
+
+- `Curator.ask` (Claude, `sonnet`, atrás de `availability(.claude)` / `Curator.admit`; fora da fila e do limite diário).
+  `paidLogin` sem consentimento: `.unavailable` com "(confirme em Preferências › Memória)".
+- Cancelamento (correções da tentativa 1): o pedido registra a geração **antes** do primeiro `await`; `cancelAsk` e um
+  segundo `ask` a invalidam, então um cancel durante `availability` derruba o pedido antes do runner. O runner roda num
+  `Task` dentro de `BoundedProcess.$killOnCancel.withValue(true)`: o cancelamento mata o `claude`. O chamador volta na hora
+  por uma continuação, sem esperar o processo.
+- Diferença do plano: `ErrorCode` não tem `cancelled`; pedido cancelado volta como `.conflict` "pedido cancelado".
+- `admin.ask.plan {request, folder?}` → `{plan, repos}`; `admin.ask.cancel {}`; ambos `exposedToMCP: false`, prefixo
+  `admin.` (só dono). Pedido vazio ou acima de 4000 caracteres recusado sem chamar o modelo. Entrada = `AskWorld` em JSON,
+  repositórios cortados do fim até caber em `askInputMax`.
+- `AskPlanCommandTests` (9): os 7 do plano + `aSecondAskCancelsTheFirst` e `cancelWhileCheckingAvailabilityDropsTheRequest`.
+  O mundo dos testes tem paddock `old` e terminal morto `dead`: `repoRoot` e filhos em `repos`, `agent.open` em `old`
+  aceito, nome `Dead` recusado. Mutações conferidas: `killOnCancel` falso, `terminals: []` e raízes sem paddocks fazem 4
+  testes falharem; tirar a checagem de geração ou o `cancelAsk()` do início trava o teste correspondente.

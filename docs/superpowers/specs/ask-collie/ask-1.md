@@ -25,3 +25,17 @@ registre a diferenca em `## Resultado`.
    aceita tudo (prova a comparacao sem caixa).
 
 ## Resultado
+
+- `AskPlan.swift` (tipos) e `AskCatalog.swift` (catálogo `paddock.create`, `agent.open`, `go.to`; `schema()`,
+  `describe()`, `validate`), com as assinaturas do plano. `AskCatalogTests`: 11 testes, passam;
+  `check-ask-collie.sh ask-1`, `lint.sh` e `check-architecture.sh` passam.
+- Regra 1: `written` exige fronteira antes (início, espaço, aspas) e depois (fim, espaço, aspas ou pontuação seguida
+  disso, com `/` opcional); `~` expandido só no início de palavra; repo precisa ser absoluto. Testados `/x/y/z`,
+  `/x/y.old`, `/a/x/y`, `/x/yz`, `/Users/me/code/app`, home por `~/code/app` (recusados) e `/x/y.`, `/x/y/`, `"/x/y"`,
+  `~/code/app` (aceitos).
+- Regra 2: preset exato (`AskCatalog.presets`, de `Preset`); `Claude` e ` codex` recusados.
+- Regra 3: `create("old")`, dois `create("a")` e `create("OLD")` com `validName` que aceita tudo, recusados.
+- Diferença do desenho: a validação pura não confere `.git` no disco (o teste do plano aceita `/x/y` escrito no pedido);
+  um repositório que não é git falha no `createPaddock`. `makes`/`needs` usam `paddock:<nome em minúsculas>`.
+- Pedido vazio de passos sem `question` fica para a Tarefa 4, como o plano diz.
+- Memória: decisão 685c98ce, armadilha 00365e24.

@@ -423,10 +423,14 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 
 ### Paleta de comandos
 
-- **Nome na UI:** "Comando" (⌘K), campo "Chamar, abrir painel, ir para cercado…".
-- **Para que serve:** chamar um agente, abrir um painel ou ir a um cercado pelo teclado.
-- **Arquivos:** `Sources/CollieApp/CommandPalette.swift`.
-- **Como verificar:** à mão.
+- **Nome na UI:** "Comandos…" (⌘K) e "Pedir ao Collie…" (⌘P), campo "Comando, ou @ para pedir ao Collie…".
+- **Para que serve:** chamar um agente, abrir um painel ou ir a um cercado pelo teclado. Texto que começa com `@` é um
+  pedido ao Collie (Ask Collie): `↩` planeja, a barra mostra o plano por cercado com a tarefa inteira, o segundo `↩`
+  cria os cercados e abre os agentes com a tarefa; `esc` cancela ou volta ao texto. Fechar a barra não para a execução;
+  erro com a barra fechada vai para o alerta dos cercados.
+- **Arquivos:** `Sources/CollieApp/CommandPalette.swift`, `Sources/CollieApp/AskModel.swift`,
+  `Sources/CollieApp/AskView.swift`, `Sources/CollieCore/Ask/`.
+- **Como verificar:** `swift test --filter AskModelTests`; o resto à mão.
 
 ### O que o Collie faz
 

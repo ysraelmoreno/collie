@@ -82,7 +82,7 @@ public enum AskCatalog {
             "type": "object", "additionalProperties": false, "required": ["steps", "question"],
             "properties": ["steps": ["type": "array", "items": step], "question": ["type": ["string", "null"]]],
         ]
-        let data = try! JSONSerialization.data(withJSONObject: plan, options: [.sortedKeys])
+        let data = (try? JSONSerialization.data(withJSONObject: plan, options: [.sortedKeys])) ?? Data()  // plain JSON types: never throws
         return String(decoding: data, as: UTF8.self)
     }
 

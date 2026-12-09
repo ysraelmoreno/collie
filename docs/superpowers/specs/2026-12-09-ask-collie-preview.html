@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask Collie: prévia</title>
+<style>
+  /* tokens de Sources/CollieTheme/Palette.swift */
+  :root { --bg:#0E1326; --surface:#161C36; --sunken:#0B1020; --raised:#1B2340; --border:#262E52; --text:#E8ECF8;
+          --text2:#B6BEDB; --muted:#8C95B8; --accent:#6EE7B7; --on:#0E1326; --attn:#FFB86B; --attnTint:#2A2418; --danger:#FF8A8A; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#F3F4F1; --surface:#FFFFFF; --sunken:#F7F7F5; --raised:#E3E7F7; --border:#D9DBD5; --text:#15171C;
+            --text2:#2E323B; --muted:#5C6270; --accent:#2448C9; --on:#FFFFFF; --attn:#A14A06; --attnTint:#FDF6EE; --danger:#B42318; }
+  }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, "SF Pro Text", sans-serif; padding:32px 16px 64px; }
+  main { max-width:560px; margin:0 auto; display:grid; gap:36px; }
+  h2 { font-size:12px; font-weight:600; color:var(--muted); margin-bottom:8px; }
+  .bar { background:var(--surface); border:1px solid var(--border); border-radius:12px; overflow:hidden;
+         box-shadow:0 18px 48px rgb(0 0 0 / .28); }
+  .field { padding:16px; font-size:16px; border-bottom:1px solid var(--border); }
+  .field b { color:var(--accent); }
+  .ph { color:var(--muted); }
+  .caret { display:inline-block; width:2px; height:18px; background:var(--accent); vertical-align:-3px; margin-left:1px; }
+  .body { padding:8px; }
+  .row { padding:8px 12px; border-radius:8px; }
+  .row.sel { background:var(--raised); }
+  .foot { display:flex; gap:16px; justify-content:flex-end; padding:10px 16px; border-top:1px solid var(--border);
+          color:var(--muted); font-size:12px; }
+  kbd { font:11px ui-monospace, "SF Mono", monospace; border:1px solid var(--border); border-radius:4px; padding:0 5px; color:var(--text2); }
+  .paddock { border:1px solid var(--border); border-radius:10px; margin:4px; background:var(--sunken); }
+  .head { display:flex; align-items:baseline; gap:8px; padding:9px 12px; border-bottom:1px solid var(--border); }
+  .head strong { font-size:13px; }
+  .tag { font-size:11px; color:var(--accent); border:1px solid var(--accent); border-radius:99px; padding:0 7px; }
+  .repo { margin-left:auto; font:11px ui-monospace, "SF Mono", monospace; color:var(--muted); }
+  .agent { padding:10px 12px; display:grid; gap:4px; }
+  .who { font-size:12px; color:var(--text2); display:flex; justify-content:space-between; }
+  .task { color:var(--text); font-size:13px; }
+  .ok { color:var(--accent); } .err { color:var(--danger); } .wait { color:var(--muted); }
+  .note { margin:4px; padding:12px; border-radius:10px; background:var(--attnTint); color:var(--attn); font-size:13px; }
+  .err-box { color:var(--danger); font-size:12px; display:flex; justify-content:space-between; gap:12px; }
+  .btn { border:1px solid var(--border); border-radius:6px; padding:2px 8px; font-size:12px; color:var(--text); white-space:nowrap; }
+  .spin { display:inline-block; width:12px; height:12px; border:2px solid var(--border); border-top-color:var(--accent);
+          border-radius:50%; animation:spin .9s linear infinite; vertical-align:-1px; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation:none; } }
+</style>
+</head>
+<body>
+<main>
+
+  <section>
+    <h2>1 · ⌘P abre a paleta de sempre</h2>
+    <div class="bar">
+      <div class="field"><span class="caret"></span><span class="ph">Comando, ou @ para pedir ao Collie…</span></div>
+      <div class="body">
+        <div class="row sel">Novo terminal</div>
+        <div class="row">Abrir painel…</div>
+        <div class="row">Novo cercado…</div>
+        <div class="row">Ir para o Pasto</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 · Começou com @, vira pedido</h2>
+    <div class="bar">
+      <div class="field"><b>@</b> abra dois paddocks: um para o live-show-react e outro para o live-show-orchestrator, delegue o novo chat ao front e a API do chat ao back<span class="caret"></span></div>
+      <div class="body"><div class="row sel">Pedir ao Collie</div></div>
+      <div class="foot"><span><kbd>↩</kbd> planejar</span><span><kbd>esc</kbd> fechar</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>3 · Planejando</h2>
+    <div class="bar">
+      <div class="field"><b>@</b> abra dois paddocks: um para o live-show-react e outro…</div>
+      <div class="body"><div class="row wait"><span class="spin"></span>Planejando… nada foi criado ainda</div></div>
+      <div class="foot"><span><kbd>esc</kbd> cancelar</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>4 · O plano, antes de qualquer coisa acontecer</h2>
+    <div class="bar">
+      <div class="field"><b>@</b> abra dois paddocks: um para o live-show-react e outro…</div>
+      <div class="body">
+        <div class="paddock">
+          <div class="head"><strong>front</strong><span class="tag">novo paddock</span><span class="repo">live-show/live-show-react</span></div>
+          <div class="agent">
+            <div class="who"><span>front · claude</span></div>
+            <div class="task">Implemente o novo chat da live no front.</div>
+          </div>
+        </div>
+        <div class="paddock">
+          <div class="head"><strong>back</strong><span class="tag">novo paddock</span><span class="repo">live-show/live-show-orchestrator</span></div>
+          <div class="agent">
+            <div class="who"><span>back · claude</span></div>
+            <div class="task">Implemente a API do chat da live no back.</div>
+          </div>
+        </div>
+      </div>
+      <div class="foot"><span><kbd>↩</kbd> criar 2 paddocks e 2 agentes</span><span><kbd>esc</kbd> reescrever</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>5 · Pedido ambíguo: pergunta em vez de adivinhar</h2>
+    <div class="bar">
+      <div class="field"><b>@</b> abra um paddock pro app e corrija o login<span class="caret"></span></div>
+      <div class="body">
+        <div class="note">Achei live-show-mobile, live-show-staff-app e live-show-android. Qual deles é o “app”?</div>
+      </div>
+      <div class="foot"><span>complete o texto e <kbd>↩</kbd></span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>6 · Executando, com uma falha</h2>
+    <div class="bar">
+      <div class="field"><b>@</b> abra dois paddocks: um para o live-show-react e outro…</div>
+      <div class="body">
+        <div class="paddock">
+          <div class="head"><strong>front</strong><span class="repo">live-show/live-show-react</span></div>
+          <div class="agent"><div class="who"><span>front · claude</span><span class="ok">✓ tarefa entregue</span></div></div>
+        </div>
+        <div class="paddock">
+          <div class="head"><strong>back</strong><span class="repo">live-show/live-show-orchestrator</span></div>
+          <div class="agent">
+            <div class="who"><span>back · claude</span><span class="err">terminal aberto, tarefa não entregue</span></div>
+            <div class="err-box"><span>O agente está esperando uma aprovação na tela.</span><span class="btn">Copiar tarefa</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="foot"><span><kbd>esc</kbd> fechar (o que foi criado continua)</span></div>
+    </div>
+  </section>
+
+</main>
+</body>
+</html>

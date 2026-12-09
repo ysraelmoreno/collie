@@ -1072,6 +1072,8 @@ actor CommandRouter {
         case "admin.comments": return try setCommentsNotify(str(r, "notify"))
         case "admin.paddock.trust-loops": return try await trustLoops(r)
         case "admin.paddock.auto-pin": return try await autoPinCommand(r)
+        case "admin.ask.plan": return try await askPlan(r)
+        case "admin.ask.cancel": await curator.cancelAsk(); return .object([:])
         case "admin.bay.cards": return await bayCards()
         case "admin.bay.list", "admin.bay.new", "admin.bay.drop", "admin.bay.ready", "admin.bay.land", "admin.bay.cancel", "admin.bay.answer", "admin.bay.pr",
              "admin.bay.pr-check", "admin.bay.merged":

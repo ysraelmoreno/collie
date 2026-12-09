@@ -770,6 +770,14 @@ public enum Commands {
                              ParamSpec("bay", .string, help: "Into the bay <name> (its worktree, strict sandbox); no --paddock/--cwd/--field/free"),
                              ParamSpec("prompt", .string, help: "First task, typed as summon does; a refusal comes back as promptError")],
                     timeoutSeconds: 60, exposedToMCP: false),
+        // Ask Collie (⌘P + @): the model only plans; the app shows the plan and runs it as owner
+        CommandSpec(name: "admin.ask.plan",
+                    summary: "Turn a free-text request into a validated plan of catalog steps (app only): {plan: {steps, question}, repos}",
+                    params: [ParamSpec("request", .string, positional: true, required: true, help: "Up to 4000 characters"),
+                             ParamSpec("folder", .string, help: "The last folder used in New paddock (adds repo candidates)")],
+                    timeoutSeconds: 90, exposedToMCP: false),
+        CommandSpec(name: "admin.ask.cancel", summary: "Cancel the pending admin.ask.plan, killing its claude call (app only)",
+                    timeoutSeconds: 10, exposedToMCP: false),
         // Bays, wave 2: the app's own bay.* on a paddock it names (the Shepherd's bay.* derive it from the caller)
         CommandSpec(name: "admin.bay.list", summary: "List a paddock's bays: branch, state, commits past the base, open terminals (app only)",
                     params: [ParamSpec("paddock", .string, required: true, help: "Paddock id")],

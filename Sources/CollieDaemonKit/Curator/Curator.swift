@@ -294,6 +294,60 @@ actor Curator {
         return (admitted, admitted != .available)
     }
 
+    // MARK: Ask Collie's planner (`admin.ask.plan`): one Claude call, outside the job queue, behind the same gate
+
+    /// Bumped by every `ask` and `cancelAsk`: a request whose generation moved on is dropped, wherever it was waiting.
+    private var askGen = 0
+    private var askWaiter: CheckedContinuation<Result<CuratorOutput, ProtocolError>, Never>?
+    private var askRun: Task<Void, Never>?
+    static let askModel = "sonnet"
+    static var askCancelled: String { tr("pedido cancelado", "request cancelled") }
+    /// The input cap of the planner's runner (Claude's), in unicode scalars.
+    var askInputMax: Int { runners[.claude]?.info.inputMax ?? Self.inputMax }
+
+    /// One planner call: always Claude (`sonnet`), only when `availability(.claude)` admits it (a metered or unknown login
+    /// needs the consent in Preferences › Memory). A second `ask` or `cancelAsk` ends this one at once: the caller gets
+    /// `askCancelled` and the `claude` process is killed (`BoundedProcess.killOnCancel`). Not counted in the daily cap.
+    func ask(_ call: CuratorCall) async throws(ProtocolError) -> CuratorOutput {
+        cancelAsk()   // registered before the first await: a cancel during `availability` finds the generation moved
+        let gen = askGen
+        let a = await availability(.claude).0
+        guard gen == askGen else { throw ProtocolError(code: .conflict, message: Self.askCancelled) }
+        switch a {
+        case .available: break
+        case .unavailable(let why, let code):
+            throw ProtocolError(code: .unavailable, message: code == .paidLogin
+                ? why + tr(" (confirme em Preferências › Memória)", " (confirm in Preferences › Memory)") : why)
+        case .exhausted(let why, _): throw ProtocolError(code: .unavailable, message: why)
+        }
+        guard let runner = runners[.claude] else { throw ProtocolError(code: .unavailable, message: Self.notInBuild) }
+        let timeout = runner.info.timeout
+        let r = await withCheckedContinuation { (k: CheckedContinuation<Result<CuratorOutput, ProtocolError>, Never>) in
+            askWaiter = k
+            askRun = Task {
+                let r = await BoundedProcess.$killOnCancel.withValue(true) { () async -> Result<CuratorOutput, ProtocolError> in
+                    do throws(ProtocolError) { return .success(try await runner.run(call, model: Self.askModel, timeout: timeout)) }
+                    catch { return .failure(error) }
+                }
+                self.finishAsk(gen, r)
+            }
+        }
+        return try r.get()
+    }
+
+    private func finishAsk(_ gen: Int, _ r: Result<CuratorOutput, ProtocolError>) {
+        guard gen == askGen, let k = askWaiter else { return }
+        askWaiter = nil; askRun = nil
+        k.resume(returning: r)
+    }
+
+    /// Ends the pending `ask` (if any): its caller gets `askCancelled`, its process is killed.
+    func cancelAsk() {
+        askGen += 1
+        askRun?.cancel(); askRun = nil
+        if let k = askWaiter { askWaiter = nil; k.resume(returning: .failure(ProtocolError(code: .conflict, message: Self.askCancelled))) }
+    }
+
     /// The billing policy (spec 2026-11-17 E3), the same for every provider: a login billed in a plan curates; one
     /// billed per use, or not recognized, only with that provider's consent on file (Task 12: no silent token billing).
     static func admit(_ b: CuratorBilling, provider p: CuratorProvider, consented: Bool) -> CuratorAvailability {

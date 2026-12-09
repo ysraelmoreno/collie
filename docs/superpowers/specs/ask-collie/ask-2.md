@@ -14,3 +14,14 @@ registre a diferenca em `## Resultado`.
 - `scripts/check-ask-collie.sh ask-2` passa; `lint.sh` e `check-architecture.sh` passam. Nao mude o script de check.
 
 ## Resultado
+
+- `AskRepos.candidates(roots:limit:)` em `Sources/CollieCore/Ask/AskRepos.swift`, com a assinatura do plano
+  (commit 23d37167). Por raiz: ela mesma, filhos diretos com `.git`, irmãos com `.git`; sem recursão, sem pastas
+  ocultas, sem repetidos, caminhos inteiros (`~` expandido, `/` final aparado), na ordem das raízes, até `limit`.
+- `AskReposTests`: 4 testes do plano (`rootChildrenAndSiblings`, `aNestedChildRootSeesItsSiblings`,
+  `noDuplicatesAndLimit`, `missingRootIsIgnored`), passam. `check-ask-collie.sh ask-2`, `lint.sh` e
+  `check-architecture.sh` passam.
+- Decisões (loop sem perguntas): raiz inexistente é pulada inteira, sem procurar irmãos a partir dela; `.git` pode ser
+  arquivo (worktree) e conta como repositório; filhos e irmãos em ordem alfabética.
+- Sem diferença entre plano e código. Sem texto de app nesta tarefa (nada a passar por `tr`).
+- Memória: decisão 685c98ce (o modelo só nomeia repositórios desta lista; o app executa).

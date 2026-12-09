@@ -14,3 +14,15 @@ registre a diferenca em `## Resultado`.
 - `scripts/check-ask-collie.sh ask-5` passa; `lint.sh` e `check-architecture.sh` passam. Nao mude o script de check.
 
 ## Resultado
+- `admin.spawn` aceita `prompt` (`Commands.swift`, com `timeoutSeconds: 60` como o `summon`, porque o `inject` espera o
+  portão de prontidão). No `CommandRouter`, depois de `ensurePaddock`, `asks.inject(to:prompt:)` como no `summon`;
+  falha vira `promptError` e o spawn continua valendo. Prompt vazio ou ausente não digita nada.
+- `DaemonClient.openAgent(name:preset:cwd:paddock:task:) -> String?` (sandboxed, não Shepherd, devolve o `promptError`),
+  `planAsk(_:folder:) -> AskPlan` (`admin.ask.plan`, 75 s, decodifica `plan`) e `cancelAsk()` (`admin.ask.cancel`).
+- `AskSpawnTests` (3): `spawnWithPromptDeliversIt` (custom `exec cat`, espera pelo `d.changed`, sem relógio),
+  `spawnWithoutPromptIsUnchanged`, `refusedInjectionComesBackAsPromptError` (`exit 3` → `notRunning`). Conferido: os dois
+  primeiros de entrega falham com o router antigo; o "unchanged" falha com o inject incondicional.
+- Diferença do plano: nenhuma no código. `admin.ask.plan`/`admin.ask.cancel` são da Task 4, ainda não neste branch; o
+  cliente só os chama.
+- `scripts/check-ask-collie.sh ask-5`, `lint.sh` e `check-architecture.sh` passam.
+- Memória: 685c98ce (o app executa como dono; o modelo só planeja).

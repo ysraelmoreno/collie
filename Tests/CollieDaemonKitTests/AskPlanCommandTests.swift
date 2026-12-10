@@ -34,8 +34,8 @@ private final class HeldRunner: CuratorRunner, @unchecked Sendable {
     func billing() async -> CuratorBilling { .included("teste") }
     func availability() async -> CuratorAvailability {
         if lock.withLock({ availHeld }) {
-            availK.yield()
-            await withCheckedContinuation { k in lock.withLock { availWaiter = k } }
+            // the signal comes after the continuation is stored, so a release can never miss it
+            await withCheckedContinuation { k in lock.withLock { availWaiter = k }; availK.yield() }
         }
         return .available
     }
@@ -46,13 +46,13 @@ private final class HeldRunner: CuratorRunner, @unchecked Sendable {
     func run(_ c: CuratorCall, model: String, timeout: Duration) async throws(ProtocolError) -> CuratorOutput {
         let id = UUID()
         lock.withLock { _kill.append(BoundedProcess.killOnCancel) }
-        startedK.yield()
         await withTaskCancellationHandler {
             await withCheckedContinuation { k in
                 let now = lock.withLock { () -> Bool in
                     if released || Task.isCancelled { return true }
                     runK[id] = k; return false
                 }
+                startedK.yield()
                 if now { k.resume() }
             }
         } onCancel: {
@@ -64,6 +64,10 @@ private final class HeldRunner: CuratorRunner, @unchecked Sendable {
     }
 }
 
+/// The next signal, with a deadline: a regression fails the test instead of hanging the suite.
+private func signal(_ s: AsyncStream<Void>, _ what: String) async throws {
+    try await bounded(10, what) { var i = s.makeAsyncIterator(); _ = await i.next() }
+}
 private func call() -> CuratorCall { CuratorCall(instructions: "i", input: "x", schema: "{}") }
 private func asking(_ c: Curator) -> Task<Result<CuratorOutput, ProtocolError>, Never> {
     Task { do throws(ProtocolError) { return .success(try await c.ask(call())) } catch { return .failure(error) } }
@@ -211,15 +215,50 @@ private func json(_ plan: AskPlan) throws -> JSONValue {
         }
     }
 
+    @Test func inputDropsReposFromTheEndUntilItFits() throws {
+        let world = AskWorld(request: "abra", repos: ["/r/a", "/r/b", "/r/c"], paddocks: [:], terminals: [])
+        func size(_ repos: [String]) throws -> Int {
+            var w = world; w.repos = repos
+            return try #require(AskPlanner.input(w, max: 10_000)).unicodeScalars.count
+        }
+        let two = try size(["/r/a", "/r/b"])
+        let cut = try #require(AskPlanner.input(world, max: two))
+        #expect(try JSONDecoder().decode(AskWorld.self, from: Data(cut.utf8)).repos == ["/r/a", "/r/b"])
+        #expect(try AskPlanner.input(world, max: size([]) - 1) == nil)
+    }
+
+    @Test func requestThatCannotFitIsRefusedWithoutCallingTheModel() async throws {
+        let fake = FakeCurator()
+        var info = fake.info; info.inputMax = 10; fake.info = info
+        try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
+            let r = try await plan(d, p, ["request": .string("abra")])
+            #expect(r.error?.code == .invalidArgs && fake.calls == 0, "\(r)")
+        }
+    }
+
+    @Test func folderAddsItsReposWhenThereIsNoPaddock() async throws {
+        let base = try tree(); defer { try? FileManager.default.removeItem(at: base) }
+        let fake = FakeCurator()
+        fake.output = CuratorOutput(json: .object(["steps": .array([]), "question": .string("qual?")]))
+        try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
+            let root = base.appendingPathComponent("live-show").path
+            let r = try await plan(d, p, ["request": .string("abra"), "folder": .string(root)])
+            guard case .object(let o)? = r.result, case .array(let repos)? = o["repos"] else { Issue.record("\(r)"); return }
+            let found = Set(repos.compactMap { if case .string(let s) = $0 { s } else { nil } })
+            #expect(found == [root, root + "/react", root + "/api"])
+            let world = try JSONDecoder().decode(AskWorld.self, from: Data(try #require(fake.inputs.first).utf8))
+            #expect(Set(world.repos) == found)
+        }
+    }
+
     @Test func cancelEndsThePendingCall() async throws {
         let held = HeldRunner()
         try await withDaemon(configure: { $0.curatorRunner = held }) { d, p in
-            var started = held.started.makeAsyncIterator()
             let pending = Task { try await plan(d, p, ["request": .string("abra")]) }
-            await started.next()
+            try await signal(held.started, "the run to start")
             let c = try await send(p, Request(id: "x", token: d.adminToken, command: "admin.ask.cancel"))
             #expect(c.ok, "\(c)")
-            let r = try await pending.value
+            let r = try await bounded(10, "the cancelled ask to answer") { try await pending.value }
             #expect(r.error?.code == .conflict, "\(r)")
             // the run saw the cancel with killOnCancel on: the real claude's process group is killed
             #expect(held.cancelled == 1 && held.kill == [true])
@@ -229,26 +268,25 @@ private func json(_ plan: AskPlan) throws -> JSONValue {
     @Test func aSecondAskCancelsTheFirst() async throws {
         let held = HeldRunner()
         let c = Curator(dir: curatorDir(), runner: held, clock: ManualClock())
-        var started = held.started.makeAsyncIterator()
         let first = asking(c)
-        await started.next()
+        try await signal(held.started, "the first run")
         let second = asking(c)
-        await started.next()
-        #expect(failure(await first.value) == cancelled)
+        try await signal(held.started, "the second run")
+        #expect(failure(try await bounded(10, "the first ask to be cancelled") { await first.value }) == cancelled)
         #expect(held.cancelled == 1 && held.kill == [true, true])
         held.release()   // the second was still pending: it gets its own answer
-        #expect((try? (await second.value).get())?.json == held.output.json)
+        let answer = try await bounded(10, "the second answer") { await second.value }
+        #expect((try? answer.get())?.json == held.output.json)
     }
 
     @Test func cancelWhileCheckingAvailabilityDropsTheRequest() async throws {
         let held = HeldRunner(holdAvailability: true)
         let c = Curator(dir: curatorDir(), runner: held, clock: ManualClock())
-        var asked = held.availAsked.makeAsyncIterator()
         let pending = asking(c)
-        await asked.next()
+        try await signal(held.availAsked, "the availability check")
         await c.cancelAsk()
         held.releaseAvailability()
-        #expect(failure(await pending.value) == cancelled)
+        #expect(failure(try await bounded(10, "the dropped ask to answer") { await pending.value }) == cancelled)
         #expect(held.runs == 0)
     }
 }

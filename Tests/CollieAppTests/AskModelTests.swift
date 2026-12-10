@@ -26,8 +26,10 @@ import CollieProtocol
                        branch: "collie/\(name)", baseBranch: "main")
     }
     func openAgent(name: String, preset: Preset, cwd: String, paddock: String, task: String) async throws -> String? {
-        calls.append("open \(name) \(preset.rawValue) \(cwd) \(paddock) \(task)"); return nil
+        calls.append("open \(name) \(preset.rawValue) \(cwd) \(paddock) \(task)"); onOpen(); return promptError
     }
+    var promptError: String?
+    var onOpen: () -> Void = {}
     func select(_ id: UUID?) { selected.append(id) }
 }
 
@@ -125,6 +127,38 @@ private func step(_ action: String, _ args: [String: String]) -> AskStep { AskSt
         m2.open = true
         await confirm(m2)
         #expect(shown.message == nil)   // the open bar shows it in the step
+    }
+
+    @Test func undeliveredTaskStaysInTheBarOrReachesTheAlert() async {
+        let plan = AskPlan(steps: [
+            step("paddock.create", ["name": "front", "repo": "/r/react"]),
+            step("agent.open", ["paddock": "front", "name": "front", "preset": "claude", "task": "X"]),
+        ])
+        let shown = FakeAskBackend()
+        shown.plan = plan
+        shown.promptError = "trust dialog"
+        let model = AskModel(backend: shown)
+        model.folder = { nil }
+        model.open = true
+        await confirm(model)
+        guard case .running(let states) = model.bar.phase else {
+            Issue.record("an undelivered task keeps the result on screen: \(model.bar.phase)"); return
+        }
+        #expect(states.last == .undelivered("trust dialog"))
+        #expect(shown.selected.isEmpty && shown.message == nil)
+
+        let closed = FakeAskBackend()
+        closed.plan = plan
+        closed.promptError = "trust dialog"
+        let m2 = AskModel(backend: closed)
+        m2.folder = { nil }
+        m2.open = true
+        m2.onClose = { m2.open = false }
+        closed.onOpen = { m2.escape() }   // the owner closes the bar while it runs
+        await confirm(m2)
+        #expect(!m2.open)
+        #expect(closed.message?.contains("trust dialog") == true)
+        #expect(closed.message?.hasPrefix(tr("tarefa não entregue", "task not delivered")) == true)
     }
 
     @Test func commandsStillFilterWithoutAt() {

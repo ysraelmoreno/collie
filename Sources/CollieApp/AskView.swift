@@ -47,7 +47,8 @@ struct AskView: View {
         switch model.bar.phase {
         case .plan: tr("↩ executar · esc reescrever", "↩ run · esc rewrite")
         case .planning: tr("esc cancelar", "esc cancel")
-        case .running: tr("esc fechar (continua rodando)", "esc close (keeps running)")
+        case .question, .failed: tr("↩ pedir · esc reescrever", "↩ ask · esc rewrite")
+        case .running: model.bar.finished ? tr("esc fechar", "esc close") : tr("esc fechar (continua rodando)", "esc close (keeps running)")
         default: tr("↩ pedir · esc fechar", "↩ ask · esc close")
         }
     }

@@ -36,6 +36,11 @@ struct AskReposTests {
         #expect(AskRepos.candidates(roots: ["\(b)/live-show"], limit: 2) == ["\(b)/live-show", "\(b)/live-show/api"])
     }
 
+    @Test func pathsWrittenInTheRequest() {
+        #expect(AskRepos.paths(in: "repos em /a/live-show/. um para `~/b/react`, outro (/c/api); x/y não, / não") ==
+            ["/a/live-show/", "~/b/react", "/c/api"])
+    }
+
     @Test func missingRootIsIgnored() throws {
         let b = try Self.tree(); defer { try? FileManager.default.removeItem(atPath: b) }
         #expect(AskRepos.candidates(roots: ["\(b)/nope", "\(b)/other"]) == ["\(b)/other", "\(b)/live-show"])

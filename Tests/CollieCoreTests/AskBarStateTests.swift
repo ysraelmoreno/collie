@@ -149,4 +149,15 @@ struct AskBarStateTests {
         #expect(bar.apply(.submit) == [.plan(text: "abra o back", ticket: 2)])
         #expect(bar.phase == .planning)
     }
+
+    @Test func droppingTheAtAfterAQuestionGoesBackToTheCommands() {
+        var bar = AskBarState()
+        _ = bar.apply(.edit("@abra"))
+        _ = bar.apply(.submit)
+        _ = bar.apply(.planned(ticket: 1, AskPlan(steps: [], question: "qual?")))
+        _ = bar.apply(.edit("@abra o react"))
+        #expect(bar.phase == .question("qual?"))
+        _ = bar.apply(.edit("termi"))
+        #expect(bar.phase == .typing)
+    }
 }

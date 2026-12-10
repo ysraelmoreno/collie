@@ -251,6 +251,29 @@ private func json(_ plan: AskPlan) throws -> JSONValue {
         }
     }
 
+    @Test func aFolderWrittenInTheRequestGivesItsRepos() async throws {
+        let base = try tree(); defer { try? FileManager.default.removeItem(at: base) }
+        let fake = FakeCurator()
+        try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
+            let root = base.appendingPathComponent("live-show").path
+            fake.output = CuratorOutput(json: try json(AskPlan(steps: [step("paddock.create", ["name": "front", "repo": root + "/react"])])))
+            let r = try await plan(d, p, ["request": .string("um para o react, os repos estão em \(root)/.")])
+            #expect(r.ok, "\(r)")
+        }
+    }
+
+    @Test func onlyAMainRepositoryRootIsPlanned() throws {
+        let base = try tree(); defer { try? FileManager.default.removeItem(at: base) }
+        let linked = base.appendingPathComponent("linked"), sub = base.appendingPathComponent("sub")
+        for (dir, git) in [(linked, "gitdir: /x/.git/worktrees/linked\n"), (sub, "gitdir: ../.git/modules/sub\n")] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try git.write(to: dir.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+        }
+        let react = base.appendingPathComponent("live-show/react").path
+        #expect(AskPlanner.isMainRepo(react) && AskPlanner.isMainRepo(sub.path))
+        #expect(!AskPlanner.isMainRepo(linked.path) && !AskPlanner.isMainRepo(react + "/src") && !AskPlanner.isMainRepo(base.path))
+    }
+
     @Test func cancelEndsThePendingCall() async throws {
         let held = HeldRunner()
         try await withDaemon(configure: { $0.curatorRunner = held }) { d, p in

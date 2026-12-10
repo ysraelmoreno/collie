@@ -17,7 +17,7 @@ public struct AskBarState: Equatable, Sendable {
     /// The planning call being waited for; an answer with another ticket is late and dropped.
     private var ticket = 0
     private var steps: [AskStep] = []
-    private var finished = false
+    public private(set) var finished = false
 
     public init(text: String = "") { self.text = text }
 
@@ -25,6 +25,7 @@ public struct AskBarState: Equatable, Sendable {
         switch (phase, e) {
         case (.typing, .edit(let s)), (.question, .edit(let s)), (.failed, .edit(let s)):
             text = s
+            if !s.hasPrefix("@") { phase = .typing }   // back to the command list
             return []
         case (.typing, .submit), (.question, .submit), (.failed, .submit):
             guard text.hasPrefix("@") else { return [] }

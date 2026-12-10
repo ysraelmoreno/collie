@@ -23,6 +23,16 @@ public enum AskRepos {
         return out
     }
 
+    /// Absolute and `~/` paths written in a request: they are roots too, so "the repos under /x/y/" finds them.
+    // ponytail: a path with spaces is not picked up; read quoted segments if that bites.
+    public static func paths(in request: String) -> [String] {
+        request.split { $0.isWhitespace || "\"'`“”‘’()".contains($0) }.compactMap { word in
+            var w = word
+            while let last = w.last, ".,;:!?".contains(last) { w.removeLast() }
+            return (w.hasPrefix("/") || w.hasPrefix("~/")) && w.count > 1 ? String(w) : nil
+        }
+    }
+
     private static func isRepo(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git"))  // dir or worktree file
     }

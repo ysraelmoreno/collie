@@ -33,8 +33,9 @@ struct CommandPalette: View {
                 .textFieldStyle(.plain).font(.collieUI(16)).foregroundStyle(Color.collieText)
                 .padding(16)
                 .focused($focused)
-                .onKeyPress(.upArrow) { selected = max(selected - 1, 0); return .handled }
-                .onKeyPress(.downArrow) { selected = min(selected + 1, max(matches.count - 1, 0)); return .handled }
+                // asking, the arrows move the caret in the multi-line request
+                .onKeyPress(.upArrow) { if ask.active { return .ignored }; selected = max(selected - 1, 0); return .handled }
+                .onKeyPress(.downArrow) { if ask.active { return .ignored }; selected = min(selected + 1, max(matches.count - 1, 0)); return .handled }
                 .onSubmit {
                     if ask.active { ask.submit() } else if matches.indices.contains(selected) { pick(matches[selected]) }
                 }

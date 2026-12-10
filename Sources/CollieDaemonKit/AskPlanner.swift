@@ -37,6 +37,15 @@ enum AskPlanner {
         }
     }
 
+    /// A `.git` of its own that does not point into another repo's `worktrees/` (a submodule's does not).
+    static func isMainRepo(_ repo: String) -> Bool {
+        let git = URL(fileURLWithPath: (repo as NSString).expandingTildeInPath).appendingPathComponent(".git")
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: git.path, isDirectory: &isDir) else { return false }
+        if isDir.boolValue { return true }
+        return (try? String(contentsOf: git, encoding: .utf8)).map { !$0.contains("/worktrees/") } ?? false
+    }
+
     /// The model's answer as a plan, validated against `world`; any problem is `invalidArgs` with a clear message.
     static func plan(_ json: JSONValue, _ world: AskWorld) throws(ProtocolError) -> AskPlan {
         guard let data = try? JSONEncoder().encode(json), let plan = try? JSONDecoder().decode(AskPlan.self, from: data) else {
@@ -47,6 +56,12 @@ enum AskPlanner {
         }
         if let e = AskCatalog.validate(plan, world, validName: { (try? PaddockManager.validate(name: $0)) != nil }) {
             throw ProtocolError(code: .invalidArgs, message: e)
+        }
+        // the repo shown has to be the one `paddock.create` uses: it resolves a folder or a linked worktree elsewhere
+        let creates = plan.question == nil ? plan.steps.filter { $0.action == "paddock.create" } : []
+        if let repo = creates.compactMap({ $0.args["repo"] }).first(where: { !isMainRepo($0) }) {
+            throw ProtocolError(code: .invalidArgs, message: tr("não é a raiz de um repositório: \(repo)",
+                                                                "not a repository root: \(repo)"))
         }
         return plan
     }
@@ -62,7 +77,8 @@ extension CommandRouter {
             throw ProtocolError(code: .invalidArgs, message: tr("pedido acima de \(AskPlanner.requestMax) caracteres",
                                                                 "request over \(AskPlanner.requestMax) characters"))
         }
-        let roots = ws.paddocks.map(\.repoRoot) + (str(r, "folder").map { [$0] } ?? [])
+        // paths in the request come first: the candidate cap can't drop what the owner named
+        let roots = AskRepos.paths(in: request) + ws.paddocks.map(\.repoRoot) + (str(r, "folder").map { [$0] } ?? [])
         let repos = AskRepos.candidates(roots: roots)
         let world = AskWorld(request: request, repos: repos,
                              paddocks: Dictionary(ws.paddocks.map { ($0.name, $0.repoRoot) }, uniquingKeysWith: { a, _ in a }),

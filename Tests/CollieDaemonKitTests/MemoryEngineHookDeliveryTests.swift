@@ -4,6 +4,10 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
+extension CommandRouter {
+    fileprivate func markLoopReviewer(_ id: UUID) { loopReviewers.insert(id) }
+}
+
 /// Memory engine §7 at the hooks: a file's first edit and a failed command, through the hook clients.
 @Suite(.serialized, .memoryPT) struct MemoryEngineHookDeliveryTests {
     private struct Rig {
@@ -124,6 +128,74 @@ import CollieProtocol
             #expect(await rig.tool(bash("PostToolUseFailure", #"{"stderr":"sort: Broken pipe"}"#, interrupt: true)) == "")
             let out = await rig.tool(bash("PostToolUse", #"{"exit_code":1,"stderr":"sort: write failed: Broken pipe"}"#))
             #expect(out.contains("Broken pipe"), "\(out)")
+        }
+    }
+
+    /// `on` at a prompt and at `memory.task`: the engine's memory reaches the agent, once.
+    @Test func onDeliversAtPromptAndPull() async throws {
+        try await withRig { rig in
+            _ = try await rig.save("envio", "Nunca bloquear o envio da fila", body: "o envio bloqueia a fila")
+            try await rig.mode("on")
+            let prompt = await rig.prompt("por que o envio bloqueia na fila")
+            #expect(prompt.contains("Nunca bloquear o envio da fila"), "\(prompt)")
+            _ = try await rig.save("cache", "Nunca limpar o cache do portal", body: "o portal perde o cache")
+            func pull() async throws -> String {
+                let r = try await send(rig.p, Request(id: "t", terminalId: rig.terminal, token: rig.env["COLLIE_TOKEN"]!, command: "memory.task",
+                                                      args: ["task": .string("limpar o cache do portal")]), timeoutSeconds: 60)
+                guard r.ok, case .object(let o)? = r.result, case .string(let out)? = o["output"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+                return out
+            }
+            let first = try await pull()
+            #expect(first.contains("Nunca limpar o cache do portal") && !first.contains("Nunca bloquear o envio"), "\(first)")
+            #expect(try await !pull().contains("Nunca limpar o cache do portal"))
+            await rig.d.router.memory.events.flush()
+            let places = rig.d.router.memory.events.read(since: .distantPast).compactMap(\.where)
+            #expect(places.contains("prompt") && places.contains("pull"), "\(places)")
+        }
+    }
+
+    /// A loop reviewer gets nothing at an edit or a failure, and `shadow` computes nothing for it.
+    @Test func reviewerGetsNothing() async throws {
+        try await withRig { rig in
+            _ = try await rig.save("envio", "Nunca bloquear o envio no Broken pipe", body: "vale em Sources/Queue.swift")
+            await rig.d.router.markLoopReviewer(try #require(UUID(uuidString: rig.terminal)))
+            let file = rig.repo.appendingPathComponent("Sources/Queue.swift").path
+            let failure = #"{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"x"},"error":"Broken pipe"}"#
+            for mode in ["on", "shadow"] {
+                try await rig.mode(mode)
+                #expect(await !rig.pretool(file).contains("Nunca bloquear"))
+                #expect(await !rig.tool(failure).contains("Nunca bloquear"))
+            }
+            #expect(await rig.engineEvents().isEmpty)
+        }
+    }
+
+    /// A harness refusal goes as is in `on`: no context in its place, no memory text.
+    @Test func harnessDenySurvivesTheEngine() async throws {
+        try await withRig { rig in
+            _ = try await rig.save("envio", "Nunca bloquear o envio", body: "vale em Sources/Queue.swift")
+            try #"{"version":1,"harness":{"guardrails":{"protect":["Sources/**"]}}}"#
+                .write(to: rig.repo.appendingPathComponent("collie-work.json"), atomically: true, encoding: .utf8)
+            for args in [["add", "collie-work.json"], ["commit", "-m", "harness"]] {
+                #expect(try await GitRunner.run(args, in: rig.repo).status == 0)
+            }
+            try await rig.mode("on")
+            let out = await rig.pretool(rig.repo.appendingPathComponent("Sources/Queue.swift").path)
+            #expect(out.contains("\"deny\"") && !out.contains("Nunca bloquear"), "\(out)")
+        }
+    }
+
+    /// "Memória no Cursor: Desligada" also silences the engine at a write.
+    @Test func cursorMemoryOffGetsNothingAtAWrite() async throws {
+        try await withRig(agent: "cursor-agent") { rig in
+            _ = try await rig.save("envio", "Nunca bloquear o envio", body: "vale em Sources/Queue.swift")
+            try await rig.mode("on")
+            var settings = CollieSettings.load(rig.p.root)
+            settings.cursorMemory = CursorMemoryMode.off.rawValue
+            try settings.save(rig.p.root)
+            let file = rig.repo.appendingPathComponent("Sources/Queue.swift").path
+            let payload = Data(#"{"conversation_id":"c1","hook_event_name":"postToolUse","tool_name":"Write","tool_input":{"file_path":"\#(file)","content":"x"}}"#.utf8)
+            #expect(await PluginHookClient.cursorToolOutput(payload: payload, env: rig.env, timeout: 30) ?? "" == "")
         }
     }
 

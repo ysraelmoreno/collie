@@ -100,7 +100,9 @@ extension CommandRouter {
             s.files.removeAll { $0 == file }
             s.files = Array((s.files + [file]).suffix(EngineHooks.maxLinked))
             engineSessions[me.id] = s
-            return cursor ? await engineDeliver(me, .edit, session: session, key: "edit:" + path, path: path) : ""
+            // the user's "Memória no Cursor" preference: only `full` gets memory after the start
+            let asks = cursor && CollieSettings.load(config.paths.root).cursorMemoryMode == .full
+            return asks ? await engineDeliver(me, .edit, session: session, key: "edit:" + path, path: path) : ""
         }
         guard !cursor, let f = EngineHooks.failure(tool) else { return "" }
         return await engineDeliver(me, .failure, session: session, key: "fail:" + f.command, text: f.error)

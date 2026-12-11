@@ -196,6 +196,8 @@ private func hook(_ p: Paths, _ t: Term, _ name: String, _ payload: String) asyn
             #expect(command(k) == "'/opt/collie' hook \(sub)", "\(k)")
             #expect((entry(k)?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int == (k == "PostToolUse" ? 8 : 5))
         }
+        #expect(command("PostToolUseFailure") == "'/opt/collie' hook claude-tool")   // the engine's `failure` moment
+        #expect(entry("PostToolUseFailure")?["matcher"] as? String == "Bash")
         #expect(command("Stop")?.hasSuffix("hook claude-stop") == true)   // the existing ones stay
     }
 }

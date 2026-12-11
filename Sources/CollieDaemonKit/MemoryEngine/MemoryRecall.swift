@@ -25,9 +25,15 @@ enum MemoryRecall {
 
     static func words(_ text: String) -> Set<String> { Set(MemoryService.significantTerms(text).map(stem)) }
 
-    /// What a memory is matched by (its path is a link, not words).
+    /// What a memory is matched by (its path is a link, not words). Every word counts: `ftsTerms` stops at
+    /// `MemoryIndex.maxTerms` (32), which would hide a long title's body, so the text goes in one token at a time.
     static func words(of r: MemoryRecord) -> Set<String> {
-        words([r.subject, r.title, r.body, r.aliases.joined(separator: " ")].joined(separator: "\n"))
+        let text = [r.subject, r.title, r.body, r.aliases.joined(separator: " ")].joined(separator: "\n")
+        var out = Set<String>()
+        for t in Set(text.split(whereSeparator: { !($0.isLetter || $0.isNumber || "_./-".contains($0)) })) {
+            out.formUnion(words(String(t)))
+        }
+        return out
     }
 
     /// The docs that pass the relevance filter for `text`, best first: (index in `docs`, score). Score: the sum of

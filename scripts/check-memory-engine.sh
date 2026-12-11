@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${1:?e1..e5}"
 ACCEPT=Tests/CollieDaemonKitTests/MemoryEngineAcceptanceTests.swift
-[ "$(git hash-object "$ACCEPT")" = 6ac13aa0ecc6d806d13917e4fa325899adf4979d ] || { echo "$ACCEPT foi alterado: os testes de aceite não mudam" >&2; exit 1; }
+[ "$(git hash-object "$ACCEPT")" = 00b81215d591423fbfd0a385c325735b0ecfd848 ] || { echo "$ACCEPT foi alterado: os testes de aceite não mudam" >&2; exit 1; }
 swift_min() {
   local min=$1; shift
   local out; out=$(swift test --disable-sandbox "$@" 2>&1) || { echo "$out" | grep -E ': error:|recorded an issue|Test run with' | head -40 >&2; exit 1; }

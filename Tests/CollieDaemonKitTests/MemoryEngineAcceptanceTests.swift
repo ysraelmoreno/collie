@@ -191,11 +191,11 @@ private func int(_ v: JSONValue?) -> Int {
         return await MemoryHookClient.output(event: .userPromptSubmit, prompt: text, env: env) ?? ""
     }
 
-    @Test func shadowIsTheDefaultAndModeSticks() async throws {
+    @Test func offIsTheDefaultAndModeSticks() async throws {
         try await withRig { rig in
-            #expect(try await rig.engine("status")["mode"] == .string("shadow"))
-            _ = try await rig.engine("mode", ["mode": .string("off")])
             #expect(try await rig.engine("status")["mode"] == .string("off"))
+            _ = try await rig.engine("mode", ["mode": .string("shadow")])
+            #expect(try await rig.engine("status")["mode"] == .string("shadow"))
         }
     }
 

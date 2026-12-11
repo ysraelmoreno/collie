@@ -1,5 +1,6 @@
 import Foundation
 import CollieCore
+import os
 
 /// Synchronous markdown file store; callers run it on a serial queue.
 struct MemoryStore {
@@ -15,6 +16,9 @@ struct MemoryStore {
     }
     private var secure: Bool { secureRoot != nil }
 
+    private struct ParsedStamp: Equatable { var mtime: Date; var size: Int }
+    private static let parsed = OSAllocatedUnfairLock<[String: (stamp: ParsedStamp, record: MemoryRecord)]>(initialState: [:])
+
     func all() -> (records: [MemoryRecord], problems: [(file: String, error: String)]) {
         var records: [MemoryRecord] = [], problems: [(file: String, error: String)] = []
         let base = dir.standardizedFileURL.path + "/"
@@ -24,9 +28,19 @@ struct MemoryStore {
         var mtimes: [(record: MemoryRecord, mtime: Date)] = []
         for u in urls {
             let rel = u.standardizedFileURL.path.replacingOccurrences(of: base, with: "")
+            // A file unchanged since the last read (same mtime and size) is not parsed again: a recall over ~1 000
+            // memories spent most of its time here. ponytail: keyed by path, never trimmed; a deleted file costs a record.
+            let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let stamp = v.flatMap { a in a.contentModificationDate.map { ParsedStamp(mtime: $0, size: a.fileSize ?? -1) } }
+            if let stamp, let hit = Self.parsed.withLock({ $0[u.path] }), hit.stamp == stamp {
+                records.append(hit.record)
+                if adopt { mtimes.append((hit.record, stamp.mtime)) }
+                continue
+            }
             guard let text = try? String(contentsOf: u, encoding: .utf8) else { problems.append((rel, "unreadable")); continue }
             do {
                 let r = try MemoryFile.parse(text)
+                if let stamp { Self.parsed.withLock { $0[u.path] = (stamp, r) } }
                 records.append(r)
                 if adopt { mtimes.append((r, ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date) ?? .distantFuture)) }
             } catch { problems.append((rel, error.message)) }

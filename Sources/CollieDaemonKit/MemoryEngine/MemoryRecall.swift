@@ -188,9 +188,12 @@ extension MemoryService {
         return await capped(order, recs: Dictionary(uniqueKeysWithValues: zip(ids, recs)), from: from)
     }
 
+    private static let collapseWindow = 30
+
     /// Near copies joined into the first one (vectors only in `vectorOnlyLangs`), then at most 5 in 2 048 bytes, in order.
     private func capped(_ order: [String], recs: [String: MemoryRecord], from: [String: RepoMemory]) async -> EngineRecall {
-        let ordered = order.compactMap { recs[$0] }
+        // Only the best 30 are joined: at most 5 are kept. ponytail: 25+ near copies among them would show fewer.
+        let ordered = order.prefix(Self.collapseWindow).compactMap { recs[$0] }
         var vectors: InjectionDedup.Vectors = [:]
         var stores: [RepoMemory] = []
         for id in order { if let s = from[id], !stores.contains(where: { $0 === s }) { stores.append(s) } }

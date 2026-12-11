@@ -162,6 +162,7 @@ enum CollieOrientation {
                 // ponytail: at the length cap (orientationSanitizesNames keeps 3 names); `leash <agent> <panel>` hands one over later
                 // the asker's own agent: "open a terminal" once summoned a plain shell from Cursor
                 lines.append("  \(delegate) collie summon dev --connect design-1 (no --preset: \(agent), yours; shell if asked) | panel open design --file F --connect dev; (un)leash|dismiss|paddock|panel close|move")
+                lines.append("  Give a summoned agent its own rules with `--rules`; it never sees yours.")   // Rules.md: only the tight forms lack it
             }
             // leashed design panels are usable; a paddock-only one is not reachable until the user leashes it
             let notFor = compact ? "" : "Not for backend, refactors, tests, docs, invisible fixes."

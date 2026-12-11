@@ -514,6 +514,10 @@ actor CommandRouter {
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await admin(req))
             }
+            if req.command == "rules.get" || req.command == "rules.set" {   // the app's alone: an agent never edits its own rules
+                try await adminOnly(req, peer: peer)
+                return Response(id: req.id, ok: true, result: try await rulesCommand(req))
+            }
             if req.command == "factory.bait.run" {   // i3: runs the repository's gate (agent-written text): the owner's alone, never a terminal
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await factoryBaitRun(req))
@@ -964,6 +968,12 @@ actor CommandRouter {
                                      cwd: cwd, isShepherd: flag(r, "shepherd"), paddockId: fl?.id,
                                      sandbox: sandbox, projectRoot: root)
             rec.bayId = bayPick?.bay.id
+            if let b = rulesInherit(r) { rec.rulesInheritProject = b ? nil : false }
+            let rulesText = str(r, "rules") ?? ""
+            guard rulesText.utf8.count <= Self.rulesInputLimit else {
+                throw ProtocolError(code: .invalidArgs, message: "rules over \(Self.rulesInputLimit / 1024) KiB")
+            }
+            try? rulesStore.write(rulesText, to: rulesStore.terminalFile(rec.id))   // "" removes a dead record's old file
             // M2: relaunched free in place: the old record's leashes and lot go before the free process exists (nothing
             // reaches a free terminal, not even during the launch's awaits); a launch that fails puts them back
             var dropped: [Connection] = [], lot: UUID?
@@ -1030,6 +1040,21 @@ actor CommandRouter {
             if t.preset == .custom && (t.command ?? "").isEmpty {
                 throw ProtocolError(code: .invalidArgs, message: "preset custom needs a command")
             }
+            // Rules.md: applies at the next launch (restartNeeded), like the preset
+            var rulesChanged = false
+            if let b = rulesInherit(r), t.rulesInheritProject != (b ? nil : false) {
+                t.rulesInheritProject = b ? nil : false; rulesChanged = true
+            }
+            if let text = str(r, "rules") {
+                guard text.utf8.count <= Self.rulesInputLimit else {
+                    throw ProtocolError(code: .invalidArgs, message: "rules over \(Self.rulesInputLimit / 1024) KiB")
+                }
+                let file = rulesStore.terminalFile(id)
+                if rulesStore.read(file) != text {
+                    do { try rulesStore.write(text, to: file) } catch { throw ProtocolError(code: .internal, message: "cannot write the rules: \(error)") }
+                    rulesChanged = true
+                }
+            }
             let running = await registry.process(id)?.isRunning == true
             guard let i = ws.terminals.firstIndex(where: { $0.id == id }) else {   // removed during the await
                 throw ProtocolError(code: .notFound, message: "Terminal '\(old.name)' not found")
@@ -1041,7 +1066,7 @@ actor CommandRouter {
                 throw error
             }
             await hub.emit(.terminal(t))
-            let needed = running && (t.isShepherd != old.isShepherd || t.preset != old.preset || t.command != old.command || t.cwd != old.cwd)
+            let needed = running && (rulesChanged || t.isShepherd != old.isShepherd || t.preset != old.preset || t.command != old.command || t.cwd != old.cwd)
             let again = flag(r, "restart")
             // restart fails pending asks (relaunch discards the old process); if relaunch throws, the saved edit stays applied
             if again { _ = try await relaunch(t) }
@@ -1163,6 +1188,7 @@ actor CommandRouter {
         await discard(t.id)
         await inbox.drop(terminal: t.id)
         SandboxLaunch.remove(t.id, root: config.paths.root)
+        rulesStore.removeTerminal(t.id)
         await sandboxGone(t.id)
         for c in agentCards.closeAll(terminal: t.id) { await hub.emit(.agentCardRemoved(c.id)) }   // cd2-2: its cards end with it
         await dropLeashRequests(t.id)
@@ -1214,7 +1240,8 @@ actor CommandRouter {
         let token = await auth.issue(for: rec.id)
         let p: PTYProcess, sb: ScrollbackBuffer?
         do {
-            let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs, pretool: await harnessPretoolPolicy(rec), net: net)
+            let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs, pretool: await harnessPretoolPolicy(rec), net: net,
+                                  rules: await composedRules(rec))
             p = try await registry.spawn(rec, launch: spec, sandbox: sandboxed(rec) ? try prepareSandbox(rec) : nil)
             sb = await registry.scrollback(rec.id)
             if let sb { await asks.attach(rec, process: p, scrollback: sb) }
@@ -1310,14 +1337,15 @@ actor CommandRouter {
         }
     }
 
-    private var hooksDir: URL { config.paths.root.appendingPathComponent("hooks") }
+    var hooksDir: URL { config.paths.root.appendingPathComponent("hooks") }
 
     /// The user's interactive environment for agents; none for the `shell` preset (it reads its rc files itself).
     func agentEnv(_ rec: TerminalRecord) async -> [String: String] { rec.preset == .shell ? [:] : await userEnv.current() }
 
     /// `user` (from `agentEnv`) under Collie's keys.
     func launchSpec(_ rec: TerminalRecord, token: String, user: [String: String], resume: Bool = false, pluginDirs: [URL] = [],
-                    pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), net: [String: String] = [:]) throws -> LaunchSpec {
+                    pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), net: [String: String] = [:],
+                    rules: String? = nil) throws -> LaunchSpec {
         let env = ProcessInfo.processInfo.environment
         var e: [String: String] = [
             "COLLIE_SOCKET": config.paths.socket.path, "COLLIE_TERMINAL_ID": rec.id.uuidString, "COLLIE_TOKEN": token,
@@ -1355,7 +1383,7 @@ actor CommandRouter {
         return try AgentLaunch.launchSpec(for: rec, env: e, hooksDir: hooksDir, collie: config.collieExecutable,
                                           shell: config.shell, codexMCP: env["COLLIE_CODEX_MCP"] == "1", innerSandboxOff: sandboxed(rec),
                                           resume: resume, filesDir: sandboxed(rec) ? SandboxLaunch.filesDir(rec.id, root: config.paths.root) : nil,
-                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec), pretool: pretool)
+                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec), pretool: pretool, rules: rules)
     }
 
     /// A file the daemon made for a sandboxed caller (an `outputFile` command's `path`, built-in or external) cloned into the terminal's readable

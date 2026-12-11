@@ -28,17 +28,22 @@ public enum AgentLaunch {
     public static func mcpFile(_ id: UUID, in hooksDir: URL) -> URL {
         hooksDir.appendingPathComponent("\(id.uuidString).mcp.json")
     }
+    /// The composed Rules.md of a launch (`RulesComposer`), handed to the agent by its own flag; 0600 like the others.
+    public static func rulesFile(_ id: UUID, in hooksDir: URL) -> URL {
+        hooksDir.appendingPathComponent("\(id.uuidString).rules.md")
+    }
     /// Cursor's per-terminal plugin (`--plugin-dir`). Its folder name is in the MCP tools' names (`plugin-collie-collie-…`).
     public static func cursorPluginDir(_ id: UUID, in hooksDir: URL) -> URL {
         hooksDir.appendingPathComponent("\(id.uuidString).cursor/collie")
     }
     /// The per-terminal files the sandbox lets the terminal read (each a subpath: Cursor's plugin is a dir).
     public static func ownFiles(_ id: UUID, in hooksDir: URL) -> [URL] {
-        [settingsFile(id, in: hooksDir), mcpFile(id, in: hooksDir), cursorPluginDir(id, in: hooksDir).deletingLastPathComponent()]
+        [settingsFile(id, in: hooksDir), mcpFile(id, in: hooksDir), rulesFile(id, in: hooksDir), cursorPluginDir(id, in: hooksDir).deletingLastPathComponent()]
     }
     public static func removeHooks(for id: UUID, in hooksDir: URL) {
         try? FileManager.default.removeItem(at: settingsFile(id, in: hooksDir))
         try? FileManager.default.removeItem(at: mcpFile(id, in: hooksDir))
+        try? FileManager.default.removeItem(at: rulesFile(id, in: hooksDir))
         try? FileManager.default.removeItem(at: cursorPluginDir(id, in: hooksDir).deletingLastPathComponent())
     }
     private static func write(_ o: [String: Any], _ to: URL) throws {
@@ -60,12 +65,15 @@ public enum AgentLaunch {
     /// SHELL/TERM/USER from cursor, so the COLLIE_* names are listed as `${env:NAME}` (cursor expands them; no values on disk).
     /// hb6 m1: `pretool` (the harness at launch) sets `cursor-pretool`'s timeout and argv (`HarnessHook.PretoolPolicy`).
     static func cursorPlugin(_ id: UUID, hooksDir: URL, collie: URL, shepherd: Bool = false,
-                             pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy()) throws -> URL {
+                             pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), rules: String? = nil) throws -> URL {
         let dir = cursorPluginDir(id, in: hooksDir)
         // a Shepherd's delegation rule is a rule (always applied), not a line of the orientation: that text has a 1500-character
         // cap, where it lost the "then hand over the task" step, and a Cursor Shepherd opened the terminal and did the work itself
         let rule = dir.appendingPathComponent("rules/\(delegateRuleFile)")
         if shepherd { try write(delegateRule, rule) } else { try? FileManager.default.removeItem(at: rule) }
+        // Rules.md: always applied, like the delegate rule (sessionStart's additional_context carries it too: see `delegateBrief`)
+        let rulesRule = dir.appendingPathComponent("rules/\(rulesRuleFile)")
+        if let rules, !rules.isEmpty { try write(rulesRuleText(rules), rulesRule) } else { try? FileManager.default.removeItem(at: rulesRule) }
         try write(["name": "collie", "version": "1.0.0", "description": "Collie orientation and tools"],
                   dir.appendingPathComponent(".cursor-plugin/plugin.json"))
         // preToolUse/postToolUse (spike REPORT §11): the in-turn mark, and a write becomes the plug-ins' `edit` (D1)
@@ -83,6 +91,10 @@ public enum AgentLaunch {
         return dir
     }
     static let delegateRuleFile = "collie-delegate.mdc"
+    static let rulesRuleFile = "collie-rules.mdc"
+    static func rulesRuleText(_ rules: String) -> String {
+        "---\ndescription: Collie rules for this terminal (Rules.md)\nalwaysApply: true\n---\n" + rules
+    }
     /// The Cursor Shepherd's always-applied rule (`rules/` of the plugin): opening a terminal is delegation, not a second worker.
     static let delegateRule = """
     ---
@@ -125,6 +137,8 @@ public enum AgentLaunch {
             return ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).contains { $0.hasPrefix(head) && sessions($0) }
         }
     }
+    /// Codex 0.173: `developer_instructions` is a config key (added to the developer message; the base instructions stay).
+    static func codexRules(_ rules: String) -> String { " -c " + quote("developer_instructions=" + literal(rules)) }
     /// JSON (and TOML-compatible) literal of a string or string array.
     static func literal(_ v: Any) -> String {
         String(decoding: (try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data(), as: UTF8.self)
@@ -154,7 +168,14 @@ public enum AgentLaunch {
     public static func launchSpec(for rec: TerminalRecord, env: [String: String], hooksDir: URL, collie: URL, shell: String,
                                   codexMCP: Bool = false, innerSandboxOff: Bool = false, resume: Bool = false,
                                   filesDir: URL? = nil, pluginDirs: [URL] = [], reviewerNoMcp: Bool = false,
-                                  pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy()) throws -> LaunchSpec {
+                                  pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(),
+                                  rules: String? = nil) throws -> LaunchSpec {
+        // Rules.md: never to a loop reviewer (text the judged agent may have written); no text: no file left from a past launch
+        let rules = reviewerNoMcp ? nil : rules.flatMap { $0.isEmpty ? nil : $0 }
+        let rulesPath = rulesFile(rec.id, in: hooksDir)
+        if let rules {
+            try write(rules, rulesPath)
+        } else { try? FileManager.default.removeItem(at: rulesPath) }
         func spec(_ args: [String]) -> LaunchSpec { LaunchSpec(executable: shell, arguments: args, environment: env, cwd: rec.cwd) }
         func claude(_ base: String) throws -> LaunchSpec {
             let f = settingsFile(rec.id, in: hooksDir)
@@ -192,6 +213,7 @@ public enum AgentLaunch {
             // the model it ran (summon --model, collie model, its transcript), unless the command picks one itself
             let model = rec.model.flatMap { base.contains("--model") ? nil : " --model " + quote($0) } ?? ""
             return spec(["-lc", base + model + " --settings " + quote(f.path) + " --mcp-config " + quote(m.path) + (reviewerNoMcp ? " --strict-mcp-config" : "")
+                         + (rules != nil ? " --append-system-prompt-file " + quote(rulesPath.path) : "")
                          + pluginDirs.map { " --plugin-dir " + quote($0.path) }.joined() + (resume ? " --continue" : "")])
         }
         if let c = rec.command {
@@ -205,9 +227,10 @@ public enum AgentLaunch {
             if agent.name == "cursor-agent" {
                 // --trust only under Collie's sandbox (a free terminal keeps the dialog); never a second --model/--trust
                 if innerSandboxOff && !c.contains("--trust") { flags += " --trust" }
-                flags += " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool).path)
+                flags += " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules).path)
                 if let m = rec.model, !c.contains("--model") { flags += " --model " + quote(m) }
             }
+            if agent.name == "codex", let rules, !c.contains("developer_instructions") { flags += codexRules(rules) }
             return spec(["-lc", String(c[..<agent.end]) + flags + c[agent.end...]])
         }
         switch rec.preset {
@@ -220,6 +243,7 @@ public enum AgentLaunch {
                 o += ["mcp_servers.collie.command=" + literal(collie.path), "mcp_servers.collie.args=" + literal(["mcp"]),
                       "mcp_servers.collie.env_vars=" + literal(mcpEnv)]
             }
+            if let rules { o.append("developer_instructions=" + literal(rules)) }
             return spec(["-lc", "codex" + (innerSandboxOff ? " --sandbox danger-full-access" : "") + o.map { " -c " + quote($0) }.joined()])
         case .cursor:
             // fail fast (nothing created): `env` is the user's interactive env, so its PATH is the login shell's.
@@ -229,7 +253,7 @@ public enum AgentLaunch {
                 throw ProtocolError(code: .invalidArgs, message: tr("cursor-agent não encontrado (instale com: curl https://cursor.com/install -fsS | bash)", "cursor-agent not found (install with: curl https://cursor.com/install -fsS | bash)"))
             }
             return spec(["-lc", "exec cursor-agent" + (innerSandboxOff ? " --sandbox disabled --trust" : "")
-                         + " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool).path)
+                         + " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules).path)
                          + (rec.model.map { " --model " + quote($0) } ?? "")])
         case .custom: throw ProtocolError(code: .invalidArgs, message: "custom preset needs a command")
         }

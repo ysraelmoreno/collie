@@ -112,6 +112,7 @@ extension CommandRouter {
             try await PaddockManager.delete(f, force: flag(r, "force"))   // a folder paddock's folder stays (R2)
             if !f.isFolder { await memory.evict(under: f.path) }   // a folder's memory is the folder's, still in use
             ws.paddocks.removeAll { $0.id == f.id }
+            rulesStore.removePaddock(f.id)
             for i in ws.terminals.indices where ws.terminals[i].paddockId == f.id {   // stopped records leave the paddock
                 ws.terminals[i].paddockId = nil; ws.terminals[i].cwd = f.repoRoot
             }

@@ -229,6 +229,9 @@ extension CommandRouter {
         rec.model = model
         rec.isShepherd = asShepherd   // before the launch: COLLIE_SHEPHERD and the Shepherd orientation come with the first session
         rec.summonedBy = me.id
+        // Rules.md: the child's own layer is what this Shepherd passes (never its own file); the project's unless --no-project-rules
+        let childRules = try summonRulesInput(r, allowed: allowed)
+        if !childRules.inheritProject { rec.rulesInheritProject = false }
         if flag(r, "net") { rec.net = true }   // n3: launched with the capture proxy and CA in its environment (term:<id>)
         // F2 X4: a reviewer is marked before it exists, so no other loop of the paddock ever counts it as working;
         // unmarked again if the summon fails
@@ -237,6 +240,7 @@ extension CommandRouter {
         defer { if scratch != nil, !born { loopReviewers.remove(rec.id) } }
         var result: [String: JSONValue]
         if bayPick != nil { await fieldProbe?("summon.bay") }   // tests: a drop injected between the summon's awaits
+        try? rulesStore.write(childRules.text, to: rulesStore.terminalFile(rec.id))
         do {
             result = try await launch(rec)
             try await ensurePaddock(of: rec)
@@ -244,6 +248,7 @@ extension CommandRouter {
             // F2 Y2a: a reviewer that fails after its launch (`persist`, its paddock gone) goes BEFORE it is unmarked:
             // else, alive and unmarked, it is "another agent working" until the daemon starts again
             if scratch != nil { try? await remove(rec) }
+            rulesStore.removeTerminal(rec.id)
             await unfield(rec.id, fieldLane, paddock: fieldPick?.paddock)   // F4: nothing worked in it yet
             if fieldLane != nil { try? await remove(rec) }
             throw error

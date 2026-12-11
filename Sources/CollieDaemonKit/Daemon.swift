@@ -310,7 +310,7 @@ public final class Daemon: Sendable {
         // an export's or an import's scratch left by a crash (never `.import-pending` nor `.replaced-*`: the user's data)
         sweep(root) { n in [".backup-", ".import-"].contains { n.hasPrefix($0) && UUID(uuidString: String(n.dropFirst($0.count))) != nil } }
         await router.jobsGoneWithoutProcess()   // a previous daemon's terminals all died with it
-        sweep(hooksDir) { $0.hasSuffix(".claude.json") || $0.hasSuffix(".mcp.json") }
+        sweep(hooksDir) { $0.hasSuffix(".claude.json") || $0.hasSuffix(".mcp.json") || $0.hasSuffix(".rules.md") }
         await router.pluginCatalog.applyStored()   // the last accepted catalog's recalls, before loading (no network)
         await router.publishPlugins(atStart: true)   // external plug-ins' commands, before any client can authenticate
         // l4-9: before the token (no client authenticates before the repair): an `admin.bay.land` never meets it mid-apply
@@ -354,6 +354,6 @@ public final class Daemon: Sendable {
         await hub.stop()
         await registry.killAll()
         await auth.revokeAll()
-        sweep(hooksDir) { $0.hasSuffix(".claude.json") || $0.hasSuffix(".mcp.json") }
+        sweep(hooksDir) { $0.hasSuffix(".claude.json") || $0.hasSuffix(".mcp.json") || $0.hasSuffix(".rules.md") }
     }
 }

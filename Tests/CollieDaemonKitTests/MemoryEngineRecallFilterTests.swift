@@ -159,7 +159,7 @@ private func git(_ args: [String], _ dir: URL) async throws {
     #expect(r.status == 0, "git \(args): \(r.stderr)")
 }
 
-@Suite(.serialized, .timeLimit(.minutes(5))) struct MemoryEngineRecallBayTests {
+extension MemoryEngineRecallTests {
     /// In a bay the store is the paddock's (`bayHome`), but the path is the bay's: a file only the bay has still links.
     @Test func editInABayFindsTheFileOnlyTheBayHas() async throws {
         let root = try await makeRepo(), dir = root.appendingPathComponent(".collie/paddocks")

@@ -179,11 +179,19 @@ extension CommandRouter {
         }
         let roles = try object(r, "roles").reduce(into: [String: String]()) { if case .string(let s) = $1.value { $0[$1.key.lowercased()] = s } }
 
+        // each terminal's own Rules.md travels with it (the project's layers do not: they belong to the folder)
+        var rulesOf: [UUID: String] = [:]
+        for t in terms {
+            let text = rulesStore.read(rulesStore.terminalFile(t.id)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { rulesOf[t.id] = String(text.prefix(RulesComposer.limit)) }
+        }
+        let rulesSecrets = await auth.secrets()
         var pt = Herd(id: id, name: name, summary: str(r, "summary") ?? "", wantsPaddock: flag(r, "wantsPaddock"),
                            terminals: try terms.map { t throws(ProtocolError) in
                                if t.preset == .custom, (t.command ?? "").isEmpty { throw invalid("terminal '\(t.name)': preset custom sem comando") }
                                return HerdTerminal(key: keyOf[t.id]!, preset: t.preset, command: t.preset == .custom ? t.command : nil,
-                                                        role: roles[t.name.lowercased()], isShepherd: t.isShepherd, frame: frame(t.name)?.clamped(terminal: true))
+                                                        role: roles[t.name.lowercased()], isShepherd: t.isShepherd, frame: frame(t.name)?.clamped(terminal: true),
+                                                        rules: rulesOf[t.id].map { LotBoards.scrub($0, secrets: rulesSecrets) })
                            },
                            panels: kept.map { p, state in
                                HerdPanel(key: keyOf[p.id]!, pluginId: p.pluginId, placement: .canvas, state: state, frame: frame(p.name)?.clamped(terminal: false))

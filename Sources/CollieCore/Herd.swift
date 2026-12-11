@@ -15,8 +15,12 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
     public var role: String?        // initial prompt
     public var isShepherd: Bool
     public var frame: HerdFrame?
-    public init(key: String, preset: Preset, command: String? = nil, role: String? = nil, isShepherd: Bool = false, frame: HerdFrame? = nil) {
+    /// Rules.md of this terminal (its own layer; the project's are not part of a herd). Applied as `rules/terminals/<id>.md`.
+    public var rules: String?
+    public init(key: String, preset: Preset, command: String? = nil, role: String? = nil, isShepherd: Bool = false, frame: HerdFrame? = nil,
+                rules: String? = nil) {
         self.key = key; self.preset = preset; self.command = command; self.role = role; self.isShepherd = isShepherd; self.frame = frame
+        self.rules = rules
     }
     // Tolerant decode: unknown fields (cwd, env, ...) are ignored by Codable; optional ones default.
     private enum Legacy: String, CodingKey { case isMaestro }   // an .orqpartitura/.colliepartitura
@@ -27,6 +31,7 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
         isShepherd = try c.decodeIfPresent(Bool.self, forKey: .isShepherd)
             ?? d.container(keyedBy: Legacy.self).decodeIfPresent(Bool.self, forKey: .isMaestro) ?? false
         frame = try c.decodeIfPresent(HerdFrame.self, forKey: .frame)
+        rules = try c.decodeIfPresent(String.self, forKey: .rules)
     }
 }
 
@@ -175,6 +180,10 @@ public enum HerdFormat {
             if let r = t.role {
                 guard r.count <= 4000 else { throw bad(tr("'\(t.key)': papel longo demais", "'\(t.key)': role too long")) }
                 guard clean(r, multiline: true) else { throw bad(tr("'\(t.key)': papel com caracteres de controle", "'\(t.key)': role has control characters")) }
+            }
+            if let r = t.rules {
+                guard r.utf8.count <= RulesComposer.limit else { throw bad(tr("'\(t.key)': regras longas demais", "'\(t.key)': rules too long")) }
+                guard clean(r, multiline: true) else { throw bad(tr("'\(t.key)': regras com caracteres de controle", "'\(t.key)': rules have control characters")) }
             }
             guard frameOK(t.frame, terminal: true) else { throw bad("'\(t.key)': \(sizeText(terminal: true))") }
         }

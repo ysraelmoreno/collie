@@ -200,6 +200,7 @@ extension CommandRouter {
             let rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
                                      isShepherd: t.isShepherd, paddockId: j.paddock?.id ?? base, projectRoot: root.path)
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
+            if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
             _ = try await launch(rec)
             try await ensurePaddock(of: rec)
         }

@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import os
+import Accelerate
 import CollieCore
 import CollieProtocol
 
@@ -43,14 +44,26 @@ enum MemoryRecall {
     static func words(of r: MemoryRecord) -> Set<String> {
         // Stemming every word of every memory dominated a recall (seconds at ~1 000 memories): keep each record's set
         // until the record changes. ponytail: one global dictionary, never trimmed; a retired id costs a few KB.
-        let stamp = Stamp(updatedAt: r.updatedAt, bytes: r.body.utf8.count + r.title.utf8.count + r.subject.utf8.count + r.aliases.joined().utf8.count)
+        let stamp = Self.stamp(of: r)
         if let hit = cache.withLock({ $0[r.id] }), hit.stamp == stamp { return hit.words }
         let w = computeWords(of: r)
         cache.withLock { $0[r.id] = (stamp, w) }
         return w
     }
 
-    private struct Stamp: Equatable { var updatedAt: Date; var bytes: Int }
+    struct Stamp: Equatable { var updatedAt: Date; var bytes: Int }
+    static func stamp(of r: MemoryRecord) -> Stamp {
+        Stamp(updatedAt: r.updatedAt, bytes: r.body.utf8.count + r.title.utf8.count + r.subject.utf8.count + r.aliases.joined().utf8.count)
+    }
+
+    /// A record's `dense` vector as last read from its index, until the record changes (a changed file loses its vector
+    /// row until it is embedded again, so a vector read after the change is the new one). A recall used to read ~1 000
+    /// blobs of 768 floats from SQLite each time (+220 ms). ponytail: never trimmed, ~3 KB per memory.
+    private static let denseCache = OSAllocatedUnfairLock<[UUID: (stamp: Stamp, vector: [Float])]>(initialState: [:])
+    static func cachedDense(_ r: MemoryRecord) -> [Float]? {
+        denseCache.withLock { $0[r.id] }.flatMap { $0.stamp == stamp(of: r) ? $0.vector : nil }
+    }
+    static func keepDense(_ r: MemoryRecord, _ v: [Float]) { denseCache.withLock { $0[r.id] = (stamp(of: r), v) } }
     private static let cache = OSAllocatedUnfairLock<[UUID: (stamp: Stamp, words: Set<String>)]>(initialState: [:])
 
     private static func computeWords(of r: MemoryRecord) -> Set<String> {
@@ -87,6 +100,31 @@ enum MemoryRecall {
         return out.enumerated().sorted { a, b in
             a.element.score != b.element.score ? a.element.score > b.element.score : a.offset < b.offset
         }.map(\.element)
+    }
+
+    /// The vector model whose cosine the engine trusts alone (the multilingual granite, mq-0b): an embedder tags its
+    /// vectors `dense` for it. NLEmbedding's `pt`/`en` stay out: in Portuguese it measured as noise. A model with another
+    /// scale needs its own tag and numbers. The four numbers are the ones fixed before the results were seen.
+    static let denseLang = "dense", denseWeight = 0.1, denseK = 10.0, denseMin = 0.713
+
+    /// The docs that have a vector and score `denseMin` or more, best first (indexes in `docs`). Score: cosine +
+    /// `denseWeight × b/(b + denseK)`, `b` the sum of `log(1 + n/df)` over the words the doc shares with `text` (0 with none).
+    static func denseHits(_ text: String, query: [Float], vectors: [Int: [Float]], docs: [Set<String>]) -> [Int] {
+        guard !vectors.isEmpty else { return [] }
+        let q = words(text), n = Double(docs.count)
+        var df: [String: Int] = [:]
+        for d in docs { for w in d.intersection(q) { df[w, default: 0] += 1 } }
+        let qn = Double(vDSP.sumOfSquares(query)).squareRoot()
+        guard qn > 0 else { return [] }
+        var out: [(i: Int, score: Double)] = []
+        for (i, v) in vectors where v.count == query.count {
+            let vn = Double(vDSP.sumOfSquares(v))
+            guard vn > 0 else { continue }
+            let b = docs[i].intersection(q).reduce(0.0) { $0 + log(1 + n / Double(df[$1] ?? 1)) }
+            let score = Double(vDSP.dot(query, v)) / (qn * vn.squareRoot()) + denseWeight * b / (b + denseK)
+            if score >= denseMin { out.append((i, score)) }
+        }
+        return out.sorted { $0.score != $1.score ? $0.score > $1.score : $0.i < $1.i }.map(\.i)
     }
 
     /// `raw` (absolute, relative to `cwd`, or already relative to the repo) as repo-relative paths: against each of
@@ -163,7 +201,32 @@ extension MemoryService {
         recs.sort { $0.id.uuidString < $1.id.uuidString }
         let ids = recs.map { $0.id.uuidString.lowercased() }
 
-        let byText = MemoryRecall.textHits(text, docs: recs.map(MemoryRecall.words(of:))).map { ids[$0.i] }
+        let docs = recs.map(MemoryRecall.words(of:))
+        var wordHits = MemoryRecall.textHits(text, docs: docs).map { ids[$0.i] }
+        // meaning: with a `dense` vector for the request, a memory that has one is judged by it (and a little by its words);
+        // the ones without a vector stay on the words. Only at the moments that carry a request's text.
+        if moment == .start || moment == .query, let q = await embed(text, wait: Self.promptEmbedWait), q.lang == MemoryRecall.denseLang {
+            var vectors: [Int: [Float]] = [:]
+            let at = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+            for s in stores {
+                var asked: [UUID] = []
+                for r in recs where from[r.id.uuidString.lowercased()] === s {
+                    if let v = MemoryRecall.cachedDense(r), let i = at[r.id.uuidString.lowercased()] { vectors[i] = v } else { asked.append(r.id) }
+                }
+                guard !asked.isEmpty else { continue }
+                let want = asked
+                let found = (try? await s.run { m in m.index()?.vectors(want) ?? [:] }) ?? [:]
+                for (id, v) in found where v.lang == MemoryRecall.denseLang {
+                    if let i = at[id.uuidString.lowercased()] { vectors[i] = v.vector; MemoryRecall.keepDense(recs[i], v.vector) }
+                }
+            }
+            if !vectors.isEmpty {
+                let dense = MemoryRecall.denseHits(text, query: q.vector, vectors: vectors, docs: docs).map { ids[$0] }
+                let judged = Set(vectors.keys.map { ids[$0] })
+                wordHits = dense + wordHits.filter { !judged.contains($0) }
+            }
+        }
+        let byText = wordHits
 
         var files = Set<String>()
         if let path { files.formUnion(MemoryRecall.relative(path, cwd: cwd, bases: bases)) }

@@ -158,6 +158,18 @@ extension MemoryEngineRecallTests {
         #expect(MemoryRecall.textHits("alpha bravo", docs: docs.map { Set($0.map(MemoryRecall.stem)) }).isEmpty)
     }
 
+    /// A `dense` vector decides: close enough in meaning passes with no word in common, far in meaning does not pass on
+    /// words alone, and the words only lift a memory a little.
+    @Test func denseHitsJudgeByMeaningWithWordsAsASmallLift() {
+        let q: [Float] = [1, 0, 0]
+        let vectors: [Int: [Float]] = [0: [0.9, 0.1, 0], 1: [0.1, 1, 0], 2: [0.70, 0.7, 0], 3: [0.72, 0.69, 0]]
+        let docs = [Set(["alpha"]), Set(["fila", "ordem"]), Set(["xx"]), Set(["fila", "ordem", "pagamen"])]
+        // 0: cosine 0.99; 1: 0.10 even with its words; 2: 0.71 (under 0.713); 3: 0.72 plus words
+        #expect(MemoryRecall.denseHits("a fila perde ordem no pagamento", query: q, vectors: vectors, docs: docs) == [0, 3])
+        #expect(MemoryRecall.denseHits("qualquer", query: q, vectors: [:], docs: docs).isEmpty)
+        #expect(MemoryRecall.denseHits("qualquer", query: [0, 0, 0], vectors: vectors, docs: docs).isEmpty)
+    }
+
     @Test func wordsMeetAcrossPortugueseInflections() {
         let docs = [MemoryRecall.words("Pagamentos bloqueados nas reuniões"), MemoryRecall.words("O check de CI roda antes da reunião")]
         #expect(MemoryRecall.textHits("o pagamento bloqueado na reunião", docs: docs).map(\.i) == [0])

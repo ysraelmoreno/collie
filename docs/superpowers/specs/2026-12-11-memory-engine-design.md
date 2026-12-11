@@ -152,6 +152,16 @@ memórias, e deixá-la passar desfazia o ganho). Os dois números foram ajustado
 borda onde a cobertura cai (nota 12); subir para 11 mantém a cobertura com mais silêncio. É uma troca, e o próximo passo é
 busca por significado (embeddings) para recuperar cobertura sem trazer ruído.
 
+**Com vetores de significado (granite-278m multilingual, Core ML, o estudo mq-0b):** o motor usa um vetor só quando o
+embedder o marca `dense`; o NLEmbedding `pt`/`en` continua de fora (em português mediu como ruído). No `start`/`query`,
+quem tem vetor `dense` é julgado por `cosseno + 0,1 × b/(b + 10) ≥ 0,713` (`b` = peso das palavras em comum); quem não
+tem fica nas palavras. Os quatro números são os fixados antes de ver os resultados no estudo, não ajustados aqui. Nos mesmos
+30 casos, com os vetores do estudo lidos de fora do git: precisão 0,388 (26/67), cobertura 0,393 (11/28, igual à de hoje),
+silêncio 0,900 (9/10), 1 021 bytes por pedido; `recall` p50 139 ms, p95 336 ms em build de debug. A réplica em Python
+previra silêncio 0,9 e cobertura ~0,46: a cobertura ficou igual à de hoje, não acima. **Em produção isso ainda dorme:** o
+embedder do daemon é o NLEmbedding, e o granite precisa do pacote Core ML, do tokenizador e do download sob demanda
+(estudo mq-0b, "O que o Collie precisaria"). Sem um embedder `dense`, o motor faz o que fazia antes.
+
 **Fora, e por quê:**
 - O motor padrão passou a `off` por decisão do dono (a 1ª versão não ganhava e custava segundos por evento);
   `shadow` e `on` são opt-in com `memory.engine mode`. O teste de aceite congelado e o hash em

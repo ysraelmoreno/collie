@@ -23,6 +23,23 @@ private final class CachedEmbedder: MemoryEmbedder, @unchecked Sendable {
     }
 }
 
+/// The owner's granite vectors (mq-0b spike, outside git): 30 prompts then the 1 156 memories' `title\nbody[:500]`, 768
+/// floats each, tagged `dense`. A text it does not know has none.
+private final class BenchEmbedder: MemoryEmbedder, @unchecked Sendable {
+    private let byText: [String: [Float]]
+    init?(dir: URL, records: [MemoryRecord], cases: [Case]) {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("bench/results/swift-fp16-gpu128.f32")) else { return nil }
+        let all = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, d = 768
+        guard all.count == (cases.count + records.count) * d else { return nil }
+        func row(_ i: Int) -> [Float] { Array(all[i * d ..< (i + 1) * d]) }
+        var m: [String: [Float]] = [:]
+        for (i, c) in cases.enumerated() { m[String(c.prompt.prefix(1_000))] = row(i) }
+        for (i, r) in records.enumerated() { m[MemoryIndex.vectorText(r)] = row(cases.count + i) }
+        byText = m
+    }
+    func embed(_ text: String) -> (lang: String, vector: [Float])? { byText[text].map { (MemoryRecall.denseLang, $0) } }
+}
+
 /// One set through one engine: `off` (today's path) or `on` (the new engine, after `sync`). In `on`, each case's
 /// `memory.engine recall` (`start`) is also timed. ponytail: wall clock only measures, never decides a result.
 private func run(_ records: [MemoryRecord], _ cases: [Case], mode: MemoryEngineMode = .off,
@@ -216,7 +233,9 @@ private let evalDir = ProcessInfo.processInfo.environment["COLLIE_MEMORY_EVAL"]
         for i in records.indices where records[i].scope == .paddock { records[i].scope = .project; records[i].paddock = nil }
         let cases = try decoder.decode([Case].self, from: Data(contentsOf: dir.appendingPathComponent("cases.json")))
         let now = try await run(records, cases, embedder: CachedEmbedder()).out
-        let new = try await run(records, cases, mode: .on, embedder: CachedEmbedder())
+        let dense: (any MemoryEmbedder)? = BenchEmbedder(dir: dir, records: records, cases: cases)
+        print("memory quality: new engine with \(dense == nil ? "words only" : "granite vectors")")
+        let new = try await run(records, cases, mode: .on, embedder: dense ?? CachedEmbedder())
         print("memory quality: \(records.count) memórias, \(cases.count) casos\n" + compare(cases, now, new.out, ms: new.ms))
     }
 }

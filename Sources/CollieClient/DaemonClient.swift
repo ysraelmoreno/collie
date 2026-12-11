@@ -268,9 +268,12 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     /// `bay`: into that bay's worktree (the daemon puts the cwd, the paddock and the strict sandbox; `cwd` and the
     /// `paddock` given are not sent with it: w2-7, the bay's own paddock is, to tell apart one name in two repositories).
     public func spawn(name: String, preset: Preset, command: String?, cwd: String, shepherd: Bool, paddock: String? = nil,
-                      sandbox: TerminalSandbox = .sandboxed, bay: Bay? = nil) async throws -> UUID {
-        let args = Self.spawnArgs(name: name, preset: preset, command: command, cwd: cwd, shepherd: shepherd, paddock: paddock,
+                      sandbox: TerminalSandbox = .sandboxed, bay: Bay? = nil,
+                      rules: String? = nil, rulesInheritProject: Bool? = nil) async throws -> UUID {
+        var args = Self.spawnArgs(name: name, preset: preset, command: command, cwd: cwd, shepherd: shepherd, paddock: paddock,
                                   sandbox: sandbox, bay: bay)
+        if let rules, !rules.isEmpty { args["rules"] = .string(rules) }
+        if let rulesInheritProject { args["rulesInheritProject"] = .bool(rulesInheritProject) }
         guard case .object(let o)? = try await admin("admin.spawn", args),
               case .string(let s)? = o["id"], let id = UUID(uuidString: s) else {
             throw ProtocolError(code: .internal, message: "malformed spawn reply")
@@ -354,18 +357,35 @@ public enum ConnectionState: Sendable, Equatable { case connected, disconnected(
     /// Edits a terminal; `restartNeeded`: launch settings changed under a running process.
     @discardableResult
     public func update(_ name: String, newName: String? = nil, shepherd: Bool? = nil, preset: Preset? = nil,
-                       command: String? = nil, cwd: String? = nil, restart: Bool = false) async throws -> (restartNeeded: Bool, restarted: Bool) {
+                       command: String? = nil, cwd: String? = nil, restart: Bool = false,
+                       rules: String? = nil, rulesInheritProject: Bool? = nil) async throws -> (restartNeeded: Bool, restarted: Bool) {
         var args: [String: JSONValue] = ["name": .string(name), "restart": .bool(restart)]
         if let newName { args["newName"] = .string(newName) }
         if let shepherd { args["shepherd"] = .bool(shepherd) }
         if let preset { args["preset"] = .string(preset.rawValue) }
         if let command { args["command"] = .string(command) }
         if let cwd { args["cwd"] = .string(cwd) }
+        if let rules { args["rules"] = .string(rules) }   // "" clears the terminal's rules
+        if let rulesInheritProject { args["rulesInheritProject"] = .bool(rulesInheritProject) }
         guard case .object(let o)? = try await admin("admin.update", args),
               case .bool(let n)? = o["restartNeeded"], case .bool(let d)? = o["restarted"] else {
             throw ProtocolError(code: .internal, message: "malformed update reply")
         }
         return (n, d)
+    }
+
+    /// Rules.md text of a terminal (`scope: "terminal"`) or a paddock (`scope: "paddock"`); `target` is the terminal or paddock
+    /// name (or uuid). "" when none. Applies at the next launch.
+    public func rules(scope: String, target: String) async throws -> String {
+        guard case .object(let o)? = try await admin("rules.get", ["scope": .string(scope), "target": .string(target)], timeout: 30),
+              case .string(let t)? = o["text"] else {
+            throw ProtocolError(code: .internal, message: "malformed rules.get reply")
+        }
+        return t
+    }
+    /// Replaces that Rules.md (empty text deletes it).
+    public func setRules(scope: String, target: String, text: String) async throws {
+        _ = try await admin("rules.set", ["scope": .string(scope), "target": .string(target), "text": .string(text)], timeout: 30)
     }
 
     /// `worktree`: a git worktree of `folder`'s repo; else a folder paddock on `folder` itself.

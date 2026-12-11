@@ -10,7 +10,8 @@ import CollieProtocol
 extension CommandRouter {
     /// `memory.*` commands that change no record (the rest re-render the skills dirs).
     static let memoryReads: Set<String> = ["memory.search", "memory.list", "memory.get", "memory.context", "memory.hookContext",
-                                           "memory.hookRelevant", "memory.task", "memory.mcp-profile", "memory.digest", "memory.repos", "memory.curator", "memory.stats", "memory.doc-search"]
+                                           "memory.hookRelevant", "memory.task", "memory.mcp-profile", "memory.digest", "memory.repos", "memory.curator", "memory.stats", "memory.doc-search",
+                                           "memory.engine"]
 
     func memoryCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)   // nil = admin
@@ -46,7 +47,8 @@ extension CommandRouter {
         let adminCommands: Set<String> = ["memory.review", "memory.restore", "memory.pin", "memory.unpin",
                                           "memory.cleanup", "memory.purge", "memory.repos", "memory.curator",
                                           "memory.digest", "memory.undo", "memory.resolve", "memory.confirm", "memory.consolidate", "memory.doc-add",
-                                          "memory.trust", "memory.untrusted", "memory.provenance-status", "memory.cursor-mode"]
+                                          "memory.trust", "memory.untrusted", "memory.provenance-status", "memory.cursor-mode",
+                                          "memory.engine"]
         if caller != nil, adminCommands.contains(r.command) {
             throw ProtocolError(code: .unauthorized, message: "'\(r.command)' is admin-only")
         }
@@ -585,6 +587,9 @@ extension CommandRouter {
 
         case "memory.stats":
             return try await memoryStats(r, caller: caller, myLot: myLot, lotArg: lotArg, project: project, stores: stores, paddock: paddockName)
+
+        case "memory.engine":
+            return try await memoryEngine(r)
 
         case "memory.curator":   // admin-only (the app's Preferências): cap, consent, provider/model, test, testCall
             func provider(_ k: String) throws(ProtocolError) -> CuratorProvider? {

@@ -8,7 +8,7 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
     let root: URL?          // git toplevel (a paddock's worktree for paddock terminals); nil = global or a lot
     let lotId: UUID?        // a lot's store (in the app's data dir, beside the work registry)
     let store: MemoryStore
-    private let dbFile: URL
+    let dbFile: URL
     private let commonDir: URL?
     private let queue: DispatchQueue
     private var excluded = false
@@ -67,9 +67,7 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
     /// nil when it can't open (`indexError` says why; retried at most every `reopenDelay`) — the store still works.
     func index() -> MemoryIndex? {
         if lotId != nil, !exists { return nil }   // a lot that never saved a memory: no index (nor its dirs) yet
-        if let commonDir, !excluded {
-            do { try GitRunner.exclude(dbFile.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent + "/cache/", commonDir: commonDir); excluded = true } catch { memoryLog(error.message) }
-        }
+        do { try excludeCache() } catch { memoryLog("\(error)") }
         if idx == nil, lastOpenAttempt.map({ Date().timeIntervalSince($0) >= Self.reopenDelay }) ?? true {
             lastOpenAttempt = Date()
             do { idx = try MemoryIndex(dbFile: dbFile, store: store, repoRoot: root, embedder: embedder); indexError = nil } catch {
@@ -86,6 +84,13 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
             startBackfill(idx)
         }
         return idx
+    }
+
+    /// Queue only: the cache dir (index, graph) goes in `info/exclude` before anything is written there.
+    func excludeCache() throws(ProtocolError) {
+        guard let commonDir, !excluded else { return }
+        try GitRunner.exclude(dbFile.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent + "/cache/", commonDir: commonDir)
+        excluded = true
     }
 
     /// mtimes (ns) of the store folder and its kind folders.

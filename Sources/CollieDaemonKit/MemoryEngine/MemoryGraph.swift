@@ -128,7 +128,7 @@ final class MemoryGraph {
     /// The state of `id` as seen from `repo` (its own row wins over the repo-less one); no row: nil.
     func state(_ id: String, repo: String) throws -> EngineVerdict? {
         try rows("SELECT state, proposal, reason FROM states WHERE id = ? AND repo IN ('', ?) ORDER BY repo DESC LIMIT 1", [id, repo])
-            .first.map { EngineVerdict(state: EngineState(rawValue: $0[0]) ?? .new, proposal: $0[1] == "1", reason: $0[2]) }
+            .first.map { EngineVerdict(state: MemoryEngineState(rawValue: $0[0]) ?? .new, proposal: $0[1] == "1", reason: $0[2]) }
     }
 
     /// Stores `v` when it differs from what stands, keeping the previous state and the reason (so it can be undone).

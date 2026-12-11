@@ -3,10 +3,10 @@ import CollieCore
 import CollieProtocol
 
 /// Where a memory stands in the engine (spec memory-engine §5). Kept in the graph, never in the memory files.
-enum EngineState: String, Sendable { case new, proven, suspect, retired }
+enum MemoryEngineState: String, Sendable { case new, proven, suspect, retired }
 
 struct EngineVerdict: Equatable, Sendable {
-    var state = EngineState.new
+    var state = MemoryEngineState.new
     /// A rule or a decision of the user: the engine only proposes.
     var proposal = false
     var reason = ""

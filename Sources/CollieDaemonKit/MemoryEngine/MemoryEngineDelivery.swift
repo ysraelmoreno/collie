@@ -91,7 +91,7 @@ extension CommandRouter {
     /// deny or ask, so its edit memories come here, after the write.
     func engineOnTool(_ me: TerminalRecord, payload: Data) async -> String {
         guard engineMode != .off, !reviewerHooksBare(me), let o = EngineHooks.object(payload) else { return "" }
-        let cursor = !AgentLaunch.isClaude(me), session = EngineHooks.session(o)
+        let cursor = CommandRouter.agentName(me) == "cursor", session = EngineHooks.session(o)
         let tool = cursor ? HarnessHook.claudePayload(cursor: payload).flatMap(EngineHooks.object) : o
         guard let tool else { return "" }
         if let path = EngineHooks.editedPath(tool) {

@@ -13,7 +13,7 @@ extension CommandRouter {
               let event = PluginHooks.Event(rawValue: str(r, "event") ?? ""),
               let payload = str(r, "payload").map({ Data($0.utf8) }), payload.count <= PluginHooks.maxInput else { return none }
         let files: [String]
-        if me.preset == .claude {
+        if me.preset == .claude || AgentLaunch.isClaude(me) {   // a `custom` command running claude has the same hooks
             switch event {
             case .edit:
                 guard let project = try? await projectRoot(of: me) else { return none }

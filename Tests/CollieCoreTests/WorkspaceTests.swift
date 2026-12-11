@@ -74,3 +74,13 @@ import Foundation
         #expect(try JSONDecoder().decode(Preset.self, from: Data(#""cursor""#.utf8)) == .cursor)
     }
 }
+
+extension WorkspaceTests {
+    @Test func oldRecordInheritsProjectRules() throws {
+        let json = #"{"id":"\#(UUID())","name":"bob","preset":"claude","cwd":"/tmp","isShepherd":false}"#
+        var t = try JSONDecoder().decode(TerminalRecord.self, from: Data(json.utf8))
+        #expect(t.rulesInheritProject == nil)   // nil = true
+        t.rulesInheritProject = false
+        #expect(try JSONDecoder().decode(TerminalRecord.self, from: JSONEncoder().encode(t)).rulesInheritProject == false)
+    }
+}

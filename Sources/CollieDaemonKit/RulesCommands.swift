@@ -20,7 +20,7 @@ extension CommandRouter {
     func composedRules(_ rec: TerminalRecord) async -> String? {
         guard !reviewerHooksBare(rec) else { return nil }
         let secrets = await auth.secrets()
-        let root = rec.projectRoot ?? sandboxProject(rec).path
+        let root = Self.rulesRepoRoot(rec.projectRoot ?? sandboxProject(rec).path)   // the main checkout: a worktree has no such file
         let res = RulesComposer(store: rulesStore).detailed(terminal: rec, paddock: rec.paddockId, projectRoot: root,
                                                             scrub: { LotBoards.scrub($0, secrets: secrets) })
         if res.truncated {
@@ -32,9 +32,16 @@ extension CommandRouter {
         return res.text
     }
 
+    /// Where `.collie/rules.md` lives for a terminal whose project is `projectRoot`: the main checkout (the parent of the git common
+    /// dir) when it is a worktree of one, else `projectRoot` itself (no git, a submodule, a bare layout).
+    static func rulesRepoRoot(_ projectRoot: String) -> String {
+        guard let common = SandboxInput.gitDirs(of: URL(fileURLWithPath: projectRoot)).common, common.lastPathComponent == ".git" else { return projectRoot }
+        return common.deletingLastPathComponent().path
+    }
+
     /// `.collie/rules.md` goes in the repository's local `info/exclude` (never its `.gitignore`): the file is the user's, not the repo's.
     func excludeRepoRules(projectRoot: String) {
-        guard let common = SandboxInput.gitDirs(of: URL(fileURLWithPath: projectRoot)).common else { return }
+        guard let common = SandboxInput.gitDirs(of: URL(fileURLWithPath: projectRoot)).common else { return }   // `projectRoot`: the main checkout
         do { try GitRunner.exclude(RulesStore.repoRelativePath, commonDir: common) } catch {
             FileHandle.standardError.write(Data("collied: rules: \(error.message)\n".utf8))
         }

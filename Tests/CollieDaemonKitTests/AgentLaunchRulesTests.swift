@@ -40,6 +40,27 @@ import CollieProtocol
         let s = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", rules: "line1\nline2")
         #expect(s.arguments[1].contains(#"-c 'developer_instructions="line1\nline2"'"#))
     }
+    @Test func repoRulesAreReadFromTheMainCheckoutOfAWorktree() async throws {
+        let main = try await makeRepo()
+        let wt = main.deletingLastPathComponent().appendingPathComponent("wt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: main); try? FileManager.default.removeItem(at: wt) }
+        let add = try await GitRunner.run(["worktree", "add", "-b", "b-\(UUID().uuidString.prefix(6))", wt.path], in: main)
+        #expect(add.status == 0, "\(add.stderr)")
+        let wtReal = SignedAppCheck.realPath(wt)
+        let mainReal = SignedAppCheck.realPath(main)
+        #expect(CommandRouter.rulesRepoRoot(wtReal) == mainReal)   // a worktree: the main checkout
+        #expect(CommandRouter.rulesRepoRoot(main.path) == mainReal)
+        let plain = FileManager.default.temporaryDirectory.appendingPathComponent("np-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: plain) }
+        #expect(CommandRouter.rulesRepoRoot(plain.path) == plain.path)   // no git: itself
+        // composed from there, the repo file of the main checkout reaches the worktree's terminal
+        let store = RulesStore(collieRoot: plain)
+        try store.write("REPO RULE", to: store.repoFile(projectRoot: mainReal))
+        let t = TerminalRecord(id: UUID(), name: "a", preset: .claude, command: nil, cwd: wtReal, isShepherd: false)
+        let out = RulesComposer(store: store).compose(terminal: t, paddock: nil, projectRoot: CommandRouter.rulesRepoRoot(wtReal))
+        #expect(out?.contains("REPO RULE") == true)
+    }
     @Test func cursorRuleFileCreatedAndRemoved() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
         let id = UUID()

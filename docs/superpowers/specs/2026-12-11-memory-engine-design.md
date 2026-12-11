@@ -106,3 +106,36 @@ precisão 0,168, cobertura 0,393, silêncio 0,100, 1 682 bytes (§3.1 de `2026-1
 ## 9. Fica com quem implementa
 
 Nomes internos, esquema, forma de extrair caminhos e o limiar de relevância (calibrado no teste, e anotado com o número).
+
+## 10. Resultado
+
+**Entregue (e1–e5):** grafo em SQLite derivado dos `.md` (`sync`), `recall` por momento (`start`, `edit`, `failure`,
+`query`) com filtro de relevância, ciclo de vida no grafo (`tick`, `state`), os modos `off`/`shadow`/`on` ligados ao
+prompt, à primeira edição de um arquivo e ao comando que falhou, e as ligações nascidas na gravação. `MemoryQuality`
+roda cada conjunto nos dois motores (`atual` = modo `off`; `motor novo` = modo `on`, com `sync` antes) e imprime os
+quatro números lado a lado, mais p50 e p95 do `recall`.
+
+**Números sintéticos** (4 memórias; 2 pedidos: um com resposta, um sem):
+
+| | atual | motor novo |
+|---|---|---|
+| precisão | 0,500 (1/2) | 1,000 (1/1) |
+| cobertura | 1,000 (1/1) | 1,000 (1/1) |
+| silêncio | 0,000 (0/1) | 1,000 (1/1) |
+| custo | 218 bytes por pedido | 107 bytes por pedido |
+
+Momentos só do motor novo: a primeira edição de `Sources/Queue.swift` traz a memória ligada ao arquivo (sem palavra em
+comum), o erro `module cache stale` traz a armadilha certa e o pedido sem relação fica calado. `recall` nos casos:
+p50 24 ms, p95 140 ms (o primeiro abre o banco a frio); nos momentos, p50 47 ms, p95 73 ms. Medidos com o relógio só
+para imprimir, nunca para decidir o teste.
+
+**Limiar de relevância:** calibrado só nos casos sintéticos e mantido como o e2 deixou: 2 palavras significativas
+distintas, ou 1 palavra rara (em até 5% de pelo menos 20 memórias). Com ele o pedido que divide só "reunião" fica calado e
+o que divide "usar", "fila" e "pagamentos" é atendido.
+
+**Fora, e por quê:**
+- Os números do conjunto real (`COLLIE_MEMORY_EVAL`) não estão aqui: o conjunto fica fora do git e do worktree, e o laço
+  não lê `~/Documents`. O dono roda `COLLIE_MEMORY_EVAL=<pasta> swift test --filter MemoryQuality` para vê-los lado a lado
+  com a linha de base de §8.
+- O motor padrão continua `shadow` (§1: trocar o padrão está fora); a troca é decisão do dono depois do conjunto real.
+- O banco como fonte da verdade (§3) continua um passo posterior.

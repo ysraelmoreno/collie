@@ -23,16 +23,30 @@ import CollieProtocol
             guard r.ok, case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
             return id.lowercased()
         }
-        func pretool(_ path: String) async -> String {
-            let payload = #"{"session_id":"s1","tool_name":"Edit","tool_input":{"file_path":"\#(path)"}}"#
+        func pretool(_ path: String, session: String = "s1") async -> String {
+            let payload = #"{"session_id":"\#(session)","tool_name":"Edit","tool_input":{"file_path":"\#(path)"}}"#
             return await HarnessHookClient.reply(event: .pretool, payload: Data(payload.utf8), env: env, timeout: 30).json(.pretool) ?? ""
         }
         func tool(_ payload: String) async -> String {
             await PluginHookClient.toolOutput(hook: "claude-tool", payload: Data(payload.utf8), env: env, timeout: 30) ?? ""
         }
+        func prompt(_ text: String) async -> String {
+            await MemoryHookClient.output(event: .userPromptSubmit, prompt: text, env: env) ?? ""
+        }
+        func file(_ name: String) throws -> String {
+            let url = repo.appendingPathComponent("Sources/\(name)")
+            try "let x = 1\n".write(to: url, atomically: true, encoding: .utf8)
+            return url.path
+        }
+        func engineEvents() async -> [MemoryEvent] {
+            await d.router.memory.shadowRun?.value
+            await d.router.memory.events.flush()
+            return d.router.memory.events.read(since: .distantPast).filter { $0.type == .engine }
+        }
     }
 
-    private func withRig(_ body: (Rig) async throws -> Void) async throws {
+    /// `agent`: the stand-in's name (`claude`, `cursor-agent`): which agent the daemon takes the terminal for.
+    private func withRig(agent: String = "claude", _ body: (Rig) async throws -> Void) async throws {
         let repo = try await makeRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
         try FileManager.default.createDirectory(at: repo.appendingPathComponent("Sources"), withIntermediateDirectories: true)
@@ -41,7 +55,7 @@ import CollieProtocol
         let bin = FileManager.default.temporaryDirectory.appendingPathComponent("meh-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: bin) }
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        let claude = bin.appendingPathComponent("claude")
+        let claude = bin.appendingPathComponent(agent)
         try "#!/bin/sh\nexec /bin/sh -i\n".write(to: claude, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
         try await withDaemon { d, p in
@@ -59,7 +73,27 @@ import CollieProtocol
             try await rig.mode("on")
             let file = rig.repo.appendingPathComponent("Sources/Queue.swift").path
             #expect(await rig.pretool(file).contains("Nunca bloquear o envio"))
+            // a new memory for the same file: the file was already asked for in this session
+            _ = try await rig.save("fila", "Nunca travar a fila", body: "vale em Sources/Queue.swift")
             #expect(await rig.pretool(file) == "")
+            // another session asks again (what the terminal already got stays out), and so does another file
+            let again = await rig.pretool(file, session: "s2")
+            #expect(again.contains("Nunca travar a fila") && !again.contains("Nunca bloquear o envio"), "\(again)")
+            _ = try await rig.save("outro", "Nunca apagar o outro", body: "vale em Sources/Other.swift")
+            #expect(await rig.pretool(try rig.file("Other.swift")).contains("Nunca apagar o outro"))
+        }
+    }
+
+    /// Cursor's first write of a file, through `cursor-tool` (its postToolUse): the memory once.
+    @Test func cursorFirstWriteBringsItsMemoryOnce() async throws {
+        try await withRig(agent: "cursor-agent") { rig in
+            _ = try await rig.save("envio", "Nunca bloquear o envio", body: "vale em Sources/Queue.swift")
+            try await rig.mode("on")
+            let file = rig.repo.appendingPathComponent("Sources/Queue.swift").path
+            let payload = Data(#"{"conversation_id":"c1","hook_event_name":"postToolUse","tool_name":"Write","tool_input":{"file_path":"\#(file)","content":"x"}}"#.utf8)
+            let out = await PluginHookClient.cursorToolOutput(payload: payload, env: rig.env, timeout: 30) ?? ""
+            #expect(out.contains("Nunca bloquear o envio"), "\(out)")
+            #expect(await PluginHookClient.cursorToolOutput(payload: payload, env: rig.env, timeout: 30) ?? "" == "")
         }
     }
 
@@ -70,8 +104,58 @@ import CollieProtocol
             let payload = #"{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"sort a | head"},"error":"sort: write failed: Broken pipe"}"#
             let out = await rig.tool(payload)
             #expect(out.contains("Broken pipe") && out.contains("PostToolUseFailure"), "\(out)")
+            // a new pitfall for the same error: this command was already asked for in this session
+            _ = try await rig.save("pipe", "Broken pipe no sort: use sort -o")
             #expect(await rig.tool(payload) == "")
+            let other = payload.replacingOccurrences(of: "sort a | head", with: "sort b | head")
+            #expect(await rig.tool(other).contains("sort -o"))
         }
+    }
+
+    /// Only a command that failed: not one that succeeded, nor one the user interrupted; a non-zero exit does.
+    @Test func onlyAFailedCommandBringsMemory() async throws {
+        try await withRig { rig in
+            _ = try await rig.save("sigpipe", "head fecha o pipe e o sort morre com Broken pipe")
+            try await rig.mode("on")
+            func bash(_ event: String, _ response: String, interrupt: Bool = false) -> String {
+                #"{"session_id":"s1","hook_event_name":"\#(event)","tool_name":"Bash","tool_input":{"command":"sort a | head"},"is_interrupt":\#(interrupt),"tool_response":\#(response)}"#
+            }
+            #expect(await rig.tool(bash("PostToolUse", #"{"exit_code":0,"stdout":"sort: Broken pipe"}"#)) == "")
+            #expect(await rig.tool(bash("PostToolUseFailure", #"{"stderr":"sort: Broken pipe"}"#, interrupt: true)) == "")
+            let out = await rig.tool(bash("PostToolUse", #"{"exit_code":1,"stderr":"sort: write failed: Broken pipe"}"#))
+            #expect(out.contains("Broken pipe"), "\(out)")
+        }
+    }
+
+    /// `off` is today's path: nothing from the engine at an edit or a failure, and no `engine` event.
+    @Test func offDeliversNothing() async throws {
+        try await withRig { rig in
+            _ = try await rig.save("envio", "Nunca bloquear o envio no Broken pipe", body: "vale em Sources/Queue.swift")
+            try await rig.mode("off")
+            #expect(await rig.pretool(rig.repo.appendingPathComponent("Sources/Queue.swift").path) == "")
+            #expect(await rig.tool(#"{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"x"},"error":"Broken pipe"}"#) == "")
+            #expect(await rig.engineEvents().isEmpty)
+        }
+    }
+
+    /// `shadow` at a prompt: the agent gets what `off` gives; the engine logs a `start` event with what it would give.
+    @Test func shadowPromptGivesOffsTextAndLogsStart() async throws {
+        let prompt = "por que o envio bloqueia na fila"
+        func run(_ mode: String) async throws -> (out: String, events: [MemoryEvent], id: String) {
+            var result: (String, [MemoryEvent], String) = ("", [], "")
+            try await withRig { rig in
+                let id = try await rig.save("envio", "Nunca bloquear o envio da fila", body: "o envio bloqueia a fila")
+                try await rig.mode(mode)
+                let out = await rig.prompt(prompt)
+                result = (out.replacingOccurrences(of: String(id.prefix(8)), with: "ID"), await rig.engineEvents(), id)
+            }
+            return result
+        }
+        let off = try await run("off"), shadow = try await run("shadow")
+        #expect(off.out.contains("Nunca bloquear o envio da fila"), "\(off.out)")
+        #expect(shadow.out == off.out)
+        #expect(shadow.events.map { $0.where } == ["start"], "\(shadow.events)")
+        #expect(shadow.events.first?.ids?.map { $0.uuidString.lowercased() } == [shadow.id])
     }
 
     /// `shadow` hands the agent nothing at these moments and logs what it would have.
@@ -96,6 +180,21 @@ import CollieProtocol
             _ = try await rig.admin("memory.engine", ["action": .string("sync")])
             let links = "\(try await rig.admin("memory.engine", ["action": .string("links"), "id": .string(id)]) ?? .null)"
             #expect(links.contains("Sources/F6.swift") && links.contains("Sources/F2.swift") && !links.contains("Sources/F1.swift"), "\(links)")
+        }
+    }
+
+    /// The session's end takes its files along: a memory saved in the next one, before any edit, gets no link to them.
+    @Test func savedAfterTheSessionEndsIsNotLinked() async throws {
+        try await withRig { rig in
+            let path = rig.repo.appendingPathComponent("Sources/Queue.swift").path
+            _ = await rig.tool(#"{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"\#(path)"}}"#)
+            let r = try await send(rig.p, Request(id: "w", terminalId: rig.terminal, token: rig.env["COLLIE_TOKEN"]!, command: "work.hook",
+                                                  args: ["hook": .string("session-end"), "payload": .string(#"{"session_id":"s1"}"#)]))
+            #expect(r.ok, "\(r)")
+            let id = try await rig.save("fila", "A fila perde ordem")
+            _ = try await rig.admin("memory.engine", ["action": .string("sync")])
+            let links = "\(try await rig.admin("memory.engine", ["action": .string("links"), "id": .string(id)]) ?? .null)"
+            #expect(!links.contains("Sources/Queue.swift"), "\(links)")
         }
     }
 }

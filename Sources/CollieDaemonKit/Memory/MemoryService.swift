@@ -242,7 +242,7 @@ actor MemoryService {
         // another session in this terminal: what the old one got is not this one's
         // mg4 (m6): without an `endSession` too, so the old session's user prompt and `--useful` cap don't carry over
         if let old = sessions[terminal], old != s {
-            injected[terminal] = nil; reinjectable[terminal] = nil; reinjected[terminal] = nil
+            injected[terminal] = nil; reinjectable[terminal] = nil; reinjected[terminal] = nil; shadowSeen[terminal] = nil
             userPrompted.remove(terminal); usefulCounted[terminal] = nil; machineTaken[terminal] = nil
         }
         sessions[terminal] = s
@@ -864,13 +864,7 @@ actor MemoryService {
         let project = await repo(for: cwd).root?.path
         let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: await readable(cwd, lot: lot),
                                    excluding: await alreadySeen(terminal))
-        let entries = await lifecycle.all()
-        var lines = [Self.relevantHeader], used = Self.relevantHeader.utf8.count, chosen: [(record: MemoryRecord, key: String)] = []
-        for f in found.kept {
-            let line = Self.relevantLine(f.record, entries)
-            guard used + 1 + line.utf8.count <= limit else { continue }
-            lines.append(line); used += 1 + line.utf8.count; chosen.append(f)
-        }
+        let (lines, chosen) = Self.engineFit(found.kept, await lifecycle.all(), limit: limit)
         let prompt = moment == .start
         guard !chosen.isEmpty else {
             if prompt {
@@ -887,16 +881,36 @@ actor MemoryService {
 
     /// The last shadow computation (tests await it).
     private(set) var shadowRun: Task<Void, Never>?
+    /// `shadow`: what the engine would already have delivered in each terminal's session.
+    private var shadowSeen: [UUID: Set<UUID>] = [:]
 
-    /// `memory.engine` in `shadow`: what it would deliver goes to the event log only, off the hook's response.
-    func shadow(_ moment: RecallMoment, for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, text: String, path: String? = nil) {
+    /// `memory.engine` in `shadow`: what `on` would deliver (same exclusion and byte `limit`) goes to the event log only,
+    /// off the hook's response. `shadowSeen`, not `injected` (the `off` path's): what the engine itself would have given.
+    func shadow(_ moment: RecallMoment, for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, text: String, path: String? = nil,
+                limit: Int = MemoryRecall.maxBytes) {
         let session = sessions[terminal]
         shadowRun = Task {
             let stores = await readable(cwd, lot: lot)
-            let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: stores)
+            let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: stores,
+                                       excluding: shadowSeen[terminal] ?? [])
+            let chosen = Self.engineFit(found.kept, await lifecycle.all(), limit: limit).chosen
+            guard sessions[terminal] == session else { return }   // ponytail: a session changed meanwhile: dropped, not logged
+            shadowSeen[terminal, default: []].formUnion((chosen + found.collapsed).map(\.record.id))
             events.emit(MemoryEvent(type: .engine, terminal: terminal, session: session, lot: lot, project: await repo(for: cwd).root?.path,
-                                    ids: found.kept.map(\.record.id), where: moment.rawValue))
+                                    ids: chosen.map(\.record.id), where: moment.rawValue))
         }
+    }
+
+    /// The engine's memories that fit `limit` bytes as relevant lines, in recall order: the lines (header first) and who.
+    private static func engineFit(_ kept: [(record: MemoryRecord, key: String)], _ entries: [UUID: LifecycleEntry], limit: Int)
+        -> (lines: [String], chosen: [(record: MemoryRecord, key: String)]) {
+        var lines = [relevantHeader], used = relevantHeader.utf8.count, chosen: [(record: MemoryRecord, key: String)] = []
+        for f in kept {
+            let line = relevantLine(f.record, entries)
+            guard used + 1 + line.utf8.count <= limit else { continue }
+            lines.append(line); used += 1 + line.utf8.count; chosen.append(f)
+        }
+        return (lines, chosen)
     }
 
     /// M2: `ids` are active again (an undo, a resolved ask): every session told they went gets them pushed back

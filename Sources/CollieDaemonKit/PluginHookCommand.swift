@@ -13,7 +13,7 @@ extension CommandRouter {
               let event = PluginHooks.Event(rawValue: str(r, "event") ?? ""),
               let payload = str(r, "payload").map({ Data($0.utf8) }), payload.count <= PluginHooks.maxInput else { return none }
         let files: [String]
-        if me.preset == .claude || AgentLaunch.isClaude(me) {   // a `custom` command running claude has the same hooks
+        if me.preset == .claude {
             switch event {
             case .edit:
                 guard let project = try? await projectRoot(of: me) else { return none }
@@ -28,6 +28,10 @@ extension CommandRouter {
             guard phase == .post, let project = try? await projectRoot(of: me) else { return none }
             files = PluginHooks.editedFiles(toolPayload: payload, project: project)
             pluginTurn.add(files, to: tid)
+        } else if event == .edit, AgentLaunch.isClaude(me) {
+            // a `custom` command running claude: the memory engine only, no plug-in (its path is the preset's)
+            let memory = await engineOnTool(me, payload: payload)
+            return memory.isEmpty ? none : Self.verdictJSON(PluginHooks.Verdict(guide: memory))
         } else { return none }
         var v = await runPlugins(event, files: files, me: me, agent: CommandRouter.agentName(me))
         if event == .edit {

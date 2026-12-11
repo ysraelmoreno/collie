@@ -146,7 +146,8 @@ import CollieProtocol
             try await withRig { rig in
                 let id = try await rig.save("envio", "Nunca bloquear o envio da fila", body: "o envio bloqueia a fila")
                 try await rig.mode(mode)
-                let out = await rig.prompt(prompt)
+                let json = (try? JSONSerialization.jsonObject(with: Data(await rig.prompt(prompt).utf8))) as? [String: Any]
+                let out = (json?["hookSpecificOutput"] as? [String: Any])?["additionalContext"] as? String ?? ""   // keys in no set order
                 result = (out.replacingOccurrences(of: String(id.prefix(8)), with: "ID"), await rig.engineEvents(), id)
             }
             return result

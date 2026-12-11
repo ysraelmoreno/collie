@@ -20,6 +20,13 @@ enum MemoryRecall {
     /// the text, or one rare word: one found in at most `rareShare` (5%) of at least `rareCorpus` (20) memories. One
     /// common word in common is never enough, and a small store has no rare word at all.
     static let minWords = 2, rareCorpus = 20, rareShare = 0.05
+    /// In a store of `weightCorpus` (200) or more, the matched words must also weigh enough (spec e2, measured on the owner's
+    /// 1 156 memories and 30 cases: a sum of `log(1 + n/df)` of 10, here over `log(1 + n)` so it does not move with the
+    /// store's size) and a memory is dropped when it scores under `bestShare` of the best one. Same coverage as the
+    /// old two-word filter there, precision 0.15 → 0.26, silence 0.1 → 0.4. A rare word alone no longer passes there (5% of 1 156 is 58 memories, not rare, and
+    /// letting it through undid the gain). A trade: 11 keeps the coverage with more
+    /// silence, 12 starts losing it. ponytail: two numbers fitted to 30 cases; embeddings are the next step.
+    static let minWeight = 1.42, bestShare = 0.5, weightCorpus = 200
 
     /// A word as compared: case and accents folded, a plural `s` dropped, cut to 6 letters, so Portuguese inflections
     /// meet (pagamento/pagamentos, bloqueado/bloqueados, bloquear/bloqueio).
@@ -71,6 +78,11 @@ enum MemoryRecall {
             let rare = docs.count >= rareCorpus && m.contains { Double(df[$0] ?? 0) <= rareMax }
             guard m.count >= minWords || rare else { continue }
             out.append((i, m.reduce(0.0) { $0 + log(1 + n / Double(df[$1] ?? 1)) }))
+        }
+        if docs.count >= weightCorpus {
+            let floor = minWeight * log(1 + n)
+            out.removeAll { $0.score < floor }
+            if let best = out.map(\.score).max() { out.removeAll { $0.score < best * bestShare } }
         }
         return out.enumerated().sorted { a, b in
             a.element.score != b.element.score ? a.element.score > b.element.score : a.offset < b.offset

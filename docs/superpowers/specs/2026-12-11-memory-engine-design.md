@@ -129,13 +129,31 @@ comum), o erro `module cache stale` traz a armadilha certa e o pedido sem relaç
 p50 24 ms, p95 140 ms (o primeiro abre o banco a frio); nos momentos, p50 47 ms, p95 73 ms. Medidos com o relógio só
 para imprimir, nunca para decidir o teste.
 
-**Limiar de relevância:** calibrado só nos casos sintéticos e mantido como o e2 deixou: 2 palavras significativas
-distintas, ou 1 palavra rara (em até 5% de pelo menos 20 memórias). Com ele o pedido que divide só "reunião" fica calado e
-o que divide "usar", "fila" e "pagamentos" é atendido.
+**Conjunto real (1 156 memórias, 30 casos; só números, o conjunto fica fora do git):**
+
+|           | motor atual           | motor novo, 1ª versão | motor novo, hoje      |
+|-----------|-----------------------|-----------------------|-----------------------|
+| precisão  | 0,168 (20/119)        | 0,153 (19/124)        | 0,271 (19/70)         |
+| cobertura | 0,393 (11/28)         | 0,357 (10/28)         | 0,357 (10/28)         |
+| silêncio  | 0,100 (1/10)          | 0,100 (1/10)          | 0,400 (4/10)          |
+| bytes     | 1682                  | 1792                  | 1069                  |
+| `recall`  | n/m                   | p50 6,2 s, p95 18,4 s | p50 134 ms, p95 304 ms |
+
+A 1ª versão não ganhava em nada e era lenta. O perfil achou três gastos: reinterpretar os 1 156 arquivos a cada busca,
+o sha256 de cada registro em `isVerified` e a junção de cópias de todas as candidatas. Hoje um arquivo só é lido de novo
+quando muda (mtime e tamanho), o digest é reaproveitado enquanto o registro é igual, e só as 30 melhores candidatas são
+juntadas.
+
+**Limiar de relevância:** em acervo de menos de 200 memórias fica como o e2 deixou: 2 palavras significativas distintas,
+ou 1 palavra rara (em até 5% de pelo menos 20). Calibrado só em sintético, ele deixava passar ~140 candidatas por pedido
+no conjunto real. De 200 memórias em diante a soma dos `log(1 + n/df)` das palavras em comum, sobre `log(1 + n)`, tem de
+chegar a 1,42, e o que fica abaixo de metade da melhor nota sai; uma palavra rara sozinha não passa (5% de 1 156 são 58
+memórias, e deixá-la passar desfazia o ganho). Os dois números foram ajustados a 30 casos, com folga de um degrau antes da
+borda onde a cobertura cai (nota 12); subir para 11 mantém a cobertura com mais silêncio. É uma troca, e o próximo passo é
+busca por significado (embeddings) para recuperar cobertura sem trazer ruído.
 
 **Fora, e por quê:**
-- Os números do conjunto real (`COLLIE_MEMORY_EVAL`) não estão aqui: o conjunto fica fora do git e do worktree, e o laço
-  não lê `~/Documents`. O dono roda `COLLIE_MEMORY_EVAL=<pasta> swift test --filter MemoryQuality` para vê-los lado a lado
-  com a linha de base de §8.
-- O motor padrão continua `shadow` (§1: trocar o padrão está fora); a troca é decisão do dono depois do conjunto real.
+- O motor padrão passou a `off` por decisão do dono (a 1ª versão não ganhava e custava segundos por evento);
+  `shadow` e `on` são opt-in com `memory.engine mode`. O teste de aceite congelado e o hash em
+  `scripts/check-memory-engine.sh` acompanham.
 - O banco como fonte da verdade (§3) continua um passo posterior.

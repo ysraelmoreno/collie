@@ -148,6 +148,16 @@ extension MemoryEngineRecallTests {
         }
     }
 
+    /// From 200 memories on, two common words are not enough (the words must weigh), and what scores under half of the
+    /// best one is dropped.
+    @Test func aLargeStoreWantsWeightNotJustTwoWords() {
+        var docs = (0..<200).map { Set(["alpha", "bravo", "u\($0)"]) }   // alpha and bravo are in every memory
+        docs[7].formUnion(["delta", "echo"])                              // two words only this one has
+        let q = "alpha bravo delta echo"
+        #expect(MemoryRecall.textHits(q, docs: docs.map { Set($0.map(MemoryRecall.stem)) }).map(\.i) == [7])
+        #expect(MemoryRecall.textHits("alpha bravo", docs: docs.map { Set($0.map(MemoryRecall.stem)) }).isEmpty)
+    }
+
     @Test func wordsMeetAcrossPortugueseInflections() {
         let docs = [MemoryRecall.words("Pagamentos bloqueados nas reuniões"), MemoryRecall.words("O check de CI roda antes da reunião")]
         #expect(MemoryRecall.textHits("o pagamento bloqueado na reunião", docs: docs).map(\.i) == [0])

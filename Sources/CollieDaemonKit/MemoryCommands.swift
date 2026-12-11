@@ -272,10 +272,10 @@ extension CommandRouter {
                 if !stamp.isEmpty { full += "\n\n" + stamp }
                 // the hard cap (B1: no client check on sessionStart, the server's limit unknown): whole lines off the end,
                 // never the orientation. ponytail: the budgets above keep it from firing; this is the guard
-                text = cursor ? Self.capped(full, keep: orientation, max: Self.cursorCap) : full
+                let capped = cursor ? Self.capped(full, keep: orientation, max: Self.cursorCap) : full
                 // Rules.md: cursor-agent ignored a plugin rule alone (see `delegateBrief`), so the text goes here too, in what is
                 // left under the 10 000 of additional_context (the Shepherd's brief is added by the hook client)
-                if cursor { text += cursorRulesContext(me, used: text.utf8.count) }
+                text = cursor ? capped + cursorRulesContext(me, used: capped.utf8.count) : capped
             } else {
                 // one 2048-byte budget: retractions, the rules pushed to the caller, board posts addressed to it (newest
                 // first), the user's comments on its pages, then memories

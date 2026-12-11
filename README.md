@@ -55,6 +55,7 @@ collie panel open browser --url http://localhost:3000
 collie panel open device --serial <serial>
 collie artifact new prototype minha-tela
 collie memory search "<assunto>"
+collie memory engine status      # motor de memória; `engine mode off|shadow|on` (padrão shadow)
 collie work status
 collie work run    # laço autônomo: um agente novo por tentativa, o check decide (docs/referencia.md)
 ```

@@ -16,7 +16,10 @@ public enum PluginHookClient {
             if !r.ok { onError(r.error?.message ?? "work.hook failed") }
         } catch { onError("work.hook: \(error)") }
         guard hook == "claude-tool" else { return nil }
-        return await verdict(creds, event: "edit", payload: body, timeout: timeout, onError: onError).flatMap(PluginHooks.claudeToolOutput)
+        let out = await verdict(creds, event: "edit", payload: body, timeout: timeout, onError: onError).flatMap(PluginHooks.claudeToolOutput)
+        // a failed command arrives as PostToolUseFailure: the reply has to name the event it answers
+        guard EngineHooks.object(payload)?["hook_event_name"] as? String == "PostToolUseFailure" else { return out }
+        return out?.replacingOccurrences(of: #""hookEventName":"PostToolUse""#, with: #""hookEventName":"PostToolUseFailure""#)
     }
 
     /// `collie hook cursor-tool`: one `plugin.hook` (`edit`; the daemon marks the terminal mid-turn and, for a write, asks the

@@ -38,6 +38,7 @@ final class MemoryGraph {
             CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, type);
             CREATE TABLE IF NOT EXISTS seen(id TEXT NOT NULL, repo TEXT NOT NULL, path TEXT NOT NULL,
               anchor TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL DEFAULT '', PRIMARY KEY(id, repo, path));
+            CREATE TABLE IF NOT EXISTS touched(src TEXT NOT NULL, dst TEXT NOT NULL, repo TEXT NOT NULL, PRIMARY KEY(src, dst, repo));
             CREATE TABLE IF NOT EXISTS states(id TEXT NOT NULL, repo TEXT NOT NULL, state TEXT NOT NULL, proposal TEXT NOT NULL,
               prev TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(id, repo));
             CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, subject, body, aliases, tokenize='unicode61 remove_diacritics 2');
@@ -54,6 +55,7 @@ final class MemoryGraph {
             for gone in try rows("SELECT id FROM nodes WHERE kind = 'memory'").map({ $0[0] }) where !ids.contains(gone) {
                 try exec("DELETE FROM edges WHERE src = ? OR dst = ?", [gone, gone])
                 try exec("DELETE FROM seen WHERE id = ?", [gone])
+                try exec("DELETE FROM touched WHERE src = ?", [gone])
                 try exec("DELETE FROM states WHERE id = ?", [gone])
             }
             try exec("DELETE FROM edges WHERE type IN \(Self.derived) AND repo IN ('', ?)", [repo])
@@ -80,16 +82,33 @@ final class MemoryGraph {
 
     /// The edges out of memory `id`, as seen from `repo`.
     func links(_ id: String, repo: String) throws -> [(type: String, to: String)] {
-        try rows("SELECT DISTINCT type, dst FROM edges WHERE src = ? AND repo IN ('', ?) ORDER BY type, dst", [id, repo])
-            .map { ($0[0], $0[1]) }
+        try rows("""
+            SELECT type, dst FROM edges WHERE src = ? AND repo IN ('', ?)
+            UNION SELECT 'about-file', dst FROM touched WHERE src = ? AND repo = ? ORDER BY 1, 2
+            """, [id, repo, id, repo]).map { ($0[0], $0[1]) }
+    }
+
+    /// The `about-file` edges of a memory saved in a session: the files edited there (§6). `replace` keeps them.
+    func touch(_ id: String, _ paths: [String], repo: String) throws {
+        for p in paths { try exec("INSERT OR IGNORE INTO touched(src, dst, repo) VALUES (?, ?, ?)", [id, p, repo]) }
+    }
+
+    func counts(repo: String) throws -> (memories: Int, edges: Int) {
+        let r = try rows("""
+            SELECT (SELECT COUNT(*) FROM nodes WHERE kind = 'memory'), (SELECT COUNT(*) FROM (
+              SELECT src, type, dst FROM edges WHERE repo IN ('', ?) UNION SELECT src, 'about-file', dst FROM touched WHERE repo = ?))
+            """, [repo, repo])[0]
+        return (Int(r[0]) ?? 0, Int(r[1]) ?? 0)
     }
 
     /// The memories with an `about-file` edge to one of `paths`, resolved in `repo`.
     func aboutFile(_ paths: [String], repo: String) throws -> [String] {
         guard !paths.isEmpty else { return [] }
         let marks = Array(repeating: "?", count: paths.count).joined(separator: ",")
-        return try rows("SELECT DISTINCT src FROM edges WHERE type = 'about-file' AND repo = ? AND dst IN (\(marks)) ORDER BY src",
-                        [repo] + paths).map { $0[0] }
+        return try rows("""
+            SELECT src FROM edges WHERE type = 'about-file' AND repo = ? AND dst IN (\(marks))
+            UNION SELECT src FROM touched WHERE repo = ? AND dst IN (\(marks)) ORDER BY 1
+            """, [repo] + paths + [repo] + paths).map { $0[0] }
     }
 
     /// One hop: the memories joined to one of `ids` by an edge between memories (either direction), as seen from `repo`.

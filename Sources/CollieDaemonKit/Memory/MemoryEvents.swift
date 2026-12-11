@@ -26,6 +26,8 @@ struct MemoryEvent: Codable, Sendable, Equatable {
         /// mb1: a loop summoned `terminal` for a task's attempt (`noteLoopTerminal`): `memory stats` counts its active
         /// searches (`searched`, a `pull`) as the task's.
         case loopTask
+        /// `memory.engine` in `shadow`: `ids` are what it would have delivered, `where` the moment (start|edit|failure).
+        case engine
     }
     var at = Date.distantPast   // stamped by the log
     var type: Kind

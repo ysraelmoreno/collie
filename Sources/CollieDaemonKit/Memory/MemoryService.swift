@@ -617,10 +617,12 @@ actor MemoryService {
     /// `pull`: `memory.task` (the agent's own text, not a prompt): logged at `pull`, and the lifecycle's pending uses — the
     /// last prompt's evidence — are left alone (B3).
     func relevant(for terminal: UUID, cwd: String, paddock: String? = nil, lot: UUID? = nil, work: UUID? = nil, prompt: String,
-                  limit: Int = 2048, max: Int = 5, pull: Bool = false) async -> String {
+                  limit: Int = 2048, max: Int = 5, pull: Bool = false, engine: Bool = false) async -> String {
         let rules = await pushedRules(for: terminal, cwd: cwd, paddock: paddock, lot: lot, limit: limit)
         let left = rules.isEmpty ? limit : limit - rules.utf8.count - 2
-        let mem = await hits(for: terminal, cwd: cwd, paddock: paddock, lot: lot, work: work, prompt: prompt, limit: left, max: max, pull: pull)
+        let mem = engine
+            ? await engineHits(.start, for: terminal, cwd: cwd, paddock: paddock, lot: lot, work: work, text: prompt, limit: left, pull: pull)
+            : await hits(for: terminal, cwd: cwd, paddock: paddock, lot: lot, work: work, prompt: prompt, limit: left, max: max, pull: pull)
         return [rules, mem].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
@@ -832,20 +834,69 @@ actor MemoryService {
         let text = lines.joined(separator: "\n")
         let chosenIds = Set(chosen.map(\.hit.record.id))
         let collapsed = groups.collapsed.filter { chosenIds.contains($0.by) }.compactMap { byId[$0.record.id] }   // seen, not injected
-        note(terminal, pull ? "pull" : "prompt", chosen.map(\.hit.record), bytes: text.utf8.count, work: work, lot: lot, project: project,
-             collapsed: collapsed.map(\.hit.record.id))
-        injected[terminal, default: (lot, [:])].ids.merge((chosen + collapsed).map { ($0.hit.record.id, $0.store.key) }) { a, _ in a }
-        consumed(terminal, (chosen + collapsed).map(\.hit.record.id))
-        if let work { await scores.noteInjected(Set(chosen.map(\.hit.record.id)), work: work) }
-        if let s = sessions[terminal] {
-            let recs = chosen.map(\.hit.record)
-            await lifecycle.noteInjected(session: s, ids: recs.map(\.id), now: Date())
-            let pend = recs.filter(LifecycleRules.eligible).map(\.id)   // the last injection only
-            if !pull { pendingRecords[terminal] = recs.filter(LifecycleRules.eligible) }
-            if pull {} else if pend.isEmpty { _ = await lifecycle.takePending(session: s) } else { await lifecycle.setPending(session: s, ids: pend) }
-        }
+        await deliver(chosen.map { ($0.hit.record, $0.store.key) }, collapsed: collapsed.map { ($0.hit.record, $0.store.key) },
+                      to: terminal, bytes: text.utf8.count, place: pull ? "pull" : "prompt", pending: !pull, lot: lot, work: work, project: project)
         // ma1 3e: no `noteRead` here — reads count `memory get`/`search` only, or injection would feed its own ranking
         return text
+    }
+
+    /// What follows an injection of relevant memories: the event, what the session has now, scoring and, for a prompt's
+    /// (`pending`), the uses the next prompt resolves.
+    private func deliver(_ chosen: [(record: MemoryRecord, key: String)], collapsed: [(record: MemoryRecord, key: String)],
+                         to terminal: UUID, bytes: Int, place: String, pending: Bool, lot: UUID?, work: UUID?, project: String?) async {
+        let recs = chosen.map(\.record), all = chosen + collapsed
+        note(terminal, place, recs, bytes: bytes, work: work, lot: lot, project: project, collapsed: collapsed.map(\.record.id))
+        injected[terminal, default: (lot, [:])].ids.merge(all.map { ($0.record.id, $0.key) }) { a, _ in a }
+        consumed(terminal, all.map(\.record.id))
+        if let work { await scores.noteInjected(Set(recs.map(\.id)), work: work) }
+        guard let s = sessions[terminal] else { return }
+        await lifecycle.noteInjected(session: s, ids: recs.map(\.id), now: Date())
+        guard pending else { return }
+        let eligible = recs.filter(LifecycleRules.eligible)   // the last injection only
+        pendingRecords[terminal] = eligible
+        if eligible.isEmpty { _ = await lifecycle.takePending(session: s) } else { await lifecycle.setPending(session: s, ids: eligible.map(\.id)) }
+    }
+
+    /// `memory.engine` in `on`: the engine's memories for `moment`, not yet in the session, within `limit` bytes.
+    func engineHits(_ moment: RecallMoment, for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, work: UUID? = nil,
+                    text: String, path: String? = nil, limit: Int = MemoryRecall.maxBytes, pull: Bool = false) async -> String {
+        sync(terminal, lot: lot)
+        let project = await repo(for: cwd).root?.path
+        let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: await readable(cwd, lot: lot),
+                                   excluding: await alreadySeen(terminal))
+        let entries = await lifecycle.all()
+        var lines = [Self.relevantHeader], used = Self.relevantHeader.utf8.count, chosen: [(record: MemoryRecord, key: String)] = []
+        for f in found.kept {
+            let line = Self.relevantLine(f.record, entries)
+            guard used + 1 + line.utf8.count <= limit else { continue }
+            lines.append(line); used += 1 + line.utf8.count; chosen.append(f)
+        }
+        let prompt = moment == .start
+        guard !chosen.isEmpty else {
+            if prompt {
+                events.emit(MemoryEvent(type: .noHit, terminal: terminal, session: sessions[terminal], work: work, lot: lot,
+                                        project: project, where: pull ? "pull" : nil))
+            }
+            return ""
+        }
+        let out = lines.joined(separator: "\n")
+        await deliver(chosen, collapsed: found.collapsed, to: terminal, bytes: out.utf8.count,
+                      place: prompt ? (pull ? "pull" : "prompt") : moment.rawValue, pending: prompt && !pull, lot: lot, work: work, project: project)
+        return out
+    }
+
+    /// The last shadow computation (tests await it).
+    private(set) var shadowRun: Task<Void, Never>?
+
+    /// `memory.engine` in `shadow`: what it would deliver goes to the event log only, off the hook's response.
+    func shadow(_ moment: RecallMoment, for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, text: String, path: String? = nil) {
+        let session = sessions[terminal]
+        shadowRun = Task {
+            let stores = await readable(cwd, lot: lot)
+            let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: stores)
+            events.emit(MemoryEvent(type: .engine, terminal: terminal, session: session, lot: lot, project: await repo(for: cwd).root?.path,
+                                    ids: found.kept.map(\.record.id), where: moment.rawValue))
+        }
     }
 
     /// M2: `ids` are active again (an undo, a resolved ask): every session told they went gets them pushed back

@@ -176,6 +176,8 @@ public enum AgentLaunch {
                                                  "PreToolUse": hook("claude-pretool", pretool.timeout, matcher: pretoolMatcher, args: pretool.args),
                                                  // the work registry (WorkHookParser; ignores tools it does not know) and the chat body (every tool call)
                                                  "PostToolUse": hook("claude-tool", 8),
+                                                 // a failed command (the memory engine's `failure` moment)
+                                                 "PostToolUseFailure": hook("claude-tool", 8, matcher: "Bash"),
                                                  "SubagentStop": hook("claude-subagent-stop", 5),
                                                  "PreCompact": hook("claude-precompact", 5),
                                                  "SessionEnd": hook("claude-session-end", 5),

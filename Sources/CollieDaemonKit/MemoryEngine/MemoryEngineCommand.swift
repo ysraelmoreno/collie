@@ -20,6 +20,25 @@ extension CommandRouter {
         let root = project.root, repo = root?.path ?? ""
 
         switch try need(r, "action") {
+        case "mode":
+            var settings = CollieSettings.load(config.paths.root)
+            if let v = str(r, "mode") {
+                guard let m = MemoryEngineMode(rawValue: v) else { throw ProtocolError(code: .invalidArgs, message: "mode must be off|shadow|on") }
+                settings.memoryEngine = m.rawValue
+                do { try settings.save(config.paths.root) } catch { throw ProtocolError(code: .internal, message: "preferences.json: \(error)") }
+            }
+            return .object(["mode": .string(settings.memoryEngineMode.rawValue)])
+
+        case "status":
+            var memories = 0, edges = 0
+            for s in stores {
+                let n = try await s.run { m in m.exists ? try m.graph().counts(repo: repo) : (memories: 0, edges: 0) }
+                memories += n.memories
+                edges += n.edges
+            }
+            return .object(["mode": .string(CollieSettings.load(config.paths.root).memoryEngineMode.rawValue),
+                            "memories": .number(Double(memories)), "edges": .number(Double(edges))])
+
         case "sync":
             // first pass: only the ids a citation may resolve to
             var read: [RepoMemory] = [], ids: [String] = []
@@ -84,7 +103,7 @@ extension CommandRouter {
             throw ProtocolError(code: .notFound, message: "no memory \(id.uuidString.lowercased())")
 
         case let action:
-            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (sync|links|recall|tick|state)")
+            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (status|mode|sync|links|recall|tick|state)")
         }
     }
 

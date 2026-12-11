@@ -43,6 +43,8 @@ actor CommandRouter {
     var openRequests: [UUID: Int] = [:], ownWaits: [UUID: [UUID: OwnWait]] = [:]
     /// F2 R4: the loops' reviewer terminals, alive: never counted as someone working in the paddock (`loopOthersWorking`).
     var loopReviewers: Set<UUID> = []
+    /// `memory.engine` hooks, per terminal: the session's edited files and what it was already asked for.
+    var engineSessions: [UUID: EngineSession] = [:]
     /// F3: one integrator per paddock (the loop's lanes and the fields share its FIFO queue), and the fields landing.
     let integrators = PaddockIntegrators()
     /// w3-9: the machine's limit of checks at once, one for every loop of every paddock and bay (capacity 1 until a

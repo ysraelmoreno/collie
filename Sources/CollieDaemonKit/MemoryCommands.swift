@@ -84,6 +84,7 @@ extension CommandRouter {
                                                             paddock: paddockName, lot: lot, origin: origin,
                                                             proposed: caller != nil && kind == .procedure)
             if kind == .pitfall { await enqueuePitfall(saved.id, store: target) }
+            if let me = caller { await engineLink(saved.id, store: target, repo: project, me: me) }
             var ev = MemoryEvent(type: .created, terminal: caller?.id, ids: [saved.id], kinds: [kind.rawValue], scopes: [saved.scope.rawValue],
                                  source: caller == nil ? "user" : "agent")
             ev.place(store: target.key)
@@ -842,7 +843,9 @@ extension CommandRouter {
         if let myLot, left > 0 { add(await boards.inject(to: me.id, lot: myLot, limit: left)) }
         if left > 0 { add(await commentsInject(to: me.id, limit: left)) }   // the user's comments on its pages, also outside a lot
         let w = try? await work.active(terminal: me.id)
-        if left > 0 { add(await memory.relevant(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, work: w?.id, prompt: query, limit: left, pull: pull)) }
+        let engine = CollieSettings.load(config.paths.root).memoryEngineMode
+        if engine == .shadow { await memory.shadow(.start, for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, text: query) }
+        if left > 0 { add(await memory.relevant(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, work: w?.id, prompt: query, limit: left, pull: pull, engine: engine == .on)) }
         if left > 0 { add(await memory.docHits(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, prompt: query, limit: min(left, 1_800))) }
         return parts.joined(separator: "\n\n").scrubbed(await auth.secrets())
     }

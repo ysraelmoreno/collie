@@ -208,6 +208,9 @@ extension CommandRouter {
 /// or no memory block at all (`off`; the orientation stays).
 enum CursorMemoryMode: String, Codable, Sendable { case full, start, off }
 
+/// `memory.engine mode` (spec memory-engine §7).
+enum MemoryEngineMode: String, Codable, Sendable { case off, shadow, on }
+
 /// Collie-wide preferences the daemon keeps (`<root>/preferences.json`, closed to every terminal with the data root).
 struct CollieSettings: Codable {
     var terminalSandbox: SandboxMode?
@@ -223,6 +226,9 @@ struct CollieSettings: Codable {
     /// A string, not the enum: a value this build doesn't know must not fail the whole file (that would mean strict).
     var cursorMemory: String?
     var cursorMemoryMode: CursorMemoryMode { cursorMemory.flatMap(CursorMemoryMode.init(rawValue:)) ?? .full }
+    /// `memory.engine mode`: `off|shadow|on`, nil: shadow. A string like `cursorMemory`.
+    var memoryEngine: String?
+    var memoryEngineMode: MemoryEngineMode { memoryEngine.flatMap(MemoryEngineMode.init(rawValue:)) ?? .shadow }
     /// M5.6, Preferences › Laços › "Modelo dos agentes": what `work run` passes as `--model` when given none; nil: none
     /// (the agents run on the Shepherd's model, as before). Set only by `admin.loop-model`.
     var loopModel: String?

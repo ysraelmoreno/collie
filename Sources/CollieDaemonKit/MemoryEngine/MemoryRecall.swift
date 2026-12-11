@@ -6,6 +6,11 @@ import CollieProtocol
 /// When the engine is asked for memory (spec memory-engine §4).
 enum RecallMoment: String, Sendable { case start, edit, failure, query }
 
+struct EngineRecall: Sendable {
+    var kept: [(record: MemoryRecord, key: String)] = []
+    var collapsed: [(record: MemoryRecord, key: String)] = []
+}
+
 /// The pure parts of `memory.engine recall`: words, the relevance filter and paths.
 enum MemoryRecall {
     static let maxIds = 5, maxBytes = 2048
@@ -98,6 +103,13 @@ extension MemoryService {
     /// hop in the graph. Today's filters stay: active, visible, the daemon's own text, not enforced, near copies joined
     /// (by vector only in `vectorOnlyLangs`), at most 5 in 2 048 bytes.
     func recall(_ moment: RecallMoment, text: String, path: String?, cwd: String, paddock: String?, stores: [RepoMemory]) async -> [String] {
+        await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: stores).kept
+            .map { $0.record.id.uuidString.lowercased() }
+    }
+
+    /// `recall` with the records and the near copies each kept one stands for; `excluding`: what the session already got.
+    func recalled(_ moment: RecallMoment, text: String, path: String?, cwd: String, paddock: String?, stores: [RepoMemory],
+                  excluding: Set<UUID> = []) async -> EngineRecall {
         let project = await repo(for: cwd)
         let repoKey = project.root?.path ?? ""
         var bases = [repoKey].filter { !$0.isEmpty }
@@ -157,12 +169,13 @@ extension MemoryService {
         case .start, .query: [byText, hop]
         }
         var order: [String] = []
-        for id in parts.joined() where !order.contains(id) { order.append(id) }
+        let seen = Set(excluding.map { $0.uuidString.lowercased() })
+        for id in parts.joined() where !order.contains(id) && !seen.contains(id) { order.append(id) }
         return await capped(order, recs: Dictionary(uniqueKeysWithValues: zip(ids, recs)), from: from)
     }
 
     /// Near copies joined into the first one (vectors only in `vectorOnlyLangs`), then at most 5 in 2 048 bytes, in order.
-    private func capped(_ order: [String], recs: [String: MemoryRecord], from: [String: RepoMemory]) async -> [String] {
+    private func capped(_ order: [String], recs: [String: MemoryRecord], from: [String: RepoMemory]) async -> EngineRecall {
         let ordered = order.compactMap { recs[$0] }
         var vectors: InjectionDedup.Vectors = [:]
         var stores: [RepoMemory] = []
@@ -173,14 +186,17 @@ extension MemoryService {
             vectors.merge(found.filter { MemoryIndex.vectorOnlyLangs.contains($0.value.lang) }) { a, _ in a }
         }
         let rank = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.id, Double(ordered.count - $0.offset)) })
-        let kept = InjectionDedup.collapse(ordered, score: { rank[$0.id] ?? 0 }, vectors: vectors).kept
+        let groups = InjectionDedup.collapse(ordered, score: { rank[$0.id] ?? 0 }, vectors: vectors)
         let entries = await lifecycle.all()
-        var used = Self.relevantHeader.utf8.count, out: [String] = []
-        for r in kept where out.count < MemoryRecall.maxIds {
+        var used = Self.relevantHeader.utf8.count, out = EngineRecall()
+        func entry(_ r: MemoryRecord) -> (record: MemoryRecord, key: String) { (r, from[r.id.uuidString.lowercased()]!.key) }
+        for r in groups.kept where out.kept.count < MemoryRecall.maxIds {
             let line = Self.relevantLine(r, entries).utf8.count + 1
             guard used + line <= MemoryRecall.maxBytes else { continue }
-            used += line; out.append(r.id.uuidString.lowercased())
+            used += line; out.kept.append(entry(r))
         }
+        let chosen = Set(out.kept.map(\.record.id))
+        out.collapsed = groups.collapsed.filter { chosen.contains($0.by) }.map { entry($0.record) }
         return out
     }
 }

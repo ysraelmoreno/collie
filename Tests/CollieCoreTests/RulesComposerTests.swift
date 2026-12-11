@@ -19,7 +19,7 @@ import Foundation
         #expect(out == "# Collie rules: project\nPADDOCK\n\nREPO\n\n# Collie rules: this terminal\nTERM\n")
     }
     @Test func inheritOffDropsTheProjectLayers() throws {
-        let (s, root, var t, pad) = try setup(); defer { try? FileManager.default.removeItem(at: root) }
+        let (s, root, t0, pad) = try setup(); var t = t0; defer { try? FileManager.default.removeItem(at: root) }
         try s.write("PADDOCK", to: s.paddockFile(pad)); try s.write("TERM", to: s.terminalFile(t.id))
         t.rulesInheritProject = false
         let out = try #require(RulesComposer(store: s).compose(terminal: t, paddock: pad, projectRoot: nil))

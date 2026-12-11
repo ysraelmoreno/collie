@@ -37,10 +37,16 @@ import CollieProtocol
         defer { try? FileManager.default.removeItem(at: repo) }
         try FileManager.default.createDirectory(at: repo.appendingPathComponent("Sources"), withIntermediateDirectories: true)
         try "let queue = 1\n".write(to: repo.appendingPathComponent("Sources/Queue.swift"), atomically: true, encoding: .utf8)
+        // a stand-in named `claude`: both hooks answer only a claude terminal, and no real agent runs in a test
+        let bin = FileManager.default.temporaryDirectory.appendingPathComponent("meh-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: bin) }
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let claude = bin.appendingPathComponent("claude")
+        try "#!/bin/sh\nexec /bin/sh -i\n".write(to: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
         try await withDaemon { d, p in
-            // a claude terminal: both hooks answer only one
             let r = try await send(p, Request(id: "a", token: d.adminToken, command: "admin.spawn",
-                args: ["name": .string("E"), "preset": .string("claude"), "command": .string("claude"), "cwd": .string(repo.path)]))
+                args: ["name": .string("E"), "preset": .string("custom"), "command": .string(claude.path), "cwd": .string(repo.path)]))
             guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
             let env = ["COLLIE_SOCKET": p.socket.path, "COLLIE_TERMINAL_ID": id, "COLLIE_TOKEN": try await tokenOf(d, id)]
             try await body(Rig(d: d, p: p, repo: repo, terminal: id, env: env))

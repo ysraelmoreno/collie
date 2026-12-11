@@ -127,8 +127,9 @@ extension MemoryService {
         if !files.isEmpty {
             // the graph's edges (files that existed at sync), and what each memory cites now (a file new in a bay)
             var linked = Set<String>()
+            let paths = files.sorted()
             for s in stores {
-                linked.formUnion((try? await s.run { m in m.exists ? try m.graph().aboutFile(files.sorted(), repo: repoKey) : [] }) ?? [])
+                linked.formUnion((try? await s.run { m in m.exists ? try m.graph().aboutFile(paths, repo: repoKey) : [] }) ?? [])
             }
             for (i, r) in recs.enumerated() where !MemoryLinks.cited(by: r).isDisjoint(with: files) { linked.insert(ids[i]) }
             byFile = ids.filter { linked.contains($0) }

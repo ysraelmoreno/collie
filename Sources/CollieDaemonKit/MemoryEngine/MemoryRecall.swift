@@ -112,8 +112,9 @@ extension MemoryService {
         for s in stores {
             let found = (try? await s.run { m -> [MemoryRecord] in
                 guard m.exists else { return [] }
+                let retired = (try? m.graph().retired(repo: repoKey)) ?? []
                 return m.store.all().records.filter {
-                    $0.status == .active && $0.enforcedBy == nil && MemoryService.visible($0, paddock: paddock, lot: m.lotId)
+                    !retired.contains($0.id.uuidString.lowercased()) && $0.status == .active && $0.enforcedBy == nil && MemoryService.visible($0, paddock: paddock, lot: m.lotId)
                         && m.present($0) && prov.isVerified($0)
                 }
             }) ?? []

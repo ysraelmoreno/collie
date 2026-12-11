@@ -65,8 +65,26 @@ extension CommandRouter {
             let ids = await memory.recall(moment, text: str(r, "text") ?? "", path: str(r, "path"), cwd: cwd, paddock: paddock, stores: stores)
             return .object(["ids": .array(ids.map { .string($0) })])
 
+        case "tick":
+            var changed = 0
+            for s in stores { changed += try await engineTick(s, root: root) }
+            return .object(["changed": .number(Double(changed))])
+
+        case "state":
+            guard let id = UUID(uuidString: try need(r, "id")) else {
+                throw ProtocolError(code: .invalidArgs, message: "'id' must be a memory id")
+            }
+            for s in stores {
+                let found = try await s.run { m -> EngineVerdict? in
+                    guard m.exists, m.store.all().records.contains(where: { $0.id == id }) else { return nil }
+                    return try m.graph().state(id.uuidString.lowercased(), repo: repo) ?? EngineVerdict()
+                }
+                if let found { return .object(["state": .string(found.state.rawValue), "proposal": .bool(found.proposal)]) }
+            }
+            throw ProtocolError(code: .notFound, message: "no memory \(id.uuidString.lowercased())")
+
         case let action:
-            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (sync|links|recall)")
+            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (sync|links|recall|tick|state)")
         }
     }
 

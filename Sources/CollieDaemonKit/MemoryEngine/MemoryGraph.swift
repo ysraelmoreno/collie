@@ -36,6 +36,10 @@ final class MemoryGraph {
             CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, type TEXT NOT NULL, dst TEXT NOT NULL, repo TEXT NOT NULL DEFAULT '',
               PRIMARY KEY(src, type, dst, repo));
             CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, type);
+            CREATE TABLE IF NOT EXISTS seen(id TEXT NOT NULL, repo TEXT NOT NULL, path TEXT NOT NULL,
+              anchor TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL DEFAULT '', PRIMARY KEY(id, repo, path));
+            CREATE TABLE IF NOT EXISTS states(id TEXT NOT NULL, repo TEXT NOT NULL, state TEXT NOT NULL, proposal TEXT NOT NULL,
+              prev TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(id, repo));
             CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, subject, body, aliases, tokenize='unicode61 remove_diacritics 2');
             """)
     }
@@ -49,6 +53,8 @@ final class MemoryGraph {
         do {
             for gone in try rows("SELECT id FROM nodes WHERE kind = 'memory'").map({ $0[0] }) where !ids.contains(gone) {
                 try exec("DELETE FROM edges WHERE src = ? OR dst = ?", [gone, gone])
+                try exec("DELETE FROM seen WHERE id = ?", [gone])
+                try exec("DELETE FROM states WHERE id = ?", [gone])
             }
             try exec("DELETE FROM edges WHERE type IN \(Self.derived) AND repo IN ('', ?)", [repo])
             try exec("DELETE FROM nodes WHERE kind = 'memory' OR (kind = 'file' AND repo = ?)", [repo])
@@ -63,7 +69,10 @@ final class MemoryGraph {
                 // what resolves outside this store (a file, a cited memory) depends on the repo: another repo's sync keeps it
                 let scope = e.type == "about-file" || (e.type == "cites" && !ids.contains(e.dst)) ? repo : ""
                 try exec("INSERT OR IGNORE INTO edges(src, type, dst, repo) VALUES (?, ?, ?, ?)", [e.src, e.type, e.dst, scope])
-                if e.type == "about-file" { try exec("INSERT OR IGNORE INTO nodes(kind, id, repo) VALUES ('file', ?, ?)", [e.dst, repo]) }
+                if e.type == "about-file" {
+                    try exec("INSERT OR IGNORE INTO nodes(kind, id, repo) VALUES ('file', ?, ?)", [e.dst, repo])
+                    try see(e.src, e.dst, repo: repo)
+                }
             }
             try exec("COMMIT")
         } catch { try? exec("ROLLBACK"); throw error }
@@ -94,6 +103,45 @@ final class MemoryGraph {
         var out: [String] = []
         for row in found { for x in row where !ids.contains(x) && !out.contains(x) { out.append(x) } }
         return out
+    }
+
+    /// A file a memory was linked to. Outlives `replace`: the edge goes with the file, and that is what the lifecycle reads.
+    struct Seen: Sendable { var path: String; var anchor = ""; var hash = "" }
+
+    func see(_ id: String, _ path: String, repo: String) throws {
+        try exec("INSERT OR IGNORE INTO seen(id, repo, path) VALUES (?, ?, ?)", [id, repo, path])
+    }
+
+    func seen(repo: String) throws -> [String: [Seen]] {
+        var out: [String: [Seen]] = [:]
+        for r in try rows("SELECT id, path, anchor, hash FROM seen WHERE repo = ? ORDER BY id, path", [repo]) {
+            out[r[0], default: []].append(Seen(path: r[1], anchor: r[2], hash: r[3]))
+        }
+        return out
+    }
+
+    /// The commit and text the file was last known to match.
+    func anchor(_ id: String, _ s: Seen, repo: String) throws {
+        try exec("UPDATE seen SET anchor = ?, hash = ? WHERE id = ? AND repo = ? AND path = ?", [s.anchor, s.hash, id, repo, s.path])
+    }
+
+    /// The state of `id` as seen from `repo` (its own row wins over the repo-less one); no row: nil.
+    func state(_ id: String, repo: String) throws -> EngineVerdict? {
+        try rows("SELECT state, proposal, reason FROM states WHERE id = ? AND repo IN ('', ?) ORDER BY repo DESC LIMIT 1", [id, repo])
+            .first.map { EngineVerdict(state: EngineState(rawValue: $0[0]) ?? .new, proposal: $0[1] == "1", reason: $0[2]) }
+    }
+
+    /// Stores `v` when it differs from what stands, keeping the previous state and the reason (so it can be undone).
+    func setState(_ id: String, _ v: EngineVerdict, repo: String) throws -> Bool {
+        let old = try state(id, repo: repo) ?? EngineVerdict()
+        guard old.state != v.state || old.proposal != v.proposal else { return false }
+        try exec("INSERT OR REPLACE INTO states(id, repo, state, proposal, prev, reason) VALUES (?, ?, ?, ?, ?, ?)",
+                 [id, repo, v.state.rawValue, v.proposal ? "1" : "0", old.state.rawValue, v.reason])
+        return true
+    }
+
+    func retired(repo: String) throws -> Set<String> {
+        Set(try rows("SELECT id FROM states WHERE state = 'retired' AND repo IN ('', ?)", [repo]).map { $0[0] })
     }
 
     func exec(_ sql: String, _ args: [String] = []) throws {

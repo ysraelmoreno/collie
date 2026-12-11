@@ -19,4 +19,16 @@ arestas dela.
 Texto: FTS5 sem acentos. Ele não faz stemming em português; se precisar casar plural e singular, use prefixo ou os
 `aliases` que a memória já tem.
 
+## Requisitos que a revisão já cobrou (cada um com teste próprio)
+
+- Caminho citado: remover o prefixo `./` explicitamente e cortar `.` só no fim do trecho. `./Sources/Queue.swift` e um
+  arquivo oculto existente (`.github/...`, `.gitignore`) geram `about-file`.
+- O banco do grafo dentro do repositório nunca aparece no `git status`: garantir `cache/` no `info/exclude` do
+  `commonDir` antes de criar o arquivo, reaproveitando o que `RepoMemory.index()` já faz. Teste: `git status` limpo
+  depois do `sync` num repositório cujo índice nunca foi aberto. Criar o arquivo com 0600.
+- Texto de memória de lote é privado (pasta 0700 nos dados do app) e não vai para arquivo dentro do repositório: o
+  grafo ou o índice de texto do lote fica na pasta privada do lote e entra na consulta.
+- Teste pelo comando `memory.engine` com uma memória no projeto, uma na global e uma num lote com membro na pasta,
+  conferindo `memories`; um lote sem membro ali fica de fora.
+
 Aceite: `MemoryEngineStoreTests` passa.

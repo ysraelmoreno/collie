@@ -4,6 +4,11 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
+@discardableResult private func git(_ args: [String], _ dir: URL) async throws -> String {
+    let r = try await GitRunner.run(args, in: dir)
+    #expect(r.status == 0, "git \(args) failed: \(r.stderr)")
+    return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+}
 private func admin(_ d: Daemon, _ p: Paths, _ cmd: String, _ args: [String: String]) async throws -> [String: JSONValue] {
     let r = try await send(p, Request(id: "g", token: d.adminToken, command: cmd, args: args.mapValues { .string($0) }), timeoutSeconds: 60)
     guard r.ok, case .object(let o)? = r.result else { throw ProtocolError(code: .internal, message: "\(cmd): \(r)") }
@@ -48,12 +53,12 @@ extension MemoryEngineStoreTests {
     @Test func graphFileStaysOutOfGitAndPrivate() async throws {
         try await withRepo { d, p, repo, store in
             try store.write(record("Fila"))
-            _ = try await sh(["add", "."], repo)
-            _ = try await sh(["commit", "-m", "memory"], repo)
+            _ = try await git(["add", "."], repo)
+            _ = try await git(["commit", "-m", "memory"], repo)
             _ = try await admin(d, p, "memory.engine", ["action": "sync", "cwd": repo.path])
             let file = repo.appendingPathComponent(".collie/cache/memory-graph.sqlite").path
             #expect(try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int == 0o600)
-            #expect(try await sh(["status", "--porcelain", "--untracked-files=all"], repo).trimmingCharacters(in: .whitespacesAndNewlines) == "")
+            #expect(try await git(["status", "--porcelain", "--untracked-files=all"], repo).trimmingCharacters(in: .whitespacesAndNewlines) == "")
         }
     }
 

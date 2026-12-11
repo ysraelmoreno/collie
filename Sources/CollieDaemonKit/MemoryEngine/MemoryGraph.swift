@@ -60,7 +60,8 @@ final class MemoryGraph {
                          [id, r.title, r.subject, r.body, r.aliases.joined(separator: " ")])
             }
             for e in edges {
-                let scope = e.type == "about-file" ? repo : ""
+                // what resolves outside this store (a file, a cited memory) depends on the repo: another repo's sync keeps it
+                let scope = e.type == "about-file" || (e.type == "cites" && !ids.contains(e.dst)) ? repo : ""
                 try exec("INSERT OR IGNORE INTO edges(src, type, dst, repo) VALUES (?, ?, ?, ?)", [e.src, e.type, e.dst, scope])
                 if e.type == "about-file" { try exec("INSERT OR IGNORE INTO nodes(kind, id, repo) VALUES ('file', ?, ?)", [e.dst, repo]) }
             }

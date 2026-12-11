@@ -90,6 +90,38 @@ extension MemoryEngineStoreTests {
         }
     }
 
+    @Test func anotherReposSyncKeepsThisOnesCitations() async throws {
+        try await withRepo { d, p, repo, store in
+            let other = try await makeRepo()
+            defer { try? FileManager.default.removeItem(at: other) }
+            let mine = record("projeto")
+            try store.write(mine)
+            let saved = try await admin(d, p, "memory.save", ["kind": "decision", "scope": "global", "subject": "global",
+                                                            "title": "global", "body": "ver \(key(mine).prefix(8))", "repo": repo.path])
+            guard case .string(let global)? = saved["id"] else {
+                Issue.record("memory.save without id: \(saved)")
+                return
+            }
+            for r in [repo, other] { _ = try await admin(d, p, "memory.engine", ["action": "sync", "cwd": r.path]) }
+            func cites(_ r: URL) async throws -> JSONValue? {
+                try await admin(d, p, "memory.engine", ["action": "links", "cwd": r.path, "id": global])["links"]
+            }
+            #expect(try await cites(repo) == .array([.object(["type": .string("cites"), "to": .string(key(mine))])]))
+            #expect(try await cites(other) == .array([]))
+        }
+    }
+
+    @Test func thePathFieldIsAboutThatFile() async throws {
+        try await withRepo { d, p, repo, store in
+            try write(repo, "Sources/Queue.swift")
+            var r = record("Fila", kind: .map)
+            r.path = "./Sources/Queue.swift"
+            try store.write(r)
+            _ = try await admin(d, p, "memory.engine", ["action": "sync", "cwd": repo.path])
+            #expect(try await links(d, p, repo, r) == ["about-file Sources/Queue.swift"])
+        }
+    }
+
     @Test func supersedingLinksTheOldMemory() async throws {
         try await withRepo { d, p, repo, store in
             let old = try store.save(record("fila")).saved

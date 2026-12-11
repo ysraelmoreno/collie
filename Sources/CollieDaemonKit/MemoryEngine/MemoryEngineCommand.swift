@@ -21,22 +21,28 @@ extension CommandRouter {
 
         switch try need(r, "action") {
         case "sync":
-            var read: [(store: RepoMemory, records: [MemoryRecord])] = []
+            // first pass: only the ids a citation may resolve to
+            var read: [RepoMemory] = [], ids: [String] = []
             for s in stores {
                 // a lot that never saved a memory has no folder, and gets none here
-                guard let records = try await s.run({ $0.exists ? $0.store.all().records : nil }) else { continue }
-                read.append((s, records))
+                guard let found = try await s.run({ $0.exists ? $0.store.all().records.map { $0.id.uuidString.lowercased() } : nil }) else { continue }
+                read.append(s)
+                ids += found
             }
-            let ids = read.flatMap(\.records).map { $0.id.uuidString.lowercased() }
-            var edges = 0
-            for (s, records) in read {
-                edges += try await s.run { m in
-                    let found = records.reduce(into: Set<GraphEdge>()) { $0.formUnion(MemoryLinks.edges(of: $1, ids: ids, root: root)) }
+            let known = ids
+            var edges = 0, memories = 0
+            for s in read {
+                // read and rebuild in one queue turn: a shared graph is never overwritten with an older snapshot
+                let done = try await s.run { m in
+                    let records = m.store.all().records
+                    let found = records.reduce(into: Set<GraphEdge>()) { $0.formUnion(MemoryLinks.edges(of: $1, ids: known, root: root)) }
                     try m.graph().replace(records: records, edges: found, repo: repo)
-                    return found.count
+                    return (memories: records.count, edges: found.count)
                 }
+                memories += done.memories
+                edges += done.edges
             }
-            return .object(["memories": .number(Double(ids.count)), "edges": .number(Double(edges))])
+            return .object(["memories": .number(Double(memories)), "edges": .number(Double(edges))])
 
         case "links":
             guard let id = UUID(uuidString: try need(r, "id"))?.uuidString.lowercased() else {

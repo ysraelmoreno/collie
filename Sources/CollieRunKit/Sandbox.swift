@@ -30,6 +30,8 @@ public enum Sandbox {
     }
     public struct Outcome: Sendable, Equatable {
         public let text: String, isError: Bool
+        /// Measure only: binding calls and the bytes they returned (what stayed in the sandbox instead of the context).
+        public var calls = 0, fetched = 0
     }
     public typealias Binding = @Sendable (_ command: String, _ args: [String: JSONValue]) async throws -> JSONValue
     /// Calls `fire` once, `seconds` from now (tests inject their own). `fire` does nothing once the run has ended
@@ -185,7 +187,7 @@ public enum Sandbox {
     /// reading never waits on a write (a child writing calls while we write a big reply would block both).
     private static func drive(_ reader: FileHandle, _ writer: FileHandle, replies: DispatchQueue, allowed: Set<String>,
                               limits: Limits, binding: @escaping Binding) async -> Outcome {
-        var calls = 0, text = [UInt8]()
+        var calls = 0, fetched = 0, text = [UInt8]()
         let most = max(callLine, resultLine(limits.output))
         do {
             for try await byte in reader.bytes {
@@ -207,11 +209,13 @@ public enum Sandbox {
                     catch { reply["error"] = .string((error as? Failure)?.message ?? "\(error)") }
                     if Task.isCancelled { return fail("the run was stopped") }   // the outcome is already out
                     let data = line(JSONValue.object(reply))
+                    fetched += data.count
                     replies.async { _ = try? writer.write(contentsOf: data) }   // a dead child: the write fails, no SIGPIPE
                 } else if case .object(let d)? = msg["done"] {
                     var o = d
                     o["calls"] = .number(Double(calls))
-                    return Outcome(text: cap((try? String(decoding: encoder.encode(JSONValue.object(o)), as: UTF8.self)) ?? "null", limits.output), isError: false)
+                    return Outcome(text: cap((try? String(decoding: encoder.encode(JSONValue.object(o)), as: UTF8.self)) ?? "null", limits.output),
+                                   isError: false, calls: calls, fetched: fetched)
                 } else if case .string(let e)? = msg["error"] ?? msg["fatal"] {
                     return fail(cap(e, limits.output))
                 }
@@ -250,6 +254,22 @@ public enum Sandbox {
                 return s.c
             }?.resume(with: r)
         }
+    }
+
+    /// One line per run in `file` (JSONL, 0600): `fetched` vs `returned` bytes is what `collie_run` kept out of the
+    /// context. Never fails the run.
+    /// ponytail: no rotation; a line is ~90 bytes, rotate if the file ever matters.
+    public static func record(_ o: Outcome, to file: URL, at: Date = Date()) {
+        let entry: JSONValue = .object(["at": .number(at.timeIntervalSince1970.rounded()), "ok": .bool(!o.isError),
+                                        "calls": .number(Double(o.calls)), "fetched": .number(Double(o.fetched)),
+                                        "returned": .number(Double(o.text.utf8.count))])
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let data = line(entry)
+        let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }   // one write(2) with O_APPEND: lines stay whole
     }
 
     static func timeLimit(_ s: Double) -> String { "time limit of \(String(format: "%g", s)) s exceeded; the script was stopped" }

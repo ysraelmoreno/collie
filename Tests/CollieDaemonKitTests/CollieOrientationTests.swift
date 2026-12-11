@@ -30,6 +30,16 @@ import CollieProtocol
         #expect(!text().contains(CollieOrientation.fieldsHint) && !text(paddock: "F", peers: many).contains(CollieOrientation.fieldsHint))
     }
 
+    /// collie-run measure: a bare Shepherd hears of collie_run (after the fields hint), an agent never, the cap holds.
+    @Test func runHintOnlyForShepherdWithinCap() {
+        let many = (1...40).map { "agent-with-a-long-name-\($0)" }
+        let bare = text(shepherd: true)
+        #expect(bare.contains(CollieOrientation.runHint) && bare.contains(CollieOrientation.fieldsHint) && bare.count <= 1500, "\(bare.count)")
+        #expect(!text().contains(CollieOrientation.runHint) && !text(paddock: "F", peers: many).contains(CollieOrientation.runHint))
+        let crowded = text(shepherd: true, paddock: "F", peers: many, panels: [("D", "design")], lot: (name: "L", goal: String(repeating: "g", count: 300)))
+        #expect(crowded.count <= 1500, "\(crowded.count)")
+    }
+
     @Test func orientationFollowsReach() {
         let none = text()
         #expect(none.hasPrefix("You are running inside Collie, terminal \"Ana\"."))

@@ -30,6 +30,8 @@ enum CollieOrientation {
     static let netLine = "- Network (--net): collie network rule-add to mock a call of your server/app; network list|get."
     /// F4: a Shepherd learns fields only where the text has room for it (never at the cost of another line's form).
     static let fieldsHint = "- Fields (own worktree): summon <n> --field; field list|land|drop <n>."
+    /// collie-run measure (metrics/collie-run.jsonl): a Shepherd chains reads in one script; after the fields hint, only where it fits.
+    static let runHint = "- 3+ collie reads in a row: one collie_run script (MCP), return only what you need."
     /// F4: an agent in a field: every form carries it (where it works and how its work goes back).
     static func fieldLine(_ name: String) -> String {
         "- Field \(quote(name)) (branch \(LaneWorktree.fieldBranchPrefix)\(name)): " + tr("commite aqui; o Pastor integra.", "commit here; the Shepherd integrates.")
@@ -81,10 +83,15 @@ enum CollieOrientation {
         for cands in candidates > 0 && isShepherd ? [candidates, 0] : [0] {
             for (n, claude, compact) in [(3, true, false), (3, false, false), (1, false, false), (1, false, true), (0, false, true), (-1, false, true)] {
                 for (lc, wait) in loopLines {
-                    func form(_ hint: Bool) -> String { build(terminal: terminal, isShepherd: isShepherd, paddock: paddock, peers: peers, panels: panels, paddockPanels: paddockPanels, designFirst: designFirst, lot: lot, morePanels: morePanels, agent: agent, sharedFolder: sharedFolder, n, claude: claude, compact: compact, figcraftNote: note, memoryTask: memoryTask, loopCommand: lc, loopWait: wait, candidates: cands, parent: parent, field: field, bay: bay, fieldsHint: hint, net: net) }
+                    func form(_ hint: Bool, run: Bool = false) -> String { build(terminal: terminal, isShepherd: isShepherd, paddock: paddock, peers: peers, panels: panels, paddockPanels: paddockPanels, designFirst: designFirst, lot: lot, morePanels: morePanels, agent: agent, sharedFolder: sharedFolder, n, claude: claude, compact: compact, figcraftNote: note, memoryTask: memoryTask, loopCommand: lc, loopWait: wait, candidates: cands, parent: parent, field: field, bay: bay, fieldsHint: hint, runHint: run, net: net) }
                     let t = form(false)
-                    // F4: the fields hint last of all: only on the form chosen without it, and only if it still fits
-                    if t.count <= limit { let h = isShepherd && n >= 0 ? form(true) : t; return h.count <= limit ? h : t }
+                    // F4: the fields hint last of all: only on the form chosen without it, and only if it still fits;
+                    // then the collie_run hint the same way (never at the fields hint's cost)
+                    if t.count <= limit {
+                        guard isShepherd && n >= 0 else { return t }
+                        let fields = form(true).count <= limit
+                        return [form(fields, run: true), form(fields)].first { $0.count <= limit } ?? t
+                    }
                 }
             }
         }
@@ -100,7 +107,7 @@ enum CollieOrientation {
                               lot: (name: String, goal: String)?, morePanels: Bool, agent: String, sharedFolder: [String] = [],
                               _ k: Int, claude: Bool = false, compact: Bool = false, figcraftNote: Bool = false, memoryTask: Bool = false,
                               loopCommand: Bool = false, loopWait: String = "", candidates: Int = 0, parent: String? = nil,
-                              field: String? = nil, bay: String? = nil, fieldsHint: Bool = false, net: Bool = false) -> String {
+                              field: String? = nil, bay: String? = nil, fieldsHint: Bool = false, runHint: Bool = false, net: Bool = false) -> String {
         func names(_ xs: [String]) -> String { Self.names(xs, max(k, 0)) }
         let tight = k < 0
         func of(_ ps: [(name: String, pluginId: String)], _ id: String) -> [String] { ps.filter { $0.pluginId == id }.map(\.name) }
@@ -189,6 +196,7 @@ enum CollieOrientation {
             }
             if morePanels && !tight { lines.append("- More panels: collie plugin list") }   // tight: on the Shepherd line
             if fieldsHint { lines.append(Self.fieldsHint) }
+            if runHint { lines.append(Self.runHint) }
             // the owner's language: the Shepherd relays it (`text` drops it where it can't fit)
             if candidates > 0 {
                 lines.append("- \(candidates) " + tr("\(candidates == 1 ? "armadilha recorrente pode" : "armadilhas recorrentes podem") virar checagem", "recurring \(candidates == 1 ? "pitfall" : "pitfalls") could become a check") + ": collie memory list --candidates")

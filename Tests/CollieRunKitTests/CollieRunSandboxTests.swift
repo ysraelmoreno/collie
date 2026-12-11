@@ -47,9 +47,28 @@ private func value(_ o: Sandbox.Outcome) -> Any? {
                           calls: calls, answer: { c, a in
             c == "memory.search" ? .array([.object(["id": .string("ab12cd34")])]) : .object(["title": .string("T"), "id": a["id"] ?? .null])
         })
-        #expect(o == Sandbox.Outcome(text: #"{"calls":2,"logs":[],"value":"T"}"#, isError: false), "\(o)")
+        #expect(o.text == #"{"calls":2,"logs":[],"value":"T"}"#, "\(o)")
+        #expect(!o.isError)
         #expect(calls.commands == ["memory.search", "memory.get"])
         #expect(calls.args.last?["id"] == .string("ab12cd34"))
+    }
+
+    /// The measure: `fetched` counts what the bindings returned, which stays in the sandbox; `record` writes one line.
+    @Test func measuresFetchedBytesAndRecordsOneLine() async throws {
+        let big = String(repeating: "x", count: 5_000)
+        let o = await run("const a = await collie.memory.list({}); const b = await collie.memory.list({}); return a.length + b.length",
+                          answer: { _, _ in .string(big) })
+        #expect(o.calls == 2)
+        #expect(o.fetched > 10_000 && o.text.utf8.count < 100, "\(o)")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("collie-run-\(UUID())/m.jsonl")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        Sandbox.record(o, to: file, at: Date(timeIntervalSince1970: 7))
+        Sandbox.record(o, to: file, at: Date(timeIntervalSince1970: 8))
+        let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        #expect(lines.count == 2)
+        let first = try #require(try JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
+        #expect(first["at"] as? Int == 7 && first["ok"] as? Bool == true && first["calls"] as? Int == 2)
+        #expect(first["fetched"] as? Int == o.fetched && first["returned"] as? Int == o.text.utf8.count)
     }
 
     @Test func forbiddenGlobalsAreUndefined() async {

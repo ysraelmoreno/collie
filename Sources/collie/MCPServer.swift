@@ -188,6 +188,7 @@ enum MCPServer {
                                      limits: limits) { command, args in
             do throws(ProtocolError) { return try await Client.call(command, args) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
         }
+        Sandbox.record(o, to: Paths().root.appendingPathComponent("metrics/collie-run.jsonl"))
         return content(o.text, isError: o.isError)
     }
 

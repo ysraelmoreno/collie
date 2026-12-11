@@ -55,8 +55,18 @@ extension CommandRouter {
             }
             return .object(["links": .array(links)])
 
+        case "recall":
+            let raw = try need(r, "moment")
+            guard let moment = RecallMoment(rawValue: raw) else {
+                throw ProtocolError(code: .invalidArgs, message: "unknown moment '\(raw)' (start|edit|failure|query)")
+            }
+            // the caller's paddock: given, or the paddock whose worktree the cwd is in (none: paddock memories stay out)
+            let paddock = str(r, "paddock") ?? ws.paddocks.first { $0.path == repo }?.name
+            let ids = await memory.recall(moment, text: str(r, "text") ?? "", path: str(r, "path"), cwd: cwd, paddock: paddock, stores: stores)
+            return .object(["ids": .array(ids.map { .string($0) })])
+
         case let action:
-            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (sync|links)")
+            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (sync|links|recall)")
         }
     }
 

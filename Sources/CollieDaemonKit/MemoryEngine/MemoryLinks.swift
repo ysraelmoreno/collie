@@ -17,9 +17,17 @@ enum MemoryLinks {
 
     /// The `about-file` targets of `r`: its `path`, and whatever its title and body cite that exists in `root`.
     static func files(of r: MemoryRecord, root: URL) -> Set<String> {
-        // a bare word is no citation, even when a folder is called that
-        let cited = (r.title + "\n" + r.body).components(separatedBy: separators).map(cleanPath).filter { $0.contains("/") || $0.contains(".") }
-        return Set((cited + [r.path.map(cleanPath) ?? ""]).filter { !$0.isEmpty && $0 != "." && repoPathExists($0, root: root) })
+        cited(by: r).filter { repoPathExists($0, root: root) }
+    }
+
+    /// What `r` names as a file (its `path`, the paths in its title and body), whether or not it exists anywhere.
+    static func cited(by r: MemoryRecord) -> Set<String> {
+        Set((cited(in: r.title + "\n" + r.body) + [r.path.map(cleanPath) ?? ""]).filter { !$0.isEmpty && $0 != "." })
+    }
+
+    /// The path-like chunks of `text`, cleaned (`cleanPath`); a bare word is no citation, even when a folder is called that.
+    static func cited(in text: String) -> [String] {
+        text.components(separatedBy: separators).map(cleanPath).filter { $0.contains("/") || $0.contains(".") }
     }
 
     /// The memories `r` cites by full id or by its first 8 characters (only an unambiguous one), among `ids` (lowercase).

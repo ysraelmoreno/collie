@@ -1,0 +1,178 @@
+import Foundation
+import Darwin
+import CollieCore
+import CollieProtocol
+
+/// When the engine is asked for memory (spec memory-engine §4).
+enum RecallMoment: String, Sendable { case start, edit, failure, query }
+
+/// The pure parts of `memory.engine recall`: words, the relevance filter and paths.
+enum MemoryRecall {
+    static let maxIds = 5, maxBytes = 2048
+
+    /// Relevance threshold (spec e2): with no direct link, a memory needs `minWords` (2) distinct significant words of
+    /// the text, or one rare word: one found in at most `rareShare` (5%) of at least `rareCorpus` (20) memories. One
+    /// common word in common is never enough, and a small store has no rare word at all.
+    static let minWords = 2, rareCorpus = 20, rareShare = 0.05
+
+    /// A word as compared: case and accents folded, a plural `s` dropped, cut to 6 letters, so Portuguese inflections
+    /// meet (pagamento/pagamentos, bloqueado/bloqueados, bloquear/bloqueio).
+    static func stem(_ w: String) -> String {
+        var s = w.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+        if s.count >= 4, s.hasSuffix("s") { s.removeLast() }
+        return String(s.prefix(6))
+    }
+
+    static func words(_ text: String) -> Set<String> { Set(MemoryService.significantTerms(text).map(stem)) }
+
+    /// What a memory is matched by (its path is a link, not words).
+    static func words(of r: MemoryRecord) -> Set<String> {
+        words([r.subject, r.title, r.body, r.aliases.joined(separator: " ")].joined(separator: "\n"))
+    }
+
+    /// The docs that pass the relevance filter for `text`, best first: (index in `docs`, score). Score: the sum of
+    /// `log(1 + n/df)` over the matched words; ties keep the order of `docs`.
+    static func textHits(_ text: String, docs: [Set<String>]) -> [(i: Int, score: Double)] {
+        let q = words(text)
+        guard !q.isEmpty, !docs.isEmpty else { return [] }
+        let n = Double(docs.count)
+        var df: [String: Int] = [:]
+        for d in docs { for w in d.intersection(q) { df[w, default: 0] += 1 } }
+        let rareMax = max(1, n * rareShare)
+        var out: [(i: Int, score: Double)] = []
+        for (i, d) in docs.enumerated() {
+            let m = d.intersection(q)
+            guard !m.isEmpty else { continue }
+            let rare = docs.count >= rareCorpus && m.contains { Double(df[$0] ?? 0) <= rareMax }
+            guard m.count >= minWords || rare else { continue }
+            out.append((i, m.reduce(0.0) { $0 + log(1 + n / Double(df[$1] ?? 1)) }))
+        }
+        return out.enumerated().sorted { a, b in
+            a.element.score != b.element.score ? a.element.score > b.element.score : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// `raw` (absolute, relative to `cwd`, or already relative to the repo) as repo-relative paths: against each of
+    /// `bases` (the repo root and `cwd`'s git toplevel, which differ in a bay's worktree). Symlinks resolve on both sides;
+    /// a deleted file keeps its name.
+    static func relative(_ raw: String, cwd: String, bases: [String]) -> Set<String> {
+        let p = MemoryLinks.cleanPath(raw)
+        guard !p.isEmpty, p != "." else { return [] }
+        let roots = bases.map(resolved)
+        func rel(_ abs: String) -> String? {
+            let a = resolved(abs)
+            return roots.first { a.hasPrefix($0 + "/") }.map { String(a.dropFirst($0.count + 1)) }
+        }
+        if p.hasPrefix("/") { return Set([rel(p)].compactMap { $0 }) }
+        var out: Set<String> = [p]
+        if let r = rel(cwd + "/" + p) { out.insert(r) }
+        return out
+    }
+
+    /// `path` with the symlinks of its existing part resolved; the missing rest is appended as is.
+    static func resolved(_ path: String) -> String {
+        var cur = URL(fileURLWithPath: path).standardizedFileURL, tail: [String] = []
+        while true {
+            if let r = realpath(cur.path, nil) {
+                let base = URL(fileURLWithPath: String(cString: r))
+                free(r)
+                return tail.reversed().reduce(base) { $0.appendingPathComponent($1) }.path
+            }
+            let parent = cur.deletingLastPathComponent()
+            guard parent.path != cur.path else { return path }
+            tail.append(cur.lastPathComponent)
+            cur = parent
+        }
+    }
+}
+
+extension MemoryService {
+    /// `memory.engine recall`: the ids (lowercase, in order) of the memories for `moment` among `stores`.
+    /// Order: `edit` file links then text; `failure` text then the files the error cites; `start`/`query` text then one
+    /// hop in the graph. Today's filters stay: active, visible, the daemon's own text, not enforced, near copies joined
+    /// (by vector only in `vectorOnlyLangs`), at most 5 in 2 048 bytes.
+    func recall(_ moment: RecallMoment, text: String, path: String?, cwd: String, paddock: String?, stores: [RepoMemory]) async -> [String] {
+        let project = await repo(for: cwd)
+        let repoKey = project.root?.path ?? ""
+        var bases = [repoKey].filter { !$0.isEmpty }
+        if let g = try? await GitRunner.run(["rev-parse", "--show-toplevel"], in: URL(fileURLWithPath: cwd)), g.status == 0 {
+            let top = g.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !top.isEmpty, !bases.contains(top) { bases.append(top) }
+        }
+
+        // the candidates: what an injection may carry today
+        let prov = provenance
+        var recs: [MemoryRecord] = [], from: [String: RepoMemory] = [:]
+        for s in stores {
+            let found = (try? await s.run { m -> [MemoryRecord] in
+                guard m.exists else { return [] }
+                return m.store.all().records.filter {
+                    $0.status == .active && $0.enforcedBy == nil && MemoryService.visible($0, paddock: paddock, lot: m.lotId)
+                        && m.present($0) && prov.isVerified($0)
+                }
+            }) ?? []
+            for r in found where from[r.id.uuidString.lowercased()] == nil {
+                recs.append(r); from[r.id.uuidString.lowercased()] = s
+            }
+        }
+        recs.sort { $0.id.uuidString < $1.id.uuidString }
+        let ids = recs.map { $0.id.uuidString.lowercased() }
+
+        let byText = MemoryRecall.textHits(text, docs: recs.map(MemoryRecall.words(of:))).map { ids[$0.i] }
+
+        var files = Set<String>()
+        if let path { files.formUnion(MemoryRecall.relative(path, cwd: cwd, bases: bases)) }
+        if moment == .failure { for c in MemoryLinks.cited(in: text) { files.formUnion(MemoryRecall.relative(c, cwd: cwd, bases: bases)) } }
+        var byFile: [String] = []
+        if !files.isEmpty {
+            // the graph's edges (files that existed at sync), and what each memory cites now (a file new in a bay)
+            var linked = Set<String>()
+            for s in stores {
+                linked.formUnion((try? await s.run { m in m.exists ? try m.graph().aboutFile(files.sorted(), repo: repoKey) : [] }) ?? [])
+            }
+            for (i, r) in recs.enumerated() where !MemoryLinks.cited(by: r).isDisjoint(with: files) { linked.insert(ids[i]) }
+            byFile = ids.filter { linked.contains($0) }
+        }
+
+        var hop: [String] = []
+        if moment == .start || moment == .query, !byText.isEmpty {
+            var near = Set<String>()
+            for s in stores {
+                near.formUnion((try? await s.run { m in m.exists ? try m.graph().neighbors(byText, repo: repoKey) : [] }) ?? [])
+            }
+            hop = ids.filter { near.contains($0) }
+        }
+
+        let parts: [[String]] = switch moment {
+        case .edit: [byFile, byText]
+        case .failure: [byText, byFile]
+        case .start, .query: [byText, hop]
+        }
+        var order: [String] = []
+        for id in parts.joined() where !order.contains(id) { order.append(id) }
+        return await capped(order, recs: Dictionary(uniqueKeysWithValues: zip(ids, recs)), from: from)
+    }
+
+    /// Near copies joined into the first one (vectors only in `vectorOnlyLangs`), then at most 5 in 2 048 bytes, in order.
+    private func capped(_ order: [String], recs: [String: MemoryRecord], from: [String: RepoMemory]) async -> [String] {
+        let ordered = order.compactMap { recs[$0] }
+        var vectors: InjectionDedup.Vectors = [:]
+        var stores: [RepoMemory] = []
+        for id in order { if let s = from[id], !stores.contains(where: { $0 === s }) { stores.append(s) } }
+        for s in stores {
+            let want = ordered.filter { from[$0.id.uuidString.lowercased()] === s }.map(\.id)
+            let found = (try? await s.run { m in m.index()?.vectors(want) ?? [:] }) ?? [:]
+            vectors.merge(found.filter { MemoryIndex.vectorOnlyLangs.contains($0.value.lang) }) { a, _ in a }
+        }
+        let rank = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.id, Double(ordered.count - $0.offset)) })
+        let kept = InjectionDedup.collapse(ordered, score: { rank[$0.id] ?? 0 }, vectors: vectors).kept
+        let entries = await lifecycle.all()
+        var used = Self.relevantHeader.utf8.count, out: [String] = []
+        for r in kept where out.count < MemoryRecall.maxIds {
+            let line = Self.relevantLine(r, entries).utf8.count + 1
+            guard used + line <= MemoryRecall.maxBytes else { continue }
+            used += line; out.append(r.id.uuidString.lowercased())
+        }
+        return out
+    }
+}

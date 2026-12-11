@@ -1294,7 +1294,7 @@ actor MemoryService {
         return (out, ids)
     }
 
-    private static func relevantLine(_ r: MemoryRecord, _ entries: [UUID: LifecycleEntry]) -> String {
+    static func relevantLine(_ r: MemoryRecord, _ entries: [UUID: LifecycleEntry]) -> String {
         let label = ["feedback": tr("regra", "rule"), "decision": tr("decisão", "decision"), "map": tr("mapa", "map"), "pitfall": tr("armadilha", "pitfall"), "procedure": tr("procedimento", "procedure")][r.kind.rawValue] ?? r.kind.rawValue
         let head = r.kind == .map ? (r.path.map { "\(oneLine($0, max: 200)) — " } ?? "") + oneLine(r.title, max: 200) : oneLine(r.title, max: 200)
         let body = oneLine(r.body, max: 300)

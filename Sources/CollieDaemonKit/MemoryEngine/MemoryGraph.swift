@@ -75,6 +75,27 @@ final class MemoryGraph {
             .map { ($0[0], $0[1]) }
     }
 
+    /// The memories with an `about-file` edge to one of `paths`, resolved in `repo`.
+    func aboutFile(_ paths: [String], repo: String) throws -> [String] {
+        guard !paths.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: paths.count).joined(separator: ",")
+        return try rows("SELECT DISTINCT src FROM edges WHERE type = 'about-file' AND repo = ? AND dst IN (\(marks)) ORDER BY src",
+                        [repo] + paths).map { $0[0] }
+    }
+
+    /// One hop: the memories joined to one of `ids` by an edge between memories (either direction), as seen from `repo`.
+    func neighbors(_ ids: [String], repo: String) throws -> [String] {
+        guard !ids.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let found = try rows("""
+            SELECT src, dst FROM edges WHERE type <> 'about-file' AND repo IN ('', ?) AND (src IN (\(marks)) OR dst IN (\(marks)))
+            ORDER BY src, dst
+            """, [repo] + ids + ids)
+        var out: [String] = []
+        for row in found { for x in row where !ids.contains(x) && !out.contains(x) { out.append(x) } }
+        return out
+    }
+
     func exec(_ sql: String, _ args: [String] = []) throws {
         if args.isEmpty {
             guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw fail() }

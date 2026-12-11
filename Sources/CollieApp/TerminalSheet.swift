@@ -23,6 +23,13 @@ struct TerminalSheet: View {
     @State private var lotId: UUID?
     @State private var error: String?
     @State private var busy = false
+    // Rules.md: never remembered in UserDefaults (each terminal's rules are its own decision)
+    @State private var rules = ""
+    @State private var rulesLoaded: String?   // edit: the text on disk (nil until loaded, so a failed load never clears it)
+    @State private var rulesInherit = true
+    @State private var advancedOpen = false
+    @State private var projectLines: Int?
+    @State private var editingProjectRules = false
 
     private static let trustedKey = "new.claudeFolders"   // folders where a claude terminal was already created
 
@@ -40,6 +47,7 @@ struct TerminalSheet: View {
             _name = State(initialValue: t.name); _presetRaw = State(initialValue: t.preset.rawValue)
             _command = State(initialValue: t.command ?? ""); _cwd = State(initialValue: t.cwd); _shepherd = State(initialValue: t.isShepherd)
             _lotId = State(initialValue: client.lot(of: t.id)?.id)
+            _rulesInherit = State(initialValue: t.rulesInheritProject ?? true)
         }
     }
 
@@ -61,10 +69,12 @@ struct TerminalSheet: View {
     private var changes: (newName: String?, shepherd: Bool?, preset: Preset?, command: String?, cwd: String?)? {
         original.map { editArgs(original: $0, name: name, shepherd: shepherd, preset: preset, command: command, cwd: paddock == nil ? cwd : $0.cwd) }
     }
+    private var rulesChanged: Bool { rulesLoaded.map { $0 != rules } ?? false }
+    private var inheritChanged: Bool { original.map { ($0.rulesInheritProject ?? true) != rulesInherit } ?? false }
     /// Launch settings changed under a running process: they apply only after a restart.
     private var needsRestart: Bool {
         guard let o = original, let c = changes, client.badges[o.id] != .stopped else { return false }
-        return c.shepherd != nil || c.preset != nil || c.command != nil || c.cwd != nil
+        return c.shepherd != nil || c.preset != nil || c.command != nil || c.cwd != nil || rulesChanged || inheritChanged
     }
 
     var body: some View {
@@ -125,6 +135,7 @@ struct TerminalSheet: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.collieSidebar))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(free ? Color.collieDanger : Color.collieBorder, lineWidth: 1))
             }
+            advancedGroup
             if paddock == nil, let w = Self.homeWarning(cwd: cwd, free: original == nil ? free : original?.sandbox == .free) {
                 Text(w).font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
             }
@@ -155,6 +166,83 @@ struct TerminalSheet: View {
         }
         .padding(.horizontal, 26).padding(.vertical, 24).frame(width: 560)
         .background(Color.collieSurface)
+        .sheet(isPresented: $editingProjectRules, onDismiss: refreshProjectLines) {
+            if let p = paddock { ProjectRulesSheet(client: client, paddock: p) }
+        }
+        .task {
+            refreshProjectLines()
+            guard let o = original else { return }
+            if let t = try? await client.rules(scope: "terminal", target: o.name) {
+                rules = t; rulesLoaded = t
+                if !t.isEmpty { advancedOpen = true }
+            }
+        }
+    }
+
+    private static let rulesExample = """
+    ## Como agir
+    - Responda em português; mudanças pequenas e commits curtos.
+
+    ## Ao delegar
+    - Peça testes só dos arquivos alterados.
+    """
+
+    /// Collapsed "Avançado": this terminal's Rules.md and whether it adds to the paddock's.
+    private var advancedGroup: some View {
+        DisclosureGroup(isExpanded: $advancedOpen) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tr("Regras só deste terminal (Rules.md). Ficam nos dados do Collie, fora do git; o agente as recebe ao iniciar.",
+                        "Rules for this terminal only (Rules.md). Kept in Collie's data, outside git; the agent receives them at launch."))
+                    .font(.collieUI(13)).foregroundStyle(Color.collieTextSecondary).fixedSize(horizontal: false, vertical: true)
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $rules)
+                        .font(.system(size: 13, design: .monospaced)).scrollContentBackground(.hidden)
+                        .padding(6).frame(height: 170)
+                    if rules.isEmpty {
+                        Text(Self.rulesExample).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color.collieMuted)
+                            .padding(.horizontal, 11).padding(.vertical, 14).allowsHitTesting(false)
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.collieSidebar))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.collieBorder, lineWidth: 1))
+                Toggle(isOn: $rulesInherit) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(tr("Somar às regras do projeto", "Add to the project rules")).font(.collieUI(14, .semibold)).foregroundStyle(Color.collieText)
+                        Text(projectRulesCaption).font(.collieUI(13)).foregroundStyle(Color.collieTextSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.checkbox)
+                .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.collieSidebar))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.collieBorder, lineWidth: 1))
+                if paddock != nil {
+                    Button(tr("Editar regras do projeto", "Edit project rules")) { editingProjectRules = true }
+                        .buttonStyle(CollieButtonStyle(.quiet))
+                }
+                if rulesChanged || inheritChanged, needsRestart {
+                    Text(tr("As regras valem depois de reiniciar", "The rules take effect after a restart")).font(.collieUI(12)).foregroundStyle(Color.collieAttention)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            Text(tr("Avançado", "Advanced")).font(.collieUI(13, .medium)).foregroundStyle(Color.collieText)
+        }
+    }
+
+    private var projectRulesCaption: String {
+        guard paddock != nil else { return tr("Sem cercado: não há regras de projeto.", "No paddock: there are no project rules.") }
+        guard let n = projectLines else { return tr("Regras do cercado e, se houver, .collie/rules.md do repositório.", "The paddock's rules and, if any, the repository's .collie/rules.md.") }
+        return n == 0 ? tr("O cercado ainda não tem regras.", "The paddock has no rules yet.")
+                      : tr("O cercado tem \(n) linha(s) de regras.", "The paddock has \(n) line(s) of rules.")
+    }
+
+    private func refreshProjectLines() {
+        guard let p = paddock else { return }
+        Task {
+            let t = try? await client.rules(scope: "paddock", target: p.name)
+            projectLines = t.map { $0.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.count }
+        }
     }
 
     /// R32: a sandboxed terminal at `~` has the whole home as its project (rc files and agent config stay closed).
@@ -184,7 +272,8 @@ struct TerminalSheet: View {
             do {
                 let id = try await client.spawn(name: n, preset: preset, command: preset == .custom ? c : nil, cwd: dir,
                                            shepherd: shepherd, paddock: paddock?.name, sandbox: free ? .free : .sandboxed,
-                                           bay: bay)
+                                           bay: bay, rules: rules.trimmingCharacters(in: .whitespacesAndNewlines),
+                                           rulesInheritProject: rulesInherit ? nil : false)
                 if let l = chosenLot { try await client.setLot(n, l.name) }   // grouping only, never a leash
                 if case .create(let at?) = mode {
                     canvas.setFrame(CGRect(origin: at, size: CanvasState.defaultTerminalSize), for: id)
@@ -206,7 +295,8 @@ struct TerminalSheet: View {
         Task {
             do {
                 try await client.update(o.name, newName: c.newName, shepherd: c.shepherd, preset: c.preset,
-                                        command: c.command, cwd: c.cwd, restart: restart)
+                                        command: c.command, cwd: c.cwd, restart: restart,
+                                        rules: rulesChanged ? rules : nil, rulesInheritProject: inheritChanged ? rulesInherit : nil)
                 if client.lot(of: o.id)?.id != lotId { try await client.setLot(c.newName ?? o.name, chosenLot?.name) }
                 dismiss()
             } catch { self.error = "\(error)"; busy = false }

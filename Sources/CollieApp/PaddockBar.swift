@@ -69,6 +69,7 @@ struct NewPaddockForm: Equatable {
     var deleting: Paddock?   // the dialog's paddock
     var choosingStatus: Paddock?   // the palette's status dialog
     var choosingLand: Paddock?     // the palette's land dialog
+    var editingRules: Paddock?     // the "Regras do projeto" sheet
 
     /// A3: per paddock, the daemon's refusal of the last Fábrica switch, word for word (shown under the switch, never an alert).
     var factoryRefusal: [UUID: String] = [:]
@@ -214,6 +215,7 @@ struct PaddockMenu: View {
             }.disabled(actions.busy)
         }
         Divider()
+        Button(tr("Regras do projeto…", "Project rules…")) { actions.editingRules = paddock }
         Button(tr("Excluir…", "Delete…")) { actions.askDelete(paddock) }.disabled(actions.busy)
     }
 }
@@ -235,6 +237,7 @@ private struct PaddockDialogs: ViewModifier {
         let name = actions.deleting?.name ?? "", folder = actions.deleting?.isFolder == true
         content
             .sheet(isPresented: Binding(get: { actions.newForm != nil }, set: { if !$0 { actions.newForm = nil } })) { newSheet }
+            .sheet(item: $actions.editingRules) { ProjectRulesSheet(client: actions.client, paddock: $0) }
             .alert(tr("Cercado", "Paddock"), isPresented: Binding(get: { actions.message != nil }, set: { if !$0 { actions.message = nil } })) {
                 Button("OK") {}
             } message: { Text(actions.message ?? "") }

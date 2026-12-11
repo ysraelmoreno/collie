@@ -226,9 +226,9 @@ struct CollieSettings: Codable {
     /// A string, not the enum: a value this build doesn't know must not fail the whole file (that would mean strict).
     var cursorMemory: String?
     var cursorMemoryMode: CursorMemoryMode { cursorMemory.flatMap(CursorMemoryMode.init(rawValue:)) ?? .full }
-    /// `memory.engine mode`: `off|shadow|on`, nil: shadow. A string like `cursorMemory`.
+    /// `memory.engine mode`: `off|shadow|on`, nil: off. A string like `cursorMemory`.
     var memoryEngine: String?
-    var memoryEngineMode: MemoryEngineMode { memoryEngine.flatMap(MemoryEngineMode.init(rawValue:)) ?? .shadow }
+    var memoryEngineMode: MemoryEngineMode { memoryEngine.flatMap(MemoryEngineMode.init(rawValue:)) ?? .off }
     /// M5.6, Preferences › Laços › "Modelo dos agentes": what `work run` passes as `--model` when given none; nil: none
     /// (the agents run on the Shepherd's model, as before). Set only by `admin.loop-model`.
     var loopModel: String?

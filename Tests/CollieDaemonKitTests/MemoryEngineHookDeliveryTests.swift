@@ -234,6 +234,7 @@ extension CommandRouter {
     /// `shadow` hands the agent nothing at these moments and logs what it would have.
     @Test func shadowOnlyLogs() async throws {
         try await withRig { rig in
+            try await rig.mode("shadow")
             let id = try await rig.save("envio", "Nunca bloquear o envio", body: "vale em Sources/Queue.swift")
             #expect(await rig.pretool(rig.repo.appendingPathComponent("Sources/Queue.swift").path) == "")
             await rig.d.router.memory.shadowRun?.value
@@ -245,6 +246,7 @@ extension CommandRouter {
 
     @Test func savedMemoryIsLinkedToTheSessionsLastFiveFiles() async throws {
         try await withRig { rig in
+            try await rig.mode("shadow")
             for n in 1...6 {
                 let path = rig.repo.appendingPathComponent("Sources/F\(n).swift").path
                 _ = await rig.tool(#"{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"\#(path)"}}"#)

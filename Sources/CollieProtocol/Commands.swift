@@ -370,7 +370,7 @@ public enum Commands {
                     params: [ParamSpec("lot", .string), ParamSpec("repo", .string)], timeoutSeconds: 60, exposedToMCP: false),
         CommandSpec(name: "memory.engine", summary: "The memory engine: its mode (off|shadow|on), status, graph and recall",
                     params: [ParamSpec("action", .string, positional: true, required: true, help: "status|mode|sync|links|recall|tick|state"),
-                             ParamSpec("mode", .string, positional: true, help: "mode: off|shadow|on (default: shadow)"),
+                             ParamSpec("mode", .string, positional: true, help: "mode: off|shadow|on (default: off)"),
                              ParamSpec("moment", .string, help: "recall: start|edit|failure|query"),
                              ParamSpec("text", .string, help: "recall: the request or the error"),
                              ParamSpec("path", .string, help: "recall: the file"),

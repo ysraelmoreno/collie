@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import os
 import CollieCore
 import CollieProtocol
 
@@ -33,6 +34,19 @@ enum MemoryRecall {
     /// What a memory is matched by (its path is a link, not words). Every word counts: `ftsTerms` stops at
     /// `MemoryIndex.maxTerms` (32), which would hide a long title's body, so the text goes in one token at a time.
     static func words(of r: MemoryRecord) -> Set<String> {
+        // Stemming every word of every memory dominated a recall (seconds at ~1 000 memories): keep each record's set
+        // until the record changes. ponytail: one global dictionary, never trimmed; a retired id costs a few KB.
+        let stamp = Stamp(updatedAt: r.updatedAt, bytes: r.body.utf8.count + r.title.utf8.count + r.subject.utf8.count + r.aliases.joined().utf8.count)
+        if let hit = cache.withLock({ $0[r.id] }), hit.stamp == stamp { return hit.words }
+        let w = computeWords(of: r)
+        cache.withLock { $0[r.id] = (stamp, w) }
+        return w
+    }
+
+    private struct Stamp: Equatable { var updatedAt: Date; var bytes: Int }
+    private static let cache = OSAllocatedUnfairLock<[UUID: (stamp: Stamp, words: Set<String>)]>(initialState: [:])
+
+    private static func computeWords(of r: MemoryRecord) -> Set<String> {
         let text = [r.subject, r.title, r.body, r.aliases.joined(separator: " ")].joined(separator: "\n")
         var out = Set<String>()
         for t in Set(text.split(whereSeparator: { !($0.isLetter || $0.isNumber || "_./-".contains($0)) })) {

@@ -83,6 +83,17 @@ final class CoreMLBackend: DenseBackend {
     init(model: sending MLModel) { self.model = Mutex(model) }
 
     func embed(ids: [Int32], mask: [Int32]) throws -> [Float] {
+        try model.withLock { model in
+            // the input is built inside the lock: a non-Sendable value made outside would tie the model to the caller
+            let input = try Self.input(ids: ids, mask: mask)
+            guard let out = try model.prediction(from: input).featureValue(for: "embedding")?.multiArrayValue else {
+                throw CocoaError(.coderValueNotFound)
+            }
+            return (0..<out.count).map { out[$0].floatValue }
+        }
+    }
+
+    private static func input(ids: [Int32], mask: [Int32]) throws -> MLDictionaryFeatureProvider {
         let shape = [1, NSNumber(value: ids.count)]
         let idsArray = try MLMultiArray(shape: shape, dataType: .int32)
         let maskArray = try MLMultiArray(shape: shape, dataType: .int32)
@@ -90,12 +101,6 @@ final class CoreMLBackend: DenseBackend {
             idsArray[i] = NSNumber(value: ids[i])
             maskArray[i] = NSNumber(value: mask[i])
         }
-        let input = try MLDictionaryFeatureProvider(dictionary: ["input_ids": idsArray, "attention_mask": maskArray])
-        return try model.withLock { model in
-            guard let out = try model.prediction(from: input).featureValue(for: "embedding")?.multiArrayValue else {
-                throw CocoaError(.coderValueNotFound)
-            }
-            return (0..<out.count).map { out[$0].floatValue }
-        }
+        return try MLDictionaryFeatureProvider(dictionary: ["input_ids": idsArray, "attention_mask": maskArray])
     }
 }

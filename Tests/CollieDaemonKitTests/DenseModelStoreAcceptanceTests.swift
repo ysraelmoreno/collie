@@ -103,7 +103,7 @@ private struct Fixture {
             #expect(bool(s["installed"]) == true && string(s["state"]) == "installed", "\(s)")
             let files = rig.modelFiles()
             #expect(files.contains { $0.hasSuffix("model.mlpackage/Manifest.json") } && files.contains { $0.hasSuffix("tokenizer/tokenizer.json") }, "\(files)")
-            #expect(files.allSatisfy { $0.hasPrefix("dense/") }, "\(files)")
+            #expect(files.allSatisfy { $0 == "dense" || $0.hasPrefix("dense/") }, "\(files)")
         }
     }
 

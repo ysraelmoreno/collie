@@ -37,7 +37,9 @@ let package = Package(
             .product(name: "GRPCNIOTransportHTTP2Posix", package: "grpc-swift-nio-transport"),
             .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
             .product(name: "SwiftProtobuf", package: "swift-protobuf"),
-        ], exclude: ["Proto/emulator_controller.proto"]),
+        ], exclude: ["Proto/emulator_controller.proto"],
+           // gRPC's C++ (BoringSSL): Xcode 26.6's release link leaves libc++ out unless it is named
+           linkerSettings: [.linkedLibrary("c++")]),
         .target(name: "CollieDaemonKit", dependencies: ["CollieProtocol", "CollieCore", "CollieTerminal", "CollieDevice", "CollieNetwork", "CollieEmulatorGrpc"]),
         .target(name: "CollieClient", dependencies: ["CollieCore", "CollieProtocol"]),
         .target(name: "CollieCanvas", dependencies: ["CollieCore"]),

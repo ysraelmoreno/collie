@@ -42,9 +42,10 @@ private struct Rig {
 
     /// Files under `<root>/models` (relative), to see that a refused install leaves nothing behind.
     func modelFiles() -> [String] {
-        let base = p.root.appendingPathComponent("models")
+        // Resolve links on both sides: the enumerator reports /private/var/... for a /var/... base.
+        let base = p.root.appendingPathComponent("models").resolvingSymlinksInPath()
         let e = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil)
-        return (e?.compactMap { ($0 as? URL)?.path.replacingOccurrences(of: base.path + "/", with: "") } ?? []).sorted()
+        return (e?.compactMap { ($0 as? URL)?.resolvingSymlinksInPath().path.replacingOccurrences(of: base.path + "/", with: "") } ?? []).sorted()
     }
 }
 

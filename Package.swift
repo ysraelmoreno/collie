@@ -20,6 +20,8 @@ let package = Package(
         .package(url: "https://github.com/grpc/grpc-swift-nio-transport", exact: "2.13.3"),
         .package(url: "https://github.com/grpc/grpc-swift-protobuf", exact: "2.5.0"),
         .package(url: "https://github.com/apple/swift-protobuf", exact: "1.42.1"),
+        // d2 (dense embedding): the model's tokenizer; product Tokenizers, linked by CollieDense only
+        .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.4.0"),
     ],
     targets: [
         .target(name: "CollieProtocol"),
@@ -38,7 +40,9 @@ let package = Package(
             .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
             .product(name: "SwiftProtobuf", package: "swift-protobuf"),
         ], exclude: ["Proto/emulator_controller.proto"]),
-        .target(name: "CollieDaemonKit", dependencies: ["CollieProtocol", "CollieCore", "CollieTerminal", "CollieDevice", "CollieNetwork", "CollieEmulatorGrpc"]),
+        // d2: the dense embedder (tokenizer + Core ML), free of Collie modules
+        .target(name: "CollieDense", dependencies: [.product(name: "Tokenizers", package: "swift-transformers")]),
+        .target(name: "CollieDaemonKit", dependencies: ["CollieProtocol", "CollieCore", "CollieTerminal", "CollieDevice", "CollieNetwork", "CollieEmulatorGrpc", "CollieDense"]),
         .target(name: "CollieClient", dependencies: ["CollieCore", "CollieProtocol"]),
         .target(name: "CollieCanvas", dependencies: ["CollieCore"]),
         .target(name: "CollieTheme", dependencies: ["CollieCore"]),
@@ -64,6 +68,7 @@ let package = Package(
                           // the framework sits in Contents/Frameworks (scripts/bundle-app.sh), the binary in Contents/MacOS
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .testTarget(name: "CollieThemeTests", dependencies: ["CollieTheme"]),
+        .testTarget(name: "CollieDenseTests", dependencies: ["CollieDense"]),
         .testTarget(name: "VizinhoKitTests", dependencies: ["VizinhoKit"]),
         .testTarget(name: "CollieAppTests", dependencies: ["CollieApp", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .testTarget(name: "CollieCanvasTests", dependencies: ["CollieCanvas"]),

@@ -60,6 +60,16 @@ import CollieProtocol
         #expect(await r.host.checks == 0)   // nothing was judged
     }
 
+    /// The agent being stopped is still in its turn: it is not "somebody else at work", its attempt is dropped.
+    @Test func theStoppedAgentItselfDoesNotKeepTheAttempt() async throws {
+        let clock = ManualClock()
+        let r = try await Self.hanging(grace: .seconds(3600), clock: clock); defer { r.cleanup() }
+        await r.host.setBusyAgent(Self.agent)
+        let before = try await Self.head(r.repo)
+        _ = await (try await Self.runAndStop(r, now: true)).value
+        try await Self.expectDropped(r, before: before)
+    }
+
     @Test func aPlainStopIsForcedPastItsGrace() async throws {
         let clock = ManualClock()
         let r = try await Self.hanging(grace: .seconds(300), clock: clock); defer { r.cleanup() }

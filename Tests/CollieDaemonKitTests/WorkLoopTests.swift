@@ -331,10 +331,18 @@ actor LoopFakeHost: LoopHost {
     /// M2.2b: called each time the loop asks about other terminals, before the answer (a test holds the wait here).
     var othersProbe: (@Sendable () async -> Void)?
     func setOthersProbe(_ p: @escaping @Sendable () async -> Void) { othersProbe = p }
+    /// The attempt's own agent in a turn: the real router sees it like any other terminal.
+    var busyAgent: String?
+    func setBusyAgent(_ n: String?) { busyAgent = n }
     func othersWorking() async -> String? {
         await othersProbe?()
+        if let busyAgent { return busyAgent }
         if let r = liveReviewers.first { othersSawReviewer = true; return busyOther ?? names[r] }
         return busyOther
+    }
+    func othersWorking(but agent: UUID?) async -> String? {
+        if let agent, names[agent] == busyAgent { return busyOther }
+        return await othersWorking()
     }
     /// M3b.2: the starter in a turn (only `anyoneWorking` counts it).
     var busyStarter: String?

@@ -30,6 +30,8 @@ protocol LoopHost: Sendable {
     /// M3b.2: any terminal of the paddock in a turn in this tree, the starter included: its name. What the integrator
     /// asks before it throws anything away (in a parallel loop the starter is free to edit the paddock's worktree).
     func anyoneWorking() async -> String?
+    /// `othersWorking` not counting `agent`: the attempt being stopped is still in its turn and is nobody else.
+    func othersWorking(but agent: UUID?) async -> String?
     /// The starter (the Shepherd the loop summons as) still exists.
     func starterAlive() async -> Bool
     func git(_ args: [String], in dir: URL) async throws(ProtocolError) -> ProcessResult
@@ -115,6 +117,10 @@ protocol LoopHost: Sendable {
     /// C3b: the paddock's base branch's commit, read now (what the land merges into). nil: the host knows no base (the
     /// tests' fakes, a folder paddock); a throw: git could not say (the land stops, fail closed).
     func baseHead() async throws(ProtocolError) -> String?
+}
+
+extension LoopHost {
+    func othersWorking(but agent: UUID?) async -> String? { await othersWorking() }
 }
 
 extension LoopHost {
@@ -485,7 +491,7 @@ actor WorkLoop {
             // C5a: a forced stop drops the attempt at its next event, whatever it was (an agent just summoned goes too)
             if forcing.contains(w.id), let h = happened, h != .cancelled {
                 if case .summoned(let agent) = h { await host.dismiss(agent) }
-                happened = .stopForced(others: await host.othersWorking())
+                happened = .stopForced(others: await host.othersWorking(but: state.agent))
             }
             guard let happened else { continue }
             let (next, more) = AttemptMachine.reduce(state, happened)

@@ -64,14 +64,14 @@ public enum HarnessHook {
     }
 
     /// hb6 m1: how the PreToolUse hook is launched, from the harness read at launch. 65 s when a `deny` rule can `ask`
-    /// (the card waits `askSeconds`), else 5 s. `failClosed` when a `block` rule is loaded: any harness, since the built-in
+    /// (the card waits `askSeconds`), else 20 s (a loaded machine answers late, and a late answer is a refusal). `failClosed` when a `block` rule is loaded: any harness, since the built-in
     /// rules are `block`; then a daemon that does not answer in time is a refusal, never a silent allow.
     public struct PretoolPolicy: Sendable, Equatable {
         public var ask: Bool, failClosed: Bool
         public init(ask: Bool = false, failClosed: Bool = false) { self.ask = ask; self.failClosed = failClosed }
         public init(_ h: HarnessConfig?) { self.init(ask: h?.deny.contains { $0.mode == .ask } ?? false, failClosed: h != nil) }
         /// The agent's timeout for the hook, in seconds.
-        public var timeout: Int { ask ? askSeconds + 5 : 5 }
+        public var timeout: Int { ask ? askSeconds + 5 : 20 }
         /// The hook's own wait for the daemon: under the agent's timeout, so the hook answers before it is killed.
         public var clientTimeout: Int { timeout - 2 }
         /// After `hook <sub>`; none for the default (no harness at launch).

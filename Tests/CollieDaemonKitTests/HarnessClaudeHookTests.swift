@@ -263,7 +263,7 @@ private func isDeny(_ r: HarnessHook.Reply, _ text: String) -> Bool { if case .d
         let pre = try #require(((o["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]])?.first)
         #expect(pre["matcher"] as? String == "Bash|Edit|Write|MultiEdit|NotebookEdit")   // hb6 m5
         let h = try #require((pre["hooks"] as? [[String: Any]])?.first)
-        #expect((h["command"] as? String)?.hasSuffix("hook claude-pretool") == true && h["timeout"] as? Int == 5)
+        #expect((h["command"] as? String)?.hasSuffix("hook claude-pretool") == true && h["timeout"] as? Int == 20)
     }
 }
 

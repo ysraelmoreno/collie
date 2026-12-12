@@ -47,7 +47,7 @@ private actor Runs {
 @Suite struct HarnessMinorsTests {
     // MARK: m1
 
-    @Test func pretoolTimeoutIs65WithAnAskRuleAnd5Otherwise() throws {
+    @Test func pretoolTimeoutIs65WithAnAskRuleAnd20Otherwise() throws {
         let dir = try tempDir()
         defer { remove(dir) }
         let rec = TerminalRecord(id: UUID(), name: "A", preset: .claude, command: nil, cwd: "/tmp", isShepherd: false)
@@ -62,12 +62,12 @@ private actor Runs {
         #expect(ask["timeout"] as? Int == 65)
         #expect(ask["command"] as? String == "'/opt/collie' hook claude-pretool --timeout 63 --fail-closed")
         var soft = try #require(h); soft.deny = soft.deny.filter { $0.mode != .ask }
-        #expect(try pre(HarnessHook.PretoolPolicy(soft))["timeout"] as? Int == 5)
+        #expect(try pre(HarnessHook.PretoolPolicy(soft))["timeout"] as? Int == 20)   // 3 s of wait was refusing tool calls on a loaded machine
         #expect(try pre(HarnessHook.PretoolPolicy())["command"] as? String == "'/opt/collie' hook claude-pretool")
         // the hook reads its wait back from argv
         let o = HarnessHook.PretoolPolicy.parse(["claude-pretool", "--timeout", "63", "--fail-closed"])
         #expect(o.timeout == 63 && o.failClosed)
-        #expect(HarnessHook.PretoolPolicy.parse(["claude-pretool"]) == (3, false))
+        #expect(HarnessHook.PretoolPolicy.parse(["claude-pretool"]) == (18, false))
     }
 
     @Test func cursorPretoolTimeoutIs65WithAnAskRule() throws {

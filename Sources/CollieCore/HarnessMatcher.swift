@@ -256,6 +256,14 @@ public enum HarnessMatcher {
             || l.hasPrefix("core.checkstat") || l.hasPrefix("core.trustctime")   // hc13: `git status` trusting `stat` hides edits
     }
 
+    /// `git config [scope] --get …` / `get …` / `<key>` alone: nothing is written. The read word must come first:
+    /// `git config <key> list` writes the value "list".
+    static func readsOneKey(_ args: [String]) -> Bool {
+        let rest = args.drop { ["--local", "--global", "--system", "--worktree", "--show-origin", "--show-scope"].contains($0) }
+        guard let first = rest.first else { return false }
+        return readOnlyConfig.contains(first) || (rest.count == 1 && !first.hasPrefix("-"))
+    }
+
     /// `git config` reads that may name an alias without defining one.
     static let readOnlyConfig: Set<String> = ["--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get", "list"]
     static func aliasOrNoVerify(_ s: String) -> Bool {
@@ -395,7 +403,7 @@ public enum HarnessMatcher {
         }
         if g.dirOptions { out.append(.gitEnvironment) }
         if g.configKeys.contains(where: hooksKey) { out.append(.hooksPathOption) }
-        if g.sub == "config", g.args.contains(where: { hooksKey($0.text) }) { out.append(.hooksPathConfig) }
+        if g.sub == "config", g.args.contains(where: { hooksKey($0.text) }), c.openArgs || !readsOneKey(g.args.map(\.text)) { out.append(.hooksPathConfig) }
         if g.configKeys.contains(where: aliasOrNoVerify) { out.append(.gitAlias) }
         if g.sub == "config", !g.args.contains(where: { readOnlyConfig.contains($0.text) }),
            g.args.contains(where: { aliasOrNoVerify($0.text) }) { out.append(.gitAlias) }

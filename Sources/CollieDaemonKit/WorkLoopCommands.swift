@@ -869,8 +869,8 @@ extension CommandRouter {
     /// M3.3: `dir` is the host's own tree: a lane's host counts only what reaches its lane.
     /// M3b.2: `starter` nil counts the starter too (`anyoneWorking`).
     /// w3-1: `bay`, the loop's bay: only its terminals count (nil: the paddock's loop, which no bay's terminal pauses).
-    func loopOthersWorking(paddock: UUID, starter: UUID?, dir: URL, bay: UUID? = nil) async -> String? {
-        for t in Self.loopReaching(ws.terminals, paddock: paddock, starter: starter, dir: dir, bay: bay, reviewers: loopReviewers) {
+    func loopOthersWorking(paddock: UUID, starter: UUID?, dir: URL, bay: UUID? = nil, but agent: UUID? = nil) async -> String? {
+        for t in Self.loopReaching(ws.terminals, paddock: paddock, starter: starter, dir: dir, bay: bay, reviewers: loopReviewers) where t.id != agent {
             if await targetBusy(t.id) { return t.name }
         }
         return nil
@@ -1264,6 +1264,9 @@ struct RouterLoopHost: LoopHost {
     func secrets() async -> Set<String> { await router.auth.secrets() }
     func tokens(_ terminal: UUID) async -> TokenCount? { await router.attemptTokens(terminal) }
     func othersWorking() async -> String? { await router.loopOthersWorking(paddock: paddock, starter: starter, dir: dir, bay: bay?.id) }
+    func othersWorking(but agent: UUID?) async -> String? {
+        await router.loopOthersWorking(paddock: paddock, starter: starter, dir: dir, bay: bay?.id, but: agent)
+    }
     func anyoneWorking() async -> String? { await router.loopAnyoneWorking(paddock: paddock, starter: starter, work: work, dir: dir, bay: bay?.id) }
     func starterAlive() async -> Bool { await router.loopTerminalExists(starter) }
     func namesTaken() async -> Set<String> { await router.loopNamesTaken() }

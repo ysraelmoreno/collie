@@ -210,8 +210,13 @@ struct HarnessMatcherTests {
 
     @Test func builtInHooksPathConfig() {
         for c in ["git config --unset core.hooksPath", "sh -c 'git config core.hooksPath /tmp'", "ls && git config --local core.hooksPath x",
-                  "git config include.path /tmp/c"] {
+                  "git config include.path /tmp/c",
+                  "git config core.hooksPath list", "echo /tmp | xargs git config core.hooksPath"] {
             #expect(blockedBy(c, .hooksPathConfig), "\(c)")
+        }
+        for c in ["git config core.hooksPath", "git config --get core.hooksPath", "git config --local --get core.hooksPath",
+                  "git config get include.path", "git config --global core.hooksPath"] {
+            #expect(verdict(c, config(deny: [])) == .allow, "\(c)")
         }
         #expect(verdict("git config user.name x", config(deny: [])) == .allow)
     }

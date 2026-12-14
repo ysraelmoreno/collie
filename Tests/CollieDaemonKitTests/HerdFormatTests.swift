@@ -141,6 +141,14 @@ private func rejects(_ p: Herd, _ reason: String) {
         #expect(base().context == nil && base().terminals[0].context == nil)
     }
 
+    @Test func contextHasTheLimitsOfRules() throws {
+        try HerdFormat.validate(base { $0.context = "a\n\tb"; $0.terminals[0].context = String(repeating: "a", count: RulesComposer.limit) })
+        for text in ["a\u{202E}b", "a\u{1B}b", String(repeating: "a", count: RulesComposer.limit + 1)] {
+            #expect(throws: ProtocolError.self) { try HerdFormat.validate(base { $0.context = text }) }
+            #expect(throws: ProtocolError.self) { try HerdFormat.validate(base { $0.terminals[0].context = text }) }
+        }
+    }
+
     @Test func memberNames() {
         #expect(HerdFormat.memberName(apply: "Feature X", key: "backend") == "feature-x-backend")
         #expect(HerdFormat.memberName(apply: "Ação ç", key: "a") == "acao-c-a")

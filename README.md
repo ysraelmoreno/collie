@@ -19,8 +19,6 @@ SwiftUI/AppKit. Antes chamado Orq.
 macOS 15+, só Apple Silicon. Com o [Homebrew](https://brew.sh), pelo [tap do Collie](https://github.com/ysraelmoreno/homebrew-collie):
 
 ```sh
-brew tap ysraelmoreno/collie
-brew trust --cask ysraelmoreno/collie/collie
 brew install --cask ysraelmoreno/collie/collie
 ```
 

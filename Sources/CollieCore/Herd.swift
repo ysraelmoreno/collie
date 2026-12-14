@@ -17,10 +17,12 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
     public var frame: HerdFrame?
     /// Rules.md of this terminal (its own layer; the project's are not part of a herd). Applied as `rules/terminals/<id>.md`.
     public var rules: String?
+    /// What this terminal works on.
+    public var context: String?
     public init(key: String, preset: Preset, command: String? = nil, role: String? = nil, isShepherd: Bool = false, frame: HerdFrame? = nil,
-                rules: String? = nil) {
+                rules: String? = nil, context: String? = nil) {
         self.key = key; self.preset = preset; self.command = command; self.role = role; self.isShepherd = isShepherd; self.frame = frame
-        self.rules = rules
+        self.rules = rules; self.context = context
     }
     // Tolerant decode: unknown fields (cwd, env, ...) are ignored by Codable; optional ones default.
     private enum Legacy: String, CodingKey { case isMaestro }   // an .orqpartitura/.colliepartitura
@@ -32,6 +34,7 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
             ?? d.container(keyedBy: Legacy.self).decodeIfPresent(Bool.self, forKey: .isMaestro) ?? false
         frame = try c.decodeIfPresent(HerdFrame.self, forKey: .frame)
         rules = try c.decodeIfPresent(String.self, forKey: .rules)
+        context = try c.decodeIfPresent(String.self, forKey: .context)
     }
 }
 
@@ -64,15 +67,19 @@ public struct Herd: Codable, Sendable, Equatable {
     public var terminals: [HerdTerminal]
     public var panels: [HerdPanel]
     public var leashes: [[String]]
+    /// What every terminal of the herd works on.
+    public var context: String?
     public var builtIn: Bool = false   // not serialized
 
-    enum CodingKeys: String, CodingKey { case format, id, name, summary, wantsPaddock, folder, terminals, panels, leashes }
+    enum CodingKeys: String, CodingKey { case format, id, name, summary, wantsPaddock, folder, terminals, panels, leashes, context }
     private enum Legacy: String, CodingKey { case wantsFloor, cords }   // an .orqpartitura/.colliepartitura
 
     public init(id: String, name: String, summary: String = "", wantsPaddock: Bool = false, terminals: [HerdTerminal],
-                panels: [HerdPanel] = [], leashes: [[String]] = [], builtIn: Bool = false, folder: String? = nil) {
+                panels: [HerdPanel] = [], leashes: [[String]] = [], builtIn: Bool = false, folder: String? = nil,
+                context: String? = nil) {
         self.id = id; self.name = name; self.summary = summary; self.wantsPaddock = wantsPaddock; self.folder = folder
         self.terminals = terminals; self.panels = panels; self.leashes = leashes; self.builtIn = builtIn
+        self.context = context
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -82,6 +89,7 @@ public struct Herd: Codable, Sendable, Equatable {
         let l = try d.container(keyedBy: Legacy.self)
         wantsPaddock = try c.decodeIfPresent(Bool.self, forKey: .wantsPaddock) ?? l.decodeIfPresent(Bool.self, forKey: .wantsFloor) ?? false
         folder = try c.decodeIfPresent(String.self, forKey: .folder)
+        context = try c.decodeIfPresent(String.self, forKey: .context)
         terminals = try c.decodeIfPresent([HerdTerminal].self, forKey: .terminals) ?? []
         panels = try c.decodeIfPresent([HerdPanel].self, forKey: .panels) ?? []
         leashes = try c.decodeIfPresent([[String]].self, forKey: .leashes) ?? l.decodeIfPresent([[String]].self, forKey: .cords) ?? []
@@ -188,7 +196,6 @@ public enum HerdFormat {
             }
             guard frameOK(t.frame, terminal: true) else { throw bad("'\(t.key)': \(sizeText(terminal: true))") }
         }
-        guard p.terminals.filter(\.isShepherd).count <= 1 else { throw bad(tr("no máximo um terminal Pastor", "at most one Shepherd terminal")) }
         var panelKeys = Set<String>()
         for a in p.panels {
             guard isKey(a.key, max: 24) else { throw bad(tr("chave inválida '\(a.key)'", "invalid key '\(a.key)'")) }
@@ -338,13 +345,17 @@ extension HerdFrame {
 }
 
 extension Herd {
-    /// Items without a frame get 640×400 cells in a row under the framed ones (from x 0), so every created node has a place.
+    /// Items without a frame get 640×400 cells under the framed ones (from x 0), so every created node has a place:
+    /// Shepherds on top, then the rest in document order, rows of up to 4.
     public var withGridFrames: Herd {
         var p = self
         let framed = (terminals.compactMap(\.frame) + panels.compactMap(\.frame))
-        let y = framed.map { $0.y + $0.h }.max().map { $0 + 40 } ?? 0
+        var y = framed.map { $0.y + $0.h }.max().map { $0 + 40 } ?? 0
         var i = 0
-        func next() -> HerdFrame { defer { i += 1 }; return HerdFrame(x: Double(i) * 680, y: y, w: 640, h: 400) }
+        func newRow() { if i > 0 { i = 0; y += 440 } }
+        func next() -> HerdFrame { if i == 4 { newRow() }; defer { i += 1 }; return HerdFrame(x: Double(i) * 680, y: y, w: 640, h: 400) }
+        for k in p.terminals.indices where p.terminals[k].frame == nil && p.terminals[k].isShepherd { p.terminals[k].frame = next() }
+        newRow()
         for k in p.terminals.indices where p.terminals[k].frame == nil { p.terminals[k].frame = next() }
         for k in p.panels.indices where p.panels[k].frame == nil { p.panels[k].frame = next() }
         return p

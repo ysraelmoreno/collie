@@ -4,7 +4,8 @@ import CollieProtocol
 
 /// `herd.apply`: all or nothing. Every step that succeeds goes into the journal; any failure undoes the journal
 /// backwards, removing only what this application created. Applied by a Shepherd it grants no new power: the
-/// herd's Shepherd is the applier, everything it creates is leashed to it, paddocks and panels follow their v1 rules.
+/// herd's first Shepherd is the applier (any other is its sub-Shepherd), everything it creates is leashed to it,
+/// paddocks and panels follow their v1 rules.
 extension CommandRouter {
     // ponytail: the journal lives in memory; if the daemon dies mid-apply, what was created stays (README says so). A
     // journal on disk replayed at start-up if partial teams ever matter.
@@ -40,6 +41,10 @@ extension CommandRouter {
         case .string("false")?: wantsPaddock = false
         default: throw invalid("paddock deve ser true ou false")
         }
+        if wantsPaddock, caller?.summonedBy != nil {   // as `paddock.create`
+            throw ProtocolError(code: .notShepherd, message: tr("um sub-Pastor fica no cercado de quem o convocou: sem cercado novo (use --paddock false)",
+                                                                "a sub-Shepherd stays in its summoner's paddock: no paddock create (use --paddock false)"))
+        }
         // the paddock it is applied on: the app's (the one on screen), a Shepherd's own
         var onPaddock: Paddock?
         if let n = str(r, "onPaddock"), !n.isEmpty {
@@ -57,9 +62,21 @@ extension CommandRouter {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else { throw invalid(tr("pasta \(cwd) não existe", "folder \(cwd) does not exist")) }
 
-        // the applying Shepherd plays the herd's Shepherd: that terminal is not created
+        // the applying Shepherd plays the herd's first Shepherd: that terminal is not created
         let played = caller == nil ? nil : pt.terminals.first(where: \.isShepherd)?.key
         let made = pt.terminals.filter { $0.key != played }
+        // everything a Shepherd's apply creates it has summoned (the herd's other Shepherds are its sub-Shepherds): `summon`'s limits
+        if let me = caller {
+            if made.contains(where: \.isShepherd), summonDepth(of: me) + 1 > Self.subShepherdDepth {
+                throw invalid(tr("sub-Pastores vão só até a profundidade \(Self.subShepherdDepth) abaixo do Pastor do app ('\(me.name)' está na \(summonDepth(of: me)))",
+                                 "sub-Shepherds go at most depth \(Self.subShepherdDepth) below the app's Shepherd ('\(me.name)' is at depth \(summonDepth(of: me)))"))
+            }
+            let live = ws.terminals.filter { $0.summonedBy == me.id }.count
+            if me.summonedBy != nil, live + made.count > Self.subShepherdCeiling {
+                throw invalid(tr("um sub-Pastor mantém no máximo \(Self.subShepherdCeiling) terminais ('\(me.name)' tem \(live) e o rebanho criaria \(made.count)): dispense um antes",
+                                 "a sub-Shepherd keeps at most \(Self.subShepherdCeiling) terminals ('\(me.name)' has \(live) and the herd would create \(made.count)): dismiss one first"))
+            }
+        }
         func member(_ key: String) -> String { HerdFormat.memberName(apply: applyName, key: key) }
         func taken(_ n: String) -> Bool {
             ws.terminals.contains { $0.name.caseInsensitiveCompare(n) == .orderedSame } || panel(named: n) != nil
@@ -140,6 +157,10 @@ extension CommandRouter {
             let all = warnings + undo
             throw ProtocolError(code: e.code, message: e.message + (all.isEmpty ? "" : " (" + all.joined(separator: "; ") + ")"))
         }
+        if let played, let me = caller {   // only of a herd that was applied
+            warnings.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
+                               "\(played) is \(me.name) itself: it got no rules, context or prompt"))
+        }
 
         // one lot for the herd: its terminals, and the applying Shepherd when it is in no lot yet (join would move it)
         let base = String((j.paddock?.name ?? applyName).prefix(64))
@@ -197,8 +218,9 @@ extension CommandRouter {
         } ?? ProjectRoot.resolve(cwd: at, paddock: fl, home: sandboxHomeDir)
         for t in made {
             try Task.checkCancellation()
-            let rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
+            var rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
                                      isShepherd: t.isShepherd, paddockId: j.paddock?.id ?? base, projectRoot: root.path)
+            rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
             _ = try await launch(rec)
@@ -274,7 +296,9 @@ extension CommandRouter {
         // through the normal remove: the work registry closes their works as "removed"; one never launched has nothing to remove
         var stillRunning = false
         for (_, t) in j.terminals.reversed() where ws.terminals.contains(where: { $0.id == t.id }) {
-            do { try await remove(t) } catch { stillRunning = true; warnings.append(tr("terminal \(t.name) não foi removido", "terminal \(t.name) was not removed")) }
+            for x in summonedTree(of: t.id) + [t] {   // what it summoned meanwhile goes first, as `dismiss`
+                do { try await remove(x) } catch { stillRunning = true; warnings.append(tr("terminal \(x.name) não foi removido", "terminal \(x.name) was not removed")) }
+            }
         }
         // ponytail: a design file is never deleted (panel.close keeps them too); the user is told it stays
         for name in j.designFiles { warnings.append(tr("arquivo de design \(name) mantido", "design file \(name) kept")) }

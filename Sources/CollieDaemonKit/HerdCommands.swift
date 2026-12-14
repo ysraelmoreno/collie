@@ -10,6 +10,7 @@ extension Herd {
                 var o: [String: JSONValue] = ["key": .string(t.key), "preset": .string(t.preset.rawValue), "isShepherd": .bool(t.isShepherd)]
                 if let c = t.command { o["command"] = .string(c) }
                 if let r = t.role { o["role"] = .string(r) }
+                if let r = t.rules { o["rules"] = .string(r) }
                 return .object(o)
             }),
             "panels": .array(panels.map { .object(["key": .string($0.key), "pluginId": .string($0.pluginId), "state": .object($0.state)]) }),

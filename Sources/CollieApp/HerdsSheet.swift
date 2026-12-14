@@ -172,7 +172,7 @@ struct HerdsSheet: View {
 
     private func trust(_ pv: HerdPreview) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tr("Arquivo importado: confira cada comando e cada prompt. Importar só guarda o rebanho; nada é criado até você aplicar.", "Imported file: check every command and every prompt. Importing only saves the herd; nothing is created until you apply it."))
+            Text(tr("Arquivo importado: confira cada comando, cada prompt e cada regra. Importar só guarda o rebanho; nada é criado até você aplicar.", "Imported file: check every command, every prompt and every rule. Importing only saves the herd; nothing is created until you apply it."))
                 .font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
             HStack(spacing: 8) {
@@ -214,8 +214,8 @@ struct HerdPreviewScroll: View {
     }
 }
 
-/// Everything a herd creates: first, set apart, each command that will run and each prompt that will be sent,
-/// verbatim; then terminals (preset, Shepherd), panels with their full state, leashes, the paddock.
+/// Everything a herd creates: first, set apart, each command that will run, each prompt that will be sent and each
+/// terminal's rules, verbatim; then terminals (preset, Shepherd), panels with their full state, leashes, the paddock.
 struct HerdPreviewList: View {
     let preview: HerdPreview
 
@@ -228,6 +228,9 @@ struct HerdPreviewList: View {
             }
             if !preview.prompts.isEmpty {
                 verbatim(tr("Prompts que serão enviados", "Prompts that will be sent"), preview.prompts.map { ($0.key, $0.role) }, tone: .collieBorder)
+            }
+            if !preview.rules.isEmpty {
+                verbatim(tr("Regras de cada terminal", "Each terminal's rules"), preview.rules.map { ($0.key, $0.text) }, tone: .collieAttention)
             }
             group(tr("Terminais (\(p.terminals.count))", "Terminals (\(p.terminals.count))")) {
                 ForEach(p.terminals, id: \.key) { t in

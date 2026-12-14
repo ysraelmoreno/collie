@@ -1297,7 +1297,10 @@ Um rebanho é uma equipe pronta: terminais (com preset, papel/prompt inicial e p
   prévia: se o rebanho mudou desde então, o daemon recusa.
 - **Pastor:** `collie herd list`; `collie herd apply <id> --name <nome> [--paddock true|false]` (tudo que cria fica
   ligado por guia ao Pastor, com as regras de `paddock create` e `panel open`); `collie herd save <nome> --terminals a,b,c
-  [--panels …]`. Remover, importar e exportar são só do app.
+  [--panels …]`. Remover, importar e exportar são só do app. O Pastor que aplica faz o papel do primeiro Pastor do rebanho;
+  os demais viram sub-Pastores dele, e tudo que o apply cria conta como convocado por ele. O apply é recusado, antes de criar
+  qualquer coisa, se passar da profundidade de sub-Pastor ou, quando quem aplica é um sub-Pastor, do teto de 6 terminais; um
+  sub-Pastor também não cria cercado (use `--paddock false`).
 - **Backup:** os rebanhos salvos (`<raiz>/herds/`) entram no backup dos dados (veja abaixo).
 
 ## Notas

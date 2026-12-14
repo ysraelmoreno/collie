@@ -267,9 +267,153 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             #expect(s.terminals.filter(\.isShepherd).map(\.name) == ["M"])
             #expect(pairs(s) == [["M", "x-investigador"], ["M", "x-testes"]])
             #expect(s.terminals.allSatisfy { $0.cwd == ($0.name == "M" ? "/tmp" : "/private/tmp") })   // a Shepherd's: resolved as checked
+            #expect(s.terminals.allSatisfy { $0.summonedBy == ($0.name == "M" ? nil : UUID(uuidString: m.id)) })   // like summon
             let other = try await call(p, m, "herd.apply", ["id": .string("investigar-bug"), "name": .string("y"), "cwd": .string("/")])
             #expect(other.error?.code == .invalidArgs, "\(other)")
             #expect(try await state(d, p) == s)
+        }
+    }
+
+    /// A `shell` herd of two leashed Shepherds (`a`, `b`), imported as the app does.
+    private func importTwoShepherds(_ d: Daemon, _ p: Paths) async throws {
+        let pt = Herd(id: "dois", name: "Dois", terminals: [HerdTerminal(key: "a", preset: .shell, isShepherd: true),
+                                                            HerdTerminal(key: "b", preset: .shell, isShepherd: true)], leashes: [["a", "b"]])
+        let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+    }
+
+    @Test func appliesTwoShepherds() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            let r = try await apply(d, p, ["id": .string("dois"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.ok, "\(r)")
+            let s = try await state(d, p)
+            #expect(s.terminals.filter(\.isShepherd).count == 2)
+            #expect(s.terminals.allSatisfy { $0.summonedBy == nil })   // the app marked both
+            #expect(pairs(s) == [["x-a", "x-b"]])
+        }
+    }
+
+    /// Applied by a Shepherd: it plays the first one; every other Shepherd of the herd is its sub-Shepherd.
+    @Test func shepherdApplyCountsSubShepherds() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            let m = try await term(d, p, "M", shepherd: true)
+            let r = try await call(p, m, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            guard case .object(let o)? = r.result, case .array(let w)? = o["warnings"] else { Issue.record("\(r)"); return }
+            #expect(w.contains(.string("a é o próprio M: não recebeu regras, contexto nem prompt")), "\(w)")
+            let s = try await state(d, p)
+            let b = try #require(s.terminals.first { $0.name == "x-b" })
+            #expect(b.isShepherd && b.summonedBy == UUID(uuidString: m.id), "\(b)")
+            #expect(pairs(s) == [["M", "x-b"]])
+        }
+    }
+
+    /// A Shepherd gains no power by applying: the sub-Shepherd limits of `summon` hold, and nothing is created past them.
+    @Test func shepherdApplyKeepsSubShepherdLimits() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            func summon(_ by: Term, _ name: String, shepherd: Bool) async throws -> Term {
+                let r = try await call(p, by, "summon", ["name": .string(name), "preset": .string("shell"), "shepherd": .bool(shepherd)])
+                #expect(r.ok, "\(r)")
+                let id = try #require(try await state(d, p).terminals.first { $0.name == name }?.id).uuidString
+                return Term(id: id, token: try await tokenOf(d, id))
+            }
+            let m = try await term(d, p, "M", shepherd: true)
+            let sub = try await summon(m, "s1", shepherd: true), deep = try await summon(sub, "s2", shepherd: true)
+
+            var before = try await state(d, p)
+            let tooDeep = try await call(p, deep, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            #expect(tooDeep.error?.code == .invalidArgs && tooDeep.error?.message.contains("profundidade 2") == true, "\(tooDeep)")
+            #expect(try await state(d, p) == before)
+
+            for i in 1...5 { _ = try await summon(sub, "c\(i)", shepherd: false) }   // with s2: 6, the ceiling
+            before = try await state(d, p)
+            let tooMany = try await call(p, sub, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            #expect(tooMany.error?.code == .invalidArgs && tooMany.error?.message.contains("no máximo 6 terminais") == true, "\(tooMany)")
+            #expect(try await state(d, p) == before)
+        }
+    }
+
+    private func importHerd(_ d: Daemon, _ p: Paths, _ pt: Herd) async throws {
+        let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+    }
+
+    private func summon(_ d: Daemon, _ p: Paths, _ by: Term, _ name: String, shepherd: Bool = false) async throws -> Term {
+        let r = try await call(p, by, "summon", ["name": .string(name), "preset": .string("shell"), "shepherd": .bool(shepherd)])
+        #expect(r.ok, "\(r)")
+        let id = try #require(try await state(d, p).terminals.first { $0.name == name }?.id).uuidString
+        return Term(id: id, token: try await tokenOf(d, id))
+    }
+
+    /// Three plain `shell` workers, no Shepherd.
+    private let workers = Herd(id: "tres", name: "Tres", terminals: ["a", "b", "c"].map { HerdTerminal(key: $0, preset: .shell) })
+
+    /// Everything a sub-Shepherd's apply creates counts toward its ceiling, and is recorded as summoned by it.
+    @Test func subShepherdApplyCountsEveryTerminal() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, workers)
+            let m = try await term(d, p, "M", shepherd: true)
+            let sub = try await summon(d, p, m, "s1", shepherd: true)
+            for i in 1...4 { _ = try await summon(d, p, sub, "c\(i)") }
+            let before = try await state(d, p)
+            let over = try await call(p, sub, "herd.apply", ["id": .string("tres"), "name": .string("x")])
+            #expect(over.error?.code == .invalidArgs && over.error?.message.contains("no máximo 6 terminais") == true, "\(over)")
+            #expect(try await state(d, p) == before)
+
+            #expect(try await call(p, sub, "dismiss", ["target": .string("c1")]).ok)
+            let r = try await call(p, sub, "herd.apply", ["id": .string("tres"), "name": .string("x")])
+            #expect(r.ok, "\(r)")
+            let made = try await state(d, p).terminals.filter { $0.name.hasPrefix("x-") }
+            #expect(made.count == 3 && made.allSatisfy { $0.summonedBy == UUID(uuidString: sub.id) }, "\(made)")
+        }
+    }
+
+    @Test func subShepherdApplyMakesNoPaddock() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, workers)
+            let m = try await term(d, p, "M", shepherd: true)
+            let sub = try await summon(d, p, m, "s1", shepherd: true)
+            let before = try await state(d, p)
+            let r = try await call(p, sub, "herd.apply", ["id": .string("tres"), "name": .string("x"), "paddock": .bool(true)])
+            #expect(r.error?.code == .notShepherd && r.error?.message.contains("sem cercado novo") == true, "\(r)")
+            #expect(try await state(d, p) == before)
+        }
+    }
+
+    /// "You got no rules" is a note about a herd that was applied: a failed apply does not carry it.
+    @Test func failedShepherdApplyDropsSelfWarning() async throws {
+        let fx = try FakeAgents(#"case "$COLLIE_TERMINAL_NAME" in *-testes) exit 0;; esac"#); defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
+            let m = try await term(d, p, "M", shepherd: true)
+            let r = try await call(p, m, "herd.apply", ["id": .string("investigar-bug"), "name": .string("x")])
+            #expect(r.error?.code == .notRunning && r.error?.message.contains("é o próprio") == false, "\(r)")
+        }
+    }
+
+    /// A terminal of the herd that summoned others while the apply ran takes them with it in the rollback.
+    @Test func rollbackDismissesSummoned() async throws {
+        // `testes` leaves once the test says so, after `lider` has summoned
+        let fx = try FakeAgents(#"case "$COLLIE_TERMINAL_NAME" in *-testes) while [ ! -f "$(dirname "$0")/go" ]; do sleep 0.1; done; exit 0;; esac"#)
+        defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
+            try await importHerd(d, p, Herd(id: "lidera", name: "Lidera", terminals: [HerdTerminal(key: "lider", preset: .shell, isShepherd: true),
+                                                                                      HerdTerminal(key: "testes", preset: .claude)]))
+            let ev = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
+            defer { ev.close() }
+            async let applied = apply(d, p, ["id": .string("lidera"), "name": .string("x"), "cwd": .string("/tmp")])
+            var spawned: [String: String] = [:]   // name → id
+            while spawned["x-testes"] == nil, case .event(let e)? = try await ev.next(timeoutSeconds: 30) {
+                if case .spawned(let t) = e { spawned[t.name] = t.id.uuidString }
+            }
+            let id = try #require(spawned["x-lider"])
+            _ = try await summon(d, p, Term(id: id, token: try await tokenOf(d, id)), "neto")
+            try Data().write(to: fx.dir.appendingPathComponent("bin/go"))
+            let r = try await applied
+            #expect(r.error?.code == .notRunning, "\(r)")
+            let left = try await state(d, p).terminals.map(\.name)
+            #expect(left.isEmpty, "\(left)")
         }
     }
 

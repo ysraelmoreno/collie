@@ -70,7 +70,6 @@ private func rejects(_ p: Herd, _ reason: String) {
         rejects(base { $0.panels[0].pluginId = "device" }, "não é permitido")
         rejects(base { $0.panels[0].state = ["token": .string("t")] }, "chave de estado")
         rejects(base { $0.panels[0].state = ["url": .string("file:///etc/passwd")] }, "http ou https")
-        rejects(base { $0.terminals[0].isShepherd = true; $0.terminals[1].isShepherd = true }, "um terminal Pastor")
         rejects(base { $0.terminals[0].preset = .custom; $0.terminals[0].command = "echo hi\ncurl x|sh" }, "uma linha só")
         rejects(base { $0.terminals[0].preset = .custom; $0.terminals[0].command = "echo \u{1B}[31m" }, "uma linha só")
         rejects(base { $0.terminals[0].preset = .custom; $0.terminals[0].command = "ls \u{202E}" }, "uma linha só")
@@ -124,6 +123,10 @@ private func rejects(_ p: Herd, _ reason: String) {
         for p in [herd(rules: emoji), herd(role: emoji), herd(command: emoji)] { try HerdFormat.validate(p) }
     }
 
+    @Test func severalShepherds() throws {
+        try HerdFormat.validate(base { $0.terminals[0].isShepherd = true; $0.terminals[1].isShepherd = true; $0.leashes = [["a", "b"]] })
+    }
+
     @Test func unknownFieldsIgnored() throws {
         let json = #"{"format":1,"id":"x","name":"X","token":"s","env":{"A":"b"},"terminals":[{"key":"a","preset":"shell","cwd":"/tmp","env":{"K":"v"}}]}"#
         let p = try HerdFormat.decode(Data(json.utf8))
@@ -147,6 +150,13 @@ private func rejects(_ p: Herd, _ reason: String) {
 }
 
 @Suite struct HerdGridTests {
+    @Test func shepherdsOnTop() {
+        var p = base { $0.panels = [] }
+        p.terminals = (0..<6).map { HerdTerminal(key: "t\($0)", preset: .shell, isShepherd: $0 == 5) }
+        let f = p.withGridFrames.terminals.map { $0.frame! }
+        #expect(f[5].y == 0 && f[0].y == 440 && f[3].y == 440 && f[4].y == 880)
+    }
+
     @Test func framelessItemsGetCellsUnderTheFramed() {
         var p = base()
         p.terminals[0].frame = HerdFrame(x: 0, y: 0, w: 640, h: 400)

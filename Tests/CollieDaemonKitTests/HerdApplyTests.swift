@@ -570,6 +570,51 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
+    /// The herd's context, then the terminal's; a terminal spawned again in the same record starts without it.
+    @Test func contextReachesTheTerminal() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, Herd(id: "ctx", name: "Ctx", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL"))
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.ok, "\(r)")
+            let rec = try #require(try await state(d, p).terminals.first { $0.name == "x-a" })
+            let text = await d.router.composedRules(rec)
+            #expect(text?.contains("# Collie context\nGERAL\n\nMEU") == true, "\(String(describing: text))")
+
+            let ev = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
+            defer { ev.close() }
+            let c = try await StreamClient.open(Request(id: "k", token: d.adminToken, command: "ui.attach",
+                                                        args: ["terminal": .string(rec.id.uuidString)]), path: p.socket)
+            defer { c.close() }
+            try await c.send(.in(Data("exit\n".utf8)))
+            var exited = false
+            while !exited, case .event(let e)? = try await ev.next(timeoutSeconds: 30) { if case .exited(rec.id, _) = e { exited = true } }
+            let again = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
+                args: ["name": .string("x-a"), "preset": .string("shell"), "cwd": .string("/tmp")]), timeoutSeconds: 60)
+            #expect(again.ok, "\(again)")
+            let new = try #require(try await state(d, p).terminals.first { $0.name == "x-a" })
+            #expect(new.id == rec.id)
+            #expect(await d.router.composedRules(new) == nil)
+        }
+    }
+
+    /// Rules and context that would be cut at the launch are refused before anything is made.
+    @Test func overTheCapCreatesNothing() async throws {
+        try await withDaemon { d, p in
+            let half = String(repeating: "x", count: 8600)
+            try await importHerd(d, p, Herd(id: "big", name: "Big", terminals: [HerdTerminal(key: "a", preset: .shell, rules: half)], context: half))
+            let before = try await state(d, p)
+            let r = try await apply(d, p, ["id": .string("big"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.error?.code == .invalidArgs && r.error?.message.contains("passam de 16 KiB") == true, "\(r)")
+            #expect(try await state(d, p) == before)
+        }
+    }
+
+    @Test func savedPreviewCarriesContext() {
+        let preview = Herd(id: "x", name: "X", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL").preview
+        guard case .object(let o) = preview, case .array(let ts)? = o["terminals"], case .object(let t)? = ts.first else { Issue.record("\(preview)"); return }
+        #expect(o["context"] == .string("GERAL") && t["context"] == .string("MEU"))
+    }
+
     @Test func appliedEventCarriesFrames() async throws {
         let fx = try FakeAgents(); defer { fx.cleanup() }
         try await withDaemon(configure: fx.configure) { d, p in

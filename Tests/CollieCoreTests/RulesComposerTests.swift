@@ -41,6 +41,22 @@ import Foundation
         #expect(text.hasSuffix("# Collie rules: this terminal\nTERM\n") && text.contains("project line 0\n"))
         #expect(!text.contains("project line 1999"))
     }
+    @Test func contextComesLastAndIsCutLast() throws {
+        let (s, root, t, pad) = try setup(); defer { try? FileManager.default.removeItem(at: root) }
+        try s.write("P", to: s.paddockFile(pad)); try s.write("T", to: s.terminalFile(t.id)); try s.write("C", to: s.contextFile(t.id))
+        #expect(RulesComposer(store: s).compose(terminal: t, paddock: pad, projectRoot: nil)
+            == "# Collie rules: project\nP\n\n# Collie rules: this terminal\nT\n\n# Collie context\nC\n")
+        try s.write(String(repeating: "x\n", count: 9000), to: s.paddockFile(pad))
+        let r = RulesComposer(store: s).detailed(terminal: t, paddock: pad, projectRoot: nil)
+        #expect(r.truncated && r.text!.hasSuffix("# Collie context\nC\n"))
+        // given texts stand in for the files (a preflight, before anything is written), scrubbed alike
+        let given = RulesComposer(store: s).compose(terminal: t, paddock: nil, projectRoot: nil, own: "OWN", context: "K SECRET") {
+            $0.replacingOccurrences(of: "SECRET", with: "[x]")
+        }
+        #expect(given == "# Collie rules: this terminal\nOWN\n\n# Collie context\nK [x]\n")
+        s.removeTerminal(t.id)
+        #expect(s.read(s.terminalFile(t.id)).isEmpty && s.read(s.contextFile(t.id)).isEmpty)
+    }
     @Test func scrubsEachLayer() throws {
         let (s, root, t, pad) = try setup(); defer { try? FileManager.default.removeItem(at: root) }
         try s.write("token SECRET1", to: s.paddockFile(pad)); try s.write("again SECRET1", to: s.terminalFile(t.id))

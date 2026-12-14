@@ -172,7 +172,7 @@ struct HerdsSheet: View {
 
     private func trust(_ pv: HerdPreview) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tr("Arquivo importado: confira cada comando, cada prompt e cada regra. Importar só guarda o rebanho; nada é criado até você aplicar.", "Imported file: check every command, every prompt and every rule. Importing only saves the herd; nothing is created until you apply it."))
+            Text(tr("Arquivo importado: confira cada comando, cada prompt, cada regra e todo o contexto. Importar só guarda o rebanho; nada é criado até você aplicar.", "Imported file: check every command, every prompt, every rule and all the context. Importing only saves the herd; nothing is created until you apply it."))
                 .font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
             HStack(spacing: 8) {
@@ -214,8 +214,8 @@ struct HerdPreviewScroll: View {
     }
 }
 
-/// Everything a herd creates: first, set apart, each command that will run, each prompt that will be sent and each
-/// terminal's rules, verbatim; then terminals (preset, Shepherd), panels with their full state, leashes, the paddock.
+/// Everything a herd creates: first, set apart, each command that will run, each prompt that will be sent, each
+/// terminal's rules and the context, verbatim; then terminals (preset, Shepherd), panels with their full state, leashes, the paddock.
 struct HerdPreviewList: View {
     let preview: HerdPreview
 
@@ -231,6 +231,9 @@ struct HerdPreviewList: View {
             }
             if !preview.rules.isEmpty {
                 verbatim(tr("Regras de cada terminal", "Each terminal's rules"), preview.rules.map { ($0.key, $0.text) }, tone: .collieAttention)
+            }
+            if !preview.contexts.isEmpty {
+                verbatim(tr("Contexto inicial", "Initial context"), preview.contexts.map { ($0.key, $0.text) }, tone: .collieAttention)
             }
             group(tr("Terminais (\(p.terminals.count))", "Terminals (\(p.terminals.count))")) {
                 ForEach(p.terminals, id: \.key) { t in

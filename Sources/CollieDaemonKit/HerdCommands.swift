@@ -5,18 +5,21 @@ import CollieProtocol
 extension Herd {
     /// What applying it would create, for the confirmation: every terminal with its command and prompt, panels with state, leashes.
     var preview: JSONValue {
-        .object([
+        var out: [String: JSONValue] = [
             "terminals": .array(terminals.map { t in
                 var o: [String: JSONValue] = ["key": .string(t.key), "preset": .string(t.preset.rawValue), "isShepherd": .bool(t.isShepherd)]
                 if let c = t.command { o["command"] = .string(c) }
                 if let r = t.role { o["role"] = .string(r) }
                 if let r = t.rules { o["rules"] = .string(r) }
+                if let x = t.context { o["context"] = .string(x) }
                 return .object(o)
             }),
             "panels": .array(panels.map { .object(["key": .string($0.key), "pluginId": .string($0.pluginId), "state": .object($0.state)]) }),
             "leashes": .array(leashes.map { .array($0.map { .string($0) }) }),
             "wantsPaddock": .bool(wantsPaddock),
-        ])
+        ]
+        if let context { out["context"] = .string(context) }
+        return .object(out)
     }
 }
 

@@ -145,6 +145,21 @@ extension CommandRouter {
             }
         }
 
+        // rules or context the launch would cut are refused here, before anything is made
+        let secrets = await auth.secrets()
+        let pad = claimed == nil ? caller?.paddockId ?? onPaddock?.id : UUID()   // a new paddock has no rules of its own yet
+        let rulesRoot = Self.rulesRepoRoot(ProjectRoot.resolve(cwd: folder?.path ?? cwd, paddock: nil, home: sandboxHomeDir).path)
+        for t in made {
+            let context = Self.herdContext(pt, t)
+            guard t.rules != nil || !context.isEmpty else { continue }
+            let probe = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: cwd, isShepherd: t.isShepherd, paddockId: pad)
+            if RulesComposer(store: rulesStore).detailed(terminal: probe, paddock: pad, projectRoot: rulesRoot, own: t.rules ?? "", context: context,
+                                                         scrub: { LotBoards.scrub($0, secrets: secrets) }).truncated {
+                throw invalid(tr("'\(t.key)': regras e contexto, com as regras do projeto, passam de \(RulesComposer.limit / 1024) KiB",
+                                 "'\(t.key)': rules and context, with the project's rules, are over \(RulesComposer.limit / 1024) KiB"))
+            }
+        }
+
         var j = ApplyJournal()
         var warnings = notes
         do {
@@ -223,6 +238,7 @@ extension CommandRouter {
             rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
+            try? rulesStore.write(Self.herdContext(pt, t), to: rulesStore.contextFile(rec.id))   // "" writes nothing
             _ = try await launch(rec)
             try await ensurePaddock(of: rec)
         }
@@ -284,6 +300,11 @@ extension CommandRouter {
             catch where error == AskCoordinator.awaitingApproval(rec.name) { throw atApproval(rec) }
             catch { throw ProtocolError(code: error.code, message: tr("terminal \(rec.name): papel não entregue: \(error.message)", "terminal \(rec.name): role not delivered: \(error.message)")) }
         }
+    }
+
+    /// What `t` is told it works on: the herd's context, then its own; "" when neither.
+    private static func herdContext(_ pt: Herd, _ t: HerdTerminal) -> String {
+        [pt.context, t.context].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     /// Backwards: panels, then terminals (their leashes go with them; every leash made has a created end), then the paddock,

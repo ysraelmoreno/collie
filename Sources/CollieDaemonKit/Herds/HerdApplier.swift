@@ -41,6 +41,10 @@ extension CommandRouter {
         case .string("false")?: wantsPaddock = false
         default: throw invalid("paddock deve ser true ou false")
         }
+        if wantsPaddock, caller?.summonedBy != nil {   // as `paddock.create`
+            throw ProtocolError(code: .notShepherd, message: tr("um sub-Pastor fica no cercado de quem o convocou: sem cercado novo (use --paddock false)",
+                                                                "a sub-Shepherd stays in its summoner's paddock: no paddock create (use --paddock false)"))
+        }
         // the paddock it is applied on: the app's (the one on screen), a Shepherd's own
         var onPaddock: Paddock?
         if let n = str(r, "onPaddock"), !n.isEmpty {
@@ -61,17 +65,16 @@ extension CommandRouter {
         // the applying Shepherd plays the herd's first Shepherd: that terminal is not created
         let played = caller == nil ? nil : pt.terminals.first(where: \.isShepherd)?.key
         let made = pt.terminals.filter { $0.key != played }
-        // the herd's other Shepherds become the applier's sub-Shepherds, within `summon`'s limits
-        let subs = made.filter(\.isShepherd).count
-        if let me = caller, subs > 0 {
-            if summonDepth(of: me) + 1 > Self.subShepherdDepth {
+        // everything a Shepherd's apply creates it has summoned (the herd's other Shepherds are its sub-Shepherds): `summon`'s limits
+        if let me = caller {
+            if made.contains(where: \.isShepherd), summonDepth(of: me) + 1 > Self.subShepherdDepth {
                 throw invalid(tr("sub-Pastores vão só até a profundidade \(Self.subShepherdDepth) abaixo do Pastor do app ('\(me.name)' está na \(summonDepth(of: me)))",
                                  "sub-Shepherds go at most depth \(Self.subShepherdDepth) below the app's Shepherd ('\(me.name)' is at depth \(summonDepth(of: me)))"))
             }
             let live = ws.terminals.filter { $0.summonedBy == me.id }.count
-            if me.summonedBy != nil, live + subs > Self.subShepherdCeiling {
-                throw invalid(tr("um sub-Pastor mantém no máximo \(Self.subShepherdCeiling) terminais ('\(me.name)' tem \(live)): dispense um antes",
-                                 "a sub-Shepherd keeps at most \(Self.subShepherdCeiling) terminals ('\(me.name)' has \(live)): dismiss one first"))
+            if me.summonedBy != nil, live + made.count > Self.subShepherdCeiling {
+                throw invalid(tr("um sub-Pastor mantém no máximo \(Self.subShepherdCeiling) terminais ('\(me.name)' tem \(live) e o rebanho criaria \(made.count)): dispense um antes",
+                                 "a sub-Shepherd keeps at most \(Self.subShepherdCeiling) terminals ('\(me.name)' has \(live) and the herd would create \(made.count)): dismiss one first"))
             }
         }
         func member(_ key: String) -> String { HerdFormat.memberName(apply: applyName, key: key) }
@@ -90,10 +93,6 @@ extension CommandRouter {
             reserved.append(n)
         }
         var repo: URL?, folder: URL?, notes: [String] = []
-        if let played, let me = caller {
-            notes.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
-                            "\(played) is \(me.name) itself: it got no rules, context or prompt"))
-        }
         if wantsPaddock {
             let slug = HerdFormat.slug(applyName), name = slug.isEmpty ? "rebanho" : slug
             do { try PaddockManager.validate(name: name) } catch { throw invalid(tr("nome de cercado inválido: \(name)", "invalid paddock name: \(name)")) }
@@ -158,6 +157,10 @@ extension CommandRouter {
             let all = warnings + undo
             throw ProtocolError(code: e.code, message: e.message + (all.isEmpty ? "" : " (" + all.joined(separator: "; ") + ")"))
         }
+        if let played, let me = caller {   // only of a herd that was applied
+            warnings.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
+                               "\(played) is \(me.name) itself: it got no rules, context or prompt"))
+        }
 
         // one lot for the herd: its terminals, and the applying Shepherd when it is in no lot yet (join would move it)
         let base = String((j.paddock?.name ?? applyName).prefix(64))
@@ -217,7 +220,7 @@ extension CommandRouter {
             try Task.checkCancellation()
             var rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
                                      isShepherd: t.isShepherd, paddockId: j.paddock?.id ?? base, projectRoot: root.path)
-            if t.isShepherd { rec.summonedBy = caller?.id }
+            rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
             _ = try await launch(rec)
@@ -293,7 +296,9 @@ extension CommandRouter {
         // through the normal remove: the work registry closes their works as "removed"; one never launched has nothing to remove
         var stillRunning = false
         for (_, t) in j.terminals.reversed() where ws.terminals.contains(where: { $0.id == t.id }) {
-            do { try await remove(t) } catch { stillRunning = true; warnings.append(tr("terminal \(t.name) não foi removido", "terminal \(t.name) was not removed")) }
+            for x in summonedTree(of: t.id) + [t] {   // what it summoned meanwhile goes first, as `dismiss`
+                do { try await remove(x) } catch { stillRunning = true; warnings.append(tr("terminal \(x.name) não foi removido", "terminal \(x.name) was not removed")) }
+            }
         }
         // ponytail: a design file is never deleted (panel.close keeps them too); the user is told it stays
         for name in j.designFiles { warnings.append(tr("arquivo de design \(name) mantido", "design file \(name) kept")) }

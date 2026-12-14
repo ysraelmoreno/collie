@@ -245,6 +245,32 @@ private final class Box: @unchecked Sendable { var r: ProcessResult? }
         }
     }
 
+    // MARK: a Shepherd in a bay delegates into it
+
+    @Test func summonFromABayStaysInThatBay() async throws {
+        try await withRig { r in
+            let x = try await r.new("x"), y = try await r.new("y")
+            var bs = TerminalRecord(id: UUID(), name: "BS", preset: .shell, command: nil, cwd: x.path, isShepherd: true, paddockId: r.paddock.id, projectRoot: x.path)
+            bs.bayId = x.id
+            await r.d.router.gitIdInsert(bs)
+            func summon(_ name: String, _ extra: [String: JSONValue] = [:]) async -> TerminalRecord? {
+                let out = await send(r.d.router, bs.id, "summon",
+                                     ["name": .string(name), "preset": .string("custom"), "command": .string("/bin/cat")].merging(extra) { $1 })
+                #expect(out.ok, "\(out)")
+                return await r.d.router.gitIdRecord(name)
+            }
+            let plain = await summon("w1")
+            #expect(plain?.bayId == x.id && plain?.cwd == x.path)
+            let own = await summon("w2", ["paddock": .string("p")])   // its own paddock named: still its bay
+            #expect(own?.bayId == x.id && own?.cwd == x.path)
+            let sub = await summon("w3", ["shepherd": .bool(true)])
+            #expect(sub?.bayId == x.id && sub?.cwd == x.path)
+            let other = await summon("w4", ["bay": .string("y")])
+            #expect(other?.bayId == y.id && other?.cwd == y.path)
+            #expect(await r.d.router.gitIdSummoning().isEmpty)
+        }
+    }
+
     // MARK: drop × summon
 
     @Test func dropDuringSummonIsRefused() async throws {

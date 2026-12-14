@@ -129,7 +129,7 @@ public enum Commands {
                              ParamSpec("shepherd", .flag, help: "Make it a sub-Shepherd: it summons its own (up to 6, no --paddock; depth 2). You may dismiss it, with everything it summoned"),
                              ParamSpec("field", .flag, help: "Its own worktree (field-<name>, branch collie/field/<name>) cut from your paddock's HEAD; sandboxed agents only, no --paddock/--cwd. Back with collie field land"),
                              ParamSpec("no-field", .flag, help: "No field, even when collie-work.json's fields.default is true"),
-                             ParamSpec("bay", .string, help: "Into the bay <name> of your paddock (made with collie bay new): its worktree and branch, shared with its other terminals; sandboxed agents only, no --field/--paddock/--cwd"),
+                             ParamSpec("bay", .string, help: "Into the bay <name> of your paddock (made with collie bay new): its worktree and branch, shared with its other terminals; sandboxed agents only, no --field/--paddock/--cwd. Default when you live in a bay: yours"),
                              ParamSpec("connect", .string, help: "Connect the new agent/panel to these terminals or canvas panels you reach (comma list; repeatable)", repeatable: true),
                              ParamSpec("net", .flag, help: "Capture its HTTP(S): a proxy and CA in its environment only (target term:<id>); it may mock its own calls (network rule-add)"),
                              ParamSpec("rules", .string, help: "Markdown rules for the new agent (its own layer; it never sees yours). Applied at its launch"),

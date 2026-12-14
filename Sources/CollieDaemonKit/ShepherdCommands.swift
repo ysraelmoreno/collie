@@ -152,7 +152,13 @@ extension CommandRouter {
         _ = try connectTargets(r, by: me)   // before the launch: a refused target creates nothing
         // F4: `--field` (or the paddock's `fields.default`): checked before anything is made; never for the loop's own
         // bays a2: `--bay` (an existing bay of the paddock), checked before anything is made; no field with it
-        let bayPick = try loopBay.map { a throws(ProtocolError) in try loopBayPick(a, by: me) }
+        // a Shepherd living in a bay delegates into it: its own paddock named or not; `--cwd`/`--field` say otherwise
+        var home: Bay?
+        if lane == nil, scratch == nil, str(r, "bay") == nil, str(r, "cwd") == nil, !flag(r, "field"),
+           try str(r, "paddock").map({ try findPaddock($0).id == me.paddockId }) ?? true {
+            home = ws.bays.first { $0.id == me.bayId }
+        }
+        let bayPick = try (loopBay ?? home).map { a throws(ProtocolError) in try loopBayPick(a, by: me) }
             ?? (lane == nil && scratch == nil ? try bayWanted(r, by: me, asShepherd: asShepherd) : nil)
         defer { if let a = bayPick?.bay { Self.unmark(&baySummoning, a.id) } }   // x4: marked by `bayWanted`
         let fieldPick = lane == nil && scratch == nil && bayPick == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil

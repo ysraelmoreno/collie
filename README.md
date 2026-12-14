@@ -16,11 +16,19 @@ SwiftUI/AppKit. Antes chamado Orq.
 
 ## Instalar
 
-Baixe o [`Collie-0.1.0.dmg`](https://github.com/ysraelmoreno/collie/releases/tag/v0.1.0) (macOS 15+, só Apple Silicon)
-e arraste o app para `/Applications` antes do primeiro uso (em `~/Documents` ou `~/Downloads` o daemon trava na permissão
-de pastas). O app é assinado com Developer ID e notarizado pela Apple, então o Gatekeeper o abre normalmente. Todas as
-versões: [Releases](https://github.com/ysraelmoreno/collie/releases/latest). Para atualizar, substitua o app e use
-**Reiniciar serviço** quando o app pedir.
+macOS 15+, só Apple Silicon. Com o [Homebrew](https://brew.sh), pelo [tap do Collie](https://github.com/ysraelmoreno/homebrew-collie):
+
+```sh
+brew tap ysraelmoreno/collie
+brew trust --cask ysraelmoreno/collie/collie
+brew install --cask ysraelmoreno/collie/collie
+```
+
+Ou baixe o [`Collie.dmg`](https://github.com/ysraelmoreno/collie/releases/latest/download/Collie.dmg) e arraste o app para
+`/Applications` antes do primeiro uso (em `~/Documents` ou `~/Downloads` o daemon trava na permissão de pastas). O app é
+assinado com Developer ID e notarizado pela Apple, então o Gatekeeper o abre normalmente. Todas as versões:
+[Releases](https://github.com/ysraelmoreno/collie/releases/latest). O app se atualiza sozinho; use **Reiniciar serviço**
+quando ele pedir.
 
 Vindo do Orq: feche o `Orq.app`, abra o Collie (dados e serviço são migrados) e apague o `Orq.app`.
 

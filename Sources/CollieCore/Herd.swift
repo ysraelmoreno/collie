@@ -195,7 +195,6 @@ public enum HerdFormat {
             }
             guard frameOK(t.frame, terminal: true) else { throw bad("'\(t.key)': \(sizeText(terminal: true))") }
         }
-        guard p.terminals.filter(\.isShepherd).count <= 1 else { throw bad(tr("no máximo um terminal Pastor", "at most one Shepherd terminal")) }
         var panelKeys = Set<String>()
         for a in p.panels {
             guard isKey(a.key, max: 24) else { throw bad(tr("chave inválida '\(a.key)'", "invalid key '\(a.key)'")) }
@@ -345,13 +344,17 @@ extension HerdFrame {
 }
 
 extension Herd {
-    /// Items without a frame get 640×400 cells in a row under the framed ones (from x 0), so every created node has a place.
+    /// Items without a frame get 640×400 cells under the framed ones (from x 0), so every created node has a place:
+    /// Shepherds on top, then the rest in document order, rows of up to 4.
     public var withGridFrames: Herd {
         var p = self
         let framed = (terminals.compactMap(\.frame) + panels.compactMap(\.frame))
-        let y = framed.map { $0.y + $0.h }.max().map { $0 + 40 } ?? 0
+        var y = framed.map { $0.y + $0.h }.max().map { $0 + 40 } ?? 0
         var i = 0
-        func next() -> HerdFrame { defer { i += 1 }; return HerdFrame(x: Double(i) * 680, y: y, w: 640, h: 400) }
+        func newRow() { if i > 0 { i = 0; y += 440 } }
+        func next() -> HerdFrame { if i == 4 { newRow() }; defer { i += 1 }; return HerdFrame(x: Double(i) * 680, y: y, w: 640, h: 400) }
+        for k in p.terminals.indices where p.terminals[k].frame == nil && p.terminals[k].isShepherd { p.terminals[k].frame = next() }
+        newRow()
         for k in p.terminals.indices where p.terminals[k].frame == nil { p.terminals[k].frame = next() }
         for k in p.panels.indices where p.panels[k].frame == nil { p.panels[k].frame = next() }
         return p

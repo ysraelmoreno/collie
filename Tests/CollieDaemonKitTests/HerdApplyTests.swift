@@ -273,6 +273,67 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
+    /// A `shell` herd of two leashed Shepherds (`a`, `b`), imported as the app does.
+    private func importTwoShepherds(_ d: Daemon, _ p: Paths) async throws {
+        let pt = Herd(id: "dois", name: "Dois", terminals: [HerdTerminal(key: "a", preset: .shell, isShepherd: true),
+                                                            HerdTerminal(key: "b", preset: .shell, isShepherd: true)], leashes: [["a", "b"]])
+        let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+    }
+
+    @Test func appliesTwoShepherds() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            let r = try await apply(d, p, ["id": .string("dois"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.ok, "\(r)")
+            let s = try await state(d, p)
+            #expect(s.terminals.filter(\.isShepherd).count == 2)
+            #expect(s.terminals.allSatisfy { $0.summonedBy == nil })   // the app marked both
+            #expect(pairs(s) == [["x-a", "x-b"]])
+        }
+    }
+
+    /// Applied by a Shepherd: it plays the first one; every other Shepherd of the herd is its sub-Shepherd.
+    @Test func shepherdApplyCountsSubShepherds() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            let m = try await term(d, p, "M", shepherd: true)
+            let r = try await call(p, m, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            guard case .object(let o)? = r.result, case .array(let w)? = o["warnings"] else { Issue.record("\(r)"); return }
+            #expect(w.contains(.string("a é o próprio M: não recebeu regras, contexto nem prompt")), "\(w)")
+            let s = try await state(d, p)
+            let b = try #require(s.terminals.first { $0.name == "x-b" })
+            #expect(b.isShepherd && b.summonedBy == UUID(uuidString: m.id), "\(b)")
+            #expect(pairs(s) == [["M", "x-b"]])
+        }
+    }
+
+    /// A Shepherd gains no power by applying: the sub-Shepherd limits of `summon` hold, and nothing is created past them.
+    @Test func shepherdApplyKeepsSubShepherdLimits() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            func summon(_ by: Term, _ name: String, shepherd: Bool) async throws -> Term {
+                let r = try await call(p, by, "summon", ["name": .string(name), "preset": .string("shell"), "shepherd": .bool(shepherd)])
+                #expect(r.ok, "\(r)")
+                let id = try #require(try await state(d, p).terminals.first { $0.name == name }?.id).uuidString
+                return Term(id: id, token: try await tokenOf(d, id))
+            }
+            let m = try await term(d, p, "M", shepherd: true)
+            let sub = try await summon(m, "s1", shepherd: true), deep = try await summon(sub, "s2", shepherd: true)
+
+            var before = try await state(d, p)
+            let tooDeep = try await call(p, deep, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            #expect(tooDeep.error?.code == .invalidArgs && tooDeep.error?.message.contains("profundidade 2") == true, "\(tooDeep)")
+            #expect(try await state(d, p) == before)
+
+            for i in 1...5 { _ = try await summon(sub, "c\(i)", shepherd: false) }   // with s2: 6, the ceiling
+            before = try await state(d, p)
+            let tooMany = try await call(p, sub, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            #expect(tooMany.error?.code == .invalidArgs && tooMany.error?.message.contains("no máximo 6 terminais") == true, "\(tooMany)")
+            #expect(try await state(d, p) == before)
+        }
+    }
+
     /// The herd's terminals become a lot named after the application; the applying Shepherd joins when it has no lot.
     @Test func herdApplyCreatesLot() async throws {
         let fx = try FakeAgents(); defer { fx.cleanup() }

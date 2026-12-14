@@ -4,7 +4,8 @@ import CollieProtocol
 
 /// `herd.apply`: all or nothing. Every step that succeeds goes into the journal; any failure undoes the journal
 /// backwards, removing only what this application created. Applied by a Shepherd it grants no new power: the
-/// herd's Shepherd is the applier, everything it creates is leashed to it, paddocks and panels follow their v1 rules.
+/// herd's first Shepherd is the applier (any other is its sub-Shepherd), everything it creates is leashed to it,
+/// paddocks and panels follow their v1 rules.
 extension CommandRouter {
     // ponytail: the journal lives in memory; if the daemon dies mid-apply, what was created stays (README says so). A
     // journal on disk replayed at start-up if partial teams ever matter.
@@ -57,9 +58,22 @@ extension CommandRouter {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else { throw invalid(tr("pasta \(cwd) não existe", "folder \(cwd) does not exist")) }
 
-        // the applying Shepherd plays the herd's Shepherd: that terminal is not created
+        // the applying Shepherd plays the herd's first Shepherd: that terminal is not created
         let played = caller == nil ? nil : pt.terminals.first(where: \.isShepherd)?.key
         let made = pt.terminals.filter { $0.key != played }
+        // the herd's other Shepherds become the applier's sub-Shepherds, within `summon`'s limits
+        let subs = made.filter(\.isShepherd).count
+        if let me = caller, subs > 0 {
+            if summonDepth(of: me) + 1 > Self.subShepherdDepth {
+                throw invalid(tr("sub-Pastores vão só até a profundidade \(Self.subShepherdDepth) abaixo do Pastor do app ('\(me.name)' está na \(summonDepth(of: me)))",
+                                 "sub-Shepherds go at most depth \(Self.subShepherdDepth) below the app's Shepherd ('\(me.name)' is at depth \(summonDepth(of: me)))"))
+            }
+            let live = ws.terminals.filter { $0.summonedBy == me.id }.count
+            if me.summonedBy != nil, live + subs > Self.subShepherdCeiling {
+                throw invalid(tr("um sub-Pastor mantém no máximo \(Self.subShepherdCeiling) terminais ('\(me.name)' tem \(live)): dispense um antes",
+                                 "a sub-Shepherd keeps at most \(Self.subShepherdCeiling) terminals ('\(me.name)' has \(live)): dismiss one first"))
+            }
+        }
         func member(_ key: String) -> String { HerdFormat.memberName(apply: applyName, key: key) }
         func taken(_ n: String) -> Bool {
             ws.terminals.contains { $0.name.caseInsensitiveCompare(n) == .orderedSame } || panel(named: n) != nil
@@ -76,6 +90,10 @@ extension CommandRouter {
             reserved.append(n)
         }
         var repo: URL?, folder: URL?, notes: [String] = []
+        if let played, let me = caller {
+            notes.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
+                            "\(played) is \(me.name) itself: it got no rules, context or prompt"))
+        }
         if wantsPaddock {
             let slug = HerdFormat.slug(applyName), name = slug.isEmpty ? "rebanho" : slug
             do { try PaddockManager.validate(name: name) } catch { throw invalid(tr("nome de cercado inválido: \(name)", "invalid paddock name: \(name)")) }
@@ -197,8 +215,9 @@ extension CommandRouter {
         } ?? ProjectRoot.resolve(cwd: at, paddock: fl, home: sandboxHomeDir)
         for t in made {
             try Task.checkCancellation()
-            let rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
+            var rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
                                      isShepherd: t.isShepherd, paddockId: j.paddock?.id ?? base, projectRoot: root.path)
+            if t.isShepherd { rec.summonedBy = caller?.id }
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
             _ = try await launch(rec)

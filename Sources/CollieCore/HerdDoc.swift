@@ -60,7 +60,7 @@ extension HerdDoc {
         var root: [(String, Node)] = [("name", .text(name))]
         if !summary.isEmpty { root.append(("summary", .text(summary))) }
         if wantsPaddock { root.append(("paddock", .literal("true"))) }
-        if let folder, !folder.isEmpty { root.append(("folder", .text(folder))) }
+        if let folder { root.append(("folder", .text(folder))) }
         if !context.isEmpty { root.append(("context", Self.texts(context))) }
         if !terminals.isEmpty { root.append(("terminals", .map(terminals.map { ($0.key, Self.node($0)) }, inline: false))) }
         if !panels.isEmpty { root.append(("panels", .map(panels.map { ($0.key, Self.node($0)) }, inline: false))) }
@@ -72,11 +72,11 @@ extension HerdDoc {
 
     private static func node(_ t: HerdDocTerminal) -> Node {
         var m: [(String, Node)] = [("agent", .word(t.preset.rawValue))]
-        if let c = t.command, !c.isEmpty { m.append(("command", .text(c))) }
+        if let c = t.command { m.append(("command", .text(c))) }
         if t.isShepherd { m.append(("shepherd", .literal("true"))) }
         if !t.rules.isEmpty { m.append(("rules", texts(t.rules))) }
         if !t.context.isEmpty { m.append(("context", texts(t.context))) }
-        if let p = t.prompt, !p.isEmpty { m.append(("prompt", .text(p))) }
+        if let p = t.prompt { m.append(("prompt", .text(p))) }
         if let f = t.frame { m.append(("frame", node(f))) }
         return .map(m, inline: false)
     }
@@ -171,7 +171,7 @@ extension HerdDoc {
     private static func fitsBlock(_ s: String) -> Bool {
         let lines = s.split(separator: "\n", omittingEmptySubsequences: false)
         guard lines.count > 1, let first = lines.first, let last = lines.last else { return false }
-        return !first.isEmpty && first.first != " " && !last.allSatisfy { $0 == " " }
+        return !first.isEmpty && first.unicodeScalars.first != " " && !last.allSatisfy { $0 == " " }
             && !lines.contains { $0.first == "\t" }
             && s.unicodeScalars.allSatisfy { $0 == "\n" || $0 == "\t" || !needsEscape($0) }
     }

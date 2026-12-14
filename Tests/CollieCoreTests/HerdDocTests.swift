@@ -72,13 +72,28 @@ private let doc = HerdDoc(
     }
 
     /// Text a `|-` block would change (or a YAML reader would refuse) is written as an escaped JSON literal.
-    @Test(arguments: ["ends\n", " indented\nx", "\nx", "a\r\nb", "a\n\tb", "a\n  ", "a\u{2028}b\nc", "del\u{7F}", "q\"\\ é 🐑"])
+    @Test(arguments: ["ends\n", " indented\nx", "\nx", "a\r\nb", "a\n\tb", "a\n  ", "a\u{2028}b\nc", "del\u{7F}", "q\"\\ é 🐑", "\u{20}\u{301}x\ny", "\u{20}\u{200D}x\ny"])
     func unsafeTextIsQuoted(_ text: String) throws {
         let d = HerdDoc(name: text)
         #expect(!d.yaml().contains("|-"))
         #expect(!d.yaml().unicodeScalars.contains { ["\r", "\t", "\u{2028}", "\u{7F}"].contains($0) })
         let j = try #require(JSONSerialization.jsonObject(with: Data(d.json().utf8)) as? [String: String])
         #expect(j == ["name": text])
+    }
+
+    /// Only nil is omitted: an empty string comes back empty, not nil.
+    @Test func emptyOptionalStringsAreWritten() {
+        let d = HerdDoc(name: "x", folder: "", terminals: [HerdDocTerminal(key: "a", preset: .custom, command: "", prompt: "")])
+        #expect(d.yaml() == """
+        name: "x"
+        folder: ""
+        terminals:
+          a:
+            agent: custom
+            command: ""
+            prompt: ""
+
+        """)
     }
 
     @Test func usesFilesLooksAtEveryText() {

@@ -17,10 +17,12 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
     public var frame: HerdFrame?
     /// Rules.md of this terminal (its own layer; the project's are not part of a herd). Applied as `rules/terminals/<id>.md`.
     public var rules: String?
+    /// What this terminal works on.
+    public var context: String?
     public init(key: String, preset: Preset, command: String? = nil, role: String? = nil, isShepherd: Bool = false, frame: HerdFrame? = nil,
-                rules: String? = nil) {
+                rules: String? = nil, context: String? = nil) {
         self.key = key; self.preset = preset; self.command = command; self.role = role; self.isShepherd = isShepherd; self.frame = frame
-        self.rules = rules
+        self.rules = rules; self.context = context
     }
     // Tolerant decode: unknown fields (cwd, env, ...) are ignored by Codable; optional ones default.
     private enum Legacy: String, CodingKey { case isMaestro }   // an .orqpartitura/.colliepartitura
@@ -32,6 +34,7 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
             ?? d.container(keyedBy: Legacy.self).decodeIfPresent(Bool.self, forKey: .isMaestro) ?? false
         frame = try c.decodeIfPresent(HerdFrame.self, forKey: .frame)
         rules = try c.decodeIfPresent(String.self, forKey: .rules)
+        context = try c.decodeIfPresent(String.self, forKey: .context)
     }
 }
 
@@ -64,15 +67,19 @@ public struct Herd: Codable, Sendable, Equatable {
     public var terminals: [HerdTerminal]
     public var panels: [HerdPanel]
     public var leashes: [[String]]
+    /// What every terminal of the herd works on.
+    public var context: String?
     public var builtIn: Bool = false   // not serialized
 
-    enum CodingKeys: String, CodingKey { case format, id, name, summary, wantsPaddock, folder, terminals, panels, leashes }
+    enum CodingKeys: String, CodingKey { case format, id, name, summary, wantsPaddock, folder, terminals, panels, leashes, context }
     private enum Legacy: String, CodingKey { case wantsFloor, cords }   // an .orqpartitura/.colliepartitura
 
     public init(id: String, name: String, summary: String = "", wantsPaddock: Bool = false, terminals: [HerdTerminal],
-                panels: [HerdPanel] = [], leashes: [[String]] = [], builtIn: Bool = false, folder: String? = nil) {
+                panels: [HerdPanel] = [], leashes: [[String]] = [], builtIn: Bool = false, folder: String? = nil,
+                context: String? = nil) {
         self.id = id; self.name = name; self.summary = summary; self.wantsPaddock = wantsPaddock; self.folder = folder
         self.terminals = terminals; self.panels = panels; self.leashes = leashes; self.builtIn = builtIn
+        self.context = context
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -82,6 +89,7 @@ public struct Herd: Codable, Sendable, Equatable {
         let l = try d.container(keyedBy: Legacy.self)
         wantsPaddock = try c.decodeIfPresent(Bool.self, forKey: .wantsPaddock) ?? l.decodeIfPresent(Bool.self, forKey: .wantsFloor) ?? false
         folder = try c.decodeIfPresent(String.self, forKey: .folder)
+        context = try c.decodeIfPresent(String.self, forKey: .context)
         terminals = try c.decodeIfPresent([HerdTerminal].self, forKey: .terminals) ?? []
         panels = try c.decodeIfPresent([HerdPanel].self, forKey: .panels) ?? []
         leashes = try c.decodeIfPresent([[String]].self, forKey: .leashes) ?? l.decodeIfPresent([[String]].self, forKey: .cords) ?? []

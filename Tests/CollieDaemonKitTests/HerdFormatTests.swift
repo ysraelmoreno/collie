@@ -118,6 +118,13 @@ private func rejects(_ p: Herd, _ reason: String) {
         #expect(!String(decoding: try HerdFormat.encode(p), as: UTF8.self).contains("/tmp"))
     }
 
+    @Test func contextRoundTrips() throws {
+        let p = Herd(id: "x", name: "X", terminals: [HerdTerminal(key: "a", preset: .shell, context: "do terminal")], context: "de todos")
+        let back = try HerdFormat.decode(try HerdFormat.encode(p))
+        #expect(back.context == "de todos" && back.terminals[0].context == "do terminal")
+        #expect(base().context == nil && base().terminals[0].context == nil)
+    }
+
     @Test func memberNames() {
         #expect(HerdFormat.memberName(apply: "Feature X", key: "backend") == "feature-x-backend")
         #expect(HerdFormat.memberName(apply: "Ação ç", key: "a") == "acao-c-a")

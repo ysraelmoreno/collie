@@ -111,7 +111,16 @@ public enum HerdFormat {
         allowedState[pluginId] ?? PluginRegistry.spec(pluginId).flatMap { $0.source == .builtIn ? nil : Set($0.stateKeys) }
     }
 
-    private static func bad(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: tr("rebanho: \(m)", "herd: \(m)")) }
+    /// Error messages quote untrusted keys and paths: whatever `clean` refuses is shown as U+FFFD.
+    public static func printable(_ s: String) -> String {
+        var out = String.UnicodeScalarView()
+        for u in s.unicodeScalars { out.append(clean(String(u)) ? u : "\u{FFFD}") }
+        return String(out)
+    }
+
+    private static func bad(_ m: String) -> ProtocolError {
+        ProtocolError(code: .invalidArgs, message: printable(tr("rebanho: \(m)", "herd: \(m)")))
+    }
 
     public static func decode(_ data: Data) throws(ProtocolError) -> Herd {
         guard data.count <= maxBytes else { throw bad(tr("arquivo grande demais (máximo \(maxBytes / 1024) KiB)", "file too large (max \(maxBytes / 1024) KiB)")) }
@@ -175,6 +184,10 @@ public enum HerdFormat {
         guard clean(p.summary) else { throw bad(tr("descrição com caracteres de controle", "description has control characters")) }
         guard p.terminals.count <= maxTerminals else { throw bad(tr("terminais demais (máximo \(maxTerminals))", "too many terminals (max \(maxTerminals))")) }
         guard p.panels.count <= maxPanels else { throw bad(tr("painéis demais (máximo \(maxPanels))", "too many panels (max \(maxPanels))")) }
+        if let c = p.context {
+            guard c.utf8.count <= RulesComposer.limit else { throw bad(tr("contexto longo demais", "context too long")) }
+            guard clean(c, multiline: true) else { throw bad(tr("contexto com caracteres de controle", "context has control characters")) }
+        }
         var keys = Set<String>()
         var terminalKeys = Set<String>()
         for t in p.terminals {
@@ -193,6 +206,10 @@ public enum HerdFormat {
             if let r = t.rules {
                 guard r.utf8.count <= RulesComposer.limit else { throw bad(tr("'\(t.key)': regras longas demais", "'\(t.key)': rules too long")) }
                 guard clean(r, multiline: true) else { throw bad(tr("'\(t.key)': regras com caracteres de controle", "'\(t.key)': rules have control characters")) }
+            }
+            if let c = t.context {
+                guard c.utf8.count <= RulesComposer.limit else { throw bad(tr("'\(t.key)': contexto longo demais", "'\(t.key)': context too long")) }
+                guard clean(c, multiline: true) else { throw bad(tr("'\(t.key)': contexto com caracteres de controle", "'\(t.key)': context has control characters")) }
             }
             guard frameOK(t.frame, terminal: true) else { throw bad("'\(t.key)': \(sizeText(terminal: true))") }
         }

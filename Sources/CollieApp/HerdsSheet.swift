@@ -214,8 +214,8 @@ struct HerdPreviewScroll: View {
     }
 }
 
-/// Everything a herd creates: first, set apart, each command that will run and each prompt that will be sent,
-/// verbatim; then terminals (preset, Shepherd), panels with their full state, leashes, the paddock.
+/// Everything a herd creates: first, set apart, each command that will run, each prompt that will be sent and each
+/// terminal's rules, verbatim; then terminals (preset, Shepherd), panels with their full state, leashes, the paddock.
 struct HerdPreviewList: View {
     let preview: HerdPreview
 
@@ -228,6 +228,9 @@ struct HerdPreviewList: View {
             }
             if !preview.prompts.isEmpty {
                 verbatim(tr("Prompts que serão enviados", "Prompts that will be sent"), preview.prompts.map { ($0.key, $0.role) }, tone: .collieBorder)
+            }
+            if !preview.rules.isEmpty {
+                verbatim(tr("Regras de cada terminal", "Each terminal's rules"), preview.rules.map { ($0.key, $0.text) }, tone: .collieAttention)
             }
             group(tr("Terminais (\(p.terminals.count))", "Terminals (\(p.terminals.count))")) {
                 ForEach(p.terminals, id: \.key) { t in

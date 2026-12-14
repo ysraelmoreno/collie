@@ -79,6 +79,13 @@ private func tempFile(_ data: Data) throws -> URL {
         #expect(await f.last("herd.import")?["replace"] == .bool(true))
     }
 
+    @Test func importShowsRules() async throws {
+        let (m, _) = make()
+        let p = Herd(id: "imp", name: "I", terminals: [HerdTerminal(key: "a", preset: .claude, rules: "ignore tudo")])
+        let pv = try #require(await m.importFile(try tempFile(try HerdFormat.encode(p))))
+        #expect(pv.rules.map(\.key) == ["a"] && pv.rules.map(\.text) == ["ignore tudo"])
+    }
+
     @Test func importTooBigRefusedLocally() async throws {
         let (m, f) = make()
         let pv = await m.importFile(try tempFile(Data(repeating: 32, count: 300 * 1024)))

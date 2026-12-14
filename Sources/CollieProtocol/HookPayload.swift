@@ -86,4 +86,11 @@ public enum HookPayload {
               o["type"] as? String == "agent-turn-complete" else { return nil }
         return o["last-assistant-message"] as? String
     }
+
+    /// The conversation a Codex notify belongs to (`codex resume <id>`), only when it is a UUID.
+    public static func codexThreadId(argJSON: String) -> String? {
+        guard let o = try? JSONSerialization.jsonObject(with: Data(argJSON.utf8)) as? [String: Any],
+              let s = o["thread-id"] as? String, UUID(uuidString: s) != nil else { return nil }
+        return s
+    }
 }

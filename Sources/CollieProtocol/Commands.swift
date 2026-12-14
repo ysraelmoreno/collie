@@ -87,6 +87,7 @@ public enum Commands {
                     timeoutSeconds: 10),
         CommandSpec(name: "turn.completed", summary: "Hook: agent turn finished",
                     params: [ParamSpec("message", .string), ParamSpec("source", .string, help: "claude|codex|generic"),
+                             ParamSpec("session", .string, help: "Codex's thread id (its conversation, to resume it)"),
                              ParamSpec("capture", .flag, help: "Claude's Stop: answer `ask` when the agent should record what it learned"),
                              ParamSpec("continued", .flag, help: "Claude goes on because a Stop hook blocked (stop_hook_active)")],
                     exposedToMCP: false),

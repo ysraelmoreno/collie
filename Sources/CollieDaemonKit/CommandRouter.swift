@@ -43,6 +43,10 @@ actor CommandRouter {
     var openRequests: [UUID: Int] = [:], ownWaits: [UUID: [UUID: OwnWait]] = [:]
     /// F2 R4: the loops' reviewer terminals, alive: never counted as someone working in the paddock (`loopOthersWorking`).
     var loopReviewers: Set<UUID> = []
+    /// Set by `Daemon.stop` before it kills the terminals: those exits keep `running`.
+    var stopping = false
+    /// Resumed terminals whose agent hasn't told its session yet.
+    var unprovenResumes: Set<UUID> = []
     /// F3: one integrator per paddock (the loop's lanes and the fields share its FIFO queue), and the fields landing.
     let integrators = PaddockIntegrators()
     /// w3-9: the machine's limit of checks at once, one for every loop of every paddock and bay (capacity 1 until a
@@ -652,6 +656,7 @@ actor CommandRouter {
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
                 return Response(id: req.id, ok: true, result: try await waitTurn(t, from: tid, timeout: .seconds(try num(req, "timeout", min: asks.limits.minTimeoutSeconds, max: 86_400) ?? 1800)))
             case "turn.completed":
+                if let id = str(req, "session") { await noteAgentSession(tid, id: id) }
                 if let tr = str(req, "transcript") { conversationTurnEnded(tid, transcript: tr) }   // restarts the idle capture
                 // `continued`: Claude goes on because a Stop hook blocked; the turn the ask waits for has not ended
                 let continued = flag(req, "continued"), capture = flag(req, "capture") && !continued
@@ -1003,7 +1008,7 @@ actor CommandRouter {
             if await registry.process(t.id)?.isRunning == true {
                 throw ProtocolError(code: .invalidArgs, message: "terminal '\(t.name)' is already running")
             }
-            return .object(try await relaunch(t))
+            return .object(try await restartKeeping(t))
         case "admin.update":
             var t = try find(try need("name"))
             let id = t.id, old = t
@@ -1069,7 +1074,7 @@ actor CommandRouter {
             let needed = running && (rulesChanged || t.isShepherd != old.isShepherd || t.preset != old.preset || t.command != old.command || t.cwd != old.cwd)
             let again = flag(r, "restart")
             // restart fails pending asks (relaunch discards the old process); if relaunch throws, the saved edit stays applied
-            if again { _ = try await relaunch(t) }
+            if again { _ = try await restartKeeping(t) }
             return .object(["id": .string(id.uuidString), "name": .string(t.name),
                             "restartNeeded": .bool(needed && !again), "restarted": .bool(again)])
         case "admin.unleash":
@@ -1128,9 +1133,17 @@ actor CommandRouter {
         }
     }
 
+    /// The owner's restart: the same conversation. A Claude with no recorded id (started before ids were kept) takes the
+    /// folder's last one with `--continue`, only when no other Claude shares the folder.
+    func restartKeeping(_ t: TerminalRecord) async throws -> [String: JSONValue] {
+        let alone = Self.agentName(t) == "claude"
+            && !ws.terminals.contains { $0.id != t.id && $0.cwd == t.cwd && Self.agentName($0) == "claude" }
+        return try await relaunch(t, resume: true, exact: !alone)
+    }
+
     /// Relaunches `t` in place (same id, so leashes and asks keep pointing at it). The caller holds the name reservation.
     /// `resume`: the agent picks its conversation up again (Claude `--continue`), after a sandbox grant or revoke.
-    func relaunch(_ t: TerminalRecord, resume: Bool = false) async throws -> [String: JSONValue] {
+    func relaunch(_ t: TerminalRecord, resume: Bool = false, exact: Bool = false) async throws -> [String: JSONValue] {
         if let fid = t.paddockId {
             if paddockDeleting.contains(fid) { throw ProtocolError(code: .invalidArgs, message: "paddock of '\(t.name)' is being deleted") }
             // R8: never widened to the pasture; the saved project stays
@@ -1139,7 +1152,7 @@ actor CommandRouter {
             }
         }
         await discard(t.id)
-        let result = try await launch(t, resume: resume)
+        let result = try await launch(t, resume: resume, exact: exact)
         try await ensurePaddock(of: t)
         return result
     }
@@ -1209,7 +1222,7 @@ actor CommandRouter {
     }
 
     /// Launches `rec` (new or relaunched in place): credentials, process, record, persist, `.spawned`.
-    func launch(_ rec: TerminalRecord, resume: Bool = false) async throws -> [String: JSONValue] {
+    func launch(_ rec: TerminalRecord, resume: Bool = false, exact: Bool = false) async throws -> [String: JSONValue] {
         var rec = rec
         if rec.projectRoot == nil { rec.projectRoot = ProjectRoot.resolve(cwd: rec.cwd, paddock: ws.paddocks.first { $0.id == rec.paddockId }, home: sandboxHomeDir).path }
         // L2: on the record (survives a daemon restart). M3.3: a lane's agent is strict whatever the workspace's mode. F2 A5: so is a
@@ -1226,8 +1239,15 @@ actor CommandRouter {
             throw ProtocolError(code: .invalidArgs, message: "paddock of '\(rec.name)' is being deleted")
         }
         if !sandboxed(rec) { sandboxKnown.remove(rec.id); accessCards.forget(terminal: rec.id) }   // R29: relaunched free
+        // the recorded conversation, only for the agent that wrote it; `exact` (the reopen) never guesses another one.
+        // A sandbox grant resumes Claude only, as its card says
+        let agent = Self.agentName(rec)
+        var session = resume && (exact || agent == "claude") ? rec.session.flatMap { $0.agent == agent ? $0.id : nil } : nil
+        if agent == "claude", let id = session, !AgentLaunch.hasClaudeConversation(cwd: rec.cwd, home: sandboxHomeDir, env: user, session: id) { session = nil }
+        rec.session = session.map { AgentSession(agent: agent, id: $0) }   // a new conversation: its hook names it
+        rec.running = true
         // R25: Claude resumes only a conversation it had (else `--continue` exits at once)
-        let resume = resume && AgentLaunch.hasClaudeConversation(cwd: rec.cwd, home: sandboxHomeDir, env: user)
+        let resume = resume && !exact && session == nil && AgentLaunch.hasClaudeConversation(cwd: rec.cwd, home: sandboxHomeDir, env: user)
         await memory.endSession(rec.id)   // a new process is a new session: memories may be injected again
         // after endSession: what it delivers counts for the new session
         let pluginDirs = [await skillsDir(rec, user: user), await loopCommandDir(rec, user: user)].compactMap { $0 }
@@ -1241,13 +1261,14 @@ actor CommandRouter {
         let p: PTYProcess, sb: ScrollbackBuffer?
         do {
             let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs, pretool: await harnessPretoolPolicy(rec), net: net,
-                                  rules: await composedRules(rec))
+                                  rules: await composedRules(rec), session: session)
             p = try await registry.spawn(rec, launch: spec, sandbox: sandboxed(rec) ? try prepareSandbox(rec) : nil)
             sb = await registry.scrollback(rec.id)
             if let sb { await asks.attach(rec, process: p, scrollback: sb) }
             // natural exit ends the memory session too, unless a newer launch already replaced this process
             let id = rec.id, me = ObjectIdentifier(p), prevExit = p.onExit
-            p.onExit = { [weak self] code in prevExit?(code); Task { await self?.processExited(id, me) } }
+            if session != nil { unprovenResumes.insert(id) } else { unprovenResumes.remove(id) }
+            p.onExit = { [weak self] code in prevExit?(code); Task { await self?.processExited(id, me, failed: code != 0) } }
         } catch {
             await auth.revoke(rec.id)
             AgentLaunch.removeHooks(for: rec.id, in: hooksDir)
@@ -1272,14 +1293,45 @@ actor CommandRouter {
         return ["id": .string(rec.id.uuidString), "name": .string(rec.name)]
     }
 
-    private func processExited(_ id: UUID, _ process: ObjectIdentifier) async {
+    private func processExited(_ id: UUID, _ process: ObjectIdentifier, failed: Bool) async {
         if await registry.process(id).map(ObjectIdentifier.init) == process {
+            // it ended by itself (not because the daemon is going down): the next daemon leaves it stopped
+            if !stopping, let i = ws.terminals.firstIndex(where: { $0.id == id }) {
+                ws.terminals[i].running = false
+                // a resume its agent refused: forgotten, so the next restart starts fresh instead of failing again
+                if failed, unprovenResumes.remove(id) != nil { ws.terminals[i].session = nil }
+                try? await persist()
+            }
             pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
             await memory.endSession(id); await jobsGone(terminal: id); await closeHeadless(of: id)
             await network.terminalGone(id)   // n3: its capture session and its rules close with it
             await cursorTerminalEnded(id)   // Cursor has no session-end hook: the rest of its conversation now
             // the session's end for agents without a SessionEnd hook (Codex): its learnings become proposals
             if let w = try? await work.active(terminal: id) { Task { await captureProposals(w.id) } }
+        }
+    }
+
+    func willStop() { stopping = true }
+
+    /// An agent's hook told which conversation terminal `id` is in. UUIDs only: it ends up in a launch command.
+    func noteAgentSession(_ id: UUID, id session: String) async {
+        guard UUID(uuidString: session) != nil, let i = ws.terminals.firstIndex(where: { $0.id == id }) else { return }
+        unprovenResumes.remove(id)   // the agent is up and telling: its resume took
+        let new = AgentSession(agent: Self.agentName(ws.terminals[i]), id: session)
+        guard ws.terminals[i].session != new else { return }
+        ws.terminals[i].session = new
+        try? await persist()
+    }
+
+    /// At the daemon's start: the terminals that were running when the last one went down, each with its own agent and
+    /// conversation (none recorded: the agent starts fresh). A loop's agents are already gone (`stopLoopsLeftRunning`).
+    func reopenTerminals() async {
+        for t in ws.terminals where t.running == true && !reviewerHooksBare(t) {
+            guard (try? reserve(t.name)) != nil else { continue }
+            defer { launching.remove(t.name.lowercased()) }
+            if await registry.process(t.id)?.isRunning == true { continue }
+            do { _ = try await relaunch(t, resume: true, exact: true) }
+            catch { fputs("collied: could not reopen '\(t.name)': \(error)\n", stderr) }
         }
     }
 
@@ -1345,7 +1397,7 @@ actor CommandRouter {
     /// `user` (from `agentEnv`) under Collie's keys.
     func launchSpec(_ rec: TerminalRecord, token: String, user: [String: String], resume: Bool = false, pluginDirs: [URL] = [],
                     pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), net: [String: String] = [:],
-                    rules: String? = nil) throws -> LaunchSpec {
+                    rules: String? = nil, session: String? = nil) throws -> LaunchSpec {
         let env = ProcessInfo.processInfo.environment
         var e: [String: String] = [
             "COLLIE_SOCKET": config.paths.socket.path, "COLLIE_TERMINAL_ID": rec.id.uuidString, "COLLIE_TOKEN": token,
@@ -1383,7 +1435,7 @@ actor CommandRouter {
         return try AgentLaunch.launchSpec(for: rec, env: e, hooksDir: hooksDir, collie: config.collieExecutable,
                                           shell: config.shell, codexMCP: env["COLLIE_CODEX_MCP"] == "1", innerSandboxOff: sandboxed(rec),
                                           resume: resume, filesDir: sandboxed(rec) ? SandboxLaunch.filesDir(rec.id, root: config.paths.root) : nil,
-                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec), pretool: pretool, rules: rules)
+                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec), pretool: pretool, rules: rules, session: session)
     }
 
     /// A file the daemon made for a sandboxed caller (an `outputFile` command's `path`, built-in or external) cloned into the terminal's readable

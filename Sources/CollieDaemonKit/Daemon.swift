@@ -118,6 +118,8 @@ public struct DaemonConfig: Sendable {
     var updateFetch: UpdateFetch?
     var updateDmgCheck: (@Sendable (URL) -> Bool)?
     public var updateLoop = false
+    /// Bring back at start the terminals that were running (collied only: a test turns it on itself).
+    public var reopenTerminals = false
     /// The offline web libraries (`manifest.json` + `<name>@<version>/`, scripts/fetch-weblibs.sh); nil/missing:
     /// `artifact.libs` reports them absent.
     public var weblibsDir: URL?
@@ -330,6 +332,7 @@ public final class Daemon: Sendable {
         await router.curator.start(job: { [router] job, call, inputMax in try await router.curate(job, call, inputMax: inputMax) })
         await router.startConsolidation()
         await router.startRemote()
+        if config.reopenTerminals { await router.reopenTerminals() }
     }
 
     private func sweep(_ dir: URL, _ match: (String) -> Bool) {
@@ -338,6 +341,7 @@ public final class Daemon: Sendable {
     }
 
     public func stop() async {
+        await router.willStop()
         server.stop()
         await router.remote.stop()
         await router.stopSandboxWatch()

@@ -53,13 +53,17 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
     /// Rules.md: the terminal also gets its project's rules (the paddock's and the repo's `.collie/rules.md`). nil: yes. Its
     /// own text is a file (`RulesStore`), never in this record.
     public var rulesInheritProject: Bool?
+    /// The conversation its agent is in, as the agent's own hook last told: reopened with it after a daemon restart.
+    public var session: AgentSession?
+    /// Its process was alive when the daemon last knew of it: an update or a crash brings it back; an exit does not.
+    public var running: Bool?
     public init(id: UUID, name: String, preset: Preset, command: String?, cwd: String, isShepherd: Bool, paddockId: UUID? = nil,
                 sandbox: TerminalSandbox = .sandboxed, projectRoot: String? = nil) {
         self.id = id; self.name = name; self.preset = preset; self.command = command
         self.cwd = cwd; self.isShepherd = isShepherd; self.paddockId = paddockId
         self.sandbox = sandbox; self.projectRoot = projectRoot
     }
-    private enum CodingKeys: String, CodingKey { case id, name, preset, command, cwd, isShepherd, paddockId, sandbox, projectRoot, startMode, model, summonedBy, field, bayId, net, rulesInheritProject }
+    private enum CodingKeys: String, CodingKey { case id, name, preset, command, cwd, isShepherd, paddockId, sandbox, projectRoot, startMode, model, summonedBy, field, bayId, net, rulesInheritProject, session, running }
     private enum Legacy: String, CodingKey { case isMaestro, floorId }   // before the herding vocabulary
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self), l = try d.container(keyedBy: Legacy.self)
@@ -77,7 +81,15 @@ public struct TerminalRecord: Codable, Sendable, Equatable, Identifiable {
         bayId = BayLegacy.decode(UUID.self, c, .bayId, d)   // b1: or the old key
         net = try? c.decodeIfPresent(Bool.self, forKey: .net)
         rulesInheritProject = try? c.decodeIfPresent(Bool.self, forKey: .rulesInheritProject)
+        session = try? c.decodeIfPresent(AgentSession.self, forKey: .session)
+        running = try? c.decodeIfPresent(Bool.self, forKey: .running)
     }
+}
+
+/// An agent's conversation: `agent` (claude|codex|cursor) says which CLI `id` belongs to.
+public struct AgentSession: Codable, Sendable, Equatable {
+    public var agent: String, id: String
+    public init(agent: String, id: String) { self.agent = agent; self.id = id }
 }
 
 /// Fields: a summoned agent's own worktree, `<repo>/.collie/paddocks/field-<name>` on `collie/field/<name>`, cut from

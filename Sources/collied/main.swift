@@ -133,6 +133,7 @@ do {
         }
     }
     config.updateLoop = true
+    config.reopenTerminals = true
     daemon = try Daemon(config: config)
     try await daemon.start()
 } catch {

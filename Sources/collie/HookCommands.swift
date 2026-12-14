@@ -12,6 +12,7 @@ enum HookCommands {
     private static func dispatch(_ a: [String]) async throws {
         var message: String?
         var source = "generic"
+        var session: String?
         switch a.first {
         case "claude-session-start", "claude-prompt":
             // prints the injection JSON on success only; every failure is just a log line
@@ -91,6 +92,7 @@ enum HookCommands {
         case "codex-notify":
             source = "codex"
             message = a.count > 1 ? HookPayload.codexNotifyMessage(argJSON: a[1]) : nil
+            session = a.count > 1 ? HookPayload.codexThreadId(argJSON: a[1]) : nil
         case "generic-stop":
             if let i = a.firstIndex(of: "--message"), i + 1 < a.count { message = a[i + 1] }
         default:
@@ -98,6 +100,7 @@ enum HookCommands {
         }
         var args: [String: JSONValue] = ["source": .string(source)]
         if let message { args["message"] = .string(message) }
+        if let session { args["session"] = .string(session) }
         try await send("turn.completed", args, timeout: 5)
     }
 

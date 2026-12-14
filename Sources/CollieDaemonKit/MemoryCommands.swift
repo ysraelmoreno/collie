@@ -206,6 +206,10 @@ extension CommandRouter {
         case "memory.hookContext", "memory.hookRelevant":
             guard let me = caller else { throw ProtocolError(code: .unauthorized, message: "'\(r.command)' is for terminals only") }
             if let tr = str(r, "transcript") { await memory.noteSession(me.id, transcript: tr) }   // the session its events name
+            // the conversation to reopen: Cursor names it, Claude's transcript file is named after it
+            if Self.agentName(me) == "claude", let tr = str(r, "transcript") {
+                await noteAgentSession(me.id, id: URL(fileURLWithPath: tr).deletingPathExtension().lastPathComponent)
+            } else if Self.agentName(me) == "cursor", let id = str(r, "session") { await noteAgentSession(me.id, id: id) }
             // F2 Z1 (reviewerHooksBare): a loop reviewer gets only who it is and what it may not do: no memory, pitfall,
             // rule, board post, document, comment nor checklist, all of them text another agent (the one judged) can write
             if reviewerHooksBare(me) {

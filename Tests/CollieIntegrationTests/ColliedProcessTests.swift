@@ -62,7 +62,7 @@ private func launch(_ root: URL) throws -> Process {
     }
 
     /// I1 + I5 (Review Focus #4): SIGKILLed collied leaves a stale socket, `collie` reports it (exit 3),
-    /// a restarted collied serves again and same-name respawns replace the reloaded records.
+    /// a restarted collied serves again and reopens the terminals that were running.
     @Test func crashRestartServesAgain() async throws {
         let root = tmpRoot()
         let sock = root.appendingPathComponent("run/collied.sock"), tf = root.appendingPathComponent("admin.token")
@@ -85,8 +85,11 @@ private func launch(_ root: URL) throws -> Process {
                 "name": .string(name), "preset": .string("custom"), "cwd": .string("/tmp"),
                 "command": .string("echo $$ >> '\(pids.path)'; echo $COLLIE_TOKEN > '\(tok.path)'; exec sleep 300")]), to: sock, timeoutSeconds: 5)
             guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "spawn \(r)") }
+            return (id, try await written(tok))
+        }
+        func written(_ tok: URL) async throws -> String {
             try #require(await waitFor(5) { ((try? String(contentsOf: tok, encoding: .utf8)) ?? "").count > 60 })
-            return (id, try String(contentsOf: tok, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
+            return try String(contentsOf: tok, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         func connect(_ admin: String) async throws -> Response {
             try await UnixSocketClient.send(Request(id: "c", token: admin, command: "admin.leash", args: ["a": .string("A"), "b": .string("B")]), to: sock, timeoutSeconds: 5)
@@ -102,16 +105,19 @@ private func launch(_ root: URL) throws -> Process {
         let down = try await runCollie(["list"], env: env)
         #expect(down.status == 3 && down.err.contains("collied"), "\(down)")
 
+        // what was running comes back by itself: same ids, each command run again with a new token
+        let toks = ["A", "B"].map { root.appendingPathComponent("\($0).tok") }
+        for t in toks { try FileManager.default.removeItem(at: t) }
         admin = try await start()
-        let a2 = try await spawn(admin, "A"); _ = try await spawn(admin, "B")
-        #expect(a2.id == a.id)
+        let token = try await written(toks[0])
+        _ = try await written(toks[1])
         let c = try await connect(admin)
         #expect(c.ok, "\(c)")
-        let l = try await runCollie(["list"], env: ["COLLIE_SOCKET": sock.path, "COLLIE_TERMINAL_ID": a2.id, "COLLIE_TOKEN": a2.token])
+        let l = try await runCollie(["list"], env: ["COLLIE_SOCKET": sock.path, "COLLIE_TERMINAL_ID": a.id, "COLLIE_TOKEN": token])
         #expect(l.status == 0 && l.out == "B\tcustom\trunning\n", "\(l)")
     }
 
-    /// A SIGKILLed collied leaves its terminal groups running; the next collied kills them and shows the record stopped.
+    /// A SIGKILLed collied leaves its terminal groups running; the next collied kills them and starts the terminal again.
     @Test func restartKillsOrphanGroups() async throws {
         let root = tmpRoot()
         let sock = root.appendingPathComponent("run/collied.sock"), tf = root.appendingPathComponent("admin.token")
@@ -136,17 +142,18 @@ private func launch(_ root: URL) throws -> Process {
         let r = try await send(admin, "admin.spawn", ["name": .string("O"), "preset": .string("custom"), "cwd": .string("/tmp"),
             "command": .string("echo $$ > '\(pidFile.path)'; trap '' HUP; while :; do sleep 1; done")])
         #expect(r.ok)
-        try #require(await waitFor(5) { FileManager.default.fileExists(atPath: pidFile.path) })
+        func started() async throws { try #require(await waitFor(5) { FileManager.default.fileExists(atPath: pidFile.path) }) }
+        try await started()
         try await Task.sleep(for: .milliseconds(300))
         let pid = pid_t(try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
         kill(procs[0].processIdentifier, SIGKILL); reap(procs[0])
         #expect(kill(pid, 0) == 0)
 
+        try FileManager.default.removeItem(at: pidFile)
         admin = try await start()
         #expect(await waitFor(3) { kill(pid, 0) == -1 && errno == ESRCH })
-        // the record survived as stopped: restart relaunches it (a running one would be refused)
-        let again = try await send(admin, "admin.restart", ["name": .string("O")])
-        #expect(again.ok, "\(again)")
+        // it was running: it comes back by itself, so a manual restart is refused
+        try await started()
         let live = try await send(admin, "admin.restart", ["name": .string("O")])
         #expect(live.error?.code == .invalidArgs)
     }

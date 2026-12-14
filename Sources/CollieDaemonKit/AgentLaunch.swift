@@ -123,12 +123,12 @@ public enum AgentLaunch {
     /// non-alphanumeric character a dash>` (the unresolved or resolved cwd). `<config>`: `CLAUDE_CONFIG_DIR` from the
     /// terminal's `env`, else `~/.claude`. A name over 200 characters Claude cuts and suffixes with a hash: any dir with
     /// that 200-character prefix counts. ponytail: a near-twin long cwd may match (a plain `--continue` that finds nothing)
-    static func hasClaudeConversation(cwd: String, home: URL, env: [String: String] = [:]) -> Bool {
+    static func hasClaudeConversation(cwd: String, home: URL, env: [String: String] = [:], session: String? = nil) -> Bool {
         let dir = env["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             .map { $0.appendingPathComponent("projects") } ?? home.appendingPathComponent(".claude/projects")
         let fm = FileManager.default
         func sessions(_ name: String) -> Bool {
-            ((try? fm.contentsOfDirectory(atPath: dir.appendingPathComponent(name).path)) ?? []).contains { $0.hasSuffix(".jsonl") }
+            ((try? fm.contentsOfDirectory(atPath: dir.appendingPathComponent(name).path)) ?? []).contains { f in session.map { f == $0 + ".jsonl" } ?? f.hasSuffix(".jsonl") }
         }
         return Set([cwd, SignedAppCheck.realPath(URL(fileURLWithPath: cwd))]).contains { c in
             let enc = String(c.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
@@ -169,7 +169,7 @@ public enum AgentLaunch {
                                   codexMCP: Bool = false, innerSandboxOff: Bool = false, resume: Bool = false,
                                   filesDir: URL? = nil, pluginDirs: [URL] = [], reviewerNoMcp: Bool = false,
                                   pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(),
-                                  rules: String? = nil) throws -> LaunchSpec {
+                                  rules: String? = nil, session: String? = nil) throws -> LaunchSpec {
         // Rules.md: never to a loop reviewer (text the judged agent may have written); no text: no file left from a past launch
         let rules = reviewerNoMcp ? nil : rules.flatMap { $0.isEmpty ? nil : $0 }
         let rulesPath = rulesFile(rec.id, in: hooksDir)
@@ -214,7 +214,8 @@ public enum AgentLaunch {
             let model = rec.model.flatMap { base.contains("--model") ? nil : " --model " + quote($0) } ?? ""
             return spec(["-lc", base + model + " --settings " + quote(f.path) + " --mcp-config " + quote(m.path) + (reviewerNoMcp ? " --strict-mcp-config" : "")
                          + (rules != nil ? " --append-system-prompt-file " + quote(rulesPath.path) : "")
-                         + pluginDirs.map { " --plugin-dir " + quote($0.path) }.joined() + (resume ? " --continue" : "")])
+                         + pluginDirs.map { " --plugin-dir " + quote($0.path) }.joined()
+                         + (session.map { " --resume " + quote($0) } ?? (resume ? " --continue" : ""))])
         }
         if let c = rec.command {
             // M4: the program past `env VAR=…` and a path (R19/B3's detection): Claude gets Collie's settings file
@@ -229,8 +230,10 @@ public enum AgentLaunch {
                 if innerSandboxOff && !c.contains("--trust") { flags += " --trust" }
                 flags += " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules).path)
                 if let m = rec.model, !c.contains("--model") { flags += " --model " + quote(m) }
+                if let session { flags += " --resume " + quote(session) }
             }
             if agent.name == "codex", let rules, !c.contains("developer_instructions") { flags += codexRules(rules) }
+            if agent.name == "codex", let session { flags = " resume " + quote(session) + flags }   // the subcommand goes first
             return spec(["-lc", String(c[..<agent.end]) + flags + c[agent.end...]])
         }
         switch rec.preset {
@@ -244,7 +247,7 @@ public enum AgentLaunch {
                       "mcp_servers.collie.env_vars=" + literal(mcpEnv)]
             }
             if let rules { o.append("developer_instructions=" + literal(rules)) }
-            return spec(["-lc", "codex" + (innerSandboxOff ? " --sandbox danger-full-access" : "") + o.map { " -c " + quote($0) }.joined()])
+            return spec(["-lc", "codex" + (session.map { " resume " + quote($0) } ?? "") + (innerSandboxOff ? " --sandbox danger-full-access" : "") + o.map { " -c " + quote($0) }.joined()])
         case .cursor:
             // fail fast (nothing created): `env` is the user's interactive env, so its PATH is the login shell's.
             // No turn hooks: `--plugin-dir` registers only sessionStart (2026.10.22, retested 2026.11.17; spike REPORT §8),
@@ -254,7 +257,7 @@ public enum AgentLaunch {
             }
             return spec(["-lc", "exec cursor-agent" + (innerSandboxOff ? " --sandbox disabled --trust" : "")
                          + " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules).path)
-                         + (rec.model.map { " --model " + quote($0) } ?? "")])
+                         + (rec.model.map { " --model " + quote($0) } ?? "") + (session.map { " --resume " + quote($0) } ?? "")])
         case .custom: throw ProtocolError(code: .invalidArgs, message: "custom preset needs a command")
         }
     }

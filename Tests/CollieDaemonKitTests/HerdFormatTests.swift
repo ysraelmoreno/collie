@@ -111,6 +111,19 @@ private func rejects(_ p: Herd, _ reason: String) {
         #expect(throws: ProtocolError.self) { try HerdFormat.decode(big) }
     }
 
+    @Test func invisibleScalarsRefused() throws {
+        func herd(rules: String? = nil, role: String? = nil, command: String? = nil) -> Herd {
+            Herd(id: "i", name: "I", terminals: [HerdTerminal(key: "a", preset: command == nil ? .claude : .custom,
+                                                              command: command, role: role, rules: rules)])
+        }
+        let hidden = "ok\u{E0100}"
+        for p in [herd(rules: hidden), herd(role: hidden), herd(command: hidden)] {
+            #expect(throws: ProtocolError.self) { try HerdFormat.validate(p) }
+        }
+        let emoji = "ok ⚠\u{FE0F}"
+        for p in [herd(rules: emoji), herd(role: emoji), herd(command: emoji)] { try HerdFormat.validate(p) }
+    }
+
     @Test func unknownFieldsIgnored() throws {
         let json = #"{"format":1,"id":"x","name":"X","token":"s","env":{"A":"b"},"terminals":[{"key":"a","preset":"shell","cwd":"/tmp","env":{"K":"v"}}]}"#
         let p = try HerdFormat.decode(Data(json.utf8))

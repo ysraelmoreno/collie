@@ -129,13 +129,14 @@ public enum HerdFormat {
     private static func isKey(_ s: String, max: Int) -> Bool {
         (1...max).contains(s.utf8.count) && s.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }
     }
-    /// No control, format (bidi, zero-width) or line/paragraph separator scalars; `multiline` allows \n and \t.
+    /// No control, format (bidi, zero-width), invisible (variation selectors and other default-ignorables, except
+    /// emoji's U+FE0F) or line/paragraph separator scalars; `multiline` allows \n and \t.
     private static func clean(_ s: String, multiline: Bool = false) -> Bool {
         s.unicodeScalars.allSatisfy { u in
             if multiline, u == "\n" || u == "\t" { return true }
             switch u.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator: return false
-            default: return true
+            default: return !u.properties.isDefaultIgnorableCodePoint || u == "\u{FE0F}"
             }
         }
     }

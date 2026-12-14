@@ -76,11 +76,11 @@ struct EmuScreenPath: Equatable {
         c.remoteObjectInterface = EmuScreenXPC.serviceInterface()
         c.exportedInterface = EmuScreenXPC.clientInterface()
         c.exportedObject = Receiver(main)
-        c.interruptionHandler = { main(.failed("CollieEmuScreen.xpc stopped")) }
-        c.invalidationHandler = { main(.failed("CollieEmuScreen.xpc unavailable")) }
+        c.interruptionHandler = { @Sendable in main(.failed("CollieEmuScreen.xpc stopped")) }
+        c.invalidationHandler = { @Sendable in main(.failed("CollieEmuScreen.xpc unavailable")) }
         c.resume()
         conn = c
-        let proxy = c.remoteObjectProxyWithErrorHandler { e in main(.failed(e.localizedDescription)) } as? EmuScreenService
+        let proxy = c.remoteObjectProxyWithErrorHandler { @Sendable e in main(.failed(e.localizedDescription)) } as? EmuScreenService
         proxy?.attach(serial, widthPx: widthPx) { reason, w, h in main(reason.map { .failed($0) } ?? .attached(width: w, height: h)) }
     }
 

@@ -78,11 +78,11 @@ enum SimScreenGeometry {
         c.remoteObjectInterface = SimScreenXPC.serviceInterface()
         c.exportedInterface = SimScreenXPC.clientInterface()
         c.exportedObject = Receiver(main)
-        c.interruptionHandler = { main(.failed("CollieSimScreen.xpc stopped")) }
-        c.invalidationHandler = { main(.failed("CollieSimScreen.xpc unavailable")) }
+        c.interruptionHandler = { @Sendable in main(.failed("CollieSimScreen.xpc stopped")) }
+        c.invalidationHandler = { @Sendable in main(.failed("CollieSimScreen.xpc unavailable")) }
         c.resume()
         conn = c
-        let proxy = c.remoteObjectProxyWithErrorHandler { e in main(.failed(e.localizedDescription)) } as? SimScreenService
+        let proxy = c.remoteObjectProxyWithErrorHandler { @Sendable e in main(.failed(e.localizedDescription)) } as? SimScreenService
         proxy?.attach(udid) { err in if let err { main(.failed(err)) } }
     }
 

@@ -107,6 +107,10 @@ private func error(_ text: String) -> String? {
         "summary: sem nome\n",
         "- a\n- b\n",
         "name: [\n",
+        "name: !!str x\n",
+        "name: x\nsummary: !evil y\n",
+        "name: x\nterminals: !!map\n  a: {agent: shell}\n",
+        "name: x\ncontext: ! [a]\n",
     ])
     func rejectsWithLine(_ text: String) {
         let m = error(text)
@@ -151,9 +155,10 @@ private func error(_ text: String) -> String? {
         try p.write("bin.md", Data([0xFF, 0xFE, 0x00, 0x41]))
         try p.write("nul.md", Data([0x41, 0x00]))
         try p.write("docs/c.md", "válido")
+        try FileManager.default.linkItem(at: p.base.appendingPathComponent("fora.md"), to: p.root.appendingPathComponent("duro.md"))
 
         for path in [".env", "../fora.md", p.base.appendingPathComponent("fora.md").path, "atalho.md", "env.md", "dir/a.md",
-                     "pasta.md", "fifo.md", "grande.md", "bin.md", "nul.md", "nao-existe.md", ""] {
+                     "pasta.md", "fifo.md", "grande.md", "bin.md", "nul.md", "nao-existe.md", "", "duro.md"] {
             for doc in [HerdDoc(name: "x", context: [.file(path)]),
                         HerdDoc(name: "x", terminals: [HerdDocTerminal(key: "a", preset: .claude, rules: [.file(path)])])] {
                 do { _ = try p.resolve(doc); Issue.record("accepted '\(path)'") }
@@ -172,6 +177,53 @@ private func error(_ text: String) -> String? {
             try p.resolve(HerdDoc(name: "x", terminals: (0...HerdFormat.maxTerminals).map { HerdDocTerminal(key: "t\($0)", preset: .shell) }))
         }
         #expect(throws: ProtocolError.self) { try p.resolve(HerdDoc(name: "x", leashes: [["a", "b"]])) }
+    }
+
+    /// Hidden text reaches no terminal, written inline or in a `{file}`.
+    @Test(arguments: ["a\u{202E}b", "a\u{1B}[8mb", "a\u{200B}b", "a\u{E0041}b"])
+    func invisibleContextIsRefused(_ hidden: String) throws {
+        let p = try Project(); defer { p.remove() }
+        try p.write("c.md", hidden)
+        for text in [HerdText.inline(hidden), .file("c.md")] {
+            #expect(throws: ProtocolError.self) { try p.resolve(HerdDoc(name: "x", context: [text])) }
+            #expect(throws: ProtocolError.self) {
+                try p.resolve(HerdDoc(name: "x", terminals: [HerdDocTerminal(key: "a", preset: .claude, context: [text])]))
+            }
+        }
+    }
+
+    @Test func errorsEchoNoInvisibleText() throws {
+        let p = try Project(); defer { p.remove() }
+        let bad = "k\u{202E}\u{1B}\n"
+        func safe(_ m: String?) {
+            let hidden: [Unicode.Scalar] = ["\u{202E}", "\u{1B}", "\n"]
+            #expect(m != nil && m?.unicodeScalars.contains { hidden.contains($0) } == false, "\(String(reflecting: m))")
+        }
+        let key = "\"k\\u202E\\u001B\\n\""   // the same key, escaped in the YAML
+        safe(error("name: x\n\(key): 1\n"))
+        safe(error("name: x\n\(key): 1\n\(key): 2\n"))
+        safe(error("name: x\nterminals:\n  \(key): {}\n"))
+        safe(error("name: x\npanels:\n  \(key): {}\n"))
+        for doc in [HerdDoc(name: "x", context: [.file(bad + ".md")]),
+                    HerdDoc(name: "x", terminals: [HerdDocTerminal(key: bad, preset: .shell)]),
+                    HerdDoc(name: "x", panels: [HerdPanel(key: "w", pluginId: bad)]),
+                    HerdDoc(name: "x", panels: [HerdPanel(key: "w", pluginId: "browser", state: [bad: .null])]),
+                    HerdDoc(name: "x", terminals: [HerdDocTerminal(key: "a", preset: .shell)], leashes: [["a", bad]])] {
+            do { _ = try p.resolve(doc); Issue.record("accepted") } catch { safe(error.message) }
+        }
+    }
+
+    /// With `{file}`, a project that is the home folder (or holds it) would open every `.md`/`.txt` of the user.
+    @Test func filesNeedARootBelowHome() throws {
+        let p = try Project(); defer { p.remove() }
+        try p.write("a.md", "a")
+        try p.write("eu/b.md", "b")
+        let withFile = HerdDoc(name: "x", context: [.file("a.md")])
+        for home in [p.root, p.root.appendingPathComponent("eu"), p.root.appendingPathComponent("eu/fundo")] {
+            #expect(throws: ProtocolError.self) { try HerdResolver.resolve(withFile, id: "x", root: p.root, home: home, scrub: { $0 }) }
+            _ = try HerdResolver.resolve(HerdDoc(name: "x", context: [.inline("a")]), id: "x", root: p.root, home: home, scrub: { $0 })
+        }
+        _ = try HerdResolver.resolve(withFile, id: "x", root: p.root, home: p.base, scrub: { $0 })
     }
 
     @Test func inlineAndFileJoin() throws {

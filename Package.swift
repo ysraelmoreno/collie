@@ -20,7 +20,8 @@ let package = Package(
         .package(url: "https://github.com/grpc/grpc-swift-nio-transport", exact: "2.13.3"),
         .package(url: "https://github.com/grpc/grpc-swift-protobuf", exact: "2.5.0"),
         .package(url: "https://github.com/apple/swift-protobuf", exact: "1.42.1"),
-        // herds as YAML/JSON: read by the daemon only (scripts/ci/architecture-rules.txt)
+        // herds as YAML/JSON: read by the daemon only (scripts/ci/architecture-rules.txt). HerdYAML also imports CYaml,
+        // a target of Yams that is not a declared product: review that on every upgrade of this pin.
         .package(url: "https://github.com/jpsim/Yams", exact: "6.3.0"),
     ],
     targets: [

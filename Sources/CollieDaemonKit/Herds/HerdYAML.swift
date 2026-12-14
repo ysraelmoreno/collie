@@ -1,4 +1,6 @@
 import Foundation
+// CYaml is a target of Yams, not a declared product: it imports only because SwiftPM lets transitive modules through.
+// Review on every Yams upgrade (the version is pinned in Package.swift).
 import CYaml
 import Yams
 import CollieCore
@@ -27,7 +29,7 @@ enum HerdYAML {
     // MARK: before composing
 
     /// Over libyaml's events, so nothing is built yet: refuses anchors and aliases (an alias expands, exponentially when
-    /// nested), too deep a nesting and a second document.
+    /// nested), explicit tags, too deep a nesting and a second document.
     private static func scan(_ text: String) throws(ProtocolError) {
         let bytes = Array(text.utf8)
         let problem: (line: Int, what: String)? = bytes.withUnsafeBufferPointer { buffer in
@@ -43,19 +45,22 @@ enum HerdYAML {
                     return (parser.problem_mark.line + 1, parser.problem.map { String(cString: $0) } ?? "YAML")
                 }
                 defer { yaml_event_delete(&event) }
-                var anchored = false
+                var anchored = false, tagged = false
                 switch event.type {
                 case YAML_STREAM_END_EVENT: return nil
                 case YAML_DOCUMENT_START_EVENT: documents += 1
                 case YAML_ALIAS_EVENT: anchored = true
-                case YAML_SCALAR_EVENT: anchored = event.data.scalar.anchor != nil
-                case YAML_SEQUENCE_START_EVENT: anchored = event.data.sequence_start.anchor != nil; depth += 1
-                case YAML_MAPPING_START_EVENT: anchored = event.data.mapping_start.anchor != nil; depth += 1
+                case YAML_SCALAR_EVENT: anchored = event.data.scalar.anchor != nil; tagged = event.data.scalar.tag != nil
+                case YAML_SEQUENCE_START_EVENT:
+                    anchored = event.data.sequence_start.anchor != nil; tagged = event.data.sequence_start.tag != nil; depth += 1
+                case YAML_MAPPING_START_EVENT:
+                    anchored = event.data.mapping_start.anchor != nil; tagged = event.data.mapping_start.tag != nil; depth += 1
                 case YAML_SEQUENCE_END_EVENT, YAML_MAPPING_END_EVENT: depth -= 1
                 default: break
                 }
                 let line = event.start_mark.line + 1
                 if anchored { return (line, tr("âncoras e apelidos (& e *) não são aceitos", "anchors and aliases (& and *) are not accepted")) }
+                if tagged { return (line, tr("tags (! e !!) não são aceitas", "tags (! and !!) are not accepted")) }
                 if depth > maxDepth { return (line, tr("aninhamento fundo demais", "nested too deep")) }
                 if documents > 1 { return (line, tr("um documento só", "a single document only")) }
             }
@@ -66,7 +71,7 @@ enum HerdYAML {
     // MARK: errors
 
     private static func bad(_ line: Int, _ what: String) -> ProtocolError {
-        ProtocolError(code: .invalidArgs, message: tr("rebanho: linha \(line): \(what)", "herd: line \(line): \(what)"))
+        ProtocolError(code: .invalidArgs, message: HerdFormat.printable(tr("rebanho: linha \(line): \(what)", "herd: line \(line): \(what)")))
     }
     private static func bad(_ node: Node, _ what: String) -> ProtocolError { bad(node.mark?.line ?? 1, what) }
 

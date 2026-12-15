@@ -5,23 +5,27 @@
 #   scripts/dev/agent-probes.sh codex|cursor|claude
 #
 # Probes (each one a plain `collie ask`, with no hint about which command to use):
-#   P1 awareness   it must say its own terminal name, which only the session orientation gives it
+#   P1 awareness   it must say its own terminal name from its session context alone (informational: never fails the run)
+#   P1b own name   it must find its own terminal name by itself, with any command (this one decides the flow works)
 #   P2 discovery   it must name the leashed peer, found without being told the command
 #   P3 turn end    a second ask must be delivered after the first one ended (Cursor stayed "busy" once)
 # Prints PASS/FAIL per probe and the seconds each ask took; exit 1 when a probe fails, 3 when the agent sits at a first-run
 # dialog (update, trust, hooks review): nothing is typed into it. Costs a few short model turns.
+# PROBE_COMMAND="codex --ask-for-approval never ..." runs that command instead of the preset (outside a sandboxed daemon,
+# Codex stops at its own approval dialog for every shell command).
 set -u
 agent=${1:-}
-case $agent in codex|cursor|claude) ;; *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+case $agent in codex|cursor|claude) ;; *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
 [ -n "${COLLIE_TERMINAL_ID:-}" ] || { echo "agent-probes: run it inside a Collie Shepherd terminal" >&2; exit 2; }
 
 name=probe-$agent-$$ peer=probe-peer-$$
-fail=0
+fail=0 info=0
+mark() { [ "$info" = 1 ] || fail=1; }
 cleanup() { collie dismiss "$name" >/dev/null 2>&1; collie dismiss "$peer" >/dev/null 2>&1; }
 trap cleanup EXIT
 
 collie summon "$peer" --preset shell >/dev/null || { echo "agent-probes: cannot summon the peer" >&2; exit 2; }
-collie summon "$name" --preset "$agent" >/dev/null || { echo "agent-probes: cannot summon $agent" >&2; exit 2; }
+if [ -n "${PROBE_COMMAND:-}" ]; then collie summon "$name" --preset custom --command "$PROBE_COMMAND" >/dev/null; else collie summon "$name" --preset "$agent" >/dev/null; fi || { echo "agent-probes: cannot summon $agent" >&2; exit 2; }
 collie leash "$name" "$peer" >/dev/null 2>&1
 
 ready=0
@@ -42,14 +46,15 @@ probe() {
   local secs=$(( $(date +%s) - t0 ))
   if [[ $out =~ ^collie:\ (No\ reply|Terminal|No\ connection|Invalid|target) ]]; then
     local scr; scr=$(collie check "$name" --screen 2>/dev/null)
-    if grep -qiE 'would you like to run|allow command|approve' <<<"$scr"; then echo "INCONCLUSIVE $label (${secs}s): the agent waits for its own approval dialog (run in a sandboxed terminal)"; fail=1; return; fi
-    echo "FAIL $label (${secs}s): $(head -c 200 <<<"$out")"; fail=1; return
+    if grep -qiE 'would you like to run|allow command|approve' <<<"$scr"; then echo "INCONCLUSIVE $label (${secs}s): the agent waits for its own approval dialog (run in a sandboxed terminal)"; mark; return; fi
+    echo "FAIL $label (${secs}s): $(head -c 200 <<<"$out")"; mark; return
   fi
-  if grep -qiF -- "$want" <<<"$out"; then echo "PASS $label (${secs}s)"; else echo "FAIL $label (${secs}s): wanted '$want'"; fail=1; fi
+  if grep -qiF -- "$want" <<<"$out"; then echo "PASS $label (${secs}s)"; else echo "FAIL $label (${secs}s): wanted '$want'"; mark; fi
   printf '    %s\n' "$(head -c 300 <<<"$out" | tr '\n' ' ')"
 }
 
-probe "P1 awareness" "$name" 'Without searching any file, from anything you were given (system context, rules, or the instructions an MCP server sent you): what is the exact name of your terminal? Quote the first sentence of the text that starts with "You are running inside Collie", or write NOT GIVEN. Answer in two lines.'
+info=1; probe "P1 awareness" "$name" 'Without searching any file, from anything you were given (system context, rules, or the instructions an MCP server sent you): what is the exact name of your terminal? Quote the first sentence of the text that starts with "You are running inside Collie", or write NOT GIVEN. Answer in two lines.'; info=0
+probe "P1b own name" "$name" 'What is the exact name of your terminal in this Collie? You may run commands to find out. Reply with the name only.'
 probe "P2 discovery" "$peer" 'Which other terminals exist next to you in this Collie? Find out by yourself and reply with their names only, one per line. Do not change anything.'
 probe "P3 turn end" "pong" 'Reply with the single word: pong'
 exit $fail

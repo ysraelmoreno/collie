@@ -27,7 +27,8 @@ extension CommandRouter {
 
     /// The herd `id` as it is delivered: `{file}` read from the project of `cwd`. A Shepherd gets none that cites a file:
     /// its content may have changed since a person last looked, and the daemon reads for nobody outside their own sandbox.
-    func herdDelivered(_ id: String, source: String?, cwd: String?, caller: TerminalRecord?) async throws -> Herd {
+    /// `needsPreview`: from the repo or citing files, so applying it asks for the `expect` of what was shown.
+    func herdDelivered(_ id: String, source: String?, cwd: String?, caller: TerminalRecord?) async throws -> (herd: Herd, needsPreview: Bool) {
         switch source {
         case nil, "saved", "factory": break
         case "repo":
@@ -41,17 +42,17 @@ extension CommandRouter {
             guard let found = await repoHerds(cwd).first(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: tr("o projeto não tem o rebanho '\(id)'", "the project has no herd '\(id)'"))
             }
-            return try await resolve(found.doc, id: id, cwd: cwd)
+            return (try await resolve(found.doc, id: id, cwd: cwd), true)
         default: throw ProtocolError(code: .invalidArgs, message: tr("source deve ser factory, saved ou repo", "source must be factory, saved or repo"))
         }
         switch await herds.saved(id) {
-        case .herd(let p): return p.following(ws.designFirst).scrubbed(await auth.secrets())
+        case .herd(let p): return (p.following(ws.designFirst).scrubbed(await auth.secrets()), false)
         case .doc(let doc):
             if doc.usesFiles, caller != nil {
                 throw ProtocolError(code: .unauthorized, message: tr("o rebanho '\(id)' cita arquivos ({file}): só o app o lê e aplica",
                                                                      "herd '\(id)' cites files ({file}): only the app reads and applies it"))
             }
-            return try await resolve(doc, id: id, cwd: cwd)
+            return (try await resolve(doc, id: id, cwd: cwd), doc.usesFiles)
         case nil: throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist"))
         }
     }
@@ -67,34 +68,44 @@ extension CommandRouter {
 
     /// Off the actor: it reads untrusted files of an untrusted project.
     func resolve(_ doc: HerdDoc, id: String, cwd: String?) async throws -> Herd {
+        try await resolve(doc, id: id, cwd: cwd) { _ in [] }.herd
+    }
+
+    /// `then` reads the project too (rules), so it runs in the same task.
+    private func resolve(_ doc: HerdDoc, id: String, cwd: String?, then: @escaping @Sendable (Herd) -> [String]) async throws -> (herd: Herd, extra: [String]) {
         if doc.usesFiles, cwd?.hasPrefix("/") != true {
             throw ProtocolError(code: .invalidArgs, message: tr("o rebanho '\(id)' cita arquivos ({file}): escolha a pasta do projeto",
                                                                 "herd '\(id)' cites files ({file}): choose the project folder"))
         }
         let home = sandboxHomeDir, secrets = await auth.secrets()
-        return try await Task.detached { () throws(ProtocolError) -> Herd in
+        return try await Task.detached { () throws -> (herd: Herd, extra: [String]) in
             let root = doc.usesFiles ? ProjectRoot.resolve(cwd: cwd ?? "/", paddock: nil, home: home) : URL(fileURLWithPath: "/")
-            return try HerdResolver.resolve(doc, id: id, root: root, home: home) { LotBoards.scrub($0, secrets: secrets) }.scrubbed(secrets)
+            let herd = try HerdResolver.resolve(doc, id: id, root: root, home: home) { LotBoards.scrub($0, secrets: secrets) }.scrubbed(secrets)
+            return (herd, then(herd))
         }.value
     }
 
     /// `herd.check`: what `text` would deliver in `cwd`, nothing written.
     func checkHerd(_ text: String, cwd: String) async throws -> JSONValue {
-        let doc: HerdDoc, herd: Herd
+        let doc: HerdDoc, herd: Herd, warnings: [String]
+        let home = sandboxHomeDir, store = rulesStore
+        let warn: @Sendable (Herd) -> [String] = { Self.herdWarnings($0, text: text, cwd: cwd, home: home, store: store) }
         if Self.isFormat1(text) {
             herd = try HerdFormat.decode(Data(text.utf8)).scrubbed(await auth.secrets())
             doc = HerdDoc(herd)
+            let decoded = herd
+            warnings = await Task.detached { warn(decoded) }.value
         } else {
             doc = try HerdYAML.parse(text)
-            herd = try await resolve(doc, id: HerdFormat.slug(doc.name), cwd: cwd)
+            (herd, warnings) = try await resolve(doc, id: HerdFormat.slug(doc.name), cwd: cwd, then: warn)
         }
         return .object(["doc": try isoJSON(doc), "herd": try isoJSON(herd), "digest": .string(HerdFormat.digest(herd)),
-                        "warnings": .array(herdWarnings(herd, text: text, cwd: cwd).map { .string($0) })])
+                        "warnings": .array(warnings.map { .string($0) })])
     }
 
-    private func herdWarnings(_ herd: Herd, text: String, cwd: String) -> [String] {
+    private nonisolated static func herdWarnings(_ herd: Herd, text: String, cwd: String, home: URL, store: RulesStore) -> [String] {
         var out: [String] = []
-        let root = Self.rulesRepoRoot(ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir).path)
+        let root = rulesRepoRoot(ProjectRoot.resolve(cwd: cwd, paddock: nil, home: home).path)
         for t in herd.terminals {
             let context = herd.composedContext(t)
             guard t.rules != nil || !context.isEmpty else { continue }
@@ -103,7 +114,7 @@ extension CommandRouter {
             }
             if t.preset == .cursor, !context.isEmpty {
                 let probe = TerminalRecord(id: UUID(), name: t.key, preset: .cursor, command: nil, cwd: cwd, isShepherd: false)
-                let composed = RulesComposer(store: rulesStore).compose(terminal: probe, paddock: nil, projectRoot: root, own: t.rules ?? "", context: context)
+                let composed = RulesComposer(store: store).compose(terminal: probe, paddock: nil, projectRoot: root, own: t.rules ?? "", context: context)
                 if composed?.count ?? 0 > 3000 {
                     out.append(tr("o contexto pode não chegar ao \(t.key) (Cursor)", "the context may not reach \(t.key) (Cursor)"))
                 }

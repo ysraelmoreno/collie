@@ -692,7 +692,12 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let r = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path), "expect": .string(HerdFormat.digest(seen))])
             #expect(r.error?.message.contains("o rebanho mudou desde a prévia") == true, "\(r)")
             #expect(try await state(d, p).terminals.isEmpty)
-            let ok = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path)])
+            // a herd that cites files is never applied unseen
+            let unseen = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path)])
+            #expect(unseen.error?.message.contains("expect") == true, "\(unseen)")
+            #expect(try await state(d, p).terminals.isEmpty)
+            var now = seen; now.context = "DEPOIS"
+            let ok = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path), "expect": .string(HerdFormat.digest(now))])
             #expect(ok.ok, "\(ok)")
             let rec = try #require(try await state(d, p).terminals.first)
             #expect(await d.router.composedRules(rec)?.contains("# Collie context\nDEPOIS") == true)

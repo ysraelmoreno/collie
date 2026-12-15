@@ -48,7 +48,7 @@ extension CommandRouter {
             return .array(own + repo.map { item($0, "repo") })
         case "herd.check": return try await checkHerd(try need(r, "text"), cwd: try need(r, "cwd"))
         case "herd.get":
-            let p = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller)
+            let p = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller).herd
             guard case .object(var o) = try isoJSON(p) else { throw invalid(tr("rebanho: não foi possível codificar", "herd: could not encode")) }
             o["builtIn"] = .bool(p.builtIn)
             return .object(o)
@@ -216,7 +216,9 @@ extension CommandRouter {
         let notes = JSONValue.array(warnings.map { .string($0) })
         if flag(r, "draft") { return .object(["doc": try isoJSON(HerdDoc(pt)), "warnings": notes]) }   // the editor's start: nothing written
         if !flag(r, "replace"), let old = await herds.doc(id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
-        try await herds.put(id: id, text: HerdDoc(pt).yaml())
+        let text = HerdDoc(pt).yaml()
+        _ = try HerdYAML.parse(text)   // what is stored passes what comes in
+        try await herds.put(id: id, text: text)
         return .object(["id": .string(id), "warnings": notes])
     }
 }

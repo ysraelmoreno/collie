@@ -158,18 +158,23 @@ actor HerdStore {
         guard !Self.isFactory(id) else { throw Self.bad(tr("rebanho de fábrica não pode ser substituído", "a factory herd cannot be replaced")) }
         let d = dir
         try await UnixSocketClient.offPool {
+            try Self.moveAside(d, id: id, ext: ext, keep: true)   // what is replaced is kept, before it is
             try DesignService.writePrivate(data, to: d.appendingPathComponent("\(id).\(ext)"))
             for other in Self.exts where other != ext { try Self.moveAside(d, id: id, ext: other) }
         }
     }
 
     /// False when there is no such file.
-    @discardableResult private static func moveAside(_ dir: URL, id: String, ext: String) throws -> Bool {
+    @discardableResult private static func moveAside(_ dir: URL, id: String, ext: String, keep: Bool = false) throws -> Bool {
         let fm = FileManager.default, from = dir.appendingPathComponent("\(id).\(ext)")
         guard fm.fileExists(atPath: from.path) else { return false }
         let stamp = "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(8).lowercased())"   // same ms: no overwrite
         let to = dir.appendingPathComponent(".removed/\(id)-\(stamp).\(ext)")
         try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if keep {   // a copy: the herd stays where it is until the new one replaces it
+            try fm.copyItem(at: from, to: to)
+            return true
+        }
         guard rename(from.path, to.path) == 0 else { throw bad(tr("rebanho: não foi possível mover \(from.path)", "herd: could not move \(from.path)"), .internal) }
         return true
     }

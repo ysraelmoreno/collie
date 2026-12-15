@@ -241,6 +241,20 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
         ((try? FileManager.default.contentsOfDirectory(atPath: p.root.appendingPathComponent("herds").path)) ?? []).sorted()
     }
 
+    @Test func replaceKeepsTheOld() async throws {
+        try await withDaemon { d, p in
+            let old = "# mine\nname: Time\nterminals:\n  a: {agent: shell}\n"
+            #expect(try await admin(d, p, "herd.import", ["text": .string(old)]).ok)
+            _ = try await admin(d, p, "admin.spawn", ["name": .string("api"), "preset": .string("shell"), "cwd": .string("/tmp")])
+            #expect(try await admin(d, p, "herd.save", ["name": .string("Time"), "terminals": .string("api"), "replace": .bool(true)]).ok)
+            let removed = p.root.appendingPathComponent("herds/.removed")
+            let kept = try FileManager.default.contentsOfDirectory(atPath: removed.path)
+            #expect(kept.count == 1 && kept.first?.hasSuffix(".yaml") == true, "\(kept)")
+            #expect(try String(contentsOf: removed.appendingPathComponent(kept.first ?? ""), encoding: .utf8) == old)
+            #expect(yamlFiles(p) == [".removed", "time.yaml"])
+        }
+    }
+
     /// The authored text is what is kept, byte for byte, and the herd is listed and read.
     @Test func importKeepsTheSource() async throws {
         try await withDaemon { d, p in

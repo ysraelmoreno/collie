@@ -29,9 +29,9 @@ enum CollieOrientation {
     /// n3: a `summon --net` terminal (only it): its HTTP(S) is captured, and it may mock its own calls.
     static let netLine = "- Network (--net): collie network rule-add to mock a call of your server/app; network list|get."
     /// F4: a Shepherd learns fields only where the text has room for it (never at the cost of another line's form).
-    static let fieldsHint = "- Fields (own worktree): summon <n> --field; field list|land|drop <n>."
+    static let fieldsHint = "- summon --field; field list|land|drop."
     /// collie-run measure (metrics/collie-run.jsonl): a Shepherd chains reads in one script; after the fields hint, only where it fits.
-    static let runHint = "- 3+ collie reads in a row: one collie_run script (MCP), return only what you need."
+    static let runHint = "- 3+ reads: one collie_run."
     /// F4: an agent in a field: every form carries it (where it works and how its work goes back).
     static func fieldLine(_ name: String) -> String {
         "- Field \(quote(name)) (branch \(LaneWorktree.fieldBranchPrefix)\(name)): " + tr("commite aqui; o Pastor integra.", "commit here; the Shepherd integrates.")
@@ -113,14 +113,14 @@ enum CollieOrientation {
         func of(_ ps: [(name: String, pluginId: String)], _ id: String) -> [String] { ps.filter { $0.pluginId == id }.map(\.name) }
         func of(_ id: String) -> [String] { panels.filter { $0.pluginId == id }.map(\.name) }
         var lines = [
-            "You are running inside Collie, terminal \(quote(terminal))\(paddock.map { ", on paddock \(quote($0))" } ?? ""). Tools: `collie` (MCP or CLI):",
+            "You are running inside Collie, terminal \(quote(terminal))\(paddock.map { ", on paddock \(quote($0))" } ?? ""). Tools: `collie` (MCP/CLI):",
             "- Leashed agents (\(peers.isEmpty ? "none yet" : names(peers))): collie list / check <name> / ask <name> \"<prompt>\""
                 + (tight ? " [--no-wait]." : " to wait for the reply, or collie ask <name> \"<prompt>\" --no-wait (reply comes back as a message; collie ask result <id>)."),
             // memory_task (spec 2026-11-17 cursor memory §4): a hookless agent pulls the prompt's memory itself
             memoryTask ? (tight ? "- Memory: memory_task \"<task>\" first; memory save." : "- Memory: each task, first memory_task \"<task>\"; save: collie memory save.")
                 : tight ? "- Memory: collie memory search|save — check before re-reading."
                 : "- Memory: each task: memory search <area> first; cite the id.",
-            "- Work log: collie work status; collie work task defer <task> \"<reason>\" | drop …; collie work done.",
+            "- Work log: collie work status; collie work task defer <task> \"<reason>\" |drop …; collie work done.",
         ]
         // agent-comms: a crossed blocking ask (or wait) is refused as a deadlock; a hookless Cursor answers by command
         // ponytail: no warning line for a Shepherd: at the 1500 cap already, its ask line teaches --no-wait
@@ -210,7 +210,7 @@ enum CollieOrientation {
         }
         // sandbox: reads are open (secrets never); a blocked write shows the user a card; ask, don't work around it
         lines.append(tight ? "- Sandboxed: blocked write = user card; ask: collie access request <path> --write --reason \"…\"; collie open <url|app>."
-            : "- Sandboxed: reads open (not secrets), writes in project only; blocked write = user card; don't work around it: collie access request <path> --write --reason \"…\". collie open <url|app>.")
+            : "- Sandbox: reads open (not secrets), project-only writes; blocked write: user card, no workaround: collie access request <path> --write --reason \"…\". collie open <url|app>.")
         // DX backlog 11: another live terminal in this folder: its edits land mid-build and its WIP in a `git add`
         if !sharedFolder.isEmpty {
             let own = AgentNaming.buildDir(terminal, max: maxName)   // M11.3: an attempt's is stable across its loop's attempts

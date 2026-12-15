@@ -2,7 +2,6 @@ import Foundation
 
 /// Per-terminal Rules.md (design 2026-12-11): the files live under `<CollieRoot>/rules/`, outside any repository and outside the
 /// sandbox's write profile (the whole Collie root is closed to a terminal). Layers: the paddock's (`paddocks/<id>.md`, the
-/// pasture's `pasture.md`), the repo's own optional `.collie/rules.md`, and the terminal's (`terminals/<id>.md`).
 public struct RulesStore: Sendable {
     public let root: URL
     public init(collieRoot: URL) { root = collieRoot.appendingPathComponent("rules") }
@@ -15,6 +14,7 @@ public struct RulesStore: Sendable {
         id.map { root.appendingPathComponent("paddocks/\($0.uuidString).md") } ?? root.appendingPathComponent("pasture.md")
     }
     public func terminalFile(_ id: UUID) -> URL { root.appendingPathComponent("terminals/\(id.uuidString).md") }
+    public func contextFile(_ id: UUID) -> URL { root.appendingPathComponent("terminals/\(id.uuidString).context.md") }
     public func repoFile(projectRoot: String) -> URL { URL(fileURLWithPath: projectRoot).appendingPathComponent(Self.repoRelativePath) }
 
     /// The file's text, "" when there is none.
@@ -33,13 +33,14 @@ public struct RulesStore: Sendable {
             throw CocoaError(.fileWriteUnknown)
         }
     }
-    public func removeTerminal(_ id: UUID) { try? FileManager.default.removeItem(at: terminalFile(id)) }
+    public func removeTerminal(_ id: UUID) { for f in [terminalFile(id), contextFile(id)] { try? FileManager.default.removeItem(at: f) } }
     public func removePaddock(_ id: UUID) { try? FileManager.default.removeItem(at: paddockFile(id)) }
 }
 
 public struct RulesComposer: Sendable {
     public static let projectHeader = "# Collie rules: project"
     public static let terminalHeader = "# Collie rules: this terminal"
+    public static let contextHeader = "# Collie context"
     /// Total size cap of the composed text, in bytes.
     public static let limit = 16 * 1024
 
@@ -49,31 +50,32 @@ public struct RulesComposer: Sendable {
     public struct Result: Sendable, Equatable { public var text: String?; public var truncated: Bool }
 
     /// The text a launch hands to the agent, or nil when there is none. `scrub` removes known secrets from each layer.
-    public func compose(terminal: TerminalRecord, paddock: UUID?, projectRoot: String?,
+    public func compose(terminal: TerminalRecord, paddock: UUID?, projectRoot: String?, own: String? = nil, context: String? = nil,
                         scrub: @Sendable (String) -> String = { $0 }) -> String? {
-        detailed(terminal: terminal, paddock: paddock, projectRoot: projectRoot, scrub: scrub).text
+        detailed(terminal: terminal, paddock: paddock, projectRoot: projectRoot, own: own, context: context, scrub: scrub).text
     }
 
-    public func detailed(terminal: TerminalRecord, paddock: UUID?, projectRoot: String?,
+    public func detailed(terminal: TerminalRecord, paddock: UUID?, projectRoot: String?, own: String? = nil, context: String? = nil,
                          scrub: @Sendable (String) -> String = { $0 }) -> Result {
-        func layer(_ f: URL) -> String { scrub(store.read(f)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        func clean(_ s: String) -> String { scrub(s).trimmingCharacters(in: .whitespacesAndNewlines) }
+        func layer(_ f: URL) -> String { clean(store.read(f)) }
+        func lines(_ s: String) -> [String] { s.isEmpty ? [] : s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
         var project: [String] = []
         if terminal.rulesInheritProject ?? true {
             project = [layer(store.paddockFile(paddock)), projectRoot.map { layer(store.repoFile(projectRoot: $0)) } ?? ""]
                 .filter { !$0.isEmpty }
         }
-        var projectLines = project.joined(separator: "\n\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if project.isEmpty { projectLines = [] }
-        var termLines = layer(store.terminalFile(terminal.id)).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if termLines == [""] { termLines = [] }
+        var projectLines = lines(project.joined(separator: "\n\n"))
+        var termLines = lines(own.map(clean) ?? layer(store.terminalFile(terminal.id)))
+        var contextLines = lines(context.map(clean) ?? layer(store.contextFile(terminal.id)))
         func render() -> String? {
             var parts: [String] = []
             if !projectLines.isEmpty { parts.append(Self.projectHeader + "\n" + projectLines.joined(separator: "\n")) }
             if !termLines.isEmpty { parts.append(Self.terminalHeader + "\n" + termLines.joined(separator: "\n")) }
+            if !contextLines.isEmpty { parts.append(Self.contextHeader + "\n" + contextLines.joined(separator: "\n")) }
             return parts.isEmpty ? nil : parts.joined(separator: "\n\n") + "\n"
         }
         var truncated = false
-        // whole lines off the end: the project's layer first, then (only if still over) the terminal's
         while let t = render(), t.utf8.count > Self.limit {
             truncated = true
             var excess = t.utf8.count - Self.limit   // drop at least that many bytes, then measure again (a header may go too)
@@ -81,6 +83,8 @@ public struct RulesComposer: Sendable {
                 while excess > 0, let l = projectLines.popLast() { excess -= l.utf8.count + 1 }
             } else if !termLines.isEmpty {
                 while excess > 0, let l = termLines.popLast() { excess -= l.utf8.count + 1 }
+            } else if !contextLines.isEmpty {
+                while excess > 0, let l = contextLines.popLast() { excess -= l.utf8.count + 1 }
             } else { break }
         }
         return Result(text: render(), truncated: truncated)

@@ -218,7 +218,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let before = try await state(d, p)
 
             // the prompt is on screen before the role
-            #expect(try await admin("herd.import", ["json": herd("ja", "printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
+            #expect(try await admin("herd.import", ["text": herd("ja", "printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
             let r = try await apply(d, p, ["id": .string("ja"), "name": .string("t"), "cwd": .string("/tmp")])
             #expect(r.error == ProtocolError(code: .unavailable, message: refused), "\(r)")
             #expect(try await state(d, p) == before)
@@ -226,7 +226,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
 
             // silent until the user's key, then the prompt: drawn inside the key's window, not scanned when the role comes
             try? FileManager.default.removeItem(at: input)
-            #expect(try await admin("herd.import", ["json": herd("depois", "read k; printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
+            #expect(try await admin("herd.import", ["text": herd("depois", "read k; printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
             let asks = await d.router.asks, deferred = await asks.windowDeferrals
             async let late = apply(d, p, ["id": .string("depois"), "name": .string("t"), "cwd": .string("/tmp")])
             var id: UUID?
@@ -267,9 +267,145 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             #expect(s.terminals.filter(\.isShepherd).map(\.name) == ["M"])
             #expect(pairs(s) == [["M", "x-investigador"], ["M", "x-testes"]])
             #expect(s.terminals.allSatisfy { $0.cwd == ($0.name == "M" ? "/tmp" : "/private/tmp") })   // a Shepherd's: resolved as checked
+            #expect(s.terminals.allSatisfy { $0.summonedBy == ($0.name == "M" ? nil : UUID(uuidString: m.id)) })
             let other = try await call(p, m, "herd.apply", ["id": .string("investigar-bug"), "name": .string("y"), "cwd": .string("/")])
             #expect(other.error?.code == .invalidArgs, "\(other)")
             #expect(try await state(d, p) == s)
+        }
+    }
+
+    private func importTwoShepherds(_ d: Daemon, _ p: Paths) async throws {
+        let pt = Herd(id: "dois", name: "Dois", terminals: [HerdTerminal(key: "a", preset: .shell, isShepherd: true),
+                                                            HerdTerminal(key: "b", preset: .shell, isShepherd: true)], leashes: [["a", "b"]])
+        let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
+    }
+
+    @Test func appliesTwoShepherds() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            let r = try await apply(d, p, ["id": .string("dois"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.ok, "\(r)")
+            let s = try await state(d, p)
+            #expect(s.terminals.filter(\.isShepherd).count == 2)
+            #expect(s.terminals.allSatisfy { $0.summonedBy == nil })
+            #expect(pairs(s) == [["x-a", "x-b"]])
+        }
+    }
+
+    @Test func shepherdApplyCountsSubShepherds() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            let m = try await term(d, p, "M", shepherd: true)
+            let r = try await call(p, m, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            guard case .object(let o)? = r.result, case .array(let w)? = o["warnings"] else { Issue.record("\(r)"); return }
+            #expect(w.contains(.string("a é o próprio M: não recebeu regras, contexto nem prompt")), "\(w)")
+            let s = try await state(d, p)
+            let b = try #require(s.terminals.first { $0.name == "x-b" })
+            #expect(b.isShepherd && b.summonedBy == UUID(uuidString: m.id), "\(b)")
+            #expect(pairs(s) == [["M", "x-b"]])
+        }
+    }
+
+    @Test func shepherdApplyKeepsSubShepherdLimits() async throws {
+        try await withDaemon { d, p in
+            try await importTwoShepherds(d, p)
+            func summon(_ by: Term, _ name: String, shepherd: Bool) async throws -> Term {
+                let r = try await call(p, by, "summon", ["name": .string(name), "preset": .string("shell"), "shepherd": .bool(shepherd)])
+                #expect(r.ok, "\(r)")
+                let id = try #require(try await state(d, p).terminals.first { $0.name == name }?.id).uuidString
+                return Term(id: id, token: try await tokenOf(d, id))
+            }
+            let m = try await term(d, p, "M", shepherd: true)
+            let sub = try await summon(m, "s1", shepherd: true), deep = try await summon(sub, "s2", shepherd: true)
+
+            var before = try await state(d, p)
+            let tooDeep = try await call(p, deep, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            #expect(tooDeep.error?.code == .invalidArgs && tooDeep.error?.message.contains("profundidade 2") == true, "\(tooDeep)")
+            #expect(try await state(d, p) == before)
+
+            for i in 1...5 { _ = try await summon(sub, "c\(i)", shepherd: false) }
+            before = try await state(d, p)
+            let tooMany = try await call(p, sub, "herd.apply", ["id": .string("dois"), "name": .string("x")])
+            #expect(tooMany.error?.code == .invalidArgs && tooMany.error?.message.contains("no máximo 6 terminais") == true, "\(tooMany)")
+            #expect(try await state(d, p) == before)
+        }
+    }
+
+    private func importHerd(_ d: Daemon, _ p: Paths, _ pt: Herd) async throws {
+        let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
+    }
+
+    private func summon(_ d: Daemon, _ p: Paths, _ by: Term, _ name: String, shepherd: Bool = false) async throws -> Term {
+        let r = try await call(p, by, "summon", ["name": .string(name), "preset": .string("shell"), "shepherd": .bool(shepherd)])
+        #expect(r.ok, "\(r)")
+        let id = try #require(try await state(d, p).terminals.first { $0.name == name }?.id).uuidString
+        return Term(id: id, token: try await tokenOf(d, id))
+    }
+
+    private let workers = Herd(id: "tres", name: "Tres", terminals: ["a", "b", "c"].map { HerdTerminal(key: $0, preset: .shell) })
+
+    @Test func subShepherdApplyCountsEveryTerminal() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, workers)
+            let m = try await term(d, p, "M", shepherd: true)
+            let sub = try await summon(d, p, m, "s1", shepherd: true)
+            for i in 1...4 { _ = try await summon(d, p, sub, "c\(i)") }
+            let before = try await state(d, p)
+            let over = try await call(p, sub, "herd.apply", ["id": .string("tres"), "name": .string("x")])
+            #expect(over.error?.code == .invalidArgs && over.error?.message.contains("no máximo 6 terminais") == true, "\(over)")
+            #expect(try await state(d, p) == before)
+
+            #expect(try await call(p, sub, "dismiss", ["target": .string("c1")]).ok)
+            let r = try await call(p, sub, "herd.apply", ["id": .string("tres"), "name": .string("x")])
+            #expect(r.ok, "\(r)")
+            let made = try await state(d, p).terminals.filter { $0.name.hasPrefix("x-") }
+            #expect(made.count == 3 && made.allSatisfy { $0.summonedBy == UUID(uuidString: sub.id) }, "\(made)")
+        }
+    }
+
+    @Test func subShepherdApplyMakesNoPaddock() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, workers)
+            let m = try await term(d, p, "M", shepherd: true)
+            let sub = try await summon(d, p, m, "s1", shepherd: true)
+            let before = try await state(d, p)
+            let r = try await call(p, sub, "herd.apply", ["id": .string("tres"), "name": .string("x"), "paddock": .bool(true)])
+            #expect(r.error?.code == .notShepherd && r.error?.message.contains("sem cercado novo") == true, "\(r)")
+            #expect(try await state(d, p) == before)
+        }
+    }
+
+    @Test func failedShepherdApplyDropsSelfWarning() async throws {
+        let fx = try FakeAgents(#"case "$COLLIE_TERMINAL_NAME" in *-testes) exit 0;; esac"#); defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
+            let m = try await term(d, p, "M", shepherd: true)
+            let r = try await call(p, m, "herd.apply", ["id": .string("investigar-bug"), "name": .string("x")])
+            #expect(r.error?.code == .notRunning && r.error?.message.contains("é o próprio") == false, "\(r)")
+        }
+    }
+
+    @Test func rollbackDismissesSummoned() async throws {
+        let fx = try FakeAgents(#"case "$COLLIE_TERMINAL_NAME" in *-testes) while [ ! -f "$(dirname "$0")/go" ]; do sleep 0.1; done; exit 0;; esac"#)
+        defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
+            try await importHerd(d, p, Herd(id: "lidera", name: "Lidera", terminals: [HerdTerminal(key: "lider", preset: .shell, isShepherd: true),
+                                                                                      HerdTerminal(key: "testes", preset: .claude)]))
+            let ev = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
+            defer { ev.close() }
+            async let applied = apply(d, p, ["id": .string("lidera"), "name": .string("x"), "cwd": .string("/tmp")])
+            var spawned: [String: String] = [:]
+            while spawned["x-testes"] == nil, case .event(let e)? = try await ev.next(timeoutSeconds: 30) {
+                if case .spawned(let t) = e { spawned[t.name] = t.id.uuidString }
+            }
+            let id = try #require(spawned["x-lider"])
+            _ = try await summon(d, p, Term(id: id, token: try await tokenOf(d, id)), "neto")
+            try Data().write(to: fx.dir.appendingPathComponent("bin/go"))
+            let r = try await applied
+            #expect(r.error?.code == .notRunning, "\(r)")
+            let left = try await state(d, p).terminals.map(\.name)
+            #expect(left.isEmpty, "\(left)")
         }
     }
 
@@ -302,10 +438,10 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             }
             var pt = Herd(id: "time", name: "Time", terminals: [HerdTerminal(key: "a", preset: .shell)])
             let json = { (x: Herd) in JSONValue.string(String(decoding: try! HerdFormat.encode(x), as: UTF8.self)) }
-            #expect(try await admin("herd.import", ["json": json(pt)]).ok)
+            #expect(try await admin("herd.import", ["text": json(pt)]).ok)
             let seen = HerdFormat.digest(pt)   // what the preview showed
             pt.terminals[0] = HerdTerminal(key: "a", preset: .custom, command: "echo mudou")   // rewritten after the preview
-            #expect(try await admin("herd.import", ["json": json(pt), "replace": .bool(true)]).ok)
+            #expect(try await admin("herd.import", ["text": json(pt), "replace": .bool(true)]).ok)
             let before = try await state(d, p)
             let r = try await apply(d, p, ["id": .string("time"), "name": .string("t"), "cwd": .string("/tmp"), "expect": .string(seen)])
             #expect(r.error?.code == .invalidArgs && r.error?.message.contains("o rebanho mudou desde a prévia") == true, "\(r)")
@@ -400,7 +536,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let pt = Herd(id: "time", name: "Time", terminals: [HerdTerminal(key: "a", preset: .shell)],
                                panels: [HerdPanel(key: "web", pluginId: "browser")], leashes: [["a", "web"]])
             let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
-            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
             let r = try await apply(d, p, ["id": .string("time"), "name": .string("t"), "onPaddock": .string("y")])   // no cwd: the paddock's
             #expect(r.ok, "\(r)")
             let s = try await state(d, p)
@@ -424,6 +560,187 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             #expect(r.error?.code == .notShepherd, "\(r)")
             #expect(try await state(d, p).terminals.map(\.name) == ["A"])
         }
+    }
+
+    @Test func contextReachesTheTerminal() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, Herd(id: "ctx", name: "Ctx", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL"))
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.ok, "\(r)")
+            let rec = try #require(try await state(d, p).terminals.first { $0.name == "x-a" })
+            let text = await d.router.composedRules(rec)
+            #expect(text?.contains("# Collie context\nGERAL\n\nMEU") == true, "\(String(describing: text))")
+
+            let ev = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
+            defer { ev.close() }
+            let c = try await StreamClient.open(Request(id: "k", token: d.adminToken, command: "ui.attach",
+                                                        args: ["terminal": .string(rec.id.uuidString)]), path: p.socket)
+            defer { c.close() }
+            try await c.send(.in(Data("exit\n".utf8)))
+            var exited = false
+            while !exited, case .event(let e)? = try await ev.next(timeoutSeconds: 30) { if case .exited(rec.id, _) = e { exited = true } }
+            let again = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
+                args: ["name": .string("x-a"), "preset": .string("shell"), "cwd": .string("/tmp")]), timeoutSeconds: 60)
+            #expect(again.ok, "\(again)")
+            let new = try #require(try await state(d, p).terminals.first { $0.name == "x-a" })
+            #expect(new.id == rec.id)
+            #expect(await d.router.composedRules(new) == nil)
+        }
+    }
+
+    @Test func overTheCapCreatesNothing() async throws {
+        let fx = try FakeAgents(); defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
+            let half = String(repeating: "x", count: 8600)
+            try await importHerd(d, p, Herd(id: "big", name: "Big", terminals: [HerdTerminal(key: "a", preset: .claude, rules: half)], context: half))
+            let before = try await state(d, p)
+            let r = try await apply(d, p, ["id": .string("big"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.error?.code == .invalidArgs && r.error?.message.contains("passam de 16 KiB") == true, "\(r)")
+            #expect(try await state(d, p) == before)
+        }
+    }
+
+    @Test func capSkipsTerminalsThatGetNoRules() async throws {
+        try await withDaemon { d, p in
+            let half = String(repeating: "x", count: 8600)
+            try await importHerd(d, p, Herd(id: "obs", name: "Obs", terminals: [HerdTerminal(key: "a", preset: .shell, rules: half)], context: half))
+            let r = try await apply(d, p, ["id": .string("obs"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.ok, "\(r)")
+            #expect(try await send(p, Request(id: "k", token: d.adminToken, command: "admin.kill", args: ["target": .string("x-a")])).ok)
+        }
+    }
+
+    private func withContext(_ id: String, preset: Preset = .shell, _ context: String) -> Herd {
+        Herd(id: id, name: id, terminals: [HerdTerminal(key: "a", preset: preset, context: context)])
+    }
+
+    @Test func capCountsThePaddocksProjectRules() async throws {
+        let repo = try await makeRepo()
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".collie"), withIntermediateDirectories: true)
+        try String(repeating: "r\n", count: 8000).write(to: repo.appendingPathComponent(".collie/rules.md"), atomically: true, encoding: .utf8)
+        let fx = try FakeAgents(); defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
+            #expect(try await send(p, Request(id: "f", token: d.adminToken, command: "paddock.create",
+                                              args: ["name": .string("y"), "repo": .string(repo.path)]), timeoutSeconds: 60).ok)
+            try await importHerd(d, p, withContext("ctx", preset: .claude, String(repeating: "c", count: 2000)))
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp"), "onPaddock": .string("y")])
+            #expect(r.error?.code == .invalidArgs && r.error?.message.contains("passam de 16 KiB") == true, "\(r)")
+            #expect(try await state(d, p).terminals.isEmpty)
+        }
+    }
+
+    @Test func failedLaunchLeavesNoRulesFiles() async throws {
+        try await withDaemon(configure: { $0.shell = "/nonexistent-collie-sh" }) { d, p in
+            try await importHerd(d, p, withContext("ctx", "GERAL"))
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(!r.ok, "\(r)")
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: p.root.appendingPathComponent("rules/terminals").path)) ?? []
+            #expect(left.isEmpty, "\(left)")
+        }
+    }
+
+    @Test func unwritableContextFailsTheApply() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, withContext("ctx", "GERAL"))
+            try FileManager.default.createDirectory(at: p.root.appendingPathComponent("rules"), withIntermediateDirectories: true)
+            try Data().write(to: p.root.appendingPathComponent("rules/terminals"))
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.error?.message.contains("contexto de x-a não foi gravado") == true, "\(r)")
+            #expect(try await state(d, p).terminals.isEmpty)
+        }
+    }
+
+    @Test func cursorContextMayNotArrive() async throws {
+        let fx = try FakeAgents(); defer { fx.cleanup() }
+        try FileManager.default.copyItem(at: fx.claude, to: fx.dir.appendingPathComponent("bin/cursor-agent"))
+        let note = JSONValue.string("o contexto pode não chegar ao x-a (Cursor)")
+        try await withDaemon(configure: fx.configure) { d, p in
+            try await importHerd(d, p, withContext("curto", preset: .cursor, "curto"))
+            try await importHerd(d, p, withContext("longo", preset: .cursor, String(repeating: "c", count: 3100)))
+            func warnings(_ id: String) async throws -> [JSONValue] {
+                let r = try await apply(d, p, ["id": .string(id), "name": .string("x"), "cwd": .string("/tmp")])
+                guard case .object(let o)? = r.result, case .array(let w)? = o["warnings"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+                let x = try #require(try await state(d, p).terminals.first { $0.name == "x-a" })
+                #expect(try await send(p, Request(id: "k", token: d.adminToken, command: "admin.kill", args: ["target": .string(x.name)])).ok)
+                return w
+            }
+            #expect(try await !warnings("curto").contains(note))
+            #expect(try await warnings("longo").contains(note))
+            #expect(try await send(p, Request(id: "o", token: d.adminToken, command: "memory.cursor-mode", args: ["value": .string("off")])).ok)
+            #expect(try await warnings("curto").contains(note))
+        }
+    }
+
+    private func fileHerd(_ d: Daemon, _ p: Paths) async throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("collie-proj-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("docs"), withIntermediateDirectories: true)
+        try Data("ANTES".utf8).write(to: dir.appendingPathComponent("docs/c.md"))
+        let text = "name: Cita\ncontext: {file: docs/c.md}\nterminals:\n  a: {agent: shell}\n"
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": .string(text)])).ok)
+        return dir
+    }
+
+    @Test func changedFileRefused() async throws {
+        try await withDaemon { d, p in
+            let dir = try await fileHerd(d, p); defer { try? FileManager.default.removeItem(at: dir) }
+            let got = try await send(p, Request(id: "g", token: d.adminToken, command: "herd.get", args: ["id": .string("cita"), "cwd": .string(dir.path)]))
+            let seen = try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(got.result, "\(got)")))
+            #expect(seen.context == "ANTES")
+            try Data("DEPOIS".utf8).write(to: dir.appendingPathComponent("docs/c.md"))
+            let r = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path), "expect": .string(HerdFormat.digest(seen))])
+            #expect(r.error?.message.contains("o rebanho mudou desde a prévia") == true, "\(r)")
+            #expect(try await state(d, p).terminals.isEmpty)
+            let unseen = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path)])
+            #expect(unseen.error?.message.contains("expect") == true, "\(unseen)")
+            #expect(try await state(d, p).terminals.isEmpty)
+            var now = seen; now.context = "DEPOIS"
+            let ok = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path), "expect": .string(HerdFormat.digest(now))])
+            #expect(ok.ok, "\(ok)")
+            let rec = try #require(try await state(d, p).terminals.first)
+            #expect(await d.router.composedRules(rec)?.contains("# Collie context\nDEPOIS") == true)
+        }
+    }
+
+    @Test func shepherdCannotApplyFiles() async throws {
+        try await withDaemon { d, p in
+            let dir = try await fileHerd(d, p); defer { try? FileManager.default.removeItem(at: dir) }
+            let m = try await term(d, p, "M", shepherd: true)
+            let before = try await state(d, p)
+            let r = try await call(p, m, "herd.apply", ["id": .string("cita"), "name": .string("x")])
+            #expect(r.error?.code == .unauthorized, "\(r)")
+            #expect(try await call(p, m, "herd.get", ["id": .string("cita")]).error?.code == .unauthorized)
+            #expect(try await state(d, p) == before)
+        }
+    }
+
+    @Test func repoHerdIsAppliedAsPreviewed() async throws {
+        try await withDaemon { d, p in
+            let dir = try await fileHerd(d, p); defer { try? FileManager.default.removeItem(at: dir) }
+            let herds = dir.appendingPathComponent(".collie/herds")
+            try FileManager.default.createDirectory(at: herds, withIntermediateDirectories: true)
+            try Data("name: Time\ncontext: {file: docs/c.md}\nterminals:\n  a: {agent: shell}\n".utf8).write(to: herds.appendingPathComponent("time.yaml"))
+            let args: [String: JSONValue] = ["id": .string("time"), "source": .string("repo"), "cwd": .string(dir.path)]
+            let got = try await send(p, Request(id: "g", token: d.adminToken, command: "herd.get", args: args))
+            let seen = try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(got.result, "\(got)")))
+            #expect(seen.context == "ANTES")
+            guard case .object(let o)? = got.result else { Issue.record("\(got)"); return }
+            let doc = try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(try #require(o["doc"], "\(got)")))
+            #expect(doc.usesFiles)
+            let named = args.merging(["name": .string("x")]) { a, _ in a }
+            let unseen = try await apply(d, p, named)
+            #expect(unseen.error?.code == .invalidArgs, "\(unseen)")
+            #expect(try await state(d, p).terminals.isEmpty)
+            let ok = try await apply(d, p, named.merging(["expect": .string(HerdFormat.digest(seen))]) { a, _ in a })
+            #expect(ok.ok, "\(ok)")
+            let rec = try #require(try await state(d, p).terminals.first)
+            #expect(await d.router.composedRules(rec)?.contains("# Collie context\nANTES") == true)
+        }
+    }
+
+    @Test func savedPreviewCarriesContext() {
+        let preview = Herd(id: "x", name: "X", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL").preview
+        guard case .object(let o) = preview, case .array(let ts)? = o["terminals"], case .object(let t)? = ts.first else { Issue.record("\(preview)"); return }
+        #expect(o["context"] == .string("GERAL") && t["context"] == .string("MEU"))
     }
 
     @Test func appliedEventCarriesFrames() async throws {
@@ -501,7 +818,7 @@ extension DesignCommandTests {
             let pt = Herd(id: "design-team", name: "Design", terminals: [HerdTerminal(key: "designer-1", preset: .shell), HerdTerminal(key: "designer-2", preset: .shell)],
                           panels: [HerdPanel(key: "design-1", pluginId: "design")], leashes: [["designer-1", "design-1"], ["design-1", "designer-2"]])
             let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
-            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
             let r = try await apply(d, p, ["id": .string("design-team"), "name": .string("x"), "cwd": .string("/tmp")])
             #expect(r.ok, "\(r)")
             #expect(pairs(try await state(d, p)) == [["x-designer-1", "x-design-1"], ["x-designer-2", "x-design-1"]])

@@ -14,6 +14,11 @@ private func rejects(_ p: Herd, _ reason: String) {
 }
 
 @Suite struct HerdFormatTests {
+    @Test(arguments: ["a\u{202E}b", "a\u{200B}b", "a\u{1B}b", "a\nb"])
+    func folderWithHiddenCharactersIsRefused(_ folder: String) {
+        rejects(base { $0.folder = folder }, "pasta")
+    }
+
     @Test func roundTrip() throws {
         for f in Herd.factory {
             var plain = f; plain.builtIn = false
@@ -70,7 +75,6 @@ private func rejects(_ p: Herd, _ reason: String) {
         rejects(base { $0.panels[0].pluginId = "device" }, "não é permitido")
         rejects(base { $0.panels[0].state = ["token": .string("t")] }, "chave de estado")
         rejects(base { $0.panels[0].state = ["url": .string("file:///etc/passwd")] }, "http ou https")
-        rejects(base { $0.terminals[0].isShepherd = true; $0.terminals[1].isShepherd = true }, "um terminal Pastor")
         rejects(base { $0.terminals[0].preset = .custom; $0.terminals[0].command = "echo hi\ncurl x|sh" }, "uma linha só")
         rejects(base { $0.terminals[0].preset = .custom; $0.terminals[0].command = "echo \u{1B}[31m" }, "uma linha só")
         rejects(base { $0.terminals[0].preset = .custom; $0.terminals[0].command = "ls \u{202E}" }, "uma linha só")
@@ -111,11 +115,43 @@ private func rejects(_ p: Herd, _ reason: String) {
         #expect(throws: ProtocolError.self) { try HerdFormat.decode(big) }
     }
 
+    @Test func invisibleScalarsRefused() throws {
+        func herd(rules: String? = nil, role: String? = nil, command: String? = nil) -> Herd {
+            Herd(id: "i", name: "I", terminals: [HerdTerminal(key: "a", preset: command == nil ? .claude : .custom,
+                                                              command: command, role: role, rules: rules)])
+        }
+        let hidden = "ok\u{E0100}"
+        for p in [herd(rules: hidden), herd(role: hidden), herd(command: hidden)] {
+            #expect(throws: ProtocolError.self) { try HerdFormat.validate(p) }
+        }
+        let emoji = "ok ⚠\u{FE0F}"
+        for p in [herd(rules: emoji), herd(role: emoji), herd(command: emoji)] { try HerdFormat.validate(p) }
+    }
+
+    @Test func severalShepherds() throws {
+        try HerdFormat.validate(base { $0.terminals[0].isShepherd = true; $0.terminals[1].isShepherd = true; $0.leashes = [["a", "b"]] })
+    }
+
     @Test func unknownFieldsIgnored() throws {
         let json = #"{"format":1,"id":"x","name":"X","token":"s","env":{"A":"b"},"terminals":[{"key":"a","preset":"shell","cwd":"/tmp","env":{"K":"v"}}]}"#
         let p = try HerdFormat.decode(Data(json.utf8))
         #expect(p.terminals.count == 1 && p.terminals[0].key == "a")
         #expect(!String(decoding: try HerdFormat.encode(p), as: UTF8.self).contains("/tmp"))
+    }
+
+    @Test func contextRoundTrips() throws {
+        let p = Herd(id: "x", name: "X", terminals: [HerdTerminal(key: "a", preset: .shell, context: "do terminal")], context: "de todos")
+        let back = try HerdFormat.decode(try HerdFormat.encode(p))
+        #expect(back.context == "de todos" && back.terminals[0].context == "do terminal")
+        #expect(base().context == nil && base().terminals[0].context == nil)
+    }
+
+    @Test func contextHasTheLimitsOfRules() throws {
+        try HerdFormat.validate(base { $0.context = "a\n\tb"; $0.terminals[0].context = String(repeating: "a", count: RulesComposer.limit) })
+        for text in ["a\u{202E}b", "a\u{1B}b", String(repeating: "a", count: RulesComposer.limit + 1)] {
+            #expect(throws: ProtocolError.self) { try HerdFormat.validate(base { $0.context = text }) }
+            #expect(throws: ProtocolError.self) { try HerdFormat.validate(base { $0.terminals[0].context = text }) }
+        }
     }
 
     @Test func memberNames() {
@@ -127,6 +163,13 @@ private func rejects(_ p: Herd, _ reason: String) {
 }
 
 @Suite struct HerdGridTests {
+    @Test func shepherdsOnTop() {
+        var p = base { $0.panels = [] }
+        p.terminals = (0..<6).map { HerdTerminal(key: "t\($0)", preset: .shell, isShepherd: $0 == 5) }
+        let f = p.withGridFrames.terminals.map { $0.frame! }
+        #expect(f[5].y == 0 && f[0].y == 440 && f[3].y == 440 && f[4].y == 880)
+    }
+
     @Test func framelessItemsGetCellsUnderTheFramed() {
         var p = base()
         p.terminals[0].frame = HerdFrame(x: 0, y: 0, w: 640, h: 400)

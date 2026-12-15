@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rebanhos: modal novo</title>
+<style>
+:root{color-scheme:dark;--bg:#0E1326;--surface:#161C36;--side:#121831;--sunken:#0B1020;--raised:#1B2340;--border:#262E52;--text:#E8ECF8;--text2:#B6BEDB;--muted:#8C95B8;--accent:#6EE7B7;--on:#0E1326;--att:#FFB86B;--atttint:#2A2418;--sec:#93A4FF;--danger:#FF8A8A}
+[data-theme=light]{color-scheme:light;--bg:#F3F4F1;--surface:#FFF;--side:#ECEDE9;--sunken:#F7F7F5;--raised:#E3E7F7;--border:#D9DBD5;--text:#15171C;--text2:#2E323B;--muted:#5C6270;--accent:#2448C9;--on:#FFF;--att:#A14A06;--atttint:#FDF6EE;--sec:#6B3FC4;--danger:#B42318}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;min-height:100vh}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;background:transparent;border:1px solid var(--border);border-radius:8px;padding:5px 12px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input,textarea,select{background:var(--sunken);border:1px solid var(--border);border-radius:8px;padding:6px 10px}
+input[type=checkbox]{width:auto}
+.mono,textarea,pre{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.states{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.states button.on{border-color:var(--accent);color:var(--accent)}
+.modal{width:min(1100px,100%);height:760px;background:var(--surface);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--border)}
+header h1{font-size:16px;margin:0}header p{margin:0;color:var(--muted);flex:1}
+.body{flex:1;display:flex;min-height:0}
+aside{width:220px;background:var(--side);border-right:1px solid var(--border);overflow:auto;padding:12px;flex:none}
+aside input{width:100%;margin-bottom:8px}
+h4{font:600 11px ui-monospace,Menlo,monospace;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin:14px 4px 6px}
+.item{display:block;width:100%;text-align:left;border-color:transparent;padding:7px 10px}
+.item small{display:block;color:var(--muted)}
+.item.on{background:var(--raised);border-color:var(--accent)}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+nav{display:flex;gap:4px;padding:8px 18px;border-bottom:1px solid var(--border);align-items:center}
+nav button{border:0;color:var(--muted)}nav button:hover{color:var(--text)}
+nav span{margin-left:auto;color:var(--muted)}
+.scroll{flex:1;overflow:auto;padding:16px 18px}
+h2{font-size:17px;margin:0 0 2px;display:flex;gap:8px;align-items:center}
+.tag{font:500 11px ui-monospace,Menlo,monospace;border:1px solid var(--border);border-radius:99px;padding:1px 8px;color:var(--text2)}
+.tag.acc{color:var(--accent);border-color:var(--accent)}.tag.att{color:var(--att);border-color:var(--att)}
+.map{position:relative;background:var(--sunken);border:1px solid var(--border);border-radius:10px;margin:0 0 12px}
+.map svg{position:absolute;inset:0;width:100%;height:100%}
+.map path{fill:none;stroke:var(--sec);stroke-width:1.5;stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
+.node{position:absolute;width:140px;transform:translate(-50%,-50%);background:var(--surface);text-align:left;padding:8px 10px}
+.node.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.node b{display:block}.node small{color:var(--muted)}
+.term{border:1px solid var(--border);border-radius:10px;margin-bottom:10px}
+.term.sel{border-color:var(--accent)}
+.term>div{display:flex;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--border)}
+dl{display:grid;grid-template-columns:70px 1fr;gap:8px;margin:0;padding:10px 12px}
+dt{color:var(--muted)}dd{margin:0;min-width:0}
+pre{background:var(--sunken);border-radius:8px;padding:8px 10px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.from{color:var(--sec);font:11px ui-monospace,Menlo,monospace}
+.warn{background:var(--atttint);border:1px solid var(--att);color:var(--att);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+footer{border-top:1px solid var(--border);padding:12px 18px;display:flex;gap:10px;align-items:center}
+footer .grow{flex:1;min-width:0}footer label{white-space:nowrap}
+.paste{flex:1;display:flex;flex-direction:column;gap:10px;padding:18px}
+.paste textarea{flex:1;resize:none;white-space:pre}
+.cols{display:flex;gap:14px;align-items:flex-start}
+.cols>div{flex:1;min-width:0}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}.fields .w{grid-column:1/-1}
+.fields label,aside.form label,.file{display:grid;gap:4px;color:var(--muted)}
+.fields input,.fields textarea,.fields select,.file textarea,aside.form input{color:var(--text);width:100%}
+.check{display:flex!important;gap:8px;align-items:center;color:var(--text)!important}.fields .check input{width:auto;flex:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button[aria-pressed=true]{border-color:var(--sec);color:var(--sec);background:var(--raised)}
+.file textarea{height:420px;white-space:pre;resize:vertical}
+.err{color:var(--danger);min-height:18px}
+@media(max-width:760px){aside{display:none}.cols{flex-direction:column}.cols>div{width:100%}.node{width:104px}footer{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<div class="states" role="toolbar" aria-label="Estados do mockup">
+  <button data-s="new">Criar</button><button data-s="repo">Rebanho do repo</button><button data-s="paste">Colar</button><button data-s="imported">Conferir importado</button><button id="theme">Claro / escuro</button>
+</div>
+<div class="modal" role="dialog" aria-label="Rebanhos">
+  <header><h1>Rebanhos</h1><p>times prontos para este projeto</p>
+    <button data-s="new">Novo rebanho</button><button data-s="paste">Colar YAML/JSON</button><button>Abrir arquivo…</button></header>
+  <div class="body" id="body"></div>
+  <footer id="foot"></footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+const muted=t=>`<span style="color:var(--muted)">${t}</span>`;
+
+// ---- mapa: Pastores em cima, os demais embaixo, em linhas de até 4
+function mapHTML(list,links,cur){
+  const rows=(l,y0)=>{l.forEach((t,i)=>{const r=Math.floor(i/4), n=Math.min(4,l.length-r*4);t.x=(i%4+.5)/n*100;t.y=y0+r*95;});return y0+Math.ceil(l.length/4)*95;};
+  const tops=list.filter(t=>t.s), y=rows(tops,45);
+  rows(list.filter(t=>!t.s),tops.length?y+10:45);
+  const h=Math.max(45,...list.map(t=>t.y))+70, at=k=>list.find(t=>t.k===k);
+  const line=([a,b])=>{const p=at(a),q=at(b);return p.y===q.y?`<path d="M${p.x} ${p.y} Q${(p.x+q.x)/2} ${p.y+80} ${q.x} ${q.y}"/>`:`<path d="M${p.x} ${p.y} L${q.x} ${q.y}"/>`;};
+  return `<div class="map" style="height:${h}px"><svg viewBox="0 0 100 ${h}" preserveAspectRatio="none">${links.map(line).join('')}</svg>
+  ${list.map(t=>`<button class="node ${t.k===cur?'sel':''}" style="left:${t.x}%;top:${t.y}px" data-t="${t.k}"><b>${esc(t.name||t.k)}</b><small>${t.a}${t.s?' · Pastor':''}${t.prompt?' · começa sozinho':''}</small></button>`).join('')}</div>`;
+}
+
+// ---- prévia de um rebanho pronto
+const T=[
+ {k:'pastor',a:'claude',s:true,rules:[['texto','Quebre o trabalho em partes e delegue. Só dê como pronto depois da revisão.']],
+  ctx:[['docs/Context.md','# Checkout\nMeta: pagamento por Pix até sexta.\nContrato: docs/api/payments.yaml']]},
+ {k:'backend',a:'claude',prompt:'Leia o contrato da API e proponha o plano.',
+  rules:[['.collie/rules/backend.md','1. Leia o arquivo e quem o chama antes de editar.\n2. Pronto é `pnpm test` passando.'],['texto','Responda ao Pastor com os arquivos alterados.']],
+  ctx:[['docs/Context.md','(o mesmo do Pastor)'],['texto','Mexa apenas em services/payments.']]},
+ {k:'revisor',a:'cursor',rules:[['.collie/rules/review.md','Revise, não reescreva o código dos outros.']],ctx:[['docs/Context.md','(o mesmo do Pastor)']]}
+];
+const L=[['pastor','backend'],['pastor','revisor']];
+const G=[['Do repositório',[['Feature checkout','3 terminais · .collie/herds']]],['Salvos',[['Investigar flaky','2 terminais']]],['De fábrica',[['Feature fullstack','4 terminais · 2 painéis'],['Feature com design','4 terminais · 2 painéis'],['Investigar bug','3 terminais']]]];
+let state='new', sel='backend';
+const blocks=l=>l.map(([f,t])=>`${f!=='texto'?`<div class="from">${f}</div>`:''}<pre>${esc(t)}</pre>`).join('');
+function preview(imported){
+  return `<main>
+  <nav><button data-go="top">Desenho</button><button data-go="terms">Terminais</button><button data-go="files">Arquivos</button><span id="read">role até o fim para aplicar</span></nav>
+  <div class="scroll" id="scroll">
+   ${imported?'<div class="warn"><b>Texto de fora.</b> Confira comandos, prompts, regras e contexto. Importar só guarda; nada é criado.</div>':''}
+   <div id="top"><h2>Feature checkout <span class="tag ${imported?'att':'acc'}">${imported?'colado':'do repo'}</span></h2>
+   <p style="color:var(--text2)">Pastor, backend e revisor · cria cercado</p></div>
+   ${mapHTML(T,L,sel)}
+   <div class="warn">revisor usa Cursor: acima de 3.000 caracteres, o início da sessão pode cortar regras e contexto.</div>
+   <h4 id="terms">Terminais</h4>
+   ${T.map(t=>`<section class="term ${t.k===sel?'sel':''}" id="c-${t.k}"><div><b class="mono">${t.k}</b><span class="tag">${t.a}</span>${t.s?'<span class="tag acc">Pastor</span>':''}</div>
+    <dl><dt>Prompt</dt><dd>${t.prompt?`<pre>${esc(t.prompt)}</pre>`:muted('nenhum: abre parado, sem gastar nada')}</dd>
+    <dt>Regras</dt><dd>${blocks(t.rules)}</dd><dt>Contexto</dt><dd>${blocks(t.ctx)}</dd></dl></section>`).join('')}
+   <h4 id="files">Arquivos lidos do projeto</h4>
+   <pre>.collie/herds/feature-checkout.yaml
+docs/Context.md
+.collie/rules/backend.md
+.collie/rules/review.md</pre>
+  </div></main>`;
+}
+
+// ---- editor: formulário, desenho e arquivo sobre o mesmo modelo
+const term=(k,name,extra)=>({k,name,a:'claude',s:false,rules:'',context:'',prompt:'',...extra});
+let D=[term('t1','terminal-1')], links=[], cur='t1', title='Meu rebanho', seq=1, text='', error='';
+const label=t=>t.name||t.k;
+const value=v=>/^[{[]/.test(v)?v:v.includes('\n')?'|\n'+v.split('\n').map(l=>'      '+l).join('\n'):JSON.stringify(v);
+function yaml(){
+  const by=k=>label(D.find(t=>t.k===k));
+  return `name: ${JSON.stringify(title)}\nterminals:\n`+D.map(t=>`  ${label(t)}:\n    agent: ${t.a}`+(t.s?'\n    shepherd: true':'')
+    +['rules','context','prompt'].filter(f=>t[f]).map(f=>`\n    ${f}: ${value(t[f])}`).join('')).join('\n')
+    +(links.length?`\nleashes: [${links.map(([a,b])=>`[${by(a)}, ${by(b)}]`).join(', ')}]`:'\nleashes: []');
+}
+// leitor só do subconjunto que este mockup escreve; no app quem lê é o daemon
+function parse(src){
+  const lines=src.split('\n'), terms=[]; let name='', pairs=[], t=null;
+  const fail=(i,m)=>{throw new Error(`linha ${i+1}: ${m}`);};
+  const scalar=v=>v.startsWith('"')?JSON.parse(v):v;
+  for(let i=0;i<lines.length;i++){
+    const l=lines[i].replace(/\s+$/,''); let m;
+    if(!l||l.trim().startsWith('#'))continue;
+    if(m=l.match(/^name:\s*(.+)$/))name=scalar(m[1]);
+    else if(l==='terminals:')continue;
+    else if(m=l.match(/^leashes:\s*\[(.*)\]$/)){
+      for(const p of m[1].matchAll(/\[\s*([\w-]+)\s*,\s*([\w-]+)\s*\]/g)){
+        const [a,b]=[p[1],p[2]].map(n=>terms.find(x=>x.name===n)||fail(i,`guia para "${n}", que não existe`));
+        if(a===b)fail(i,'guia de um terminal para ele mesmo');
+        pairs.push([a.k,b.k]);
+      }
+    }
+    else if(m=l.match(/^  ([a-z0-9-]{1,24}):$/)){ if(terms.some(x=>x.name===m[1]))fail(i,`nome repetido "${m[1]}"`); t=term('p'+terms.length,m[1]); terms.push(t); }
+    else if(t&&(m=l.match(/^    (agent|shepherd|rules|context|prompt):\s*(.*)$/))){
+      let [,f,v]=m;
+      if(v==='|'){const block=[];while(i+1<lines.length&&/^(      |\s*$)/.test(lines[i+1]))block.push(lines[++i].slice(6));v=block.join('\n').replace(/\n+$/,'');}
+      else v=scalar(v);
+      if(f==='agent'){if(!['claude','codex','cursor','shell'].includes(v))fail(i,`agente desconhecido "${v}"`);t.a=v;}
+      else if(f==='shepherd')t.s=v==='true';
+      else t[f]=v;
+    }
+    else fail(i,'não reconheci. Chave errada ou recuo diferente');
+  }
+  if(!terms.length)throw new Error('o rebanho precisa de um terminal');
+  return {name,terms,pairs};
+}
+const linked=(a,b)=>links.findIndex(([x,y])=>(x===a&&y===b)||(x===b&&y===a));
+function paintMap(){ $('dmap').innerHTML=mapHTML(D,links,cur); }
+function paintList(){
+  $('dlist').innerHTML=D.map(x=>`<button class="item ${x.k===cur?'on':''}" data-t="${x.k}">${esc(label(x))}<small>${x.a}${x.s?' · Pastor':''}</small></button>`).join('');
+}
+function paintFields(){
+  const t=D.find(x=>x.k===cur), others=D.filter(x=>x!==t);
+  $('dfields').innerHTML=`<label>Nome<input data-f="name" value="${esc(t.name)}"></label>
+   <label>Agente<select data-f="a">${['claude','codex','cursor','shell'].map(a=>`<option ${a===t.a?'selected':''}>${a}</option>`).join('')}</select></label>
+   <label class="check w"><input type="checkbox" id="f-s" ${t.s?'checked':''}> É Pastor (delega aos terminais ligados a ele)</label>
+   <div class="w"><div style="color:var(--muted);margin-bottom:4px">Guias: ligado a</div><div class="chips">${others.length?others.map(o=>`<button data-link="${o.k}" aria-pressed="${linked(t.k,o.k)>=0}">${esc(label(o))}</button>`).join(''):muted('adicione outro terminal')}</div></div>
+   <label class="w">Regras<textarea data-f="rules" rows="3" placeholder="Como age. Texto ou { file: caminho.md }">${esc(t.rules)}</textarea></label>
+   <label class="w">Contexto<textarea data-f="context" rows="2" placeholder="No que se trabalha">${esc(t.context)}</textarea></label>
+   <label class="w">Prompt inicial (opcional)<input data-f="prompt" value="${esc(t.prompt)}"></label>
+   ${D.length>1?'<div class="w"><button id="f-del">Remover terminal</button></div>':''}`;
+  document.querySelectorAll('[data-f]').forEach(el=>el.oninput=()=>{t[el.dataset.f]=el.value;fromForm(false);});
+  $('f-s').onchange=e=>{t.s=e.target.checked;fromForm();};
+  document.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{const i=linked(t.k,b.dataset.link);i<0?links.push([t.k,b.dataset.link]):links.splice(i,1);fromForm();});
+  if($('f-del'))$('f-del').onclick=()=>{D=D.filter(x=>x!==t);links=links.filter(p=>!p.includes(t.k));cur=D[0].k;fromForm();};
+}
+function fromForm(all=true){
+  const names=D.map(label), bad=names.find((n,i)=>!/^[a-z0-9-]{1,24}$/.test(n)||names.indexOf(n)!==i);
+  error=bad!==undefined?`nome "${bad}": use a-z, 0-9 e hífen, sem repetir`:'';
+  text=yaml(); $('src').value=text; $('derr').textContent=error; $('save').disabled=!!error;
+  paintMap(); paintList(); if(all)paintFields();
+}
+function fromFile(){
+  text=$('src').value;
+  try{
+    const {name,terms,pairs}=parse(text), was=label(D.find(x=>x.k===cur));
+    D=terms; links=pairs; title=name; cur=(D.find(x=>x.name===was)||D[0]).k; error='';
+    $('f-title').value=title; paintMap(); paintList(); paintFields();
+  }catch(e){error=e.message;}
+  $('derr').textContent=error; $('save').disabled=!!error;
+}
+function editor(){
+  $('body').innerHTML=`<aside class="form"><label>Rebanho<input id="f-title" value="${esc(title)}"></label>
+    <h4>Terminais</h4><div id="dlist"></div><button id="f-add">+ Terminal</button></aside>
+   <main><div class="scroll"><div id="dmap"></div>
+    <div class="cols"><div class="fields" id="dfields"></div>
+     <div><label class="file">Arquivo (edite aqui também)<textarea id="src" spellcheck="false"></textarea></label><div class="err" id="derr" role="status"></div></div></div></div></main>`;
+  $('foot').innerHTML=`<span class="grow" style="color:var(--muted)">Começar de: <select><option>vazio</option><option>Feature fullstack</option><option>canvas atual</option></select></span><button data-s="repo">Cancelar</button><button>Exportar…</button><button class="primary" id="save">Salvar rebanho</button>`;
+  $('f-title').oninput=e=>{title=e.target.value;fromForm(false);};
+  $('f-add').onclick=()=>{let n=2;while(D.some(x=>x.name==='terminal-'+n))n++;
+    const k='t'+(++seq), bosses=D.filter(x=>x.s), sel=D.find(x=>x.k===cur), boss=sel.s?sel:bosses.length===1?bosses[0]:null;
+    D.push(term(k,'terminal-'+n)); if(boss)links.push([boss.k,k]); cur=k; fromForm();};
+  $('src').oninput=fromFile;
+  fromForm();
+}
+
+function show(s){
+  state=s;
+  document.querySelectorAll('.states [data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
+  if(s==='new'){editor();return;}
+  if(s==='paste'){
+    $('body').innerHTML=`<div class="paste"><label for="pst"><b>Cole um rebanho</b> em YAML ou JSON. Caminhos <span class="mono">file:</span> valem a partir do projeto.</label>
+<textarea id="pst" spellcheck="false">name: Feature checkout
+context: { file: docs/Context.md }
+terminals:
+  pastor:  { agent: claude, shepherd: true }
+  backend:
+    agent: claude
+    rules: { file: .collie/rules/backend.md }
+    prompt: Leia o contrato da API e proponha o plano.
+leashes: [[pastor, backend]]</textarea></div>`;
+    $('foot').innerHTML=`<span class="grow" style="color:var(--muted)">Nada é salvo nem criado ao conferir.</span><button data-s="repo">Cancelar</button><button class="primary" data-s="imported">Conferir</button>`;
+    return;
+  }
+  const imp=s==='imported';
+  $('body').innerHTML=(imp?'':`<aside><input type="search" placeholder="Buscar" aria-label="Buscar rebanho">${G.map(([g,l])=>`<h4>${g}</h4>`+l.map(([n,d])=>`<button class="item ${n==='Feature checkout'?'on':''}">${n}<small>${d}</small></button>`).join('')).join('')}</aside>`)+preview(imp);
+  $('foot').innerHTML=imp
+    ?`<span class="grow"></span><button data-s="paste">Voltar</button><button class="primary" id="go" disabled>Importar</button>`
+    :`<input value="checkout" aria-label="Nome" style="width:130px"><input class="grow mono" value="~/code/loja" aria-label="Pasta"><label><input type="checkbox" checked> Criar cercado</label><button>Exportar…</button><button class="primary" id="go" disabled>Aplicar ${T.length} terminais</button>`;
+  const sc=$('scroll');
+  const done=()=>{if(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-4){$('go').disabled=false;$('read').textContent='prévia lida';}};
+  sc.onscroll=done;done();
+}
+document.addEventListener('click',e=>{
+  const s=e.target.closest('[data-s]'), go=e.target.closest('[data-go]'), t=e.target.closest('[data-t]');
+  if(s){show(s.dataset.s);return;}
+  const to=el=>{const sc=$('scroll');sc.scrollTo({top:sc.scrollTop+el.getBoundingClientRect().top-sc.getBoundingClientRect().top-8,behavior:'smooth'});};
+  if(go)to($(go.dataset.go));
+  if(!t)return;
+  if(state==='new'){cur=t.dataset.t;paintMap();paintList();paintFields();return;}
+  sel=t.dataset.t;document.querySelectorAll('.node,.term').forEach(n=>n.classList.toggle('sel',n.dataset.t===sel||n.id==='c-'+sel));to($('c-'+sel));
+});
+$('theme').onclick=()=>{const d=document.documentElement;d.dataset.theme=d.dataset.theme==='dark'?'light':'dark';};
+show('new');
+</script>
+</body>
+</html>

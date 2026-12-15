@@ -5,17 +5,21 @@ import CollieProtocol
 extension Herd {
     /// What applying it would create, for the confirmation: every terminal with its command and prompt, panels with state, leashes.
     var preview: JSONValue {
-        .object([
+        var out: [String: JSONValue] = [
             "terminals": .array(terminals.map { t in
                 var o: [String: JSONValue] = ["key": .string(t.key), "preset": .string(t.preset.rawValue), "isShepherd": .bool(t.isShepherd)]
                 if let c = t.command { o["command"] = .string(c) }
                 if let r = t.role { o["role"] = .string(r) }
+                if let r = t.rules { o["rules"] = .string(r) }
+                if let x = t.context { o["context"] = .string(x) }
                 return .object(o)
             }),
             "panels": .array(panels.map { .object(["key": .string($0.key), "pluginId": .string($0.pluginId), "state": .object($0.state)]) }),
             "leashes": .array(leashes.map { .array($0.map { .string($0) }) }),
             "wantsPaddock": .bool(wantsPaddock),
-        ])
+        ]
+        if let context { out["context"] = .string(context) }
+        return .object(out)
     }
 }
 
@@ -25,43 +29,55 @@ extension CommandRouter {
         let caller = try await principal(r, peer: peer)   // nil = admin (the app)
         func invalid(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
         if let caller {
-            if ["herd.remove", "herd.import", "herd.export"].contains(r.command) {
+            if ["herd.remove", "herd.import", "herd.export", "herd.check"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
         }
-        func herd() async throws -> Herd {
-            let id = try need(r, "id")
-            guard let p = await herds.get(id) else { throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist")) }
-            return p.following(ws.designFirst)
-        }
         switch r.command {
         case "herd.list":
-            return .array(await herds.list().map { $0.following(ws.designFirst) }.map { p in
+            func item(_ p: Herd, _ source: String) -> JSONValue {
                 .object(["id": .string(p.id), "name": .string(p.name), "summary": .string(p.summary), "wantsPaddock": .bool(p.wantsPaddock),
-                         "builtIn": .bool(p.builtIn), "terminals": .number(Double(p.terminals.count)), "panels": .number(Double(p.panels.count))])
-            })
+                         "builtIn": .bool(p.builtIn), "source": .string(source),
+                         "terminals": .number(Double(p.terminals.count)), "panels": .number(Double(p.panels.count))])
+            }
+            let root: URL? = if let me = caller { try await projectRoot(of: me) } else { repoRoot(str(r, "cwd")) }
+            let found = await repoHerds(root)
+            let repo = found.herds.map { HerdStore.outline($0.doc, id: $0.id) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+            let own = await herds.list().map { $0.following(ws.designFirst) }.map { item($0, $0.builtIn ? "factory" : "saved") }
+            let items = JSONValue.array(own + repo.map { item($0, "repo") })
+            guard flag(r, "warnings") else { return items }
+            return .object(["items": items, "warnings": .array(found.warnings.map { .string($0) })])
+        case "herd.check": return try await checkHerd(try need(r, "text"), cwd: try need(r, "cwd"))
         case "herd.get":
-            let p = try await herd()
+            let got = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller)
+            let p = got.herd
+            let notes = await herdWarnings(p, text: got.text, cwd: caller?.cwd ?? str(r, "cwd") ?? "/")
+            var doc = got.doc
+            if caller != nil { doc = doc.scrubbed(await auth.secrets()) }
             guard case .object(var o) = try isoJSON(p) else { throw invalid(tr("rebanho: não foi possível codificar", "herd: could not encode")) }
             o["builtIn"] = .bool(p.builtIn)
+            o["doc"] = try isoJSON(doc)
+            o["warnings"] = .array(notes.map { .string($0) })
             return .object(o)
         case "herd.save": return try await saveHerd(r, caller: caller)
         case "herd.apply": return try await applyHerd(r, caller: caller)
         case "herd.remove":
             try await herds.setAside(try need(r, "id"))
             return .object([:])
-        case "herd.import":
-            let raw = Data(try need(r, "json").utf8)
-            let p = try HerdFormat.decode(raw)   // size, format, keys, state, leashes: nothing is written when it fails
-            if !flag(r, "replace"), let old = await herds.get(p.id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
-            try await herds.put(p)
-            return .object(["id": .string(p.id), "preview": p.preview])
+        case "herd.import": return try await importHerd(try need(r, "text"), replace: flag(r, "replace"))
         case "herd.export":
-            let p = try await herd()
-            let data = try HerdFormat.encode(p)
-            _ = try HerdFormat.decode(data)   // what leaves passes what comes in
-            return .object(["json": .string(String(decoding: data, as: UTF8.self))])
+            let id = try need(r, "id"), format = str(r, "format") ?? "yaml"
+            guard ["yaml", "json"].contains(format) else { throw invalid(tr("format deve ser yaml ou json", "format must be yaml or json")) }
+            let doc: HerdDoc
+            switch await herds.saved(id) {
+            case .herd(let p): doc = HerdDoc(p.following(ws.designFirst))
+            case .doc(let d, _): doc = d
+            case nil: throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist"))
+            }
+            let text = format == "json" ? doc.json() : doc.yaml()
+            _ = try HerdYAML.parse(text)   // what leaves passes what comes in
+            return .object(["text": .string(text)])
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
         }
     }
@@ -179,19 +195,20 @@ extension CommandRouter {
         }
         let roles = try object(r, "roles").reduce(into: [String: String]()) { if case .string(let s) = $1.value { $0[$1.key.lowercased()] = s } }
 
-        // each terminal's own Rules.md travels with it (the project's layers do not: they belong to the folder)
-        var rulesOf: [UUID: String] = [:]
-        for t in terms {
-            let text = rulesStore.read(rulesStore.terminalFile(t.id)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { rulesOf[t.id] = String(text.prefix(RulesComposer.limit)) }
+        func own(_ file: URL) -> String? {
+            let text = rulesStore.read(file).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : String(text.prefix(RulesComposer.limit))
         }
+        var rulesOf: [UUID: String] = [:], contextOf: [UUID: String] = [:]
+        for t in terms { rulesOf[t.id] = own(rulesStore.terminalFile(t.id)); contextOf[t.id] = own(rulesStore.contextFile(t.id)) }
         let rulesSecrets = await auth.secrets()
         var pt = Herd(id: id, name: name, summary: str(r, "summary") ?? "", wantsPaddock: flag(r, "wantsPaddock"),
                            terminals: try terms.map { t throws(ProtocolError) in
                                if t.preset == .custom, (t.command ?? "").isEmpty { throw invalid("terminal '\(t.name)': preset custom sem comando") }
                                return HerdTerminal(key: keyOf[t.id]!, preset: t.preset, command: t.preset == .custom ? t.command : nil,
                                                         role: roles[t.name.lowercased()], isShepherd: t.isShepherd, frame: frame(t.name)?.clamped(terminal: true),
-                                                        rules: rulesOf[t.id].map { LotBoards.scrub($0, secrets: rulesSecrets) })
+                                                        rules: rulesOf[t.id].map { LotBoards.scrub($0, secrets: rulesSecrets) },
+                                                        context: contextOf[t.id].map { LotBoards.scrub($0, secrets: rulesSecrets) })
                            },
                            panels: kept.map { p, state in
                                HerdPanel(key: keyOf[p.id]!, pluginId: p.pluginId, placement: .canvas, state: state, frame: frame(p.name)?.clamped(terminal: false))
@@ -203,8 +220,12 @@ extension CommandRouter {
             pt.leashes.append([a, b])
         }
         try HerdFormat.validate(pt)
-        if !flag(r, "replace"), let old = await herds.get(id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
-        try await herds.put(pt)
-        return .object(["id": .string(id), "warnings": .array(warnings.map { .string($0) })])
+        let notes = JSONValue.array(warnings.map { .string($0) })
+        if flag(r, "draft") { return .object(["doc": try isoJSON(HerdDoc(pt)), "warnings": notes]) }
+        if !flag(r, "replace"), let old = await herds.doc(id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
+        let text = HerdDoc(pt).yaml()
+        _ = try HerdYAML.parse(text)
+        try await herds.put(id: id, text: text)
+        return .object(["id": .string(id), "warnings": notes])
     }
 }

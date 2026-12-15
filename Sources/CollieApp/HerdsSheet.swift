@@ -11,8 +11,6 @@ import CollieTheme
 private let legacyHerdTypes = ["orqpartitura", "colliepartitura"].map { UTType(filenameExtension: $0) ?? .json }
 private let herdType = UTType(filenameExtension: "collieherd") ?? .json   // ponytail: not declared in Info.plist; filters by extension
 
-/// List (factory marked "de fábrica"), the selected one's full preview, and Aplicar (name, paddock, folder); Importar…,
-/// Exportar…, Remover. An imported file first shows the trust screen; nothing is saved until "Importar".
 struct HerdsSheet: View {
     @ObservedObject var model: HerdsModel
     let client: DaemonClient
@@ -20,6 +18,7 @@ struct HerdsSheet: View {
     /// Canvas point the herd's corner lands on.
     let anchor: CGPoint
     var initial: String?
+    var fromCanvas = false
     @Environment(\.dismiss) private var dismiss
     @State private var selected: String?
     @State private var name = ""
@@ -28,25 +27,55 @@ struct HerdsSheet: View {
     @State private var error: String?
     /// The preview (token) scrolled to its end: confirming is possible only once all it creates has been on screen.
     @State private var rendered: UUID?
+    @State private var editor: HerdEditorModel?
+    @State private var pasting = false
+    @State private var pasted = ""
+    @State private var query = ""
 
     static let cwdKey = "herd.cwd"
 
+    private var paddockPath: String? { client.paddocks.first { $0.id == client.currentPaddock }?.path }
+    private var repoCwd: String { paddockPath ?? cwd }
+    private func folder(_ source: String) -> String { source == "repo" ? repoCwd : cwd }
+    private var selectedItem: HerdListItem? { model.items.first { $0.id == selected } }
+
     var body: some View {
+        ZStack {
+            if let editor {
+                HerdEditorView(model: editor) { saved in close(editor, saved: saved) }.id(ObjectIdentifier(editor))
+            } else {
+                list
+            }
+        }
+        .task {
+            model.cancelImport()
+            cwd = Self.defaultCwd(client: client, canvas: canvas)
+            await model.refresh(cwd: repoCwd)
+            if fromCanvas { await startFromCanvas(); return }
+            if let first = model.opening(initial) { await pick(first) }
+        }
+        .onChange(of: cwd) { old, _ in
+            guard !old.isEmpty else { return }
+            Task { await reload(repick: paddockPath == nil || selectedItem?.source != "repo") }
+        }
+        .onChange(of: client.currentPaddock) { Task { await reload(repick: true) } }
+    }
+
+    private func reload(repick: Bool) async {
+        await model.refresh(cwd: repoCwd)
+        guard repick, !pasting, model.preview?.imported != true, selected != nil else { return }
+        if let item = selectedItem { await pick(item) } else { selected = nil }
+    }
+
+    private var list: some View {
         VStack(spacing: 0) {
             PanelHeader(tr("Rebanhos", "Herds"), subtitle: tr("times prontos: terminais, painéis, guias e cercado", "ready-made teams: terminals, panels, leashes and paddock")) {
-                if model.preview?.imported != true {
-                    Button(tr("Importar…", "Import…"), action: pickImport).buttonStyle(CollieButtonStyle(.secondary))
-                }
+                if model.preview?.imported != true && !pasting { actions }
             }
-            if let pv = model.preview, pv.imported { trust(pv) } else { main }
+            if let pv = model.preview, pv.imported { trust(pv) } else if pasting { pasteBox } else { main }
             PanelFooter(model.error ?? error ?? tr("\(model.items.count) rebanhos", "\(model.items.count) herds"), trailing: model.busy ? tr("aguarde…", "wait…") : nil)
         }
-        .frame(width: 820, height: 600).background(Color.collieSurface)
-        .task {
-            await model.refresh()
-            if let id = initial ?? model.items.first?.id { await pick(id) }
-        }
-        .onAppear { cwd = Self.defaultCwd(client: client, canvas: canvas) }
+        .frame(width: 960, height: 660).background(Color.collieSurface)
     }
 
     /// The selected terminal's folder, else the paddock's worktree, else the last one used, else home.
@@ -57,34 +86,116 @@ struct HerdsSheet: View {
         return d.string(forKey: cwdKey) ?? d.string(forKey: "new.cwd") ?? NSHomeDirectory()
     }
 
-    private func pick(_ id: String) async {
-        selected = id; rendered = nil
-        await model.select(id)
-        if let pv = model.preview, pv.id == id {
+    private func pick(_ item: HerdListItem) async {
+        selected = item.id; rendered = nil
+        await model.select(item.herdID, source: item.source, cwd: folder(item.source))
+        if let pv = model.preview, pv.itemID == item.id {
             paddock = pv.herd.wantsPaddock
             if name.isEmpty { name = pv.herd.name }
         }
     }
 
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Menu(tr("Novo rebanho", "New herd")) {
+                Button(tr("Começar vazio", "Start empty")) { open(nil) }
+                Button(tr("Começar do canvas atual", "Start from the current canvas")) { Task { await startFromCanvas() } }
+                Menu(tr("Começar de um rebanho", "Start from a herd")) {
+                    ForEach(model.items.filter { $0.source != "repo" }) { item in
+                        Button(item.name) { Task { if let d = await model.draft(from: item, cwd: cwd) { open(d) } } }
+                    }
+                }
+            }
+            .fixedSize()
+            Button(tr("Colar YAML/JSON", "Paste YAML/JSON")) { error = nil; pasted = ""; pasting = true }.buttonStyle(CollieButtonStyle(.secondary))
+            Button(tr("Abrir arquivo…", "Open file…"), action: pickFile).buttonStyle(CollieButtonStyle(.secondary))
+        }
+    }
+
+    private func open(_ draft: HerdDraft?) {
+        error = nil
+        editor = model.editor(draft, cwd: cwd)
+    }
+
+    private func startFromCanvas() async {
+        let terminals = visibleTerminals(client.terminals, paddock: client.currentPaddock).map(\.id)
+        let panels = visiblePanels(client.panels, paddock: client.currentPaddock).filter { $0.placement == .canvas }.map(\.id)
+        let chosen = canvas.selection.intersection(terminals + panels)
+        let t = chosen.isEmpty ? terminals : terminals.filter(chosen.contains)
+        let p = chosen.isEmpty ? panels : panels.filter(chosen.contains)
+        guard !t.isEmpty else { error = tr("não há terminais no canvas", "there are no terminals on the canvas"); return }
+        let title = client.paddocks.first { $0.id == client.currentPaddock }?.name ?? tr("Novo rebanho", "New herd")
+        if let d = await model.draft(name: title, terminals: t, panels: p, frames: canvas.frames) { open(d) }
+    }
+
+    private func close(_ closing: HerdEditorModel, saved: Bool) {
+        let id = "saved/\(HerdFormat.slug(closing.doc.name))"
+        editor = nil
+        if !saved {
+            if fromCanvas { dismiss() }
+            return
+        }
+        Task {
+            await model.refresh()
+            if let item = model.items.first(where: { $0.id == id }) { name = ""; await pick(item) }
+        }
+    }
+
     // MARK: list + preview + form
+
+    private var shownGroups: [(source: String, items: [HerdListItem])] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return model.groups }
+        return model.groups.compactMap { g in
+            let hit = g.items.filter { "\($0.name) \($0.herdID) \($0.summary)".localizedCaseInsensitiveContains(q) }
+            return hit.isEmpty ? nil : (g.source, hit)
+        }
+    }
+
+    private func title(of source: String) -> String {
+        switch source {
+        case "repo": tr("Do repo", "From the repo")
+        case "saved": tr("Salvos", "Saved")
+        default: tr("De fábrica", "Built-in")
+        }
+    }
 
     private var main: some View {
         HStack(alignment: .top, spacing: 0) {
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(model.items) { it in
-                        ChoiceCard(it.name, subtitle: tr("\(it.terminals) terminais · \(it.panels) painéis\(it.wantsPaddock ? " · cria cercado" : "")", "\(it.terminals) terminals · \(it.panels) panels\(it.wantsPaddock ? " · creates a paddock" : "")"),
-                                   selected: selected == it.id, action: { Task { await pick(it.id) } }) {
-                            if it.builtIn { HStack { CollieTag(tr("de fábrica", "built-in"), tone: .secondary); Spacer() } }
+            VStack(spacing: 0) {
+                TextField(tr("Buscar", "Search"), text: $query).collieField().padding([.horizontal, .top], 14)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(shownGroups, id: \.source) { g in
+                            Text(title(of: g.source).uppercased()).font(.collieMono(11)).kerning(1.2).foregroundStyle(Color.collieMuted)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(g.items) { it in card(it) }
                         }
-                    }
-                    if model.items.isEmpty { Text(tr("Nenhum rebanho", "No herds")).font(.collieUI(13)).foregroundStyle(Color.collieMuted) }
-                }.padding(14)
+                        if shownGroups.isEmpty { Text(tr("Nenhum rebanho", "No herds")).font(.collieUI(13)).foregroundStyle(Color.collieMuted) }
+                        if !model.listWarnings.isEmpty {
+                            Text(tr("ARQUIVOS DO REPO DE FORA", "REPO FILES LEFT OUT")).font(.collieMono(11)).kerning(1.2).foregroundStyle(Color.collieAttention)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(model.listWarnings, id: \.self) {
+                                Text(verbatim: $0).font(.collieMono(11)).foregroundStyle(Color.collieAttention).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }.padding(14)
+                }
             }
             .frame(width: 260)
             .overlay(alignment: .trailing) { Rectangle().fill(Color.collieBorder).frame(width: 1) }
             VStack(alignment: .leading, spacing: 12) {
-                if let pv = model.preview, pv.id == selected {
+                if let pv = model.preview, pv.itemID == selected {
+                    HStack(spacing: 8) {
+                        Text(verbatim: pv.herd.name).font(.collieUI(16, .semibold)).foregroundStyle(Color.collieText)
+                        if pv.source != "saved" { CollieTag(pv.source == "repo" ? tr("do repo", "from the repo") : tr("de fábrica", "built-in"), tone: .secondary) }
+                    }
+                    if pv.source == "repo" {
+                        outside(tr("Rebanho do repo: confira cada comando, cada prompt, cada regra e todo o contexto. Nada é criado até você aplicar.",
+                                   "A herd from the repo: check every command, every prompt, every rule and all the context. Nothing is created until you apply it."))
+                    }
                     HerdPreviewScroll(preview: pv) { rendered = pv.token }
                     form(pv)
                 } else {
@@ -97,22 +208,33 @@ struct HerdsSheet: View {
         }
     }
 
+    private func card(_ it: HerdListItem) -> some View {
+        ChoiceCard(it.name, subtitle: tr("\(it.terminals) terminais · \(it.panels) painéis\(it.wantsPaddock ? " · cria cercado" : "")", "\(it.terminals) terminals · \(it.panels) panels\(it.wantsPaddock ? " · creates a paddock" : "")"),
+                   selected: selected == it.id, action: { Task { await pick(it) } }) {
+            if it.source != "saved" { HStack { CollieTag(it.builtIn ? tr("de fábrica", "built-in") : tr("do repo", "from the repo"), tone: .secondary); Spacer() } }
+        }
+    }
+
     private func form(_ pv: HerdPreview) -> some View {
-        let item = model.items.first { $0.id == pv.id }
-        let ready = rendered == pv.token && !name.trimmingCharacters(in: .whitespaces).isEmpty && !cwd.isEmpty && !model.busy
+        let ready = rendered == pv.token && !name.trimmingCharacters(in: .whitespaces).isEmpty && !folder(pv.source).isEmpty && !model.busy
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 TextField(tr("Nome (obrigatório)", "Name (required)"), text: $name).collieField()
                 Toggle(tr("Criar cercado", "Create paddock"), isOn: $paddock).toggleStyle(.checkbox).font(.collieUI(13)).foregroundStyle(Color.collieText)
             }
-            HStack(spacing: 8) {
-                TextField(tr("Pasta", "Folder"), text: $cwd).collieField(mono: true)
-                Button(tr("Escolher…", "Choose…"), action: pickFolder)
+            if pv.source == "repo", let path = paddockPath {
+                Text(verbatim: tr("Pasta do cercado na tela: \(path)", "The paddock on screen: \(path)"))
+                    .font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary).lineLimit(1).truncationMode(.middle)
+            } else {
+                HStack(spacing: 8) {
+                    TextField(tr("Pasta", "Folder"), text: $cwd).collieField(mono: true)
+                    Button(tr("Escolher…", "Choose…"), action: pickFolder)
+                }
             }
             if let error { Text(error).font(.collieUI(12)).foregroundStyle(Color.collieDanger).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 8) {
-                Button(tr("Exportar…", "Export…")) { export(pv.id) }
-                if item?.builtIn == false {
+                if pv.source != "repo" { Button(tr("Exportar…", "Export…")) { export(pv.id) } }
+                if pv.source == "saved" {
                     Button(tr("Remover", "Remove")) { Task { await model.remove(id: pv.id); selected = nil } }
                         .help(tr("Sai da lista; fica guardado em herds/.removed", "Leaves the list; kept in herds/.removed"))
                 }
@@ -129,11 +251,11 @@ struct HerdsSheet: View {
 
     private func apply(_ pv: HerdPreview) {
         error = nil
-        let n = name.trimmingCharacters(in: .whitespaces), dir = cwd
+        let n = name.trimmingCharacters(in: .whitespaces), dir = folder(pv.source)
         let on = client.paddocks.first { $0.id == client.currentPaddock }?.name
         Task {
             if let e = await model.apply(id: pv.id, name: n, paddock: paddock, cwd: dir, onPaddock: on, at: anchor) { error = e; return }
-            UserDefaults.standard.set(dir, forKey: Self.cwdKey)
+            if pv.source != "repo" { UserDefaults.standard.set(dir, forKey: Self.cwdKey) }
             dismiss()
         }
     }
@@ -147,34 +269,58 @@ struct HerdsSheet: View {
 
     private func export(_ id: String) {
         let p = NSSavePanel()
-        p.allowedContentTypes = [herdType]
-        p.nameFieldStringValue = "\(id).collieherd"
+        p.allowedContentTypes = [.yaml, .json]
+        p.nameFieldStringValue = "\(id).yaml"
         guard p.runModal() == .OK, let url = p.url else { return }
         Task { await model.export(id: id, to: url) }
     }
 
-    private func pickImport() {
+
+    private func pickFile() {
         let p = NSOpenPanel()
-        p.allowedContentTypes = [herdType] + legacyHerdTypes; p.allowsMultipleSelection = false; p.canChooseDirectories = false
+        p.allowedContentTypes = [.yaml, .json, herdType] + legacyHerdTypes; p.allowsMultipleSelection = false; p.canChooseDirectories = false
         guard p.runModal() == .OK, let url = p.url else { return }
         rendered = nil
-        Task { _ = await model.importFile(url) }
+        Task { _ = await model.importFile(url, cwd: cwd) }
     }
 
-    // MARK: trust screen (imported file)
+    private var pasteBox: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(tr("Cole o YAML ou JSON do rebanho. Conferir só lê: mostra tudo o que ele criaria.",
+                    "Paste the herd's YAML or JSON. Checking only reads it: it shows everything it would create."))
+                .font(.collieUI(13)).foregroundStyle(Color.collieTextSecondary)
+            HerdCodeText(text: $pasted, label: tr("Rebanho colado", "Pasted herd")).boxed()
+            HStack(spacing: 8) {
+                Text(verbatim: tr("{file} é lido de \(cwd)", "{file} is read from \(cwd)"))
+                    .font(.collieMono(11)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button(tr("Cancelar", "Cancel")) { pasting = false }.keyboardShortcut(.cancelAction).buttonStyle(CollieButtonStyle(.secondary))
+                Button(tr("Conferir", "Check")) {
+                    rendered = nil
+                    Task { if await model.paste(pasted, cwd: cwd) != nil { pasting = false } }
+                }
+                .buttonStyle(CollieButtonStyle(.primary)).disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
 
     private func confirm(replace: Bool) {
         Task {
             await model.confirmImport(replace: replace)
-            if let pv = model.preview, !pv.imported { selected = pv.id; paddock = pv.herd.wantsPaddock; name = pv.herd.name }
+            if let pv = model.preview, !pv.imported { selected = pv.itemID; paddock = pv.herd.wantsPaddock; name = pv.herd.name }
         }
+    }
+
+    private func outside(_ notice: String) -> some View {
+        Text(notice).font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
     }
 
     private func trust(_ pv: HerdPreview) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tr("Arquivo importado: confira cada comando e cada prompt. Importar só guarda o rebanho; nada é criado até você aplicar.", "Imported file: check every command and every prompt. Importing only saves the herd; nothing is created until you apply it."))
-                .font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
+            outside(tr("Rebanho de fora: confira cada comando, cada prompt, cada regra e todo o contexto. Importar só guarda o rebanho; nada é criado até você aplicar.", "A herd from outside: check every command, every prompt, every rule and all the context. Importing only saves the herd; nothing is created until you apply it."))
             HStack(spacing: 8) {
                 Text(verbatim: pv.herd.name).font(.collieUI(16, .semibold)).foregroundStyle(Color.collieText)
                 CollieTag(pv.id, tone: .neutral)
@@ -184,9 +330,13 @@ struct HerdsSheet: View {
             HStack {
                 Spacer()
                 if rendered != pv.token { Text(tr("role até o fim da prévia", "scroll to the end of the preview")).font(.collieUI(12)).foregroundStyle(Color.collieMuted) }
-                Button(tr("Cancelar", "Cancel")) { model.cancelImport() }.keyboardShortcut(.cancelAction).buttonStyle(CollieButtonStyle(.secondary)).disabled(model.busy)
+                Button(tr("Cancelar", "Cancel")) {
+                    model.cancelImport()
+                    if let item = selectedItem { Task { await pick(item) } }
+                }
+                .keyboardShortcut(.cancelAction).buttonStyle(CollieButtonStyle(.secondary)).disabled(model.busy)
                 // a saved one with this id: importing says it exists; replacing is offered (never over a factory one)
-                if model.items.contains(where: { $0.id == pv.id && !$0.builtIn }) {
+                if model.items.contains(where: { $0.source == "saved" && $0.herdID == pv.id }) {
                     Button(tr("Substituir", "Replace")) { confirm(replace: true) }
                         .buttonStyle(CollieButtonStyle(.secondary)).disabled(rendered != pv.token || model.busy)
                 }
@@ -198,24 +348,32 @@ struct HerdsSheet: View {
     }
 }
 
-/// The preview in a scroll view with visible indicators; `atEnd` runs once its end has come on screen (lazy row).
 struct HerdPreviewScroll: View {
     let preview: HerdPreview
     let atEnd: () -> Void
+    @State private var focused: String?
+
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                HerdPreviewList(preview: preview).padding(.trailing, 6)
-                Color.clear.frame(height: 1).onAppear(perform: atEnd)
+        ScrollViewReader { proxy in
+            VStack(spacing: 10) {
+                HerdMapView(herd: preview.herd, selected: focused) { key in
+                    focused = key
+                    proxy.scrollTo("node-\(key)", anchor: .top)
+                }
+                .frame(height: 150)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        HerdPreviewList(preview: preview).padding(.trailing, 6)
+                        Color.clear.frame(height: 1).onAppear(perform: atEnd)
+                    }
+                }
+                .scrollIndicators(.visible)
             }
         }
-        .scrollIndicators(.visible)
         .id(preview.token)
     }
 }
 
-/// Everything a herd creates: first, set apart, each command that will run and each prompt that will be sent,
-/// verbatim; then terminals (preset, Shepherd), panels with their full state, leashes, the paddock.
 struct HerdPreviewList: View {
     let preview: HerdPreview
 
@@ -223,21 +381,14 @@ struct HerdPreviewList: View {
         let p = preview.herd
         VStack(alignment: .leading, spacing: 14) {
             if !p.summary.isEmpty { Text(verbatim: p.summary).font(.collieUI(13)).foregroundStyle(Color.collieTextSecondary).fixedSize(horizontal: false, vertical: true) }
-            if !preview.commands.isEmpty {
-                verbatim(tr("Comandos que serão executados", "Commands that will run"), preview.commands.map { ($0.key, $0.command) }, tone: .collieAttention)
-            }
-            if !preview.prompts.isEmpty {
-                verbatim(tr("Prompts que serão enviados", "Prompts that will be sent"), preview.prompts.map { ($0.key, $0.role) }, tone: .collieBorder)
+            if !preview.warnings.isEmpty { warnings }
+            if let context = p.context {
+                group(tr("Contexto de todos os terminais", "Context for every terminal")) {
+                    verbatim(context, from: preview.files(contextOf: nil), tone: .collieAttention)
+                }
             }
             group(tr("Terminais (\(p.terminals.count))", "Terminals (\(p.terminals.count))")) {
-                ForEach(p.terminals, id: \.key) { t in
-                    HStack(spacing: 6) {
-                        Text(t.key).font(.collieMono(12, .medium)).foregroundStyle(Color.collieText)
-                        CollieTag(t.preset.rawValue, tone: t.preset == .custom ? .attention : .neutral)
-                        if t.isShepherd { CollieTag(tr("Pastor", "Shepherd"), tone: .accent) }
-                        if t.role != nil { CollieTag(tr("com prompt", "with prompt"), tone: .neutral) }
-                    }
-                }
+                ForEach(p.terminals, id: \.key) { t in card(t).id("node-\(t.key)") }
             }
             group(tr("Painéis (\(p.panels.count))", "Panels (\(p.panels.count))")) {
                 ForEach(p.panels, id: \.key) { a in
@@ -253,6 +404,7 @@ struct HerdPreviewList: View {
                             }
                         }
                     }
+                    .id("node-\(a.key)")
                 }
             }
             group(tr("Guias (\(p.leashes.count))", "Leashes (\(p.leashes.count))")) {
@@ -260,8 +412,7 @@ struct HerdPreviewList: View {
                     Text(c.joined(separator: " — ")).font(.collieMono(12)).foregroundStyle(Color.collieTextSecondary)
                 }
             }
-            Text(p.wantsPaddock ? tr("Cercado: cria um cercado novo (branch própria)", "Paddock: creates a new paddock (its own branch)") : tr("Cercado: nenhum (no cercado atual)", "Paddock: none (in the current paddock)"))
-                .font(.collieUI(13)).foregroundStyle(Color.collieTextSecondary)
+            paddock(p)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -273,104 +424,54 @@ struct HerdPreviewList: View {
         }
     }
 
-    /// Text shown exactly as stored, selectable, monospaced, one card per item.
-    private func verbatim(_ title: String, _ rows: [(String, String)], tone: Color) -> some View {
-        group(title) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(r.0).font(.collieMono(11, .medium)).foregroundStyle(Color.collieMuted)
-                    Text(verbatim: r.1).font(.collieMono(12)).foregroundStyle(Color.collieText).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.collieSunken))
-                .collieCard(highlight: tone)
+    private var warnings: some View {
+        group(tr("Avisos", "Warnings")) {
+            ForEach(preview.warnings, id: \.self) {
+                Text(verbatim: $0).font(.collieUI(12)).foregroundStyle(Color.collieAttention).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
-}
 
-/// Name, description, the nodes to keep (the selection, else everything on this paddock's canvas), each terminal's
-/// optional initial prompt and "Pede cercado"; shows the daemon's warnings.
-struct SaveHerdSheet: View {
-    @ObservedObject var model: HerdsModel
-    let client: DaemonClient
-    let canvas: CanvasState
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var summary = ""
-    @State private var wantsPaddock = false
-    @State private var picked: Set<UUID> = []
-    @State private var roles: [UUID: String] = [:]
-    @State private var warnings: [String]?
-
-    private var terminals: [TerminalRecord] { visibleTerminals(client.terminals, paddock: client.currentPaddock) }
-    private var panels: [Panel] { visiblePanels(client.panels, paddock: client.currentPaddock).filter { $0.placement == .canvas } }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            PanelHeader(tr("Salvar como rebanho", "Save as herd"), subtitle: tr("sem histórico, tokens, variáveis nem caminhos", "no history, tokens, variables or paths"))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    TextField(tr("Nome", "Name"), text: $name).collieField()
-                    TextField(tr("Descrição", "Description"), text: $summary).collieField()
-                    Toggle(tr("Pede cercado", "Asks for paddock"), isOn: $wantsPaddock).toggleStyle(.checkbox).font(.collieUI(13)).foregroundStyle(Color.collieText)
-                    Text(tr("TERMINAIS", "TERMINALS")).font(.collieMono(11)).kerning(1.2).foregroundStyle(Color.collieMuted)
-                    ForEach(terminals) { t in
-                        HStack(spacing: 8) {
-                            Toggle(t.name, isOn: binding(t.id)).toggleStyle(.checkbox).font(.collieMono(12)).frame(width: 160, alignment: .leading)
-                            CollieTag(t.preset.rawValue, tone: .neutral)
-                            TextField(tr("Papel (prompt inicial, opcional)", "Role (initial prompt, optional)"), text: Binding(get: { roles[t.id] ?? "" }, set: { roles[t.id] = $0 })).collieField()
-                        }
-                    }
-                    if !panels.isEmpty { Text(tr("PAINÉIS", "PANELS")).font(.collieMono(11)).kerning(1.2).foregroundStyle(Color.collieMuted) }
-                    ForEach(panels) { p in
-                        HStack(spacing: 8) {
-                            Toggle(p.name, isOn: binding(p.id)).toggleStyle(.checkbox).font(.collieMono(12))
-                            CollieTag(p.pluginId, tone: .neutral)
-                        }
-                    }
-                    if let warnings, !warnings.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(tr("Salva, com avisos:", "Saved, with warnings:")).font(.collieUI(13, .semibold))
-                            ForEach(warnings, id: \.self) { Text($0).font(.collieUI(12)) }
-                        }
-                        .foregroundStyle(Color.collieAttention).padding(10).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
-                    }
-                    if let e = model.error { Text(e).font(.collieUI(12)).foregroundStyle(Color.collieDanger) }
-                }.padding(20)
+    private func card(_ t: HerdTerminal) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(t.key).font(.collieMono(12, .medium)).foregroundStyle(Color.collieText)
+                CollieTag(t.preset.rawValue, tone: t.preset == .custom ? .attention : .neutral)
+                if t.isShepherd { CollieTag(tr("Pastor", "Shepherd"), tone: .accent) }
             }
-            HStack {
-                Spacer()
-                if warnings != nil {
-                    Button(tr("Fechar", "Close")) { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(CollieButtonStyle(.primary))
-                } else {
-                    Button(tr("Cancelar", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button(model.busy ? tr("Salvando…", "Saving…") : tr("Salvar", "Save"), action: save).keyboardShortcut(.defaultAction).buttonStyle(CollieButtonStyle(.primary))
-                        .disabled(model.busy || name.trimmingCharacters(in: .whitespaces).isEmpty || !terminals.contains { picked.contains($0.id) })
-                }
-            }
-            .buttonStyle(CollieButtonStyle(.secondary)).padding(.horizontal, 20).padding(.vertical, 12)
+            if let command = t.command { verbatim(command, title: tr("Comando que será executado", "Command that will run"), tone: .collieAttention) }
+            if let prompt = t.role { verbatim(prompt, title: tr("Prompt que será enviado", "Prompt that will be sent"), tone: .collieBorder) }
+            if let rules = t.rules { verbatim(rules, title: tr("Regras", "Rules"), from: preview.files(rulesOf: t.key), tone: .collieAttention) }
+            if let context = t.context { verbatim(context, title: tr("Contexto", "Context"), from: preview.files(contextOf: t.key), tone: .collieAttention) }
         }
-        .frame(width: 620, height: 560).background(Color.collieSurface)
-        .onAppear {
-            let shown = Set(terminals.map(\.id) + panels.map(\.id))
-            let sel = canvas.selection.intersection(shown)
-            picked = sel.isEmpty ? shown : sel
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading).collieCard()
+    }
+
+    @ViewBuilder private func paddock(_ p: Herd) -> some View {
+        if let folder = p.folder, !folder.isEmpty {
+            Text(verbatim: tr("Cercado de pasta em \(folder) (relativa à pasta onde aplicar): sem branch própria, os agentes mexem direto no seu checkout.\(p.wantsPaddock ? "" : " Só se marcar \"Criar cercado\".")",
+                              "Folder paddock on \(folder) (relative to where it is applied): no branch of its own, agents change your checkout directly.\(p.wantsPaddock ? "" : " Only with \"Create paddock\" checked.")"))
+                .font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        } else {
+            Text(p.wantsPaddock ? tr("Cercado: cria um cercado novo (branch própria; sem git, usa a própria pasta)", "Paddock: creates a new paddock (its own branch; without git, the folder itself)")
+                 : tr("Cercado: nenhum (no cercado atual)", "Paddock: none (in the current paddock)"))
+                .font(.collieUI(13)).foregroundStyle(Color.collieTextSecondary)
         }
     }
 
-    private func binding(_ id: UUID) -> Binding<Bool> {
-        Binding(get: { picked.contains(id) }, set: { if $0 { picked.insert(id) } else { picked.remove(id) } })
-    }
-
-    private func save() {
-        let t = terminals.map(\.id).filter(picked.contains), p = panels.map(\.id).filter(picked.contains)
-        Task {
-            let w = await model.save(name: name.trimmingCharacters(in: .whitespaces), summary: summary, terminals: t, panels: p,
-                                     frames: canvas.frames, roles: roles, wantsPaddock: wantsPaddock)
-            guard let w else { return }
-            if w.isEmpty { dismiss() } else { warnings = w }
+    private func verbatim(_ text: String, title: String? = nil, from files: [String] = [], tone: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let title { Text(title).font(.collieMono(11, .medium)).foregroundStyle(Color.collieMuted) }
+            if !files.isEmpty {
+                Text(verbatim: tr("de ", "from ") + files.joined(separator: ", ")).font(.collieMono(11)).foregroundStyle(Color.collieAccent)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(verbatim: text).font(.collieMono(12)).foregroundStyle(Color.collieText).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.collieSunken))
+        .collieCard(highlight: tone)
     }
 }

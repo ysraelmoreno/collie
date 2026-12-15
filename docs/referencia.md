@@ -1290,6 +1290,11 @@ Um rebanho é uma equipe pronta: terminais (com preset, papel/prompt inicial e p
   remova à mão.
 - **Onde:** aplicada pelo app, a equipe nasce no cercado que está na tela (a pasta padrão é a do cercado); se o rebanho pede
   cercado, um novo é criado e o app vai para ele. Um Pastor aplica sempre no seu próprio cercado e na sua pasta.
+- **Arquivo:** o rebanho salvo ou importado fica em `<raiz>/herds/<id>.yaml` (YAML ou JSON, o texto como veio; o id vem do
+  nome). Regras e contexto podem citar `{file: caminho}` (`.md`/`.txt` dentro do projeto da pasta escolhida); um rebanho com
+  `{file}` é lido e aplicado só pelo app. **Exportar…** grava YAML ou JSON pela extensão.
+- **Rebanhos do repositório:** `<projeto>/.collie/herds/*.{yaml,yml,json}` (id = nome do arquivo) entram na lista com
+  origem "do repo", sem substituir fábrica nem salvos. Só o app os aplica, depois da prévia; um Pastor só os lista.
 - **Arquivo `.collieherd`:** JSON com `format: 1`, até 256 KiB, 20 terminais e 20 painéis; campos desconhecidos são
   ignorados. Tamanhos de 320×200 a 4000×4000 (painéis a partir de 200×200), posições até 100000. **Exportar…** e **Importar…** estão na folha de Rebanhos. Um arquivo importado não é confiável: a tela de
   confiança mostra cada comando (`preset: custom`) e cada prompt antes de guardar, e importar não cria nada até você aplicar.
@@ -1297,7 +1302,10 @@ Um rebanho é uma equipe pronta: terminais (com preset, papel/prompt inicial e p
   prévia: se o rebanho mudou desde então, o daemon recusa.
 - **Pastor:** `collie herd list`; `collie herd apply <id> --name <nome> [--paddock true|false]` (tudo que cria fica
   ligado por guia ao Pastor, com as regras de `paddock create` e `panel open`); `collie herd save <nome> --terminals a,b,c
-  [--panels …]`. Remover, importar e exportar são só do app.
+  [--panels …]`. Remover, importar e exportar são só do app. O Pastor que aplica faz o papel do primeiro Pastor do rebanho;
+  os demais viram sub-Pastores dele, e tudo que o apply cria conta como convocado por ele. O apply é recusado, antes de criar
+  qualquer coisa, se passar da profundidade de sub-Pastor ou, quando quem aplica é um sub-Pastor, do teto de 6 terminais; um
+  sub-Pastor também não cria cercado (use `--paddock false`).
 - **Backup:** os rebanhos salvos (`<raiz>/herds/`) entram no backup dos dados (veja abaixo).
 
 ## Notas

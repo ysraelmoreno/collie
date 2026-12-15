@@ -4,7 +4,6 @@ import CollieProtocol
 
 /// `herd.apply`: all or nothing. Every step that succeeds goes into the journal; any failure undoes the journal
 /// backwards, removing only what this application created. Applied by a Shepherd it grants no new power: the
-/// herd's Shepherd is the applier, everything it creates is leashed to it, paddocks and panels follow their v1 rules.
 extension CommandRouter {
     // ponytail: the journal lives in memory; if the daemon dies mid-apply, what was created stays (README says so). A
     // journal on disk replayed at start-up if partial teams ever matter.
@@ -21,7 +20,13 @@ extension CommandRouter {
         let id = try need(r, "id"), applyName = try need(r, "name")
         try refuseFree(r)   // a herd's terminals are always sandboxed
         if let me = caller { try refuseFreeSummoner(me) }
-        guard let pt = await herds.get(id)?.following(ws.designFirst) else { throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist")) }
+        let chosen = str(r, "cwd") ?? str(r, "onPaddock").flatMap { try? findPaddock($0).path }
+        let delivered = try await herdDelivered(id, source: str(r, "source"), cwd: chosen, caller: caller)
+        let pt = delivered.herd
+        if delivered.needsPreview, str(r, "expect") == nil {
+            throw invalid(tr("um rebanho do repo ou com {file} só é aplicado depois da prévia (expect)",
+                             "a repo herd or one with {file} is applied only after its preview (expect)"))
+        }
         // one application at a time per workspace: the next waits
         // ponytail: 100 ms polling; a continuation queue if many ever wait at once
         while applyingHerd { try await Task.sleep(for: .milliseconds(100)) }
@@ -40,6 +45,10 @@ extension CommandRouter {
         case .string("false")?: wantsPaddock = false
         default: throw invalid("paddock deve ser true ou false")
         }
+        if wantsPaddock, caller?.summonedBy != nil {
+            throw ProtocolError(code: .notShepherd, message: tr("um sub-Pastor fica no cercado de quem o convocou: sem cercado novo (use --paddock false)",
+                                                                "a sub-Shepherd stays in its summoner's paddock: no paddock create (use --paddock false)"))
+        }
         // the paddock it is applied on: the app's (the one on screen), a Shepherd's own
         var onPaddock: Paddock?
         if let n = str(r, "onPaddock"), !n.isEmpty {
@@ -57,9 +66,19 @@ extension CommandRouter {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else { throw invalid(tr("pasta \(cwd) não existe", "folder \(cwd) does not exist")) }
 
-        // the applying Shepherd plays the herd's Shepherd: that terminal is not created
         let played = caller == nil ? nil : pt.terminals.first(where: \.isShepherd)?.key
         let made = pt.terminals.filter { $0.key != played }
+        if let me = caller {
+            if made.contains(where: \.isShepherd), summonDepth(of: me) + 1 > Self.subShepherdDepth {
+                throw invalid(tr("sub-Pastores vão só até a profundidade \(Self.subShepherdDepth) abaixo do Pastor do app ('\(me.name)' está na \(summonDepth(of: me)))",
+                                 "sub-Shepherds go at most depth \(Self.subShepherdDepth) below the app's Shepherd ('\(me.name)' is at depth \(summonDepth(of: me)))"))
+            }
+            let live = ws.terminals.filter { $0.summonedBy == me.id }.count
+            if me.summonedBy != nil, live + made.count > Self.subShepherdCeiling {
+                throw invalid(tr("um sub-Pastor mantém no máximo \(Self.subShepherdCeiling) terminais ('\(me.name)' tem \(live) e o rebanho criaria \(made.count)): dispense um antes",
+                                 "a sub-Shepherd keeps at most \(Self.subShepherdCeiling) terminals ('\(me.name)' has \(live) and the herd would create \(made.count)): dismiss one first"))
+            }
+        }
         func member(_ key: String) -> String { HerdFormat.memberName(apply: applyName, key: key) }
         func taken(_ n: String) -> Bool {
             ws.terminals.contains { $0.name.caseInsensitiveCompare(n) == .orderedSame } || panel(named: n) != nil
@@ -128,6 +147,25 @@ extension CommandRouter {
             }
         }
 
+        let secrets = await auth.secrets()
+        let pad = claimed == nil ? caller?.paddockId ?? onPaddock?.id : UUID()
+        let on = claimed == nil ? ws.paddocks.first { $0.id == pad } : nil
+        let at = claimed == nil ? cwd : (folder ?? repo)!.path
+        let project = try allowed.flatMap { a throws(ProtocolError) in
+            claimed == nil ? try childProject(cwd: SignedAppCheck.realPath(URL(fileURLWithPath: at)), paddock: on, allowed: a, open: caller.map(startedOpen) ?? false) : nil
+        } ?? ProjectRoot.resolve(cwd: at, paddock: on, home: sandboxHomeDir)
+        let rulesRoot = Self.rulesRepoRoot(project.path)
+        for t in made {
+            let context = pt.composedContext(t)
+            guard t.rules != nil || !context.isEmpty else { continue }
+            let probe = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: cwd, isShepherd: t.isShepherd, paddockId: pad)
+            if AgentLaunch.receivesRules(probe), RulesComposer(store: rulesStore).detailed(terminal: probe, paddock: pad, projectRoot: rulesRoot, own: t.rules ?? "", context: context,
+                                                         scrub: { LotBoards.scrub($0, secrets: secrets) }).truncated {
+                throw invalid(tr("'\(t.key)': regras e contexto, com as regras do projeto, passam de \(RulesComposer.limit / 1024) KiB",
+                                 "'\(t.key)': rules and context, with the project's rules, are over \(RulesComposer.limit / 1024) KiB"))
+            }
+        }
+
         var j = ApplyJournal()
         var warnings = notes
         do {
@@ -139,6 +177,18 @@ extension CommandRouter {
             let undo = await Task { await self.undoApply(j) }.value
             let all = warnings + undo
             throw ProtocolError(code: e.code, message: e.message + (all.isEmpty ? "" : " (" + all.joined(separator: "; ") + ")"))
+        }
+        if let played, let me = caller {
+            warnings.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
+                               "\(played) is \(me.name) itself: it got no rules, context or prompt"))
+        }
+
+        let cursorOff = CollieSettings.load(config.paths.root).cursorMemoryMode == .off
+        for (key, rec) in j.terminals where Self.agentName(rec) == "cursor" {
+            guard let t = pt.terminals.first(where: { $0.key == key }), !pt.composedContext(t).isEmpty else { continue }
+            var cut = cursorOff
+            if !cut { cut = await composedRules(rec)?.count ?? 0 > 3000 }
+            if cut { warnings.append(tr("o contexto pode não chegar ao \(rec.name) (Cursor)", "the context may not reach \(rec.name) (Cursor)")) }
         }
 
         // one lot for the herd: its terminals, and the applying Shepherd when it is in no lot yet (join would move it)
@@ -197,10 +247,13 @@ extension CommandRouter {
         } ?? ProjectRoot.resolve(cwd: at, paddock: fl, home: sandboxHomeDir)
         for t in made {
             try Task.checkCancellation()
-            let rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
+            var rec = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: at,
                                      isShepherd: t.isShepherd, paddockId: j.paddock?.id ?? base, projectRoot: root.path)
+            rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
+            do { try rulesStore.write(pt.composedContext(t), to: rulesStore.contextFile(rec.id)) }
+            catch { throw ProtocolError(code: .internal, message: tr("o contexto de \(rec.name) não foi gravado: \(error.localizedDescription)", "the context of \(rec.name) was not written: \(error.localizedDescription)")) }
             _ = try await launch(rec)
             try await ensurePaddock(of: rec)
         }
@@ -274,10 +327,13 @@ extension CommandRouter {
         // through the normal remove: the work registry closes their works as "removed"; one never launched has nothing to remove
         var stillRunning = false
         for (_, t) in j.terminals.reversed() where ws.terminals.contains(where: { $0.id == t.id }) {
-            do { try await remove(t) } catch { stillRunning = true; warnings.append(tr("terminal \(t.name) não foi removido", "terminal \(t.name) was not removed")) }
+            for x in summonedTree(of: t.id) + [t] {
+                do { try await remove(x) } catch { stillRunning = true; warnings.append(tr("terminal \(x.name) não foi removido", "terminal \(x.name) was not removed")) }
+            }
         }
         // ponytail: a design file is never deleted (panel.close keeps them too); the user is told it stays
         for name in j.designFiles { warnings.append(tr("arquivo de design \(name) mantido", "design file \(name) kept")) }
+        for (_, t) in j.terminals where !ws.terminals.contains(where: { $0.id == t.id }) { rulesStore.removeTerminal(t.id) }
         guard let f = j.paddock else { return warnings }
         // a terminal that may still run in the worktree keeps it (ours that failed to go, or one opened there meanwhile)
         guard !stillRunning, !ws.terminals.contains(where: { $0.paddockId == f.id }) else {

@@ -17,10 +17,11 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
     public var frame: HerdFrame?
     /// Rules.md of this terminal (its own layer; the project's are not part of a herd). Applied as `rules/terminals/<id>.md`.
     public var rules: String?
+    public var context: String?
     public init(key: String, preset: Preset, command: String? = nil, role: String? = nil, isShepherd: Bool = false, frame: HerdFrame? = nil,
-                rules: String? = nil) {
+                rules: String? = nil, context: String? = nil) {
         self.key = key; self.preset = preset; self.command = command; self.role = role; self.isShepherd = isShepherd; self.frame = frame
-        self.rules = rules
+        self.rules = rules; self.context = context
     }
     // Tolerant decode: unknown fields (cwd, env, ...) are ignored by Codable; optional ones default.
     private enum Legacy: String, CodingKey { case isMaestro }   // an .orqpartitura/.colliepartitura
@@ -32,6 +33,7 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
             ?? d.container(keyedBy: Legacy.self).decodeIfPresent(Bool.self, forKey: .isMaestro) ?? false
         frame = try c.decodeIfPresent(HerdFrame.self, forKey: .frame)
         rules = try c.decodeIfPresent(String.self, forKey: .rules)
+        context = try c.decodeIfPresent(String.self, forKey: .context)
     }
 }
 
@@ -64,15 +66,18 @@ public struct Herd: Codable, Sendable, Equatable {
     public var terminals: [HerdTerminal]
     public var panels: [HerdPanel]
     public var leashes: [[String]]
+    public var context: String?
     public var builtIn: Bool = false   // not serialized
 
-    enum CodingKeys: String, CodingKey { case format, id, name, summary, wantsPaddock, folder, terminals, panels, leashes }
+    enum CodingKeys: String, CodingKey { case format, id, name, summary, wantsPaddock, folder, terminals, panels, leashes, context }
     private enum Legacy: String, CodingKey { case wantsFloor, cords }   // an .orqpartitura/.colliepartitura
 
     public init(id: String, name: String, summary: String = "", wantsPaddock: Bool = false, terminals: [HerdTerminal],
-                panels: [HerdPanel] = [], leashes: [[String]] = [], builtIn: Bool = false, folder: String? = nil) {
+                panels: [HerdPanel] = [], leashes: [[String]] = [], builtIn: Bool = false, folder: String? = nil,
+                context: String? = nil) {
         self.id = id; self.name = name; self.summary = summary; self.wantsPaddock = wantsPaddock; self.folder = folder
         self.terminals = terminals; self.panels = panels; self.leashes = leashes; self.builtIn = builtIn
+        self.context = context
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -82,6 +87,7 @@ public struct Herd: Codable, Sendable, Equatable {
         let l = try d.container(keyedBy: Legacy.self)
         wantsPaddock = try c.decodeIfPresent(Bool.self, forKey: .wantsPaddock) ?? l.decodeIfPresent(Bool.self, forKey: .wantsFloor) ?? false
         folder = try c.decodeIfPresent(String.self, forKey: .folder)
+        context = try c.decodeIfPresent(String.self, forKey: .context)
         terminals = try c.decodeIfPresent([HerdTerminal].self, forKey: .terminals) ?? []
         panels = try c.decodeIfPresent([HerdPanel].self, forKey: .panels) ?? []
         leashes = try c.decodeIfPresent([[String]].self, forKey: .leashes) ?? l.decodeIfPresent([[String]].self, forKey: .cords) ?? []
@@ -103,7 +109,15 @@ public enum HerdFormat {
         allowedState[pluginId] ?? PluginRegistry.spec(pluginId).flatMap { $0.source == .builtIn ? nil : Set($0.stateKeys) }
     }
 
-    private static func bad(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: tr("rebanho: \(m)", "herd: \(m)")) }
+    public static func printable(_ s: String) -> String {
+        var out = String.UnicodeScalarView()
+        for u in s.unicodeScalars { out.append(clean(String(u)) ? u : "\u{FFFD}") }
+        return String(out)
+    }
+
+    private static func bad(_ m: String) -> ProtocolError {
+        ProtocolError(code: .invalidArgs, message: printable(tr("rebanho: \(m)", "herd: \(m)")))
+    }
 
     public static func decode(_ data: Data) throws(ProtocolError) -> Herd {
         guard data.count <= maxBytes else { throw bad(tr("arquivo grande demais (máximo \(maxBytes / 1024) KiB)", "file too large (max \(maxBytes / 1024) KiB)")) }
@@ -129,13 +143,12 @@ public enum HerdFormat {
     private static func isKey(_ s: String, max: Int) -> Bool {
         (1...max).contains(s.utf8.count) && s.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }
     }
-    /// No control, format (bidi, zero-width) or line/paragraph separator scalars; `multiline` allows \n and \t.
     private static func clean(_ s: String, multiline: Bool = false) -> Bool {
         s.unicodeScalars.allSatisfy { u in
             if multiline, u == "\n" || u == "\t" { return true }
             switch u.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator: return false
-            default: return true
+            default: return !u.properties.isDefaultIgnorableCodePoint || u == "\u{FE0F}"
             }
         }
     }
@@ -166,6 +179,11 @@ public enum HerdFormat {
         guard clean(p.summary) else { throw bad(tr("descrição com caracteres de controle", "description has control characters")) }
         guard p.terminals.count <= maxTerminals else { throw bad(tr("terminais demais (máximo \(maxTerminals))", "too many terminals (max \(maxTerminals))")) }
         guard p.panels.count <= maxPanels else { throw bad(tr("painéis demais (máximo \(maxPanels))", "too many panels (max \(maxPanels))")) }
+        if let f = p.folder, !clean(f) { throw bad(tr("pasta com caracteres de controle ou invisíveis", "folder has control or invisible characters")) }
+        if let c = p.context {
+            guard c.utf8.count <= RulesComposer.limit else { throw bad(tr("contexto longo demais", "context too long")) }
+            guard clean(c, multiline: true) else { throw bad(tr("contexto com caracteres de controle", "context has control characters")) }
+        }
         var keys = Set<String>()
         var terminalKeys = Set<String>()
         for t in p.terminals {
@@ -185,9 +203,12 @@ public enum HerdFormat {
                 guard r.utf8.count <= RulesComposer.limit else { throw bad(tr("'\(t.key)': regras longas demais", "'\(t.key)': rules too long")) }
                 guard clean(r, multiline: true) else { throw bad(tr("'\(t.key)': regras com caracteres de controle", "'\(t.key)': rules have control characters")) }
             }
+            if let c = t.context {
+                guard c.utf8.count <= RulesComposer.limit else { throw bad(tr("'\(t.key)': contexto longo demais", "'\(t.key)': context too long")) }
+                guard clean(c, multiline: true) else { throw bad(tr("'\(t.key)': contexto com caracteres de controle", "'\(t.key)': context has control characters")) }
+            }
             guard frameOK(t.frame, terminal: true) else { throw bad("'\(t.key)': \(sizeText(terminal: true))") }
         }
-        guard p.terminals.filter(\.isShepherd).count <= 1 else { throw bad(tr("no máximo um terminal Pastor", "at most one Shepherd terminal")) }
         var panelKeys = Set<String>()
         for a in p.panels {
             guard isKey(a.key, max: 24) else { throw bad(tr("chave inválida '\(a.key)'", "invalid key '\(a.key)'")) }
@@ -219,15 +240,14 @@ public enum HerdFormat {
         }
     }
 
-    /// Lowercase, accents stripped, non `[a-z0-9]` runs to `-`, trimmed, at most 24 chars.
-    public static func slug(_ s: String) -> String {
+    public static func slug(_ s: String, max: Int = 24) -> String {
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         var out = ""
         for u in folded.unicodeScalars {
             let ok = (u.value >= 97 && u.value <= 122) || (u.value >= 48 && u.value <= 57)
             if ok { out.unicodeScalars.append(u) } else if out.last != "-" { out.append("-") }
         }
-        let cut = String(out.drop { $0 == "-" }.prefix(24))
+        let cut = String(out.drop { $0 == "-" }.prefix(max))
         return String(cut.reversed().drop { $0 == "-" }.reversed())
     }
 
@@ -337,13 +357,15 @@ extension HerdFrame {
 }
 
 extension Herd {
-    /// Items without a frame get 640×400 cells in a row under the framed ones (from x 0), so every created node has a place.
     public var withGridFrames: Herd {
         var p = self
         let framed = (terminals.compactMap(\.frame) + panels.compactMap(\.frame))
-        let y = framed.map { $0.y + $0.h }.max().map { $0 + 40 } ?? 0
+        var y = framed.map { $0.y + $0.h }.max().map { $0 + 40 } ?? 0
         var i = 0
-        func next() -> HerdFrame { defer { i += 1 }; return HerdFrame(x: Double(i) * 680, y: y, w: 640, h: 400) }
+        func newRow() { if i > 0 { i = 0; y += 440 } }
+        func next() -> HerdFrame { if i == 4 { newRow() }; defer { i += 1 }; return HerdFrame(x: Double(i) * 680, y: y, w: 640, h: 400) }
+        for k in p.terminals.indices where p.terminals[k].frame == nil && p.terminals[k].isShepherd { p.terminals[k].frame = next() }
+        newRow()
         for k in p.terminals.indices where p.terminals[k].frame == nil { p.terminals[k].frame = next() }
         for k in p.panels.indices where p.panels[k].frame == nil { p.panels[k].frame = next() }
         return p

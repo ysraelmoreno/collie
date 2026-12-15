@@ -1,0 +1,188 @@
+import Foundation
+import CollieCore
+import CollieProtocol
+
+@MainActor public final class HerdEditorModel: ObservableObject {
+    @Published public private(set) var doc: HerdDoc
+    @Published public private(set) var text: String
+    @Published public private(set) var error: String?
+    @Published public private(set) var warnings: [String] = []
+    public let draftWarnings: [String]
+    @Published public private(set) var formLocked = false
+    @Published public private(set) var saving = false
+    @Published public private(set) var idTaken = false
+    @Published public var selected: String?
+
+    private let cwd: String
+    private let call: PanelHostContext.Call
+    private var refused: [String: String] = [:]
+    private var revision = 0
+    private var checking = false
+    private var unchecked = false
+    private var checkFailed = false
+
+    public init(doc: HerdDoc? = nil, warnings: [String] = [], cwd: String, call: @escaping PanelHostContext.Call) {
+        let start = doc ?? HerdDoc(name: tr("Novo rebanho", "New herd"), terminals: [HerdDocTerminal(key: "terminal-1", preset: .claude)])
+        self.draftWarnings = warnings
+        self.doc = start; self.text = start.yaml(); self.cwd = cwd; self.call = call
+        selected = start.terminals.first?.key
+    }
+
+    public var losesComments: Bool { HerdDoc.hasComment(text) }
+
+
+    public func edit(_ change: (inout HerdDoc) -> Void) {
+        guard !formLocked, !saving else { return }
+        var new = doc
+        change(&new)
+        guard new != doc else { return }
+        doc = new
+        text = new.yaml()
+        idTaken = false
+        revision += 1
+        checkFailed = false
+        warnings = []
+        dropRefusedOfGoneItems()
+        error = refused.values.first
+    }
+
+    public func addTerminal() {
+        let shepherds = doc.terminals.filter(\.isShepherd).map(\.key)
+        let shepherd = shepherds.first { $0 == selected } ?? (shepherds.count == 1 ? shepherds[0] : nil)
+        let key = free("terminal", from: 1)
+        edit {
+            $0.terminals.append(HerdDocTerminal(key: key, preset: .claude))
+            if let shepherd { $0.leashes.append([shepherd, key]) }
+        }
+        if doc.terminals.contains(where: { $0.key == key }) { selected = key }
+    }
+
+    public func addPanel(_ pluginId: String) {
+        let slug = String(HerdFormat.slug(pluginId).prefix(20))
+        let base = slug.isEmpty ? "painel" : slug
+        let key = keys.contains(base) ? free(base, from: 2) : base
+        edit { $0.panels.append(HerdPanel(key: key, pluginId: pluginId)) }
+    }
+
+    public func remove(_ key: String) {
+        edit {
+            $0.terminals.removeAll { $0.key == key }
+            $0.panels.removeAll { $0.key == key }
+            $0.leashes.removeAll { $0.contains(key) }
+        }
+        if let selected, !keys.contains(selected) { self.selected = doc.terminals.first?.key }
+    }
+
+    public func rename(_ key: String, to name: String) {
+        guard !formLocked, !saving, keys.contains(key) else { return }
+        guard name == key || (Self.isKey(name) && !keys.contains(name)) else {
+            let shown = HerdFormat.printable(name)
+            let message = keys.contains(name) ? tr("o nome '\(shown)' já está em uso", "the name '\(shown)' is in use")
+                : tr("nome inválido '\(shown)': use a-z, 0-9 e -, até 24", "invalid name '\(shown)': use a-z, 0-9 and -, up to 24")
+            refused[key] = message
+            error = message
+            return
+        }
+        if refused.removeValue(forKey: key) != nil { error = refused.values.first }
+        guard name != key else { return }
+        let wasSelected = selected == key
+        edit {
+            for i in $0.terminals.indices where $0.terminals[i].key == key { $0.terminals[i].key = name }
+            for i in $0.panels.indices where $0.panels[i].key == key { $0.panels[i].key = name }
+            $0.leashes = $0.leashes.map { $0.map { $0 == key ? name : $0 } }
+        }
+        if wasSelected { selected = name }
+    }
+
+    public func setShepherd(_ key: String, _ on: Bool) {
+        edit { for i in $0.terminals.indices where $0.terminals[i].key == key { $0.terminals[i].isShepherd = on } }
+    }
+
+    public func toggleLeash(_ a: String, _ b: String) {
+        let terminals = Set(doc.terminals.map(\.key))
+        guard a != b, keys.contains(a), keys.contains(b), terminals.contains(a) || terminals.contains(b) else { return }
+        edit {
+            let n = $0.leashes.count
+            $0.leashes.removeAll { Set($0) == [a, b] }
+            if $0.leashes.count == n { $0.leashes.append([a, b]) }
+        }
+    }
+
+    private var keys: Set<String> { Set(doc.terminals.map(\.key) + doc.panels.map(\.key)) }
+
+    private func dropRefusedOfGoneItems() {
+        let keys = keys
+        refused = refused.filter { keys.contains($0.key) }
+    }
+
+    private func free(_ base: String, from: Int) -> String {
+        let used = keys
+        var i = from
+        while used.contains("\(base)-\(i)") { i += 1 }
+        return "\(base)-\(i)"
+    }
+
+    private static func isKey(_ s: String) -> Bool {
+        (1...24).contains(s.utf8.count) && s.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+    }
+
+
+    public func textChanged(_ new: String) async {
+        guard !saving, new != text || checkFailed else { return }
+        text = new
+        idTaken = false
+        revision += 1
+        checkFailed = false
+        unchecked = true
+        formLocked = true
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
+        while unchecked {
+            unchecked = false
+            await check(text, revision)
+        }
+    }
+
+    private func check(_ sent: String, _ at: Int) async {
+        let answer: Result<JSONValue, ProtocolError>
+        do throws(ProtocolError) { answer = .success(try await call("herd.check", ["text": .string(sent), "cwd": .string(cwd)])) }
+        catch { answer = .failure(error) }
+        guard at == revision else { return }
+        do {
+            guard case .object(let o) = try answer.get(), let read = o["doc"] else {
+                throw ProtocolError(code: .internal, message: tr("resposta inválida", "invalid answer"))
+            }
+            doc = try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(read))
+            if case .array(let w)? = o["warnings"] { warnings = w.compactMap { if case .string(let s) = $0 { s } else { nil } } }
+            else { warnings = [] }
+            refused = [:]
+            error = nil
+            formLocked = false
+            if let selected, keys.contains(selected) { return }
+            selected = doc.terminals.first?.key
+        } catch {
+            checkFailed = true
+            warnings = []
+            self.error = (error as? ProtocolError)?.message ?? tr("resposta inválida", "invalid answer")
+        }
+    }
+
+    public func save(replace: Bool) async -> Bool {
+        guard !saving, !formLocked, refused.isEmpty else { return false }
+        saving = true
+        idTaken = false
+        defer { saving = false }
+        var args: [String: JSONValue] = ["text": .string(text)]
+        if replace { args["replace"] = .bool(true) }
+        do {
+            _ = try await call("herd.import", args)
+            error = nil
+            return true
+        } catch {
+            self.error = error.message
+            idTaken = error.code == .conflict
+            return false
+        }
+    }
+}

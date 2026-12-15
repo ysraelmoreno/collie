@@ -45,7 +45,7 @@ enum HerdResolver {
     }
 
     /// `root` is `home` or an ancestor of it. By inode, so another spelling of the same folder (case, firmlink) counts.
-    private static func holds(_ root: URL, _ home: URL) -> Bool {
+    static func holds(_ root: URL, _ home: URL) -> Bool {
         var u = URL(fileURLWithPath: SignedAppCheck.realPath(home))
         while true {
             if SignedAppCheck.sameDirectory(u, root) { return true }
@@ -54,17 +54,23 @@ enum HerdResolver {
         }
     }
 
-    /// A `.md`/`.txt` regular file of at most `RulesComposer.limit` bytes of UTF-8 whose real path is inside `root`.
+    /// A `.md`/`.txt` file of the project of at most `RulesComposer.limit` bytes of UTF-8.
     private static func read(_ path: String, root: URL) throws(ProtocolError) -> String {
+        try read(path, root: root, extensions: ["md", "txt"], limit: RulesComposer.limit, label: "{file}")
+    }
+
+    /// A regular file with one link, of UTF-8 text and at most `limit` bytes, whose real path is inside `root`.
+    static func read(_ path: String, root: URL, extensions: [String], limit: Int, label: String) throws(ProtocolError) -> String {
         func refuse(_ pt: String, _ en: String) -> ProtocolError {
-            bad(tr("{file} '\(path.prefix(200))': \(pt)", "{file} '\(path.prefix(200))': \(en)"))
+            bad(tr("\(label) '\(path.prefix(200))': \(pt)", "\(label) '\(path.prefix(200))': \(en)"))
         }
         guard !path.isEmpty, !path.utf8.contains(0) else { throw refuse("caminho inválido", "invalid path") }
         // judged on the real path: a `notes.md` linking to `.env` or outside is what it points to
         func allowed(_ real: String) throws(ProtocolError) {
             guard ProjectRoot.contains(real, root: root) else { throw refuse("fora do projeto", "outside the project") }
-            guard ["md", "txt"].contains(URL(fileURLWithPath: real).pathExtension.lowercased()) else {
-                throw refuse("só .md ou .txt", ".md or .txt only")
+            guard extensions.contains(URL(fileURLWithPath: real).pathExtension.lowercased()) else {
+                let list = extensions.map { ".\($0)" }.joined(separator: ", ")
+                throw refuse("só \(list)", "\(list) only")
             }
         }
         let real = SignedAppCheck.realPath(path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path))
@@ -83,10 +89,8 @@ enum HerdResolver {
         guard fcntl(fd, F_GETPATH, &buffer) == 0 else { throw refuse("não dá para ler", "cannot be read") }
         try allowed(String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
         let data: Data
-        do { data = try handle.read(upToCount: RulesComposer.limit + 1) ?? Data() } catch { throw refuse("não dá para ler", "cannot be read") }
-        guard data.count <= RulesComposer.limit else {
-            throw refuse("passa de \(RulesComposer.limit / 1024) KiB", "over \(RulesComposer.limit / 1024) KiB")
-        }
+        do { data = try handle.read(upToCount: limit + 1) ?? Data() } catch { throw refuse("não dá para ler", "cannot be read") }
+        guard data.count <= limit else { throw refuse("passa de \(limit / 1024) KiB", "over \(limit / 1024) KiB") }
         guard !data.contains(0), var text = String(validating: data, as: UTF8.self) else { throw refuse("não é texto UTF-8", "not UTF-8 text") }
         if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
         return text.replacingOccurrences(of: "\r\n", with: "\n")

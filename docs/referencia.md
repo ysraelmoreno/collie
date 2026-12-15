@@ -1293,6 +1293,8 @@ Um rebanho é uma equipe pronta: terminais (com preset, papel/prompt inicial e p
 - **Arquivo:** o rebanho salvo ou importado fica em `<raiz>/herds/<id>.yaml` (YAML ou JSON, o texto como veio; o id vem do
   nome). Regras e contexto podem citar `{file: caminho}` (`.md`/`.txt` dentro do projeto da pasta escolhida); um rebanho com
   `{file}` é lido e aplicado só pelo app. **Exportar…** grava YAML ou JSON pela extensão.
+- **Rebanhos do repositório:** `<projeto>/.collie/herds/*.{yaml,yml,json}` (id = nome do arquivo) entram na lista com
+  origem "do repo", sem substituir fábrica nem salvos. Só o app os aplica, depois da prévia; um Pastor só os lista.
 - **Arquivo `.collieherd`:** JSON com `format: 1`, até 256 KiB, 20 terminais e 20 painéis; campos desconhecidos são
   ignorados. Tamanhos de 320×200 a 4000×4000 (painéis a partir de 200×200), posições até 100000. **Exportar…** e **Importar…** estão na folha de Rebanhos. Um arquivo importado não é confiável: a tela de
   confiança mostra cada comando (`preset: custom`) e cada prompt antes de guardar, e importar não cria nada até você aplicar.

@@ -36,13 +36,19 @@ extension CommandRouter {
         }
         switch r.command {
         case "herd.list":
-            return .array(await herds.list().map { $0.following(ws.designFirst) }.map { p in
+            func item(_ p: Herd, _ source: String) -> JSONValue {
                 .object(["id": .string(p.id), "name": .string(p.name), "summary": .string(p.summary), "wantsPaddock": .bool(p.wantsPaddock),
-                         "builtIn": .bool(p.builtIn), "terminals": .number(Double(p.terminals.count)), "panels": .number(Double(p.panels.count))])
-            })
+                         "builtIn": .bool(p.builtIn), "source": .string(source),
+                         "terminals": .number(Double(p.terminals.count)), "panels": .number(Double(p.panels.count))])
+            }
+            // a Shepherd's project is its own, whatever it asks for
+            let folder = caller.map { me in me.paddockId.flatMap { id in ws.paddocks.first { $0.id == id }?.path } ?? me.cwd } ?? str(r, "cwd")
+            let repo = await repoHerds(folder).map { HerdStore.outline($0.doc, id: $0.id) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+            let own = await herds.list().map { $0.following(ws.designFirst) }.map { item($0, $0.builtIn ? "factory" : "saved") }
+            return .array(own + repo.map { item($0, "repo") })
         case "herd.check": return try await checkHerd(try need(r, "text"), cwd: try need(r, "cwd"))
         case "herd.get":
-            let p = try await herdDelivered(try need(r, "id"), cwd: str(r, "cwd"), caller: caller)
+            let p = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller)
             guard case .object(var o) = try isoJSON(p) else { throw invalid(tr("rebanho: não foi possível codificar", "herd: could not encode")) }
             o["builtIn"] = .bool(p.builtIn)
             return .object(o)

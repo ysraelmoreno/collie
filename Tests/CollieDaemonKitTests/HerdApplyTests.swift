@@ -712,6 +712,27 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
+    @Test func repoHerdIsAppliedAsPreviewed() async throws {
+        try await withDaemon { d, p in
+            let dir = try await fileHerd(d, p); defer { try? FileManager.default.removeItem(at: dir) }
+            let herds = dir.appendingPathComponent(".collie/herds")
+            try FileManager.default.createDirectory(at: herds, withIntermediateDirectories: true)
+            try Data("name: Time\ncontext: {file: docs/c.md}\nterminals:\n  a: {agent: shell}\n".utf8).write(to: herds.appendingPathComponent("time.yaml"))
+            let args: [String: JSONValue] = ["id": .string("time"), "source": .string("repo"), "cwd": .string(dir.path)]
+            let got = try await send(p, Request(id: "g", token: d.adminToken, command: "herd.get", args: args))
+            let seen = try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(got.result, "\(got)")))
+            #expect(seen.context == "ANTES")
+            let named = args.merging(["name": .string("x")]) { a, _ in a }
+            let unseen = try await apply(d, p, named)   // no `expect`: nobody looked
+            #expect(unseen.error?.code == .invalidArgs, "\(unseen)")
+            #expect(try await state(d, p).terminals.isEmpty)
+            let ok = try await apply(d, p, named.merging(["expect": .string(HerdFormat.digest(seen))]) { a, _ in a })
+            #expect(ok.ok, "\(ok)")
+            let rec = try #require(try await state(d, p).terminals.first)
+            #expect(await d.router.composedRules(rec)?.contains("# Collie context\nANTES") == true)
+        }
+    }
+
     @Test func savedPreviewCarriesContext() {
         let preview = Herd(id: "x", name: "X", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL").preview
         guard case .object(let o) = preview, case .array(let ts)? = o["terminals"], case .object(let t)? = ts.first else { Issue.record("\(preview)"); return }

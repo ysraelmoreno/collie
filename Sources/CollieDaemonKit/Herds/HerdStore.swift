@@ -47,6 +47,43 @@ actor HerdStore {
                     }, panels: d.panels, leashes: d.leashes, folder: d.folder, context: inline(d.context))
     }
 
+    static let repoMaxFiles = 50
+
+    /// The herds a project carries in `<root>/.collie/herds`, id from the file name: untrusted files of an untrusted
+    /// project, read with the guards of `{file}`. One that does not pass is left out, with a warning.
+    static func repo(root: URL, home: URL) async -> (herds: [(id: String, doc: HerdDoc)], warnings: [String]) {
+        let found = try? await UnixSocketClient.offPool { () -> (herds: [(id: String, doc: HerdDoc)], warnings: [String]) in
+            var herds: [(id: String, doc: HerdDoc)] = [], warnings: [String] = []
+            let dir = root.appendingPathComponent(".collie/herds")
+            // a root that holds the home folder is no project; a folder linked outside is not listed at all
+            guard !HerdResolver.holds(root, home), ProjectRoot.contains(dir.path, root: root) else { return ([], []) }
+            let exts = ["yaml", "yml", "json"]
+            let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+                .filter { exts.contains(($0 as NSString).pathExtension.lowercased()) }.sorted()
+            if names.count > repoMaxFiles {
+                warnings.append(tr(".collie/herds: só os primeiros \(repoMaxFiles) arquivos", ".collie/herds: only the first \(repoMaxFiles) files"))
+            }
+            for name in names.prefix(repoMaxFiles) {
+                let id = HerdFormat.slug((name as NSString).deletingPathExtension)
+                do {
+                    let text = try HerdResolver.read(dir.appendingPathComponent(name).path, root: root, extensions: exts,
+                                                     limit: HerdFormat.maxBytes, label: tr("rebanho do repo", "repo herd"))
+                    let doc = try HerdYAML.parse(text)
+                    try HerdFormat.validate(outline(doc, id: id))
+                    guard !herds.contains(where: { $0.id == id }) else {
+                        warnings.append(HerdFormat.printable(tr("\(name): id '\(id)' repetido", "\(name): duplicate id '\(id)'")))
+                        continue
+                    }
+                    herds.append((id, doc))
+                } catch {
+                    warnings.append(HerdFormat.printable("\(name): \((error as? ProtocolError)?.message ?? "\(error)")"))
+                }
+            }
+            return (herds, warnings)
+        }
+        return found ?? ([], [])
+    }
+
     /// Factory + saved, by name (a saved one with `{file}` as its outline).
     func list() async -> [Herd] {
         let d = dir

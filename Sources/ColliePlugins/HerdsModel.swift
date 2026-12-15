@@ -36,10 +36,17 @@ public struct HerdPreview: Equatable, Sendable {
     public let herd: Herd
     public let imported: Bool
     public var source = "saved"
-    /// The daemon's notes on a pasted or opened text (`herd.check`).
+    /// The daemon's notes (`herd.check`, or `herd.get` when it sends them).
     public var warnings: [String] = []
-    /// The project files the text cites (`{file}`): their content is in the rules and context below.
-    public var files: [String] = []
+    /// The herd as authored, `{file}` unresolved: where each piece of rules and context came from.
+    public var doc: HerdDoc?
+    /// The `{file}` behind a terminal's rules, or behind its own context (nil: the context for every terminal).
+    public func files(rulesOf key: String) -> [String] { Self.paths(doc?.terminals.first { $0.key == key }?.rules ?? []) }
+    public func files(contextOf key: String?) -> [String] {
+        guard let key else { return Self.paths(doc?.context ?? []) }
+        return Self.paths(doc?.terminals.first { $0.key == key }?.context ?? [])
+    }
+    private static func paths(_ pieces: [HerdText]) -> [String] { pieces.compactMap { if case .file(let p) = $0 { p } else { nil } } }
     /// New on every fetch: the sheet confirms only once this very preview has been drawn.
     public let token = UUID()
     public var id: String { herd.id }
@@ -119,8 +126,10 @@ public struct HerdPreview: Equatable, Sendable {
         guard asked == selection else { return }
         guard let v = answer else { preview = nil; return }
         do {
+            struct Extra: Decodable { let doc: HerdDoc?; let warnings: [String]? }
             var p = HerdPreview(herd: try decode(Herd.self, v), imported: false)
-            p.source = source
+            let extra = try decode(Extra.self, v)
+            p.source = source; p.doc = extra.doc; p.warnings = extra.warnings ?? []
             preview = p
         } catch { preview = nil; self.error = tr("rebanho inválido", "invalid herd") }
     }
@@ -227,8 +236,7 @@ public struct HerdPreview: Equatable, Sendable {
             let c = try decode(Checked.self, v)
             var p = HerdPreview(herd: c.herd, imported: true)
             p.warnings = c.warnings
-            let pieces = c.doc.context + c.doc.terminals.flatMap { $0.rules + $0.context }
-            p.files = Set(pieces.compactMap { if case .file(let path) = $0 { path } else { nil } }).sorted()
+            p.doc = c.doc
             pending = (text, cwd)
             preview = p
             return p

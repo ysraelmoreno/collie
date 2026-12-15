@@ -208,7 +208,7 @@ struct HerdEditorView: View {
                         .buttonStyle(CollieButtonStyle(.secondary))
                 }
             }
-            ForEach(model.warnings, id: \.self) {
+            ForEach(model.draftWarnings + model.warnings, id: \.self) {
                 Text(verbatim: $0).font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
             }
         }

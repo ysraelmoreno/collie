@@ -21,7 +21,8 @@ extension CommandRouter {
     }
 
     func launchOrientation(_ rec: TerminalRecord) async -> String? {
-        guard Self.agentName(rec) == "codex", !reviewerHooksBare(rec) else { return nil }
-        return await orientationText(for: rec, agent: "codex")
+        let agent = Self.agentName(rec)
+        guard agent == "codex" || agent == "cursor", !reviewerHooksBare(rec) else { return nil }
+        return await orientationText(for: rec, agent: agent)
     }
 }

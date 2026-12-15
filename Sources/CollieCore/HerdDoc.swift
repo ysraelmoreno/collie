@@ -36,12 +36,66 @@ public struct HerdDoc: Codable, Sendable, Equatable {
         self.context = context; self.terminals = terminals; self.panels = panels; self.leashes = leashes
     }
 
+    /// A resolved herd as a document: every text inline (a `.collieherd`, a factory one, a save of the canvas).
+    public init(_ h: Herd) {
+        func texts(_ s: String?) -> [HerdText] { s.map { [.inline($0)] } ?? [] }
+        self.init(name: h.name, summary: h.summary, wantsPaddock: h.wantsPaddock, folder: h.folder, context: texts(h.context),
+                  terminals: h.terminals.map { t in
+                      HerdDocTerminal(key: t.key, preset: t.preset, command: t.command, isShepherd: t.isShepherd, rules: texts(t.rules),
+                                      context: texts(t.context), prompt: t.role, frame: t.frame)
+                  }, panels: h.panels, leashes: h.leashes)
+    }
+
     public var usesFiles: Bool {
         (context + terminals.flatMap { $0.rules + $0.context }).contains { if case .file = $0 { true } else { false } }
     }
 
     public func yaml() -> String { Self.block(tree, indent: "") }
     public func json() -> String { Self.flow(tree, indent: "") + "\n" }
+}
+
+extension HerdDoc {
+    // MARK: comments
+
+    /// Whether a YAML (or JSON) text has a comment: a `#` at the start of a line or after a blank, outside quoted scalars
+    /// and `|`/`>` blocks. Yams drops comments, so it cannot tell.
+    public static func hasComment(_ text: String) -> Bool {
+        var quote: Character?
+        var blockIndent: Int?
+        for line in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
+            let indent = line.prefix { $0 == " " }.count
+            if let b = blockIndent {
+                if indent > b || indent == line.count { continue }
+                blockIndent = nil
+            }
+            var previous: Character?          // the last character that is not a blank
+            var blank = true                  // the line start, or the character before is a blank
+            var escaped = false
+            for c in line {
+                if let q = quote {
+                    if escaped { escaped = false }
+                    else if q == "\"", c == "\\" { escaped = true }
+                    else if c == q { quote = nil; previous = c }   // `''` closes and opens again
+                    blank = false
+                    continue
+                }
+                if c == " " || c == "\t" { blank = true; continue }
+                if c == "#", blank { return true }
+                if c == "\"" || c == "'", previous.map({ ":-[{,?'".contains($0) }) ?? true { quote = c }
+                else if c == "|" || c == ">", blank, previous == ":" || previous == "-" {
+                    // the block's lines are indented past its key (past the dash when it has none)
+                    var column = indent, rest = line.dropFirst(indent)
+                    while rest.hasPrefix("- "), let first = rest.dropFirst(2).first, first != "|", first != ">" {
+                        rest = rest.dropFirst(2); column += 2
+                    }
+                    blockIndent = column
+                }
+                previous = c
+                blank = false
+            }
+        }
+        return false
+    }
 }
 
 // MARK: - writer

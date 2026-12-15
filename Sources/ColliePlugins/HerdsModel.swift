@@ -44,6 +44,8 @@ public struct HerdPreview: Equatable, Sendable {
     private var anchor: CGPoint?
     /// The checked file waiting for "Importar".
     private var pendingImport: String?
+    /// Counts `select`, so an answer about an earlier herd or folder is dropped.
+    private var selection = 0
 
     public init(call: @escaping PanelHostContext.Call, nodeName: @escaping @MainActor (UUID) -> String?) {
         self.call = call; self.nodeName = nodeName
@@ -59,9 +61,16 @@ public struct HerdPreview: Equatable, Sendable {
         catch { self.error = tr("lista inválida", "invalid list") }
     }
 
-    public func select(_ id: String) async {
+    /// `cwd`: the folder a saved herd's `{file}` are read from, the same one `apply` sends.
+    public func select(_ id: String, cwd: String? = nil) async {
         error = nil
-        guard let v = await send("herd.get", ["id": .string(id)]) else { preview = nil; return }
+        var args: [String: JSONValue] = ["id": .string(id)]
+        if let cwd { args["cwd"] = .string(cwd) }
+        selection += 1
+        let asked = selection
+        let answer = await send("herd.get", args)
+        guard asked == selection else { return }
+        guard let v = answer else { preview = nil; return }
         do { preview = HerdPreview(herd: try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(v)), imported: false) }
         catch { preview = nil; self.error = tr("rebanho inválido", "invalid herd") }
     }
@@ -140,10 +149,10 @@ public struct HerdPreview: Equatable, Sendable {
 
     /// `herd.import` of the file checked by `importFile` (`replace`: over a saved one of the same id); then it is selected.
     public func confirmImport(replace: Bool = false) async {
-        guard let json = pendingImport else { return }
+        guard let text = pendingImport else { return }
         busy = true; error = nil
         defer { busy = false }
-        var args: [String: JSONValue] = ["json": .string(json)]
+        var args: [String: JSONValue] = ["text": .string(text)]
         if replace { args["replace"] = .bool(true) }
         guard case .object(let o)? = await send("herd.import", args), case .string(let id)? = o["id"] else { return }
         pendingImport = nil
@@ -154,11 +163,12 @@ public struct HerdPreview: Equatable, Sendable {
     /// Drops the imported preview without saving.
     public func cancelImport() { pendingImport = nil; if preview?.imported == true { preview = nil } }
 
-    /// `herd.export` written to `url` (off main).
+    /// `herd.export` written to `url` (off main), as JSON for a `.json` name, else YAML.
     public func export(id: String, to url: URL) async {
-        guard case .object(let o)? = await send("herd.export", ["id": .string(id)]), case .string(let json)? = o["json"] else { return }
+        let format = url.pathExtension.lowercased() == "json" ? "json" : "yaml"
+        guard case .object(let o)? = await send("herd.export", ["id": .string(id), "format": .string(format)]), case .string(let text)? = o["text"] else { return }
         let err = await Task.detached { () -> String? in
-            do { try Data(json.utf8).write(to: url, options: .atomic); return nil } catch { return tr("não foi possível gravar: \(error.localizedDescription)", "could not write: \(error.localizedDescription)") }
+            do { try Data(text.utf8).write(to: url, options: .atomic); return nil } catch { return tr("não foi possível gravar: \(error.localizedDescription)", "could not write: \(error.localizedDescription)") }
         }.value
         if let err { error = err }
     }

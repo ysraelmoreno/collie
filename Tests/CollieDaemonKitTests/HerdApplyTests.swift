@@ -218,7 +218,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let before = try await state(d, p)
 
             // the prompt is on screen before the role
-            #expect(try await admin("herd.import", ["json": herd("ja", "printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
+            #expect(try await admin("herd.import", ["text": herd("ja", "printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
             let r = try await apply(d, p, ["id": .string("ja"), "name": .string("t"), "cwd": .string("/tmp")])
             #expect(r.error == ProtocolError(code: .unavailable, message: refused), "\(r)")
             #expect(try await state(d, p) == before)
@@ -226,7 +226,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
 
             // silent until the user's key, then the prompt: drawn inside the key's window, not scanned when the role comes
             try? FileManager.default.removeItem(at: input)
-            #expect(try await admin("herd.import", ["json": herd("depois", "read k; printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
+            #expect(try await admin("herd.import", ["text": herd("depois", "read k; printf 'Proceed? (y/n) '; exec cat > '\(input.path)'")]).ok)
             let asks = await d.router.asks, deferred = await asks.windowDeferrals
             async let late = apply(d, p, ["id": .string("depois"), "name": .string("t"), "cwd": .string("/tmp")])
             var id: UUID?
@@ -279,7 +279,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         let pt = Herd(id: "dois", name: "Dois", terminals: [HerdTerminal(key: "a", preset: .shell, isShepherd: true),
                                                             HerdTerminal(key: "b", preset: .shell, isShepherd: true)], leashes: [["a", "b"]])
         let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
-        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
     }
 
     @Test func appliesTwoShepherds() async throws {
@@ -337,7 +337,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
 
     private func importHerd(_ d: Daemon, _ p: Paths, _ pt: Herd) async throws {
         let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
-        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
     }
 
     private func summon(_ d: Daemon, _ p: Paths, _ by: Term, _ name: String, shepherd: Bool = false) async throws -> Term {
@@ -446,10 +446,10 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             }
             var pt = Herd(id: "time", name: "Time", terminals: [HerdTerminal(key: "a", preset: .shell)])
             let json = { (x: Herd) in JSONValue.string(String(decoding: try! HerdFormat.encode(x), as: UTF8.self)) }
-            #expect(try await admin("herd.import", ["json": json(pt)]).ok)
+            #expect(try await admin("herd.import", ["text": json(pt)]).ok)
             let seen = HerdFormat.digest(pt)   // what the preview showed
             pt.terminals[0] = HerdTerminal(key: "a", preset: .custom, command: "echo mudou")   // rewritten after the preview
-            #expect(try await admin("herd.import", ["json": json(pt), "replace": .bool(true)]).ok)
+            #expect(try await admin("herd.import", ["text": json(pt), "replace": .bool(true)]).ok)
             let before = try await state(d, p)
             let r = try await apply(d, p, ["id": .string("time"), "name": .string("t"), "cwd": .string("/tmp"), "expect": .string(seen)])
             #expect(r.error?.code == .invalidArgs && r.error?.message.contains("o rebanho mudou desde a prévia") == true, "\(r)")
@@ -544,7 +544,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let pt = Herd(id: "time", name: "Time", terminals: [HerdTerminal(key: "a", preset: .shell)],
                                panels: [HerdPanel(key: "web", pluginId: "browser")], leashes: [["a", "web"]])
             let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
-            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
             let r = try await apply(d, p, ["id": .string("time"), "name": .string("t"), "onPaddock": .string("y")])   // no cwd: the paddock's
             #expect(r.ok, "\(r)")
             let s = try await state(d, p)
@@ -672,6 +672,46 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
+    /// A project folder with `docs/c.md`, and a saved herd that cites it.
+    private func fileHerd(_ d: Daemon, _ p: Paths) async throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("collie-proj-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("docs"), withIntermediateDirectories: true)
+        try Data("ANTES".utf8).write(to: dir.appendingPathComponent("docs/c.md"))
+        let text = "name: Cita\ncontext: {file: docs/c.md}\nterminals:\n  a: {agent: shell}\n"
+        #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": .string(text)])).ok)
+        return dir
+    }
+
+    @Test func changedFileRefused() async throws {
+        try await withDaemon { d, p in
+            let dir = try await fileHerd(d, p); defer { try? FileManager.default.removeItem(at: dir) }
+            let got = try await send(p, Request(id: "g", token: d.adminToken, command: "herd.get", args: ["id": .string("cita"), "cwd": .string(dir.path)]))
+            let seen = try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(got.result, "\(got)")))
+            #expect(seen.context == "ANTES")
+            try Data("DEPOIS".utf8).write(to: dir.appendingPathComponent("docs/c.md"))
+            let r = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path), "expect": .string(HerdFormat.digest(seen))])
+            #expect(r.error?.message.contains("o rebanho mudou desde a prévia") == true, "\(r)")
+            #expect(try await state(d, p).terminals.isEmpty)
+            let ok = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path)])
+            #expect(ok.ok, "\(ok)")
+            let rec = try #require(try await state(d, p).terminals.first)
+            #expect(await d.router.composedRules(rec)?.contains("# Collie context\nDEPOIS") == true)
+        }
+    }
+
+    /// The content may have changed since a person last looked: a Shepherd neither reads nor applies such a herd.
+    @Test func shepherdCannotApplyFiles() async throws {
+        try await withDaemon { d, p in
+            let dir = try await fileHerd(d, p); defer { try? FileManager.default.removeItem(at: dir) }
+            let m = try await term(d, p, "M", shepherd: true)
+            let before = try await state(d, p)
+            let r = try await call(p, m, "herd.apply", ["id": .string("cita"), "name": .string("x")])
+            #expect(r.error?.code == .unauthorized, "\(r)")
+            #expect(try await call(p, m, "herd.get", ["id": .string("cita")]).error?.code == .unauthorized)
+            #expect(try await state(d, p) == before)
+        }
+    }
+
     @Test func savedPreviewCarriesContext() {
         let preview = Herd(id: "x", name: "X", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL").preview
         guard case .object(let o) = preview, case .array(let ts)? = o["terminals"], case .object(let t)? = ts.first else { Issue.record("\(preview)"); return }
@@ -753,7 +793,7 @@ extension DesignCommandTests {
             let pt = Herd(id: "design-team", name: "Design", terminals: [HerdTerminal(key: "designer-1", preset: .shell), HerdTerminal(key: "designer-2", preset: .shell)],
                           panels: [HerdPanel(key: "design-1", pluginId: "design")], leashes: [["designer-1", "design-1"], ["design-1", "designer-2"]])
             let json = JSONValue.string(String(decoding: try HerdFormat.encode(pt), as: UTF8.self))
-            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["json": json])).ok)
+            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "herd.import", args: ["text": json])).ok)
             let r = try await apply(d, p, ["id": .string("design-team"), "name": .string("x"), "cwd": .string("/tmp")])
             #expect(r.ok, "\(r)")
             #expect(pairs(try await state(d, p)) == [["x-designer-1", "x-design-1"], ["x-designer-2", "x-design-1"]])

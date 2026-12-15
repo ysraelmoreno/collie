@@ -58,8 +58,7 @@ struct HerdsSheet: View {
             cwd = Self.defaultCwd(client: client, canvas: canvas)
             await model.refresh(cwd: repoCwd)
             if fromCanvas { await startFromCanvas(); return }
-            let first = model.items.first { $0.herdID == initial } ?? model.groups.first?.items.first
-            if let first { await pick(first) }
+            if let first = model.opening(initial) { await pick(first) }
         }
         // another folder, another preview: a herd's `{file}` are read from it
         .onChange(of: cwd) { old, _ in
@@ -185,6 +184,14 @@ struct HerdsSheet: View {
                             ForEach(g.items) { it in card(it) }
                         }
                         if shownGroups.isEmpty { Text(tr("Nenhum rebanho", "No herds")).font(.collieUI(13)).foregroundStyle(Color.collieMuted) }
+                        if !model.listWarnings.isEmpty {
+                            Text(tr("ARQUIVOS DO REPO DE FORA", "REPO FILES LEFT OUT")).font(.collieMono(11)).kerning(1.2).foregroundStyle(Color.collieAttention)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(model.listWarnings, id: \.self) {
+                                Text(verbatim: $0).font(.collieMono(11)).foregroundStyle(Color.collieAttention).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }.padding(14)
                 }
             }
@@ -195,6 +202,10 @@ struct HerdsSheet: View {
                     HStack(spacing: 8) {
                         Text(verbatim: pv.herd.name).font(.collieUI(16, .semibold)).foregroundStyle(Color.collieText)
                         if pv.source != "saved" { CollieTag(pv.source == "repo" ? tr("do repo", "from the repo") : tr("de fábrica", "built-in"), tone: .secondary) }
+                    }
+                    if pv.source == "repo" {
+                        outside(tr("Rebanho do repo: confira cada comando, cada prompt, cada regra e todo o contexto. Nada é criado até você aplicar.",
+                                   "A herd from the repo: check every command, every prompt, every rule and all the context. Nothing is created until you apply it."))
                     }
                     HerdPreviewScroll(preview: pv) { rendered = pv.token }
                     form(pv)
@@ -316,11 +327,15 @@ struct HerdsSheet: View {
         }
     }
 
+    /// The attention notice over a text that others wrote.
+    private func outside(_ notice: String) -> some View {
+        Text(notice).font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
+    }
+
     private func trust(_ pv: HerdPreview) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tr("Rebanho de fora: confira cada comando, cada prompt, cada regra e todo o contexto. Importar só guarda o rebanho; nada é criado até você aplicar.", "A herd from outside: check every command, every prompt, every rule and all the context. Importing only saves the herd; nothing is created until you apply it."))
-                .font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
+            outside(tr("Rebanho de fora: confira cada comando, cada prompt, cada regra e todo o contexto. Importar só guarda o rebanho; nada é criado até você aplicar.", "A herd from outside: check every command, every prompt, every rule and all the context. Importing only saves the herd; nothing is created until you apply it."))
             HStack(spacing: 8) {
                 Text(verbatim: pv.herd.name).font(.collieUI(16, .semibold)).foregroundStyle(Color.collieText)
                 CollieTag(pv.id, tone: .neutral)

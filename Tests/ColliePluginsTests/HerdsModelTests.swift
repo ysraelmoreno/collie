@@ -13,7 +13,10 @@ private actor Fake {
         switch cmd {
         case "herd.apply": if let applyError { throw applyError }; return .object([:])
         case "herd.save": return .object(["doc": json(HerdDoc(Herd.factory[2])), "warnings": .array([.string("painel d não entra")])])
-        case "herd.list": return .array([item("a", "factory"), item("b", "saved"), item("c", "repo"), item("b", "repo")])
+        case "herd.list":
+            let items = JSONValue.array([item("a", "factory"), item("b", "saved"), item("c", "repo"), item("b", "repo")])
+            guard a["cwd"] == .string("/tmp/quebrado") else { return items }   // an older daemon: the bare array
+            return .object(["items": items, "warnings": .array([.string(".collie/herds/x.yaml: linha 1: x")])])
         case "herd.export": return .object(["text": .string(String(decoding: try! HerdFormat.encode(Herd.factory[2]), as: UTF8.self))])
         case "herd.check":
             guard case .string(let t)? = a["text"], let h = try? HerdFormat.decode(Data(t.utf8)) else { throw ProtocolError(code: .invalidArgs, message: "linha 1: inválido") }
@@ -155,12 +158,30 @@ private func tempFile(_ data: Data) throws -> URL {
     @Test func groupsBySource() async {
         let (m, f) = make()
         await m.refresh(cwd: "/tmp/repo")
-        #expect(await f.last("herd.list") == ["cwd": .string("/tmp/repo")])
+        #expect(await f.last("herd.list") == ["cwd": .string("/tmp/repo"), "warnings": .bool(true)])
         #expect(m.groups.map(\.source) == ["repo", "saved", "factory"])
         #expect(m.groups.first?.items.map(\.id) == ["repo/c", "repo/b"])
         #expect(Set(m.items.map(\.id)).count == 4)   // the same herd id in two origins: two entries
         await m.refresh()   // the folder is kept
-        #expect(await f.last("herd.list") == ["cwd": .string("/tmp/repo")])
+        #expect(await f.last("herd.list") == ["cwd": .string("/tmp/repo"), "warnings": .bool(true)])
+    }
+
+    @Test func listCarriesSkippedRepoFiles() async {
+        let (m, _) = make()
+        await m.refresh(cwd: "/tmp/quebrado")
+        #expect(m.items.count == 4 && m.listWarnings == [".collie/herds/x.yaml: linha 1: x"] && m.error == nil)
+        await m.refresh(cwd: "/tmp/repo")   // the old answer: the bare array
+        #expect(m.items.count == 4 && m.listWarnings == [])
+    }
+
+    /// The sheet never opens on a repo herd by itself: nobody asked to read the project's text.
+    @Test func openingSkipsTheRepo() async {
+        let (m, _) = make()
+        await m.refresh(cwd: "/tmp/repo")
+        #expect(m.opening(nil)?.id == "saved/b")
+        #expect(m.opening("a")?.id == "factory/a")
+        #expect(m.opening("b")?.id == "saved/b")   // the same id in the repo too
+        #expect(m.opening("c")?.id == "saved/b")   // only in the repo
     }
 
     @Test func repoGetAndApplyCarrySource() async {

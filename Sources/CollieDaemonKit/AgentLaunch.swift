@@ -144,6 +144,7 @@ public enum AgentLaunch {
         }
     }
     /// Codex 0.173: `developer_instructions` is a config key (added to the developer message; the base instructions stay).
+    static let noUpdateCheck = "check_for_update_on_startup=false"
     static func codexRules(_ rules: String) -> String { " -c " + quote("developer_instructions=" + literal(rules)) }
     /// JSON (and TOML-compatible) literal of a string or string array.
     static func literal(_ v: Any) -> String {
@@ -247,6 +248,7 @@ public enum AgentLaunch {
                 if let session { flags += " --resume " + quote(session) }
             }
             if agent.name == "codex", let codexText, !codexText.isEmpty, !c.contains("developer_instructions") { flags += codexRules(codexText) }
+            if agent.name == "codex", !c.contains("check_for_update_on_startup") { flags += " -c " + quote(noUpdateCheck) }
             if agent.name == "codex", let session { flags = " resume " + quote(session) + flags }   // the subcommand goes first
             return spec(["-lc", String(c[..<agent.end]) + flags + c[agent.end...]])
         }
@@ -255,7 +257,7 @@ public enum AgentLaunch {
         case .claude: return try claude("claude")
         case .codex:
             // TOML basic strings/arrays; JSON string escaping is compatible. `env_vars` forwards the names only.
-            var o = ["notify=" + literal([collie.path, "hook", "codex-notify"])]
+            var o = ["notify=" + literal([collie.path, "hook", "codex-notify"]), noUpdateCheck]
             if codexMCP && !reviewerNoMcp {
                 o += ["mcp_servers.collie.command=" + literal(collie.path), "mcp_servers.collie.args=" + literal(["mcp"]),
                       "mcp_servers.collie.env_vars=" + literal(mcpEnv)]

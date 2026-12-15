@@ -87,6 +87,13 @@ public enum HookPayload {
         return o["last-assistant-message"] as? String
     }
 
+    public static func codexIsTitleTurn(argJSON: String) -> Bool {
+        guard let o = try? JSONSerialization.jsonObject(with: Data(argJSON.utf8)) as? [String: Any],
+              o["type"] as? String == "agent-turn-complete",
+              let first = (o["input-messages"] as? [String])?.first else { return false }
+        return first.hasPrefix("Generate a concise, single-line task title")
+    }
+
     /// The conversation a Codex notify belongs to (`codex resume <id>`), only when it is a UUID.
     public static func codexThreadId(argJSON: String) -> String? {
         guard let o = try? JSONSerialization.jsonObject(with: Data(argJSON.utf8)) as? [String: Any],

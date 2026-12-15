@@ -49,6 +49,17 @@ import CollieProtocol
         let none = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh")
         #expect(!none.arguments[1].contains("developer_instructions"))
     }
+    @Test func codexNeverStopsAtAnUpdateDialog() throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
+        let preset = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh")
+        #expect(preset.arguments[1].contains("-c 'check_for_update_on_startup=false'"))
+        let custom = TerminalRecord(id: UUID(), name: "A", preset: .custom, command: "codex --model x", cwd: "/tmp", isShepherd: false)
+        let c = try AgentLaunch.launchSpec(for: custom, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh")
+        #expect(c.arguments[1].contains("-c 'check_for_update_on_startup=false'"))
+        let own = TerminalRecord(id: UUID(), name: "B", preset: .custom, command: "codex -c check_for_update_on_startup=true", cwd: "/tmp", isShepherd: false)
+        let o = try AgentLaunch.launchSpec(for: own, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh")
+        #expect(!o.arguments[1].contains("check_for_update_on_startup=false"))
+    }
     @Test func aCustomCodexCommandGetsTheOrientationToo() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
         let r = TerminalRecord(id: UUID(), name: "A", preset: .custom, command: "codex --model x", cwd: "/tmp", isShepherd: false)

@@ -29,7 +29,8 @@ private func terminal(_ preset: Preset, _ command: String? = nil, cwd: String = 
         #expect(try line(terminal(.claude), session: conversation).hasSuffix(" --resume '\(conversation)'"))
         #expect(try line(terminal(.codex), session: conversation).contains("codex resume '\(conversation)' -c "))
         #expect(try line(terminal(.custom, "cursor-agent"), session: conversation).contains(" --resume '\(conversation)'"))
-        #expect(try line(terminal(.custom, "codex --search"), session: conversation).contains("codex resume '\(conversation)' --search"))
+        let search = try line(terminal(.custom, "codex --search"), session: conversation)
+        #expect(search.contains("codex resume '\(conversation)' ") && search.hasSuffix(" --search"))
         for r in [terminal(.claude), terminal(.codex), terminal(.custom, "cursor-agent")] {
             #expect(!(try line(r, session: nil)).contains("resume"))
         }

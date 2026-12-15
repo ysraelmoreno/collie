@@ -113,7 +113,7 @@ enum CollieOrientation {
         func of(_ ps: [(name: String, pluginId: String)], _ id: String) -> [String] { ps.filter { $0.pluginId == id }.map(\.name) }
         func of(_ id: String) -> [String] { panels.filter { $0.pluginId == id }.map(\.name) }
         var lines = [
-            "You are running inside Collie, terminal \(quote(terminal))\(paddock.map { ", on paddock \(quote($0))" } ?? ""). Tools: `collie` (MCP/CLI):",
+            "You are running inside Collie, terminal \(quote(terminal))\(paddock.map { ", on paddock \(quote($0))" } ?? ""). Tools: \(agent == "cursor" || agent == "codex" ? "the `collie` CLI (shell)" : "`collie` (MCP/CLI)"):",
             "- Leashed agents (\(peers.isEmpty ? "none yet" : names(peers))): collie list / check <name> / ask <name> \"<prompt>\""
                 + (tight ? " [--no-wait]." : " to wait for the reply, or collie ask <name> \"<prompt>\" --no-wait (reply comes back as a message; collie ask result <id>)."),
             // memory_task (spec 2026-11-17 cursor memory §4): a hookless agent pulls the prompt's memory itself

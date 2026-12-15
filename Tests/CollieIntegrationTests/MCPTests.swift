@@ -226,7 +226,13 @@ private func lines(_ s: String) -> [[String: Any]] {
 
     @Test func cursorProfileListsTaskAndSendsInstructions() async throws {
         let r = try await profiled(.object(["agent": .string("cursor"), "memoryTask": .bool(true)]))
-        #expect(r.instructions == Self.instructions && r.tools.contains("memory_task") && r.tools.contains("memory_search"))
+        #expect(r.instructions == Self.instructions && r.tools.contains("memory_task") && !r.tools.contains("memory_search"))
+    }
+    @Test func cursorProfileSendsItsOrientationFirst() async throws {
+        let r = try await profiled(.object(["agent": .string("cursor"), "memoryTask": .bool(true), "orientation": .string("You are running inside Collie, terminal \"C\".")]))
+        #expect(r.instructions == "You are running inside Collie, terminal \"C\".\n\n" + Self.instructions)
+        let off = try await profiled(.object(["agent": .string("cursor"), "memoryTask": .bool(false), "orientation": .string("ORI")]))
+        #expect(off.instructions == "ORI" && !off.tools.contains("memory_task") && !off.tools.contains("memory_search"))
     }
     @Test func claudeProfileHidesTask() async throws {
         let r = try await profiled(.object(["agent": .string("claude"), "memoryTask": .bool(false)]))

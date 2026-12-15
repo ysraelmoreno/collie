@@ -125,8 +125,10 @@ enum MCPServer {
             let now = await reach()
             lock.withLock { lastReach = now }
             let offer = await offersMemoryTask()
+            let cliAgent = ["cursor", "codex"].contains(lock.withLock { agent } ?? "")
             let listed = MCPSchema.tools(shepherd: shepherd, plugins: now).filter { t in
-                offer || { if case .object(let o) = t { return o["name"] != .string("memory_task") }; return true }()
+                guard case .object(let o) = t, case .string(let name)? = o["name"] else { return true }
+                return cliAgent ? name == "memory_task" && offer : offer || name != "memory_task"
             }
             let tools = (try? JSONEncoder().encode(listed + [apiTool] + (hasToken ? [runTool] : []))).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
             reply(id, ["tools": tools])

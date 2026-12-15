@@ -69,6 +69,8 @@ public struct HerdPreview: Equatable, Sendable {
 /// List, preview, apply, paste, import, export and the editor's starts of herds for the app (admin `call`).
 @MainActor public final class HerdsModel: ObservableObject {
     @Published public private(set) var items: [HerdListItem] = []
+    /// The repo's herd files the daemon left out of the list, and why.
+    @Published public private(set) var listWarnings: [String] = []
     @Published public private(set) var preview: HerdPreview?
     @Published public private(set) var error: String?
     @Published public private(set) var busy = false
@@ -101,9 +103,21 @@ public struct HerdPreview: Equatable, Sendable {
     public func refresh(cwd: String? = nil) async {
         if let cwd { listed = cwd }
         let folder = listed
-        guard let v = await send("herd.list", folder.map { ["cwd": .string($0)] } ?? [:]), folder == listed else { return }
-        do { items = try decode([HerdListItem].self, v) }
-        catch { self.error = tr("lista inválida", "invalid list") }
+        var args: [String: JSONValue] = ["warnings": .bool(true)]
+        if let folder { args["cwd"] = .string(folder) }
+        guard let v = await send("herd.list", args), folder == listed else { return }
+        struct Listed: Decodable { let items: [HerdListItem]; let warnings: [String] }
+        do {
+            // an older daemon answers the bare array
+            let l = if case .array = v { Listed(items: try decode([HerdListItem].self, v), warnings: []) } else { try decode(Listed.self, v) }
+            items = l.items; listWarnings = l.warnings
+        } catch { self.error = tr("lista inválida", "invalid list") }
+    }
+
+    /// What the sheet opens on: `id` among the saved and factory herds, else the first of them; never one of the repo.
+    public func opening(_ id: String?) -> HerdListItem? {
+        let own = groups.filter { $0.source != "repo" }.flatMap(\.items)
+        return own.first { $0.herdID == id } ?? own.first
     }
 
     /// Repo, saved, factory: the empty ones left out.

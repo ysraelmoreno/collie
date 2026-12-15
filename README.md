@@ -91,8 +91,9 @@ leashes: [[pastor, backend]]
 `{file}` lê um `.md` ou `.txt` de dentro do projeto. Sem `prompt`, o terminal abre parado.
 
 Os arquivos em `<projeto>/.collie/herds/*.{yaml,yml,json}` são os rebanhos **do repo**, lidos do projeto do cercado na
-tela. Em **Rebanhos** dá para colar, abrir, criar no editor e exportar. Nada é criado antes de você conferir a prévia
-inteira e clicar em "Aplicar", e um Pastor não aplica rebanhos do repo.
+tela. Em **Rebanhos** dá para colar, abrir, criar no editor e exportar. No app, nada é criado antes de você conferir a
+prévia inteira e clicar em "Aplicar". Um Pastor não aplica rebanhos do repo nem os que citam `{file}`, mas aplica um
+rebanho salvo sem `{file}` **sem prévia humana**: só importe o que você deixaria um agente rodar.
 
 ## Mais
 

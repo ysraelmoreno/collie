@@ -13,7 +13,9 @@ actor HerdStore {
     private static let exts = [authored, legacy]
 
     /// A saved herd as it is on disk: complete, or the authored document with its `{file}` still to read.
-    enum Saved: Sendable { case herd(Herd), doc(HerdDoc) }
+    enum Saved: Sendable { case herd(Herd), doc(HerdDoc, text: String) }
+    /// One of `.collie/herds`: its document and the text it was read from.
+    typealias RepoHerd = (id: String, doc: HerdDoc, text: String)
 
     init(dir: URL) { self.dir = dir }
 
@@ -31,7 +33,7 @@ actor HerdStore {
             return .herd(p)
         }
         guard let text = String(validating: data, as: UTF8.self), let doc = try? HerdYAML.parse(text) else { return nil }
-        return .doc(doc)
+        return .doc(doc, text: text)
     }
 
     /// The herd without its `{file}` parts: what a list shows and what an import checks. Never delivered.
@@ -51,9 +53,9 @@ actor HerdStore {
 
     /// The herds a project carries in `<root>/.collie/herds`, id from the file name: untrusted files of an untrusted
     /// project, read with the guards of `{file}`. One that does not pass is left out, with a warning.
-    static func repo(root: URL, home: URL) async -> (herds: [(id: String, doc: HerdDoc)], warnings: [String]) {
-        let found = try? await UnixSocketClient.offPool { () -> (herds: [(id: String, doc: HerdDoc)], warnings: [String]) in
-            var read: [(base: String, doc: HerdDoc)] = [], warnings: [String] = []
+    static func repo(root: URL, home: URL) async -> (herds: [RepoHerd], warnings: [String]) {
+        let found = try? await UnixSocketClient.offPool { () -> (herds: [RepoHerd], warnings: [String]) in
+            var read: [(base: String, doc: HerdDoc, text: String)] = [], warnings: [String] = []
             let dir = root.appendingPathComponent(".collie/herds")
             // a root that holds the home folder is no project; a folder linked outside is not listed at all
             guard !HerdResolver.holds(root, home), ProjectRoot.contains(dir.path, root: root) else { return ([], []) }
@@ -72,22 +74,22 @@ actor HerdStore {
                                                      limit: HerdFormat.maxBytes, label: tr("rebanho do repo", "repo herd"))
                     let doc = try HerdYAML.parse(text)
                     try HerdFormat.validate(outline(doc, id: base))
-                    read.append((base, doc))
+                    read.append((base, doc, text))
                 } catch {
                     warnings.append(HerdFormat.printable("\(name): \((error as? ProtocolError)?.message ?? "\(error)")"))
                 }
             }
             // none is hidden: a repeated id gets -2, -3, never one another file is named after
             let named = Set(read.map(\.base))
-            var used: Set<String> = [], herds: [(id: String, doc: HerdDoc)] = []
-            for (base, doc) in read {
+            var used: Set<String> = [], herds: [RepoHerd] = []
+            for (base, doc, text) in read {
                 var id = base, n = 1
                 while used.contains(id) || (n > 1 && named.contains(id)) {
                     n += 1
                     id = "\(base.prefix(64 - "-\(n)".count))-\(n)"
                 }
                 used.insert(id)
-                herds.append((id, doc))
+                herds.append((id, doc, text))
             }
             return (herds, warnings)
         }
@@ -106,7 +108,7 @@ actor HerdStore {
                     guard found[id] == nil, let s = Self.read(d.appendingPathComponent(n)) else { continue }
                     switch s {
                     case .herd(let p): found[id] = p
-                    case .doc(let doc):
+                    case .doc(let doc, _):
                         let p = Self.outline(doc, id: id)
                         if (try? HerdFormat.validate(p)) != nil { found[id] = p }
                     }
@@ -132,7 +134,7 @@ actor HerdStore {
     func doc(_ id: String) async -> HerdDoc? {
         switch await saved(id) {
         case .herd(let p): HerdDoc(p)
-        case .doc(let d): d
+        case .doc(let d, _): d
         case nil: nil
         }
     }
@@ -141,7 +143,7 @@ actor HerdStore {
     func get(_ id: String) async -> Herd? {
         switch await saved(id) {
         case .herd(let p): p
-        case .doc(let d): d.usesFiles ? nil : try? HerdResolver.resolve(d, id: id, root: URL(fileURLWithPath: "/"), scrub: { $0 })
+        case .doc(let d, _): d.usesFiles ? nil : try? HerdResolver.resolve(d, id: id, root: URL(fileURLWithPath: "/"), scrub: { $0 })
         case nil: nil
         }
     }

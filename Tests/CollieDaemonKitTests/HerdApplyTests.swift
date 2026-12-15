@@ -727,6 +727,9 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let got = try await send(p, Request(id: "g", token: d.adminToken, command: "herd.get", args: args))
             let seen = try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(got.result, "\(got)")))
             #expect(seen.context == "ANTES")
+            guard case .object(let o)? = got.result else { Issue.record("\(got)"); return }
+            let doc = try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(try #require(o["doc"], "\(got)")))
+            #expect(doc.usesFiles)   // the reference, not what it read
             let named = args.merging(["name": .string("x")]) { a, _ in a }
             let unseen = try await apply(d, p, named)   // no `expect`: nobody looked
             #expect(unseen.error?.code == .invalidArgs, "\(unseen)")

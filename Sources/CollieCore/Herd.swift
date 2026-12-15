@@ -184,6 +184,7 @@ public enum HerdFormat {
         guard clean(p.summary) else { throw bad(tr("descrição com caracteres de controle", "description has control characters")) }
         guard p.terminals.count <= maxTerminals else { throw bad(tr("terminais demais (máximo \(maxTerminals))", "too many terminals (max \(maxTerminals))")) }
         guard p.panels.count <= maxPanels else { throw bad(tr("painéis demais (máximo \(maxPanels))", "too many panels (max \(maxPanels))")) }
+        if let f = p.folder, !clean(f) { throw bad(tr("pasta com caracteres de controle ou invisíveis", "folder has control or invisible characters")) }
         if let c = p.context {
             guard c.utf8.count <= RulesComposer.limit else { throw bad(tr("contexto longo demais", "context too long")) }
             guard clean(c, multiline: true) else { throw bad(tr("contexto com caracteres de controle", "context has control characters")) }

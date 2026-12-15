@@ -241,6 +241,27 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
         ((try? FileManager.default.contentsOfDirectory(atPath: p.root.appendingPathComponent("herds").path)) ?? []).sorted()
     }
 
+    @Test func getReturnsDocAndWarnings() async throws {
+        try await withDaemon { d, p in
+            func doc(_ r: Response) throws -> HerdDoc {
+                try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(try #require(obj(r)["doc"], "\(r)")))
+            }
+            let m = try await term(d, p, "M", shepherd: true)
+            let text = "# nota\nname: Time\ncontext: \"chave \(m.token)\"\nterminals:\n  a: {agent: shell}\n"
+            #expect(try await admin(d, p, "herd.import", ["text": .string(text)]).ok)
+            let r = try await admin(d, p, "herd.get", ["id": .string("time")])
+            #expect(try doc(r).name == "Time" && obj(r)["name"] == .string("Time"))
+            let warnings = "\(obj(r)["warnings"] ?? .null)"
+            #expect(warnings.contains("não recebe") && warnings.contains("comentários"), "\(r)")
+            // a Shepherd gets neither the herd's nor the document's secrets
+            let seen = try await asTerm(p, m, "herd.get", ["id": .string("time")])
+            #expect(seen.ok && !"\(seen)".contains(m.token), "\(seen)")
+            let factory = try await admin(d, p, "herd.get", ["id": .string("investigar-bug")])
+            #expect(try doc(factory).name == obj(factory)["name"].flatMap { if case .string(let s) = $0 { s } else { nil } })
+            #expect(obj(factory)["warnings"] != nil)
+        }
+    }
+
     @Test func replaceKeepsTheOld() async throws {
         try await withDaemon { d, p in
             let old = "# mine\nname: Time\nterminals:\n  a: {agent: shell}\n"

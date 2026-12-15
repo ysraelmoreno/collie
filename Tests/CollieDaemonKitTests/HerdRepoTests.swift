@@ -88,6 +88,24 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         }
     }
 
+    /// `warnings: true`: what was left out of the list, and why, with nothing invisible in it.
+    @Test func listSaysWhatItSkipped() async throws {
+        let dir = try repoDir(["time.yaml": yaml("Time"), "que\u{202E}brado.yml": "name: ["])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let cwd = JSONValue.string(dir.path)
+            guard case .array = try await admin(d, p, "herd.list", ["cwd": cwd]).result else { Issue.record("shape changed"); return }
+            let r = try await admin(d, p, "herd.list", ["cwd": cwd, "warnings": .bool(true)])
+            guard case .array(let items)? = obj(r)["items"], case .array(let w)? = obj(r)["warnings"], case .string(let note)? = w.first else { Issue.record("\(r)"); return }
+            #expect(sources(Response(v: 1, id: "a", ok: true, result: .array(items), error: nil)) == ["time:repo"])
+            #expect(w.count == 1 && note.contains("brado.yml") && !note.unicodeScalars.contains("\u{202E}"), "\(note)")
+            let spawned = try await admin(d, p, "admin.spawn", ["name": .string("M"), "preset": .string("shell"), "cwd": .string("/tmp"), "shepherd": .bool(true)])
+            guard case .string(let id)? = obj(spawned)["id"] else { Issue.record("\(spawned)"); return }
+            let other = try await send(p, Request(id: "t", terminalId: id, token: try await tokenOf(d, id), command: "herd.list", args: ["cwd": cwd, "warnings": .bool(true)]))
+            #expect(obj(other)["warnings"] == .array([]), "\(other)")   // another project's files are none of its business
+        }
+    }
+
     @Test func repoIdDoesNotReplaceSaved() async throws {
         let dir = try repoDir(["time.yaml": yaml("Do repo")]); defer { try? FileManager.default.removeItem(at: dir) }
         try await withDaemon { d, p in

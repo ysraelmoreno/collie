@@ -14,6 +14,11 @@ private func rejects(_ p: Herd, _ reason: String) {
 }
 
 @Suite struct HerdFormatTests {
+    @Test(arguments: ["a\u{202E}b", "a\u{200B}b", "a\u{1B}b", "a\nb"])
+    func folderWithHiddenCharactersIsRefused(_ folder: String) {
+        rejects(base { $0.folder = folder }, "pasta")
+    }
+
     @Test func roundTrip() throws {
         for f in Herd.factory {
             var plain = f; plain.builtIn = false

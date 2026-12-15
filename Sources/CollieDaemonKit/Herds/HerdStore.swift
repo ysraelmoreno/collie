@@ -2,19 +2,13 @@ import Foundation
 import CollieCore
 import CollieProtocol
 
-/// The saved herds (0600, atomic) plus the factory ones (read-only, in memory): `<dir>/<id>.yaml`, the text as authored,
-/// or `<dir>/<id>.collieherd` (format 1), one of the two per id. Files are read and written off the cooperative pool;
-/// one that does not read is left out of the list.
-/// Set aside: moved to `<dir>/.removed/<id>-<epochMs>-<random>.<ext>`, never deleted.
 /// ponytail: the folder is read on each call (a few small files); cache it if the library grows.
 actor HerdStore {
     let dir: URL
     private static let authored = "yaml", legacy = "collieherd"
     private static let exts = [authored, legacy]
 
-    /// A saved herd as it is on disk: complete, or the authored document with its `{file}` still to read.
     enum Saved: Sendable { case herd(Herd), doc(HerdDoc, text: String) }
-    /// One of `.collie/herds`: its document and the text it was read from.
     typealias RepoHerd = (id: String, doc: HerdDoc, text: String)
 
     init(dir: URL) { self.dir = dir }
@@ -36,7 +30,6 @@ actor HerdStore {
         return .doc(doc, text: text)
     }
 
-    /// The herd without its `{file}` parts: what a list shows and what an import checks. Never delivered.
     static func outline(_ d: HerdDoc, id: String) -> Herd {
         func inline(_ parts: [HerdText]) -> String? {
             let texts = parts.compactMap { if case .inline(let s) = $0 { s } else { nil } }
@@ -51,18 +44,14 @@ actor HerdStore {
 
     static let repoMaxFiles = 50
 
-    /// The herds a project carries in `<root>/.collie/herds`, id from the file name: untrusted files of an untrusted
-    /// project, read with the guards of `{file}`. One that does not pass is left out, with a warning.
     static func repo(root: URL, home: URL) async -> (herds: [RepoHerd], warnings: [String]) {
         let found = try? await UnixSocketClient.offPool { () -> (herds: [RepoHerd], warnings: [String]) in
             var read: [(base: String, doc: HerdDoc, text: String)] = [], warnings: [String] = []
             let dir = root.appendingPathComponent(".collie/herds")
-            // a root that holds the home folder is no project; a folder linked outside is not listed at all
             guard !HerdResolver.holds(root, home), ProjectRoot.contains(dir.path, root: root) else { return ([], []) }
             let exts = ["yaml", "yml", "json"]
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
                 .filter { exts.contains(($0 as NSString).pathExtension.lowercased()) }
-                // the .yaml first: of the files that share an id, it is the one that keeps it
                 .sorted { (exts.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 0, $0) < (exts.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 0, $1) }
             if names.count > repoMaxFiles {
                 warnings.append(tr(".collie/herds: só os primeiros \(repoMaxFiles) arquivos", ".collie/herds: only the first \(repoMaxFiles) files"))
@@ -79,7 +68,6 @@ actor HerdStore {
                     warnings.append(HerdFormat.printable("\(name): \((error as? ProtocolError)?.message ?? "\(error)")"))
                 }
             }
-            // none is hidden: a repeated id gets -2, -3, never one another file is named after
             let named = Set(read.map(\.base))
             var used: Set<String> = [], herds: [RepoHerd] = []
             for (base, doc, text) in read {
@@ -96,13 +84,12 @@ actor HerdStore {
         return found ?? ([], [])
     }
 
-    /// Factory + saved, by name (a saved one with `{file}` as its outline).
     func list() async -> [Herd] {
         let d = dir
         let saved = (try? await UnixSocketClient.offPool { () -> [Herd] in
             let names = (try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []
             var found: [String: Herd] = [:]
-            for ext in Self.exts {   // the authored one first
+            for ext in Self.exts {
                 for n in names where n.hasSuffix(".\(ext)") {
                     let id = String(n.dropLast(ext.count + 1))
                     guard found[id] == nil, let s = Self.read(d.appendingPathComponent(n)) else { continue }
@@ -130,7 +117,6 @@ actor HerdStore {
         }.flatMap { $0 }
     }
 
-    /// The authoring document of a herd, `{file}` references kept.
     func doc(_ id: String) async -> HerdDoc? {
         switch await saved(id) {
         case .herd(let p): HerdDoc(p)
@@ -139,7 +125,6 @@ actor HerdStore {
         }
     }
 
-    /// The herd, when nothing of it has to be read from a project: nil for one with `{file}`.
     func get(_ id: String) async -> Herd? {
         switch await saved(id) {
         case .herd(let p): p
@@ -157,7 +142,6 @@ actor HerdStore {
         try await write(data, id: p.id, ext: Self.legacy)
     }
 
-    /// `text` as authored, byte for byte. The caller has checked what it says.
     func put(id: String, text: String) async throws {
         guard Self.safe(id) else { throw Self.bad(tr("rebanho: id inválido", "herd: invalid id")) }
         guard text.utf8.count <= HerdFormat.maxBytes else {
@@ -170,20 +154,19 @@ actor HerdStore {
         guard !Self.isFactory(id) else { throw Self.bad(tr("rebanho de fábrica não pode ser substituído", "a factory herd cannot be replaced")) }
         let d = dir
         try await UnixSocketClient.offPool {
-            try Self.moveAside(d, id: id, ext: ext, keep: true)   // what is replaced is kept, before it is
+            try Self.moveAside(d, id: id, ext: ext, keep: true)
             try DesignService.writePrivate(data, to: d.appendingPathComponent("\(id).\(ext)"))
             for other in Self.exts where other != ext { try Self.moveAside(d, id: id, ext: other) }
         }
     }
 
-    /// False when there is no such file.
     @discardableResult private static func moveAside(_ dir: URL, id: String, ext: String, keep: Bool = false) throws -> Bool {
         let fm = FileManager.default, from = dir.appendingPathComponent("\(id).\(ext)")
         guard fm.fileExists(atPath: from.path) else { return false }
         let stamp = "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(8).lowercased())"   // same ms: no overwrite
         let to = dir.appendingPathComponent(".removed/\(id)-\(stamp).\(ext)")
         try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        if keep {   // a copy: the herd stays where it is until the new one replaces it
+        if keep {
             try fm.copyItem(at: from, to: to)
             return true
         }

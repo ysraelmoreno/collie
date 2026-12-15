@@ -2,7 +2,6 @@ import CoreGraphics
 import CollieCore
 
 extension HerdDoc {
-    /// Only what the map draws (who is where and leashed to whom): no texts, so no `{file}` has to be read. Never applied.
     public var mapHerd: Herd {
         Herd(id: "map", name: name,
              terminals: terminals.map { HerdTerminal(key: $0.key, preset: $0.preset, isShepherd: $0.isShepherd, frame: $0.frame) },
@@ -10,9 +9,7 @@ extension HerdDoc {
     }
 }
 
-/// The herd's map: where each terminal and panel is drawn, from the same frames the apply uses (`withGridFrames`).
 public enum HerdMapLayout {
-    /// By key, one scale for both axes, centered in `size`.
     public static func fit(_ herd: Herd, in size: CGSize) -> [String: CGRect] {
         let placed = herd.withGridFrames
         let frames = placed.terminals.compactMap { t in t.frame.map { (t.key, $0) } }

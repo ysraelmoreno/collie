@@ -3,10 +3,8 @@ import Foundation
 import CollieCore
 import CollieProtocol
 
-/// One `herd.list` entry. `source`: "repo" (the project's `.collie/herds`), "saved" or "factory".
 public struct HerdListItem: Decodable, Identifiable, Equatable, Sendable {
     public let herdID: String, source: String, name: String, summary: String, wantsPaddock: Bool, terminals: Int, panels: Int
-    /// The same herd id may exist in two origins.
     public var id: String { "\(source)/\(herdID)" }
     public var builtIn: Bool { source == "factory" }
 
@@ -25,22 +23,17 @@ public struct HerdListItem: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
-/// What the editor starts from, when not from nothing.
 public struct HerdDraft: Sendable {
     public let doc: HerdDoc
     public let warnings: [String]
 }
 
-/// Everything a herd creates, shown before anything is applied or imported. `imported`: from a text (untrusted).
 public struct HerdPreview: Equatable, Sendable {
     public let herd: Herd
     public let imported: Bool
     public var source = "saved"
-    /// The daemon's notes (`herd.check`, or `herd.get` when it sends them).
     public var warnings: [String] = []
-    /// The herd as authored, `{file}` unresolved: where each piece of rules and context came from.
     public var doc: HerdDoc?
-    /// The `{file}` behind a terminal's rules, or behind its own context (nil: the context for every terminal).
     public func files(rulesOf key: String) -> [String] { Self.paths(doc?.terminals.first { $0.key == key }?.rules ?? []) }
     public func files(contextOf key: String?) -> [String] {
         guard let key else { return Self.paths(doc?.context ?? []) }
@@ -57,19 +50,15 @@ public struct HerdPreview: Equatable, Sendable {
     public var commands: [(key: String, command: String)] { herd.terminals.compactMap { t in t.command.map { (t.key, $0) } } }
     /// Initial prompts, verbatim, by key.
     public var prompts: [(key: String, role: String)] { herd.terminals.compactMap { t in t.role.map { (t.key, $0) } } }
-    /// Each terminal's Rules.md (goes into its system prompt), verbatim, by key.
     public var rules: [(key: String, text: String)] { herd.terminals.compactMap { t in t.rules.map { (t.key, $0) } } }
-    /// Initial context (goes into the system prompt), verbatim: the herd's for every terminal, then each terminal's by key.
     public var contexts: [(key: String, text: String)] {
         (herd.context.map { [(tr("todos os terminais", "every terminal"), $0)] } ?? []) + herd.terminals.compactMap { t in t.context.map { (t.key, $0) } }
     }
     public static func == (a: Self, b: Self) -> Bool { a.herd == b.herd && a.imported == b.imported && a.token == b.token }
 }
 
-/// List, preview, apply, paste, import, export and the editor's starts of herds for the app (admin `call`).
 @MainActor public final class HerdsModel: ObservableObject {
     @Published public private(set) var items: [HerdListItem] = []
-    /// The repo's herd files the daemon left out of the list, and why.
     @Published public private(set) var listWarnings: [String] = []
     @Published public private(set) var preview: HerdPreview?
     @Published public private(set) var error: String?
@@ -80,11 +69,8 @@ public struct HerdPreview: Equatable, Sendable {
     private let nodeName: @MainActor (UUID) -> String?
     /// The canvas point of the app's application in flight; `herd.applied` (by the app) consumes it.
     private var anchor: CGPoint?
-    /// The checked text waiting for "Importar", and the folder it was checked in.
     private var pending: (text: String, cwd: String)?
-    /// The folder of the last `refresh(cwd:)`.
     private var listed: String?
-    /// Counts `select` and `paste`, so an answer about an earlier herd or folder is dropped.
     private var selection = 0
 
     public init(call: @escaping PanelHostContext.Call, nodeName: @escaping @MainActor (UUID) -> String?) {
@@ -99,7 +85,6 @@ public struct HerdPreview: Equatable, Sendable {
         try JSONDecoder().decode(T.self, from: JSONEncoder().encode(v))
     }
 
-    /// `cwd`: the project whose `.collie/herds` are listed too; kept for the next refreshes.
     public func refresh(cwd: String? = nil) async {
         if let cwd { listed = cwd }
         let folder = listed
@@ -108,19 +93,16 @@ public struct HerdPreview: Equatable, Sendable {
         guard let v = await send("herd.list", args), folder == listed else { return }
         struct Listed: Decodable { let items: [HerdListItem]; let warnings: [String] }
         do {
-            // an older daemon answers the bare array
             let l = if case .array = v { Listed(items: try decode([HerdListItem].self, v), warnings: []) } else { try decode(Listed.self, v) }
             items = l.items; listWarnings = l.warnings
         } catch { self.error = tr("lista inválida", "invalid list") }
     }
 
-    /// What the sheet opens on: `id` among the saved and factory herds, else the first of them; never one of the repo.
     public func opening(_ id: String?) -> HerdListItem? {
         let own = groups.filter { $0.source != "repo" }.flatMap(\.items)
         return own.first { $0.herdID == id } ?? own.first
     }
 
-    /// Repo, saved, factory: the empty ones left out.
     public var groups: [(source: String, items: [HerdListItem])] {
         ["repo", "saved", "factory"].compactMap { source in
             let of = items.filter { $0.source == source }
@@ -128,7 +110,6 @@ public struct HerdPreview: Equatable, Sendable {
         }
     }
 
-    /// `cwd`: the folder a saved herd's `{file}` are read from, or the paddock's for a repo herd; `apply` sends the same.
     public func select(_ id: String, source: String = "saved", cwd: String? = nil) async {
         error = nil
         var args: [String: JSONValue] = ["id": .string(id)]
@@ -167,8 +148,6 @@ public struct HerdPreview: Equatable, Sendable {
     /// The click point of the app's last application (once).
     public func takeAnchor() -> CGPoint? { defer { anchor = nil }; return anchor }
 
-    /// The editor's start from these nodes (`herd.save` with `draft`: nothing is written); frames are sent relative to
-    /// their top-left corner. nil when it failed (`error`).
     public func draft(name: String, terminals: [UUID], panels: [UUID], frames: [UUID: CGRect]) async -> HerdDraft? {
         busy = true; error = nil
         defer { busy = false }
@@ -186,7 +165,6 @@ public struct HerdPreview: Equatable, Sendable {
         return answer.flatMap { draft(of: $0) }
     }
 
-    /// The editor's start from a saved or factory herd: its authored text (`{file}` kept), read by the daemon in `cwd`.
     public func draft(from item: HerdListItem, cwd: String) async -> HerdDraft? {
         busy = true; error = nil
         defer { busy = false }
@@ -194,12 +172,11 @@ public struct HerdPreview: Equatable, Sendable {
               case .string(let text)? = o["text"],
               let v = await send("herd.check", ["text": .string(text), "cwd": .string(cwd)]), let read = draft(of: v) else { return nil }
         guard item.builtIn else { return read }
-        var doc = read.doc   // a factory herd cannot be replaced: what comes out of it is another one
+        var doc = read.doc
         doc.name = tr("\(doc.name) (cópia)", "\(doc.name) (copy)")
         return HerdDraft(doc: doc, warnings: read.warnings)
     }
 
-    /// `{"doc": …, "warnings": […]}`.
     private func draft(of answer: JSONValue) -> HerdDraft? {
         struct Answer: Decodable { let doc: HerdDoc; let warnings: [String] }
         do {
@@ -208,19 +185,16 @@ public struct HerdPreview: Equatable, Sendable {
         } catch { self.error = tr("rebanho inválido", "invalid herd"); return nil }
     }
 
-    /// An editor over this model's daemon; `cwd`: the project its file is checked in.
     public func editor(_ draft: HerdDraft?, cwd: String) -> HerdEditorModel {
         HerdEditorModel(doc: draft?.doc, warnings: draft?.warnings ?? [], cwd: cwd, call: call)
     }
 
-    /// Reads a herd file (size first, nothing sent) and checks it like a pasted one.
     public func importFile(_ url: URL, cwd: String) async -> HerdPreview? {
         error = nil; pending = nil
         let read = await Task.detached { () -> Result<String, ProtocolError> in
             func fail(_ m: String) -> Result<String, ProtocolError> { .failure(ProtocolError(code: .invalidArgs, message: m)) }
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return fail(tr("tamanho do arquivo desconhecido", "unknown file size")) }
             guard size <= HerdFormat.maxBytes else { return fail(Self.tooBig) }
-            // at most maxBytes + 1 even if it grew since the check
             guard let h = try? FileHandle(forReadingFrom: url) else { return fail(tr("não foi possível ler o arquivo", "could not read the file")) }
             defer { try? h.close() }
             guard let d = try? h.read(upToCount: HerdFormat.maxBytes + 1) else { return fail(tr("não foi possível ler o arquivo", "could not read the file")) }
@@ -236,7 +210,6 @@ public struct HerdPreview: Equatable, Sendable {
 
     nonisolated private static var tooBig: String { tr("arquivo grande demais (máximo 256 KiB)", "file too large (max 256 KiB)") }
 
-    /// `herd.check` of a pasted or opened text in `cwd`: its preview, marked imported, or nil (`error`).
     /// Nothing is saved until `confirmImport`.
     public func paste(_ text: String, cwd: String) async -> HerdPreview? {
         error = nil; pending = nil
@@ -257,7 +230,6 @@ public struct HerdPreview: Equatable, Sendable {
         } catch { self.error = tr("rebanho inválido", "invalid herd"); return nil }
     }
 
-    /// `herd.import` of the checked text (`replace`: over a saved one of the same id); then it is selected.
     public func confirmImport(replace: Bool = false) async {
         guard let pending else { return }
         busy = true; error = nil
@@ -273,7 +245,6 @@ public struct HerdPreview: Equatable, Sendable {
     /// Drops the imported preview without saving.
     public func cancelImport() { pending = nil; if preview?.imported == true { preview = nil } }
 
-    /// `herd.export` written to `url` (off main), as JSON for a `.json` name, else YAML.
     public func export(id: String, to url: URL) async {
         let format = url.pathExtension.lowercased() == "json" ? "json" : "yaml"
         guard case .object(let o)? = await send("herd.export", ["id": .string(id), "format": .string(format)]), case .string(let text)? = o["text"] else { return }
@@ -283,7 +254,6 @@ public struct HerdPreview: Equatable, Sendable {
         if let err { error = err }
     }
 
-    /// `herd.remove` of a saved herd: set aside in herds/.removed.
     public func remove(id: String) async {
         guard await send("herd.remove", ["id": .string(id)]) != nil else { return }
         if preview?.itemID == "saved/\(id)" { preview = nil }

@@ -22,7 +22,6 @@ terminals:
 leashes: [[pastor, backend]]
 """
 
-/// A project folder `p` with a neighbour it must never read.
 private struct Project {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("herdyaml-\(UUID().uuidString)")
     var root: URL { base.appendingPathComponent("p") }
@@ -117,7 +116,6 @@ private func error(_ text: String) -> String? {
         #expect(m?.contains(tr("linha ", "line ")) == true, "\(text) → \(m ?? "accepted")")
     }
 
-    /// Aliases expand exponentially and nesting recurses: both are refused before Yams composes anything.
     @Test func bombsAreRefused() {
         var bomb = "name: x\na0: &a0 [x, x, x, x, x, x, x, x, x]\n"
         for i in 1...12 { bomb += "a\(i): &a\(i) [" + Array(repeating: "*a\(i - 1)", count: 9).joined(separator: ", ") + "]\n" }
@@ -135,7 +133,6 @@ private func error(_ text: String) -> String? {
         #expect(try HerdYAML.parse("\u{FEFF}" + text.replacingOccurrences(of: "\n", with: "\r\n")) == doc)
     }
 
-    /// A path is shown in the preview and in messages: none hides what it names, even before a folder is chosen.
     @Test(arguments: ["\\u202E", "\\u200B", "\\u001B", "\\n"])
     func filePathWithHiddenCharactersIsRefused(_ hidden: String) {
         #expect(error("name: x\ncontext: {file: \"a\(hidden)b.md\"}\n")?.contains("caminho") == true)
@@ -143,7 +140,7 @@ private func error(_ text: String) -> String? {
     }
 
     @Test func tooBig() {
-        let m = error("name: x\nsummary: \"" + String(repeating: "a", count: 300 * 1024))   // unterminated: never read
+        let m = error("name: x\nsummary: \"" + String(repeating: "a", count: 300 * 1024))
         #expect(m?.contains("256 KiB") == true)
     }
 
@@ -175,7 +172,6 @@ private func error(_ text: String) -> String? {
         #expect(try p.resolve(HerdDoc(name: "x", context: [.file("docs/c.md")])).context == "válido")
     }
 
-    /// The parts of one field count together, and the resolved herd goes through `HerdFormat.validate`.
     @Test func resolvedLimitsApply() throws {
         let p = try Project(); defer { p.remove() }
         try p.write("a.md", String(repeating: "a", count: 9 * 1024))
@@ -186,7 +182,6 @@ private func error(_ text: String) -> String? {
         #expect(throws: ProtocolError.self) { try p.resolve(HerdDoc(name: "x", leashes: [["a", "b"]])) }
     }
 
-    /// Hidden text reaches no terminal, written inline or in a `{file}`.
     @Test(arguments: ["a\u{202E}b", "a\u{1B}[8mb", "a\u{200B}b", "a\u{E0041}b"])
     func invisibleContextIsRefused(_ hidden: String) throws {
         let p = try Project(); defer { p.remove() }
@@ -206,7 +201,7 @@ private func error(_ text: String) -> String? {
             let hidden: [Unicode.Scalar] = ["\u{202E}", "\u{1B}", "\n"]
             #expect(m != nil && m?.unicodeScalars.contains { hidden.contains($0) } == false, "\(String(reflecting: m))")
         }
-        let key = "\"k\\u202E\\u001B\\n\""   // the same key, escaped in the YAML
+        let key = "\"k\\u202E\\u001B\\n\""
         safe(error("name: x\n\(key): 1\n"))
         safe(error("name: x\n\(key): 1\n\(key): 2\n"))
         safe(error("name: x\nterminals:\n  \(key): {}\n"))
@@ -220,7 +215,6 @@ private func error(_ text: String) -> String? {
         }
     }
 
-    /// With `{file}`, a project that is the home folder (or holds it) would open every `.md`/`.txt` of the user.
     @Test func filesNeedARootBelowHome() throws {
         let p = try Project(); defer { p.remove() }
         try p.write("a.md", "a")

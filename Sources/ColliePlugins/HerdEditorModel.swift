@@ -2,29 +2,20 @@ import Foundation
 import CollieCore
 import CollieProtocol
 
-/// The herd editor's state: a form and the file, over one `HerdDoc`. A change in the form rewrites the file; a change in
-/// the file is read by the daemon (`herd.check`), one call at a time.
 @MainActor public final class HerdEditorModel: ObservableObject {
     @Published public private(set) var doc: HerdDoc
     @Published public private(set) var text: String
     @Published public private(set) var error: String?
-    /// The daemon's notes on the file as it last read it; none once the form rewrites it or a check fails.
     @Published public private(set) var warnings: [String] = []
-    /// What the draft it started from left out or kept: nothing rewrites these, they stay until "Salvar".
     public let draftWarnings: [String]
-    /// The file has text the daemon has not read, or refused: `doc` is the last good one, the form and "Salvar" wait.
     @Published public private(set) var formLocked = false
-    /// `herd.import` is in flight: nothing changes and no second one is sent.
     @Published public private(set) var saving = false
-    /// The last "Salvar" found a saved herd of this id: the only refusal "Substituir" answers.
     @Published public private(set) var idTaken = false
     @Published public var selected: String?
 
     private let cwd: String
     private let call: PanelHostContext.Call
-    /// Refused renames by item key: its field still shows the name, so "Salvar" waits for that item's rename.
     private var refused: [String: String] = [:]
-    /// Counts the changes, so an answer about an older text is dropped.
     private var revision = 0
     private var checking = false
     private var unchecked = false
@@ -37,12 +28,9 @@ import CollieProtocol
         selected = start.terminals.first?.key
     }
 
-    /// The file has YAML comments, which the next change in the form drops (`doc.yaml()` writes none).
     public var losesComments: Bool { HerdDoc.hasComment(text) }
 
-    // MARK: form
 
-    /// Any other field of the form. Nothing changes (and the file is left as typed) when `change` leaves the doc as it is.
     public func edit(_ change: (inout HerdDoc) -> Void) {
         guard !formLocked, !saving else { return }
         var new = doc
@@ -58,7 +46,6 @@ import CollieProtocol
         error = refused.values.first
     }
 
-    /// A new terminal, leashed to the selected Shepherd, else to the only one.
     public func addTerminal() {
         let shepherds = doc.terminals.filter(\.isShepherd).map(\.key)
         let shepherd = shepherds.first { $0 == selected } ?? (shepherds.count == 1 ? shepherds[0] : nil)
@@ -86,7 +73,6 @@ import CollieProtocol
         if let selected, !keys.contains(selected) { self.selected = doc.terminals.first?.key }
     }
 
-    /// The leashes follow. A name in use, or one the daemon would refuse, is refused here: the doc never holds two of a name.
     public func rename(_ key: String, to name: String) {
         guard !formLocked, !saving, keys.contains(key) else { return }
         guard name == key || (Self.isKey(name) && !keys.contains(name)) else {
@@ -112,7 +98,6 @@ import CollieProtocol
         edit { for i in $0.terminals.indices where $0.terminals[i].key == key { $0.terminals[i].isShepherd = on } }
     }
 
-    /// A leash is an unordered pair, with at least one terminal.
     public func toggleLeash(_ a: String, _ b: String) {
         let terminals = Set(doc.terminals.map(\.key))
         guard a != b, keys.contains(a), keys.contains(b), terminals.contains(a) || terminals.contains(b) else { return }
@@ -137,15 +122,11 @@ import CollieProtocol
         return "\(base)-\(i)"
     }
 
-    /// The keys `HerdFormat.validate` accepts.
     private static func isKey(_ s: String) -> Bool {
         (1...24).contains(s.utf8.count) && s.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
     }
 
-    // MARK: file
 
-    /// Reads the file through the daemon. While a call is in flight the newer text waits, and only the newest goes next.
-    /// The same text goes again only after a failed check.
     public func textChanged(_ new: String) async {
         guard !saving, new != text || checkFailed else { return }
         text = new
@@ -175,7 +156,6 @@ import CollieProtocol
             doc = try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(read))
             if case .array(let w)? = o["warnings"] { warnings = w.compactMap { if case .string(let s) = $0 { s } else { nil } } }
             else { warnings = [] }
-            // the form shows the file's names now
             refused = [:]
             error = nil
             formLocked = false
@@ -188,7 +168,6 @@ import CollieProtocol
         }
     }
 
-    /// `herd.import` of the file (`replace`: over a saved one of the same id). The daemon checks it again.
     public func save(replace: Bool) async -> Bool {
         guard !saving, !formLocked, refused.isEmpty else { return false }
         saving = true

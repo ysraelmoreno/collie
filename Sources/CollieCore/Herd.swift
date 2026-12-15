@@ -17,7 +17,6 @@ public struct HerdTerminal: Codable, Sendable, Equatable {
     public var frame: HerdFrame?
     /// Rules.md of this terminal (its own layer; the project's are not part of a herd). Applied as `rules/terminals/<id>.md`.
     public var rules: String?
-    /// What this terminal works on.
     public var context: String?
     public init(key: String, preset: Preset, command: String? = nil, role: String? = nil, isShepherd: Bool = false, frame: HerdFrame? = nil,
                 rules: String? = nil, context: String? = nil) {
@@ -67,7 +66,6 @@ public struct Herd: Codable, Sendable, Equatable {
     public var terminals: [HerdTerminal]
     public var panels: [HerdPanel]
     public var leashes: [[String]]
-    /// What every terminal of the herd works on.
     public var context: String?
     public var builtIn: Bool = false   // not serialized
 
@@ -111,7 +109,6 @@ public enum HerdFormat {
         allowedState[pluginId] ?? PluginRegistry.spec(pluginId).flatMap { $0.source == .builtIn ? nil : Set($0.stateKeys) }
     }
 
-    /// Error messages quote untrusted keys and paths: whatever `clean` refuses is shown as U+FFFD.
     public static func printable(_ s: String) -> String {
         var out = String.UnicodeScalarView()
         for u in s.unicodeScalars { out.append(clean(String(u)) ? u : "\u{FFFD}") }
@@ -146,8 +143,6 @@ public enum HerdFormat {
     private static func isKey(_ s: String, max: Int) -> Bool {
         (1...max).contains(s.utf8.count) && s.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }
     }
-    /// No control, format (bidi, zero-width), invisible (variation selectors and other default-ignorables, except
-    /// emoji's U+FE0F) or line/paragraph separator scalars; `multiline` allows \n and \t.
     private static func clean(_ s: String, multiline: Bool = false) -> Bool {
         s.unicodeScalars.allSatisfy { u in
             if multiline, u == "\n" || u == "\t" { return true }
@@ -245,7 +240,6 @@ public enum HerdFormat {
         }
     }
 
-    /// Lowercase, accents stripped, non `[a-z0-9]` runs to `-`, trimmed, at most `max` chars.
     public static func slug(_ s: String, max: Int = 24) -> String {
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         var out = ""
@@ -363,8 +357,6 @@ extension HerdFrame {
 }
 
 extension Herd {
-    /// Items without a frame get 640×400 cells under the framed ones (from x 0), so every created node has a place:
-    /// Shepherds on top, then the rest in document order, rows of up to 4.
     public var withGridFrames: Herd {
         var p = self
         let framed = (terminals.compactMap(\.frame) + panels.compactMap(\.frame))

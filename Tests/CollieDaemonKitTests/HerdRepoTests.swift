@@ -9,7 +9,6 @@ private func admin(_ d: Daemon, _ p: Paths, _ cmd: String, _ args: [String: JSON
 }
 private func obj(_ r: Response) -> [String: JSONValue] { if case .object(let o)? = r.result { o } else { [:] } }
 
-/// A project with `.collie/herds/<name>` files.
 private func repoDir(_ files: [String: String]) throws -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("collie-repo-\(UUID().uuidString)")
     let herds = dir.appendingPathComponent(".collie/herds")
@@ -19,7 +18,6 @@ private func repoDir(_ files: [String: String]) throws -> URL {
     return dir
 }
 private func yaml(_ name: String) -> String { "name: \(name)\nterminals:\n  a: {agent: shell}\n" }
-/// "id:source" of what is not factory.
 private func sources(_ r: Response) -> [String] {
     guard case .array(let a)? = r.result else { return [] }
     return a.compactMap { v -> String? in
@@ -36,7 +34,7 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         let found = await HerdStore.repo(root: dir, home: home)
         #expect(found.herds.map(\.id) == ["um-time"])
         #expect(found.warnings.count == 1 && found.warnings.first?.contains("quebrado.yml") == true, "\(found.warnings)")
-        #expect(await HerdStore.repo(root: dir, home: dir).herds.isEmpty)   // a project that is the home folder reads nothing
+        #expect(await HerdStore.repo(root: dir, home: dir).herds.isEmpty)
         try await withDaemon { d, p in
             let r = try await admin(d, p, "herd.list", ["cwd": .string(dir.appendingPathComponent(".collie").path)])
             #expect(sources(r) == ["um-time:repo"], "\(r)")
@@ -44,7 +42,6 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         }
     }
 
-    /// Two files with one id would let a colleague's `time.json` stand where `time.yaml` was read: all are listed.
     @Test func collidingIdsAreAllListed() async throws {
         let long = String(repeating: "a", count: 30)
         let dir = try repoDir(["time.json": "{\"name\": \"Json\", \"terminals\": {\"a\": {\"agent\": \"shell\"}}}", "Time!.yml": yaml("Yml"),
@@ -56,7 +53,6 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         #expect(found.herds.count == 6 && found.warnings.isEmpty, "\(found.warnings)")
     }
 
-    /// A paddock's worktree (`.git` is a file) is read, not the checkout it hangs from.
     @Test func worktreeIsReadNotTheMainCheckout() async throws {
         let dir = try repoDir(["principal.yaml": yaml("Principal")]); defer { try? FileManager.default.removeItem(at: dir) }
         let fm = FileManager.default, tree = dir.appendingPathComponent(".collie/paddocks/wt")
@@ -69,7 +65,6 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         }
     }
 
-    /// A Shepherd lists the project it was given, as `apply` bounds it: a `.git` made later in a subfolder changes nothing.
     @Test func shepherdListsItsOwnProject() async throws {
         let dir = try repoDir(["time.yaml": yaml("Time")]); defer { try? FileManager.default.removeItem(at: dir) }
         let fm = FileManager.default, sub = dir.appendingPathComponent("sub")
@@ -88,7 +83,6 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         }
     }
 
-    /// `warnings: true`: what was left out of the list, and why, with nothing invisible in it.
     @Test func listSaysWhatItSkipped() async throws {
         let dir = try repoDir(["time.yaml": yaml("Time"), "que\u{202E}brado.yml": "name: ["])
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -102,7 +96,7 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
             let spawned = try await admin(d, p, "admin.spawn", ["name": .string("M"), "preset": .string("shell"), "cwd": .string("/tmp"), "shepherd": .bool(true)])
             guard case .string(let id)? = obj(spawned)["id"] else { Issue.record("\(spawned)"); return }
             let other = try await send(p, Request(id: "t", terminalId: id, token: try await tokenOf(d, id), command: "herd.list", args: ["cwd": cwd, "warnings": .bool(true)]))
-            #expect(obj(other)["warnings"] == .array([]), "\(other)")   // another project's files are none of its business
+            #expect(obj(other)["warnings"] == .array([]), "\(other)")
         }
     }
 
@@ -129,7 +123,7 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         try fm.createSymbolicLink(at: herds.appendingPathComponent("atalho.yaml"), withDestinationURL: target)
         try fm.linkItem(at: target, to: herds.appendingPathComponent("duro.yaml"))
         #expect(await HerdStore.repo(root: dir, home: home).herds.isEmpty)
-        try fm.removeItem(at: herds)   // the whole folder pointing outside
+        try fm.removeItem(at: herds)
         try fm.createSymbolicLink(at: herds, withDestinationURL: out.appendingPathComponent(".collie/herds"))
         #expect(await HerdStore.repo(root: dir, home: home).herds.isEmpty)
     }
@@ -143,7 +137,6 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
             func asShepherd(_ cmd: String, _ args: [String: JSONValue]) async throws -> Response {
                 try await send(p, Request(id: "t", terminalId: id, token: token, command: cmd, args: args), timeoutSeconds: 60)
             }
-            // its own folder, whatever it asks for
             #expect(sources(try await asShepherd("herd.list", ["cwd": .string("/tmp")])) == ["time:repo"])
             let args: [String: JSONValue] = ["id": .string("time"), "source": .string("repo")]
             #expect(try await asShepherd("herd.get", args).error?.code == .unauthorized)

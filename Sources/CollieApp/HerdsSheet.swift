@@ -11,9 +11,6 @@ import CollieTheme
 private let legacyHerdTypes = ["orqpartitura", "colliepartitura"].map { UTType(filenameExtension: $0) ?? .json }
 private let herdType = UTType(filenameExtension: "collieherd") ?? .json   // ponytail: not declared in Info.plist; filters by extension
 
-/// List by origin (repo, saved, factory), the selected one's map and full preview, and Aplicar; Novo rebanho (the editor),
-/// Colar, Abrir arquivo…, Exportar…, Remover. A pasted or opened text first shows the trust screen; nothing is saved
-/// until "Importar".
 struct HerdsSheet: View {
     @ObservedObject var model: HerdsModel
     let client: DaemonClient
@@ -21,10 +18,8 @@ struct HerdsSheet: View {
     /// Canvas point the herd's corner lands on.
     let anchor: CGPoint
     var initial: String?
-    /// "Salvar canvas como rebanho": opens straight into the editor, filled from the canvas.
     var fromCanvas = false
     @Environment(\.dismiss) private var dismiss
-    /// `HerdListItem.id`.
     @State private var selected: String?
     @State private var name = ""
     @State private var paddock = false
@@ -40,13 +35,12 @@ struct HerdsSheet: View {
     static let cwdKey = "herd.cwd"
 
     private var paddockPath: String? { client.paddocks.first { $0.id == client.currentPaddock }?.path }
-    /// Where the repo's herds are listed, read and applied: the paddock on screen; in the pasture, the form's folder.
     private var repoCwd: String { paddockPath ?? cwd }
     private func folder(_ source: String) -> String { source == "repo" ? repoCwd : cwd }
     private var selectedItem: HerdListItem? { model.items.first { $0.id == selected } }
 
     var body: some View {
-        ZStack {   // not a Group: `.task` would then run again for each screen swapped in
+        ZStack {
             if let editor {
                 HerdEditorView(model: editor) { saved in close(editor, saved: saved) }.id(ObjectIdentifier(editor))
             } else {
@@ -54,26 +48,23 @@ struct HerdsSheet: View {
             }
         }
         .task {
-            model.cancelImport()   // one left by a sheet that was closed
+            model.cancelImport()
             cwd = Self.defaultCwd(client: client, canvas: canvas)
             await model.refresh(cwd: repoCwd)
             if fromCanvas { await startFromCanvas(); return }
             if let first = model.opening(initial) { await pick(first) }
         }
-        // another folder, another preview: a herd's `{file}` are read from it
         .onChange(of: cwd) { old, _ in
             guard !old.isEmpty else { return }
-            // in the pasture the repo listed is the folder's
             Task { await reload(repick: paddockPath == nil || selectedItem?.source != "repo") }
         }
         .onChange(of: client.currentPaddock) { Task { await reload(repick: true) } }
     }
 
-    /// The list again, and the selected herd's preview; never one being checked or pasted, which would change unseen.
     private func reload(repick: Bool) async {
         await model.refresh(cwd: repoCwd)
         guard repick, !pasting, model.preview?.imported != true, selected != nil else { return }
-        if let item = selectedItem { await pick(item) } else { selected = nil }   // that folder has no such repo herd
+        if let item = selectedItem { await pick(item) } else { selected = nil }
     }
 
     private var list: some View {
@@ -104,7 +95,6 @@ struct HerdsSheet: View {
         }
     }
 
-    // MARK: editor
 
     private var actions: some View {
         HStack(spacing: 8) {
@@ -128,7 +118,6 @@ struct HerdsSheet: View {
         editor = model.editor(draft, cwd: cwd)
     }
 
-    /// The selection on this paddock's canvas, else everything on it.
     private func startFromCanvas() async {
         let terminals = visibleTerminals(client.terminals, paddock: client.currentPaddock).map(\.id)
         let panels = visiblePanels(client.panels, paddock: client.currentPaddock).filter { $0.placement == .canvas }.map(\.id)
@@ -244,7 +233,6 @@ struct HerdsSheet: View {
             }
             if let error { Text(error).font(.collieUI(12)).foregroundStyle(Color.collieDanger).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 8) {
-                // a repo herd is already a file of the project; the daemon exports and removes only the others
                 if pv.source != "repo" { Button(tr("Exportar…", "Export…")) { export(pv.id) } }
                 if pv.source == "saved" {
                     Button(tr("Remover", "Remove")) { Task { await model.remove(id: pv.id); selected = nil } }
@@ -287,7 +275,6 @@ struct HerdsSheet: View {
         Task { await model.export(id: id, to: url) }
     }
 
-    // MARK: paste and open
 
     private func pickFile() {
         let p = NSOpenPanel()
@@ -318,7 +305,6 @@ struct HerdsSheet: View {
         .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: trust screen (pasted or opened text)
 
     private func confirm(replace: Bool) {
         Task {
@@ -327,7 +313,6 @@ struct HerdsSheet: View {
         }
     }
 
-    /// The attention notice over a text that others wrote.
     private func outside(_ notice: String) -> some View {
         Text(notice).font(.collieUI(13, .medium)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
             .padding(12).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
@@ -363,8 +348,6 @@ struct HerdsSheet: View {
     }
 }
 
-/// The map (a click leads to the node's row), then the preview in a scroll view with visible indicators; `atEnd` runs once
-/// its end has come on screen (lazy row).
 struct HerdPreviewScroll: View {
     let preview: HerdPreview
     let atEnd: () -> Void
@@ -391,8 +374,6 @@ struct HerdPreviewScroll: View {
     }
 }
 
-/// Everything a herd creates: the daemon's notes, the context for every terminal, then a card per terminal (command,
-/// prompt, rules, context, verbatim, with the files they came from), panels with their full state, leashes, the paddock.
 struct HerdPreviewList: View {
     let preview: HerdPreview
 
@@ -452,7 +433,6 @@ struct HerdPreviewList: View {
         }
     }
 
-    /// All one terminal gets: what runs, what is sent and what goes into its system prompt.
     private func card(_ t: HerdTerminal) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -468,7 +448,6 @@ struct HerdPreviewList: View {
         .padding(10).frame(maxWidth: .infinity, alignment: .leading).collieCard()
     }
 
-    /// With the herd's folder the paddock is that folder itself: no branch, the person's own checkout.
     @ViewBuilder private func paddock(_ p: Herd) -> some View {
         if let folder = p.folder, !folder.isEmpty {
             Text(verbatim: tr("Cercado de pasta em \(folder) (relativa à pasta onde aplicar): sem branch própria, os agentes mexem direto no seu checkout.\(p.wantsPaddock ? "" : " Só se marcar \"Criar cercado\".")",
@@ -481,7 +460,6 @@ struct HerdPreviewList: View {
         }
     }
 
-    /// Text shown exactly as delivered, selectable, monospaced; `from`: the `{file}` it was read from.
     private func verbatim(_ text: String, title: String? = nil, from files: [String] = [], tone: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let title { Text(title).font(.collieMono(11, .medium)).foregroundStyle(Color.collieMuted) }

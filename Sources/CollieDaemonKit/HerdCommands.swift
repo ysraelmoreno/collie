@@ -41,8 +41,7 @@ extension CommandRouter {
                          "builtIn": .bool(p.builtIn), "source": .string(source),
                          "terminals": .number(Double(p.terminals.count)), "panels": .number(Double(p.panels.count))])
             }
-            // a Shepherd's project is its own, whatever it asks for
-            let root: URL? = if let me = caller { try await projectRoot(of: me) } else { repoRoot(str(r, "cwd")) }   // as `apply` bounds it
+            let root: URL? = if let me = caller { try await projectRoot(of: me) } else { repoRoot(str(r, "cwd")) }
             let found = await repoHerds(root)
             let repo = found.herds.map { HerdStore.outline($0.doc, id: $0.id) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
             let own = await herds.list().map { $0.following(ws.designFirst) }.map { item($0, $0.builtIn ? "factory" : "saved") }
@@ -53,7 +52,6 @@ extension CommandRouter {
         case "herd.get":
             let got = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller)
             let p = got.herd
-            // a Shepherd's warnings look at its own folder, and its document has no secret either
             let notes = await herdWarnings(p, text: got.text, cwd: caller?.cwd ?? str(r, "cwd") ?? "/")
             var doc = got.doc
             if caller != nil { doc = doc.scrubbed(await auth.secrets()) }
@@ -74,7 +72,7 @@ extension CommandRouter {
             let doc: HerdDoc
             switch await herds.saved(id) {
             case .herd(let p): doc = HerdDoc(p.following(ws.designFirst))
-            case .doc(let d, _): doc = d   // `{file}` kept
+            case .doc(let d, _): doc = d
             case nil: throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist"))
             }
             let text = format == "json" ? doc.json() : doc.yaml()
@@ -197,7 +195,6 @@ extension CommandRouter {
         }
         let roles = try object(r, "roles").reduce(into: [String: String]()) { if case .string(let s) = $1.value { $0[$1.key.lowercased()] = s } }
 
-        // each terminal's own Rules.md and context travel with it (the project's layers do not: they belong to the folder)
         func own(_ file: URL) -> String? {
             let text = rulesStore.read(file).trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? nil : String(text.prefix(RulesComposer.limit))
@@ -224,10 +221,10 @@ extension CommandRouter {
         }
         try HerdFormat.validate(pt)
         let notes = JSONValue.array(warnings.map { .string($0) })
-        if flag(r, "draft") { return .object(["doc": try isoJSON(HerdDoc(pt)), "warnings": notes]) }   // the editor's start: nothing written
+        if flag(r, "draft") { return .object(["doc": try isoJSON(HerdDoc(pt)), "warnings": notes]) }
         if !flag(r, "replace"), let old = await herds.doc(id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
         let text = HerdDoc(pt).yaml()
-        _ = try HerdYAML.parse(text)   // what is stored passes what comes in
+        _ = try HerdYAML.parse(text)
         try await herds.put(id: id, text: text)
         return .object(["id": .string(id), "warnings": notes])
     }

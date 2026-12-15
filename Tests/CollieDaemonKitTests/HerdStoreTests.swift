@@ -110,7 +110,6 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
         }
     }
 
-    /// A terminal's initial context travels with it, like its rules.
     @Test func saveKeepsContext() async throws {
         try await withDaemon { d, p in
             _ = try await admin(d, p, "admin.spawn", ["name": .string("api"), "preset": .string("shell"), "cwd": .string("/tmp")])
@@ -253,7 +252,6 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
             #expect(try doc(r).name == "Time" && obj(r)["name"] == .string("Time"))
             let warnings = "\(obj(r)["warnings"] ?? .null)"
             #expect(warnings.contains("não recebe") && warnings.contains("comentários"), "\(r)")
-            // a Shepherd gets neither the herd's nor the document's secrets
             let seen = try await asTerm(p, m, "herd.get", ["id": .string("time")])
             #expect(seen.ok && !"\(seen)".contains(m.token), "\(seen)")
             let factory = try await admin(d, p, "herd.get", ["id": .string("investigar-bug")])
@@ -276,7 +274,6 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
         }
     }
 
-    /// The authored text is what is kept, byte for byte, and the herd is listed and read.
     @Test func importKeepsTheSource() async throws {
         try await withDaemon { d, p in
             let r = try await admin(d, p, "herd.import", ["text": .string(authored)])
@@ -285,7 +282,6 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
             #expect(ids(try await admin(d, p, "herd.list")).contains("feature-checkout"))
             let got = obj(try await admin(d, p, "herd.get", ["id": .string("feature-checkout")]))
             #expect(got["name"] == .string("Feature checkout"), "\(got)")
-            // the same id again: told apart from any other refusal, so the app can offer to replace
             #expect(try await admin(d, p, "herd.import", ["text": .string(authored)]).error?.code == .conflict)
             #expect(try await admin(d, p, "herd.import", ["text": .string("name: Investigar bug\n")]).error?.code == .invalidArgs)
             #expect(try await admin(d, p, "herd.import", ["text": .string(authored), "replace": .bool(true)]).ok)
@@ -311,7 +307,6 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
         }
     }
 
-    /// What the preview shows is what is delivered: a known secret written inline is gone from both.
     @Test func checkShowsSecretsScrubbed() async throws {
         try await withDaemon { d, p in
             let m = try await term(d, p, "M", shepherd: true)
@@ -353,7 +348,7 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
 
     @Test func exportImportRoundTrip() async throws {
         try await withDaemon { d, p in
-            let pt = sample(name: "Mine")   // the authored format takes the id from the name
+            let pt = sample(name: "Mine")
             try await d.router.herds.put(pt)
             let ex = try await admin(d, p, "herd.export", ["id": .string("mine")])
             guard case .string(let json)? = obj(ex)["text"] else { Issue.record("\(ex)"); return }

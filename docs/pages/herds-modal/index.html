@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rebanhos: modal novo</title>
 <style>
-/* cores de Sources/CollieTheme/Palette.swift */
 :root{color-scheme:dark;--bg:#0E1326;--surface:#161C36;--side:#121831;--sunken:#0B1020;--raised:#1B2340;--border:#262E52;--text:#E8ECF8;--text2:#B6BEDB;--muted:#8C95B8;--accent:#6EE7B7;--on:#0E1326;--att:#FFB86B;--atttint:#2A2418;--sec:#93A4FF;--danger:#FF8A8A}
 [data-theme=light]{color-scheme:light;--bg:#F3F4F1;--surface:#FFF;--side:#ECEDE9;--sunken:#F7F7F5;--raised:#E3E7F7;--border:#D9DBD5;--text:#15171C;--text2:#2E323B;--muted:#5C6270;--accent:#2448C9;--on:#FFF;--att:#A14A06;--atttint:#FDF6EE;--sec:#6B3FC4;--danger:#B42318}
 *{box-sizing:border-box}
@@ -191,14 +190,12 @@ function paintFields(){
   document.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{const i=linked(t.k,b.dataset.link);i<0?links.push([t.k,b.dataset.link]):links.splice(i,1);fromForm();});
   if($('f-del'))$('f-del').onclick=()=>{D=D.filter(x=>x!==t);links=links.filter(p=>!p.includes(t.k));cur=D[0].k;fromForm();};
 }
-// mudou no formulário: reescreve o arquivo. `all` também refaz os campos (perderia o foco ao digitar).
 function fromForm(all=true){
   const names=D.map(label), bad=names.find((n,i)=>!/^[a-z0-9-]{1,24}$/.test(n)||names.indexOf(n)!==i);
   error=bad!==undefined?`nome "${bad}": use a-z, 0-9 e hífen, sem repetir`:'';
   text=yaml(); $('src').value=text; $('derr').textContent=error; $('save').disabled=!!error;
   paintMap(); paintList(); if(all)paintFields();
 }
-// mudou no arquivo: só aplica quando é válido; senão o desenho fica no último válido
 function fromFile(){
   text=$('src').value;
   try{
@@ -216,7 +213,6 @@ function editor(){
      <div><label class="file">Arquivo (edite aqui também)<textarea id="src" spellcheck="false"></textarea></label><div class="err" id="derr" role="status"></div></div></div></div></main>`;
   $('foot').innerHTML=`<span class="grow" style="color:var(--muted)">Começar de: <select><option>vazio</option><option>Feature fullstack</option><option>canvas atual</option></select></span><button data-s="repo">Cancelar</button><button>Exportar…</button><button class="primary" id="save">Salvar rebanho</button>`;
   $('f-title').oninput=e=>{title=e.target.value;fromForm(false);};
-  // o novo nasce ligado ao Pastor escolhido; sem um escolhido, ao único que houver
   $('f-add').onclick=()=>{let n=2;while(D.some(x=>x.name==='terminal-'+n))n++;
     const k='t'+(++seq), bosses=D.filter(x=>x.s), sel=D.find(x=>x.k===cur), boss=sel.s?sel:bosses.length===1?bosses[0]:null;
     D.push(term(k,'terminal-'+n)); if(boss)links.push([boss.k,k]); cur=k; fromForm();};

@@ -267,14 +267,13 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             #expect(s.terminals.filter(\.isShepherd).map(\.name) == ["M"])
             #expect(pairs(s) == [["M", "x-investigador"], ["M", "x-testes"]])
             #expect(s.terminals.allSatisfy { $0.cwd == ($0.name == "M" ? "/tmp" : "/private/tmp") })   // a Shepherd's: resolved as checked
-            #expect(s.terminals.allSatisfy { $0.summonedBy == ($0.name == "M" ? nil : UUID(uuidString: m.id)) })   // like summon
+            #expect(s.terminals.allSatisfy { $0.summonedBy == ($0.name == "M" ? nil : UUID(uuidString: m.id)) })
             let other = try await call(p, m, "herd.apply", ["id": .string("investigar-bug"), "name": .string("y"), "cwd": .string("/")])
             #expect(other.error?.code == .invalidArgs, "\(other)")
             #expect(try await state(d, p) == s)
         }
     }
 
-    /// A `shell` herd of two leashed Shepherds (`a`, `b`), imported as the app does.
     private func importTwoShepherds(_ d: Daemon, _ p: Paths) async throws {
         let pt = Herd(id: "dois", name: "Dois", terminals: [HerdTerminal(key: "a", preset: .shell, isShepherd: true),
                                                             HerdTerminal(key: "b", preset: .shell, isShepherd: true)], leashes: [["a", "b"]])
@@ -289,12 +288,11 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             #expect(r.ok, "\(r)")
             let s = try await state(d, p)
             #expect(s.terminals.filter(\.isShepherd).count == 2)
-            #expect(s.terminals.allSatisfy { $0.summonedBy == nil })   // the app marked both
+            #expect(s.terminals.allSatisfy { $0.summonedBy == nil })
             #expect(pairs(s) == [["x-a", "x-b"]])
         }
     }
 
-    /// Applied by a Shepherd: it plays the first one; every other Shepherd of the herd is its sub-Shepherd.
     @Test func shepherdApplyCountsSubShepherds() async throws {
         try await withDaemon { d, p in
             try await importTwoShepherds(d, p)
@@ -309,7 +307,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// A Shepherd gains no power by applying: the sub-Shepherd limits of `summon` hold, and nothing is created past them.
     @Test func shepherdApplyKeepsSubShepherdLimits() async throws {
         try await withDaemon { d, p in
             try await importTwoShepherds(d, p)
@@ -327,7 +324,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             #expect(tooDeep.error?.code == .invalidArgs && tooDeep.error?.message.contains("profundidade 2") == true, "\(tooDeep)")
             #expect(try await state(d, p) == before)
 
-            for i in 1...5 { _ = try await summon(sub, "c\(i)", shepherd: false) }   // with s2: 6, the ceiling
+            for i in 1...5 { _ = try await summon(sub, "c\(i)", shepherd: false) }
             before = try await state(d, p)
             let tooMany = try await call(p, sub, "herd.apply", ["id": .string("dois"), "name": .string("x")])
             #expect(tooMany.error?.code == .invalidArgs && tooMany.error?.message.contains("no máximo 6 terminais") == true, "\(tooMany)")
@@ -347,10 +344,8 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         return Term(id: id, token: try await tokenOf(d, id))
     }
 
-    /// Three plain `shell` workers, no Shepherd.
     private let workers = Herd(id: "tres", name: "Tres", terminals: ["a", "b", "c"].map { HerdTerminal(key: $0, preset: .shell) })
 
-    /// Everything a sub-Shepherd's apply creates counts toward its ceiling, and is recorded as summoned by it.
     @Test func subShepherdApplyCountsEveryTerminal() async throws {
         try await withDaemon { d, p in
             try await importHerd(d, p, workers)
@@ -382,7 +377,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// "You got no rules" is a note about a herd that was applied: a failed apply does not carry it.
     @Test func failedShepherdApplyDropsSelfWarning() async throws {
         let fx = try FakeAgents(#"case "$COLLIE_TERMINAL_NAME" in *-testes) exit 0;; esac"#); defer { fx.cleanup() }
         try await withDaemon(configure: fx.configure) { d, p in
@@ -392,9 +386,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// A terminal of the herd that summoned others while the apply ran takes them with it in the rollback.
     @Test func rollbackDismissesSummoned() async throws {
-        // `testes` leaves once the test says so, after `lider` has summoned
         let fx = try FakeAgents(#"case "$COLLIE_TERMINAL_NAME" in *-testes) while [ ! -f "$(dirname "$0")/go" ]; do sleep 0.1; done; exit 0;; esac"#)
         defer { fx.cleanup() }
         try await withDaemon(configure: fx.configure) { d, p in
@@ -403,7 +395,7 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let ev = try await StreamClient.open(Request(id: "e", token: d.adminToken, command: "ui.events"), path: p.socket)
             defer { ev.close() }
             async let applied = apply(d, p, ["id": .string("lidera"), "name": .string("x"), "cwd": .string("/tmp")])
-            var spawned: [String: String] = [:]   // name → id
+            var spawned: [String: String] = [:]
             while spawned["x-testes"] == nil, case .event(let e)? = try await ev.next(timeoutSeconds: 30) {
                 if case .spawned(let t) = e { spawned[t.name] = t.id.uuidString }
             }
@@ -570,7 +562,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// The herd's context, then the terminal's; a terminal spawned again in the same record starts without it.
     @Test func contextReachesTheTerminal() async throws {
         try await withDaemon { d, p in
             try await importHerd(d, p, Herd(id: "ctx", name: "Ctx", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL"))
@@ -597,7 +588,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// Rules and context that would be cut at the launch are refused before anything is made.
     @Test func overTheCapCreatesNothing() async throws {
         try await withDaemon { d, p in
             let half = String(repeating: "x", count: 8600)
@@ -613,7 +603,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         Herd(id: id, name: id, terminals: [HerdTerminal(key: "a", preset: preset, context: context)])
     }
 
-    /// The cap counts the rules of the project the terminal will run in: the paddock's repo, not the cwd's.
     @Test func capCountsThePaddocksProjectRules() async throws {
         let repo = try await makeRepo()
         try FileManager.default.createDirectory(at: repo.appendingPathComponent(".collie"), withIntermediateDirectories: true)
@@ -628,7 +617,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// A launch that fails leaves no rules or context behind for a terminal that never was.
     @Test func failedLaunchLeavesNoRulesFiles() async throws {
         try await withDaemon(configure: { $0.shell = "/nonexistent-collie-sh" }) { d, p in
             try await importHerd(d, p, withContext("ctx", "GERAL"))
@@ -643,14 +631,13 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         try await withDaemon { d, p in
             try await importHerd(d, p, withContext("ctx", "GERAL"))
             try FileManager.default.createDirectory(at: p.root.appendingPathComponent("rules"), withIntermediateDirectories: true)
-            try Data().write(to: p.root.appendingPathComponent("rules/terminals"))   // a file where the folder goes
+            try Data().write(to: p.root.appendingPathComponent("rules/terminals"))
             let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp")])
             #expect(r.error?.message.contains("contexto de x-a não foi gravado") == true, "\(r)")
             #expect(try await state(d, p).terminals.isEmpty)
         }
     }
 
-    /// Cursor gets the context cut first at the session's start, and none with its memory off: the apply says so.
     @Test func cursorContextMayNotArrive() async throws {
         let fx = try FakeAgents(); defer { fx.cleanup() }
         try FileManager.default.copyItem(at: fx.claude, to: fx.dir.appendingPathComponent("bin/cursor-agent"))
@@ -672,7 +659,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// A project folder with `docs/c.md`, and a saved herd that cites it.
     private func fileHerd(_ d: Daemon, _ p: Paths) async throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("collie-proj-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("docs"), withIntermediateDirectories: true)
@@ -692,7 +678,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             let r = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path), "expect": .string(HerdFormat.digest(seen))])
             #expect(r.error?.message.contains("o rebanho mudou desde a prévia") == true, "\(r)")
             #expect(try await state(d, p).terminals.isEmpty)
-            // a herd that cites files is never applied unseen
             let unseen = try await apply(d, p, ["id": .string("cita"), "name": .string("x"), "cwd": .string(dir.path)])
             #expect(unseen.error?.message.contains("expect") == true, "\(unseen)")
             #expect(try await state(d, p).terminals.isEmpty)
@@ -704,7 +689,6 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
-    /// The content may have changed since a person last looked: a Shepherd neither reads nor applies such a herd.
     @Test func shepherdCannotApplyFiles() async throws {
         try await withDaemon { d, p in
             let dir = try await fileHerd(d, p); defer { try? FileManager.default.removeItem(at: dir) }
@@ -729,9 +713,9 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
             #expect(seen.context == "ANTES")
             guard case .object(let o)? = got.result else { Issue.record("\(got)"); return }
             let doc = try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(try #require(o["doc"], "\(got)")))
-            #expect(doc.usesFiles)   // the reference, not what it read
+            #expect(doc.usesFiles)
             let named = args.merging(["name": .string("x")]) { a, _ in a }
-            let unseen = try await apply(d, p, named)   // no `expect`: nobody looked
+            let unseen = try await apply(d, p, named)
             #expect(unseen.error?.code == .invalidArgs, "\(unseen)")
             #expect(try await state(d, p).terminals.isEmpty)
             let ok = try await apply(d, p, named.merging(["expect": .string(HerdFormat.digest(seen))]) { a, _ in a })

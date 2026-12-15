@@ -17,9 +17,7 @@ private actor Fake {
     func check(_ text: String, gives doc: HerdDoc) { docs[text] = doc }
     func fail(_ command: String, _ message: String, _ code: ErrorCode = .invalidArgs) { failures[command] = ProtocolError(code: code, message: message) }
     func recover(_ command: String) { failures[command] = nil }
-    /// The next call waits for `release`.
     func holdNext() { holding = true }
-    /// Returns once a call is waiting.
     func waiting() async { if held == nil { await withCheckedContinuation { arrived = $0 } } }
     func release() { held?.resume(); held = nil }
 
@@ -68,7 +66,6 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(added(HerdDoc(name: "x", terminals: terminals("a")), selecting: "a") == [])
     }
 
-    /// What the canvas draft left out or kept (a `?token` URL) stays on screen until "Salvar".
     @Test func draftWarningsOutliveEdits() async {
         let f = Fake()
         let m = HerdEditorModel(warnings: ["url com token"], cwd: "/tmp/p", call: { c, a throws(ProtocolError) in try await f.handle(c, a) })
@@ -97,7 +94,6 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(m.doc.panels.map(\.key) == ["site"] && m.doc.leashes == [["a", "api"], ["api", "site"]] && m.error == nil)
     }
 
-    /// The document never holds two of a name (a rename through one would drag the other's leashes), and "Salvar" waits.
     @Test func duplicateNameBlocksSave() async {
         let (m, f) = make(HerdDoc(name: "x", terminals: terminals("a", "b"), leashes: [["a", "b"]]))
         for taken in ["a", ""] {
@@ -106,7 +102,7 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
             #expect(await m.save(replace: false) == false)
         }
         #expect(await f.names().isEmpty)
-        m.rename("b", to: "b")   // typing back the name it has
+        m.rename("b", to: "b")
         #expect(m.error == nil)
         #expect(await m.save(replace: false))
         #expect(await f.names() == ["herd.import"])
@@ -133,7 +129,7 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(m.doc.leashes.isEmpty)
         m.toggleLeash("a", "browser")
         #expect(m.doc.leashes == [["a", "browser"]])
-        m.toggleLeash("browser", "a")   // a pair has no direction
+        m.toggleLeash("browser", "a")
         #expect(m.doc.leashes.isEmpty)
     }
 
@@ -149,7 +145,6 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         await f.fail("herd.check", "rebanho: linha 1: x")
         await m.textChanged("name: [")
         #expect(m.doc == before && m.error == "rebanho: linha 1: x" && m.text == "name: [")
-        // the form would rewrite what was typed: it waits for a file that reads
         m.addTerminal()
         #expect(m.doc == before && m.text == "name: [" && m.formLocked)
         #expect(await m.save(replace: false) == false)
@@ -186,7 +181,7 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         let first = Task { await m.save(replace: false) }
         await f.waiting()
         #expect(m.saving)
-        #expect(await m.save(replace: false) == false)   // a double click
+        #expect(await m.save(replace: false) == false)
         m.addTerminal()
         m.rename("terminal-1", to: "api")
         await m.textChanged("outro")
@@ -225,13 +220,12 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         await f.recover("herd.check")
         await m.textChanged("dois")
         #expect(m.error == nil && !m.formLocked && m.doc.name == "dois" && m.warnings == ["aviso"])
-        await m.textChanged("dois")   // read already: no new call
+        await m.textChanged("dois")
         #expect(await f.texts().count == 3)
         m.addTerminal()
         #expect(m.warnings.isEmpty)
     }
 
-    /// The field still shows the refused name, so only that item's rename settles it.
     @Test func refusedNameStaysUntilThatKeyIsRenamed() async {
         let (m, f) = make(HerdDoc(name: "x", terminals: terminals("a", "b")))
         m.rename("b", to: "a")
@@ -244,7 +238,7 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(m.error == nil)
         #expect(await m.save(replace: false))
         m.rename("d", to: "c")
-        m.remove("d")   // gone with its field
+        m.remove("d")
         #expect(m.error == nil)
         #expect(await m.save(replace: false))
         #expect(await f.names().count == 2)
@@ -260,7 +254,6 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(m.error == nil && m.doc.terminals[0].key.count == 24)
     }
 
-    /// "Substituir" is offered for an id already saved only, and not after the file moved on.
     @Test func onlyATakenIdOffersToReplace() async {
         let (m, f) = make()
         await f.fail("herd.import", "inválido")
@@ -276,7 +269,6 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(!m.idTaken)
     }
 
-    /// A refused save (an id already saved) leaves "Substituir" available.
     @Test func saveSendsTheText() async {
         let (m, f) = make()
         await f.fail("herd.import", "já existe")

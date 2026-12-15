@@ -4,19 +4,13 @@ import CollieCore
 import ColliePlugins
 import CollieTheme
 
-/// "Novo rebanho": the list, the map and the chosen item's fields, with the file beside them, editable. All state is
-/// `HerdEditorModel`'s; `onClose` says whether it was saved.
 struct HerdEditorView: View {
     @ObservedObject var model: HerdEditorModel
     let onClose: (_ saved: Bool) -> Void
 
-    /// The file as typed here; the model gets it, and gives it back when the form rewrites it.
     @State private var file = ""
-    /// The name field, which holds a refused name until it is fixed.
     @State private var name = ""
-    /// "Editar pelo formulário" on a file with comments.
     @State private var dropComments = false
-    /// The file as the editor opened with it: closing over a change asks first.
     @State private var initial: String?
     @State private var discarding = false
 
@@ -51,18 +45,15 @@ struct HerdEditorView: View {
             Button(tr("Continuar editando", "Keep editing"), role: .cancel) {}
         }
         .onChange(of: model.text) { _, new in if new != file { file = new } }
-        // the task reads `file` when it runs, so an older keystroke can never overwrite a newer one
         .onChange(of: file) { _, _ in Task { await model.textChanged(file) } }
         .onChange(of: model.losesComments) { _, loses in if !loses { dropComments = false } }
         .onChange(of: model.selected) { old, new in
-            // first: the field leaves `old`, so no longer shows a name refused for it (even one equal to `new`)
             if let old { model.rename(old, to: old) }
             guard new != name else { return }
             name = new ?? ""
         }
     }
 
-    // MARK: list
 
     private var list: some View {
         ScrollView {
@@ -106,7 +97,6 @@ struct HerdEditorView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: fields
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -168,7 +158,6 @@ struct HerdEditorView: View {
             .font(.collieUI(12)).foregroundStyle(Color.collieMuted)
     }
 
-    /// Terminals leash to anything; a panel only to terminals.
     @ViewBuilder private func leashChips(_ key: String) -> some View {
         let others = model.doc.terminals.map(\.key).filter { $0 != key }
             + (terminal == nil ? [] : model.doc.panels.map(\.key))
@@ -193,7 +182,6 @@ struct HerdEditorView: View {
         }
     }
 
-    // MARK: file and footer
 
     private var fileColumn: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -223,7 +211,6 @@ struct HerdEditorView: View {
                 if model.idTaken {
                     Button(tr("Substituir", "Replace")) { save(replace: true) }.disabled(model.saving || model.formLocked)
                 }
-                // not the default action: Enter in a field never saves
                 Button(model.saving ? tr("Salvando…", "Saving…") : tr("Salvar rebanho", "Save herd")) { save(replace: false) }
                     .buttonStyle(CollieButtonStyle(.primary)).disabled(model.saving || model.formLocked)
             }
@@ -240,7 +227,6 @@ struct HerdEditorView: View {
     }
 }
 
-/// Rules or context: `{file}` items show their path (read only); inline text is edited in place.
 private struct HerdTextsEditor: View {
     let title: String
     let items: [HerdText]
@@ -259,7 +245,6 @@ private struct HerdTextsEditor: View {
                     if inline.count > 1 { editor(at: i) }
                 }
             }
-            // one editor, there or not yet, so typing the first character keeps the focus
             if inline.count <= 1 { editor(at: inline.first) }
         }
     }
@@ -278,16 +263,12 @@ private struct HerdTextsEditor: View {
     }
 }
 
-/// Monospaced text view with every automatic substitution off (quotes, dashes, spelling): what is typed is what is
-/// saved. `field`: Tab moves the focus (in the file it is typed). `singleLine`: Return does nothing.
-// ponytail: the theme editor has its own private copy; share one when either needs more.
 struct HerdCodeText: NSViewRepresentable {
     @Binding var text: String
     let label: String
     var field = false
     var singleLine = false
 
-    /// The border around it; `height` nil: whatever is left.
     func boxed(height: CGFloat? = nil) -> some View {
         frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: 8))

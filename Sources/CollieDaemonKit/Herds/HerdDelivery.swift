@@ -3,7 +3,6 @@ import CollieCore
 import CollieProtocol
 
 extension Herd {
-    /// Rules and context without the known secrets: a launch scrubs what it composes, so a preview shows the same.
     func scrubbed(_ secrets: Set<String>) -> Herd {
         func clean(_ s: String?) -> String? { s.map { LotBoards.scrub($0, secrets: secrets) } }
         var p = self
@@ -12,14 +11,12 @@ extension Herd {
         return p
     }
 
-    /// What `t` is told it works on: the herd's context, then its own; "" when neither.
     func composedContext(_ t: HerdTerminal) -> String {
         [context, t.context].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
 
 extension HerdDoc {
-    /// The inline texts without the known secrets (`{file}` stays a reference).
     func scrubbed(_ secrets: Set<String>) -> HerdDoc {
         func clean(_ parts: [HerdText]) -> [HerdText] {
             parts.map { if case .inline(let s) = $0 { .inline(LotBoards.scrub(s, secrets: secrets)) } else { $0 } }
@@ -31,24 +28,18 @@ extension HerdDoc {
     }
 }
 
-/// A herd as delivered, with where it came from. `needsPreview`: from the repo or citing files, so applying it asks
-/// for the `expect` of what was shown. `text`: the stored one, "" for a factory herd or a `.collieherd`.
 struct DeliveredHerd: Sendable { var herd: Herd, doc: HerdDoc, text: String = "", needsPreview = false }
 
 extension CommandRouter {
-    /// A `format: 1` document (`.collieherd`), as opposed to the authored one.
     static func isFormat1(_ text: String) -> Bool {
         guard text.utf8.count <= HerdFormat.maxBytes, let o = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return false }
         return o["format"] != nil
     }
 
-    /// The herd `id` as it is delivered: `{file}` read from the project of `cwd`. A Shepherd gets none that cites a file:
-    /// its content may have changed since a person last looked, and the daemon reads for nobody outside their own sandbox.
     func herdDelivered(_ id: String, source: String?, cwd: String?, caller: TerminalRecord?) async throws -> DeliveredHerd {
         switch source {
         case nil, "saved", "factory": break
         case "repo":
-            // a colleague's text: only the app applies it, after showing it
             if caller != nil {
                 throw ProtocolError(code: .unauthorized, message: tr("rebanho do repo '\(id)': só o app o lê e aplica", "repo herd '\(id)': only the app reads and applies it"))
             }
@@ -75,24 +66,20 @@ extension CommandRouter {
         }
     }
 
-    /// The project of the folder the app chose (a paddock's worktree, not the main checkout).
     func repoRoot(_ cwd: String?) -> URL? {
         guard let cwd, cwd.hasPrefix("/") else { return nil }
         return ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir)
     }
 
-    /// The herds in `.collie/herds` of the project at `root`.
     func repoHerds(_ root: URL?) async -> (herds: [HerdStore.RepoHerd], warnings: [String]) {
         guard let root else { return ([], []) }
         return await HerdStore.repo(root: root, home: sandboxHomeDir)
     }
 
-    /// Off the actor: it reads untrusted files of an untrusted project.
     func resolve(_ doc: HerdDoc, id: String, cwd: String?) async throws -> Herd {
         try await resolve(doc, id: id, cwd: cwd) { _ in [] }.herd
     }
 
-    /// `then` reads the project too (rules), so it runs in the same task.
     private func resolve(_ doc: HerdDoc, id: String, cwd: String?, then: @escaping @Sendable (Herd) -> [String]) async throws -> (herd: Herd, extra: [String]) {
         if doc.usesFiles, cwd?.hasPrefix("/") != true {
             throw ProtocolError(code: .invalidArgs, message: tr("o rebanho '\(id)' cita arquivos ({file}): escolha a pasta do projeto",
@@ -106,7 +93,6 @@ extension CommandRouter {
         }.value
     }
 
-    /// `herd.check`: what `text` would deliver in `cwd`, nothing written.
     func checkHerd(_ text: String, cwd: String) async throws -> JSONValue {
         let doc: HerdDoc, herd: Herd, warnings: [String]
         let home = sandboxHomeDir, store = rulesStore
@@ -124,7 +110,6 @@ extension CommandRouter {
                         "warnings": .array(warnings.map { .string($0) })])
     }
 
-    /// The warnings of `herd.check` for a stored herd, off the actor (they read the project's rules).
     func herdWarnings(_ herd: Herd, text: String, cwd: String) async -> [String] {
         let home = sandboxHomeDir, store = rulesStore
         return await Task.detached { Self.herdWarnings(herd, text: text, cwd: cwd, home: home, store: store) }.value
@@ -153,25 +138,23 @@ extension CommandRouter {
         return out
     }
 
-    /// `herd.import`: the authored text kept as it came; a `.collieherd` as before.
     func importHerd(_ text: String, replace: Bool) async throws -> JSONValue {
         func refuseTaken(_ id: String) async throws {
             if Herd.factory.contains(where: { $0.id == id }) {
                 throw ProtocolError(code: .invalidArgs, message: tr("rebanho de fábrica não pode ser substituído", "a factory herd cannot be replaced"))
             }
-            if !replace, let old = await herds.doc(id) {   // `conflict`: the one refusal "Substituir" answers
+            if !replace, let old = await herds.doc(id) {
                 throw ProtocolError(code: .conflict, message: tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists"))
             }
         }
         if Self.isFormat1(text) {
-            let p = try HerdFormat.decode(Data(text.utf8))   // size, format, keys, state, leashes: nothing is written when it fails
+            let p = try HerdFormat.decode(Data(text.utf8))
             try await refuseTaken(p.id)
             try await herds.put(p)
             return .object(["id": .string(p.id), "preview": p.preview])
         }
         let doc = try HerdYAML.parse(text)
         let id = HerdFormat.slug(doc.name)
-        // no folder yet: structure and limits only; what `{file}` brings is checked when it is previewed and applied
         let outline = HerdStore.outline(doc, id: id)
         try HerdFormat.validate(outline)
         try await refuseTaken(id)

@@ -49,7 +49,6 @@ import Foundation
         try s.write(String(repeating: "x\n", count: 9000), to: s.paddockFile(pad))
         let r = RulesComposer(store: s).detailed(terminal: t, paddock: pad, projectRoot: nil)
         #expect(r.truncated && r.text!.hasSuffix("# Collie context\nC\n"))
-        // given texts stand in for the files (a preflight, before anything is written), scrubbed alike
         let given = RulesComposer(store: s).compose(terminal: t, paddock: nil, projectRoot: nil, own: "OWN", context: "K SECRET") {
             $0.replacingOccurrences(of: "SECRET", with: "[x]")
         }

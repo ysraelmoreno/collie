@@ -1,13 +1,12 @@
 import Foundation
 import CollieProtocol
 
-/// A piece of rules or context as written: the text itself, or a `{file}` of the project.
 public enum HerdText: Codable, Sendable, Equatable { case inline(String), file(String) }
 
 public struct HerdDocTerminal: Codable, Sendable, Equatable {
     public var key: String
     public var preset: Preset
-    public var command: String?     // custom only
+    public var command: String?
     public var isShepherd: Bool
     public var rules: [HerdText]
     public var context: [HerdText]
@@ -20,7 +19,6 @@ public struct HerdDocTerminal: Codable, Sendable, Equatable {
     }
 }
 
-/// The authoring document of a herd (YAML or JSON): `{file}` references kept, nothing resolved or validated.
 public struct HerdDoc: Codable, Sendable, Equatable {
     public var name: String
     public var summary: String
@@ -36,7 +34,6 @@ public struct HerdDoc: Codable, Sendable, Equatable {
         self.context = context; self.terminals = terminals; self.panels = panels; self.leashes = leashes
     }
 
-    /// A resolved herd as a document: every text inline (a `.collieherd`, a factory one, a save of the canvas).
     public init(_ h: Herd) {
         func texts(_ s: String?) -> [HerdText] { s.map { [.inline($0)] } ?? [] }
         self.init(name: h.name, summary: h.summary, wantsPaddock: h.wantsPaddock, folder: h.folder, context: texts(h.context),
@@ -55,10 +52,7 @@ public struct HerdDoc: Codable, Sendable, Equatable {
 }
 
 extension HerdDoc {
-    // MARK: comments
 
-    /// Whether a YAML (or JSON) text has a comment: a `#` at the start of a line or after a blank, outside quoted scalars
-    /// and `|`/`>` blocks. Yams drops comments, so it cannot tell.
     public static func hasComment(_ text: String) -> Bool {
         var quote: Character?
         var blockIndent: Int?
@@ -68,14 +62,14 @@ extension HerdDoc {
                 if indent > b || indent == line.count { continue }
                 blockIndent = nil
             }
-            var previous: Character?          // the last character that is not a blank
-            var blank = true                  // the line start, or the character before is a blank
+            var previous: Character?
+            var blank = true
             var escaped = false
             for c in line {
                 if let q = quote {
                     if escaped { escaped = false }
                     else if q == "\"", c == "\\" { escaped = true }
-                    else if c == q { quote = nil; previous = c }   // `''` closes and opens again
+                    else if c == q { quote = nil; previous = c }
                     blank = false
                     continue
                 }
@@ -83,7 +77,6 @@ extension HerdDoc {
                 if c == "#", blank { return true }
                 if c == "\"" || c == "'", previous.map({ ":-[{,?'".contains($0) }) ?? true { quote = c }
                 else if c == "|" || c == ">", blank, previous == ":" || previous == "-" {
-                    // the block's lines are indented past its key (past the dash when it has none)
                     var column = indent, rest = line.dropFirst(indent)
                     while rest.hasPrefix("- "), let first = rest.dropFirst(2).first, first != "|", first != ">" {
                         rest = rest.dropFirst(2); column += 2
@@ -98,13 +91,11 @@ extension HerdDoc {
     }
 }
 
-// MARK: - writer
 
 extension HerdDoc {
-    /// The document in key order, shared by both writers.
     private indirect enum Node {
-        case literal(String)            // number, bool or null, the same in YAML and JSON
-        case word(String)               // a key-like value, bare in YAML when no reader would take it for another type
+        case literal(String)
+        case word(String)
         case text(String)
         case list([Node], inline: Bool)
         case map([(String, Node)], inline: Bool)
@@ -162,7 +153,6 @@ extension HerdDoc {
         return .literal(Int(exactly: v).map(String.init) ?? String(v))
     }
 
-    /// One item goes without a list.
     private static func texts(_ t: [HerdText]) -> Node {
         let nodes: [Node] = t.map {
             switch $0 {
@@ -173,9 +163,7 @@ extension HerdDoc {
         return nodes.count == 1 ? nodes[0] : .list(nodes, inline: false)
     }
 
-    // MARK: YAML
 
-    /// The lines of a block map or list, each ending in a newline.
     private static func block(_ n: Node, indent: String) -> String {
         switch n {
         case .map(let m, _):
@@ -187,7 +175,6 @@ extension HerdDoc {
         }
     }
 
-    /// What follows `key:` or `-`, newline included.
     private static func value(_ n: Node, indent: String) -> String {
         let inner = indent + "  "
         switch n {
@@ -211,7 +198,6 @@ extension HerdDoc {
         }
     }
 
-    /// Inside `state` any string can be a key, so those are quoted like the rest of the flow value.
     private static func yamlKey(_ s: String) -> String { isBare(s) ? s : quoted(s) }
 
     private static func isBare(_ s: String) -> Bool {
@@ -220,8 +206,6 @@ extension HerdDoc {
             && !["true", "false", "yes", "no", "on", "off", "null"].contains(s)
     }
 
-    /// Whether a `|-` block gives back exactly `s`: several lines, no trailing newline or blank last line, no leading
-    /// blank that would be taken for indentation, no leading tab and nothing that has to be escaped.
     private static func fitsBlock(_ s: String) -> Bool {
         let lines = s.split(separator: "\n", omittingEmptySubsequences: false)
         guard lines.count > 1, let first = lines.first, let last = lines.last else { return false }
@@ -230,9 +214,7 @@ extension HerdDoc {
             && s.unicodeScalars.allSatisfy { $0 == "\n" || $0 == "\t" || !needsEscape($0) }
     }
 
-    // MARK: JSON and quoted strings
 
-    /// Line breaks and non-printables a YAML reader would fold or refuse (more than JSON asks to escape).
     private static func needsEscape(_ u: Unicode.Scalar) -> Bool {
         switch u.value {
         case 0..<0x20, 0x7F...0x9F, 0x2028, 0x2029, 0xFEFF, 0xFFFE, 0xFFFF: true
@@ -240,7 +222,6 @@ extension HerdDoc {
         }
     }
 
-    /// A string literal that is valid JSON and a YAML double-quoted scalar.
     private static func quoted(_ s: String) -> String {
         var out = "\""
         for u in s.unicodeScalars {
@@ -257,7 +238,6 @@ extension HerdDoc {
         return out + "\""
     }
 
-    /// Indented JSON; the nodes YAML writes inline stay on one line.
     private static func flow(_ n: Node, indent: String) -> String {
         let inner = indent + "  "
         func wrap(_ open: String, _ items: [String], _ close: String) -> String {

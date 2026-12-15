@@ -2,8 +2,6 @@ import Foundation
 
 /// Per-terminal Rules.md (design 2026-12-11): the files live under `<CollieRoot>/rules/`, outside any repository and outside the
 /// sandbox's write profile (the whole Collie root is closed to a terminal). Layers: the paddock's (`paddocks/<id>.md`, the
-/// pasture's `pasture.md`), the repo's own optional `.collie/rules.md`, and the terminal's (`terminals/<id>.md`),
-/// followed by its initial context (`terminals/<id>.context.md`, from a herd).
 public struct RulesStore: Sendable {
     public let root: URL
     public init(collieRoot: URL) { root = collieRoot.appendingPathComponent("rules") }
@@ -57,7 +55,6 @@ public struct RulesComposer: Sendable {
         detailed(terminal: terminal, paddock: paddock, projectRoot: projectRoot, own: own, context: context, scrub: scrub).text
     }
 
-    /// `own` and `context` stand in for the terminal's two files (nil: they are read).
     public func detailed(terminal: TerminalRecord, paddock: UUID?, projectRoot: String?, own: String? = nil, context: String? = nil,
                          scrub: @Sendable (String) -> String = { $0 }) -> Result {
         func clean(_ s: String) -> String { scrub(s).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -79,7 +76,6 @@ public struct RulesComposer: Sendable {
             return parts.isEmpty ? nil : parts.joined(separator: "\n\n") + "\n"
         }
         var truncated = false
-        // whole lines off the end: the project's layer first, then (only if still over) the terminal's, the context last
         while let t = render(), t.utf8.count > Self.limit {
             truncated = true
             var excess = t.utf8.count - Self.limit   // drop at least that many bytes, then measure again (a header may go too)

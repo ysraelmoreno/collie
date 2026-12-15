@@ -4,8 +4,6 @@ import CollieProtocol
 
 /// `herd.apply`: all or nothing. Every step that succeeds goes into the journal; any failure undoes the journal
 /// backwards, removing only what this application created. Applied by a Shepherd it grants no new power: the
-/// herd's first Shepherd is the applier (any other is its sub-Shepherd), everything it creates is leashed to it,
-/// paddocks and panels follow their v1 rules.
 extension CommandRouter {
     // ponytail: the journal lives in memory; if the daemon dies mid-apply, what was created stays (README says so). A
     // journal on disk replayed at start-up if partial teams ever matter.
@@ -22,7 +20,6 @@ extension CommandRouter {
         let id = try need(r, "id"), applyName = try need(r, "name")
         try refuseFree(r)   // a herd's terminals are always sandboxed
         if let me = caller { try refuseFreeSummoner(me) }
-        // `{file}` read here, once: what `expect` is compared with is what the terminals get
         let chosen = str(r, "cwd") ?? str(r, "onPaddock").flatMap { try? findPaddock($0).path }
         let delivered = try await herdDelivered(id, source: str(r, "source"), cwd: chosen, caller: caller)
         let pt = delivered.herd
@@ -48,7 +45,7 @@ extension CommandRouter {
         case .string("false")?: wantsPaddock = false
         default: throw invalid("paddock deve ser true ou false")
         }
-        if wantsPaddock, caller?.summonedBy != nil {   // as `paddock.create`
+        if wantsPaddock, caller?.summonedBy != nil {
             throw ProtocolError(code: .notShepherd, message: tr("um sub-Pastor fica no cercado de quem o convocou: sem cercado novo (use --paddock false)",
                                                                 "a sub-Shepherd stays in its summoner's paddock: no paddock create (use --paddock false)"))
         }
@@ -69,10 +66,8 @@ extension CommandRouter {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else { throw invalid(tr("pasta \(cwd) não existe", "folder \(cwd) does not exist")) }
 
-        // the applying Shepherd plays the herd's first Shepherd: that terminal is not created
         let played = caller == nil ? nil : pt.terminals.first(where: \.isShepherd)?.key
         let made = pt.terminals.filter { $0.key != played }
-        // everything a Shepherd's apply creates it has summoned (the herd's other Shepherds are its sub-Shepherds): `summon`'s limits
         if let me = caller {
             if made.contains(where: \.isShepherd), summonDepth(of: me) + 1 > Self.subShepherdDepth {
                 throw invalid(tr("sub-Pastores vão só até a profundidade \(Self.subShepherdDepth) abaixo do Pastor do app ('\(me.name)' está na \(summonDepth(of: me)))",
@@ -152,10 +147,8 @@ extension CommandRouter {
             }
         }
 
-        // rules or context the launch would cut are refused here, before anything is made
         let secrets = await auth.secrets()
-        let pad = claimed == nil ? caller?.paddockId ?? onPaddock?.id : UUID()   // a new paddock has no rules of its own yet
-        // the project root the launch will give them: a new paddock's folder or repo, else as `runApply` resolves it on the paddock
+        let pad = claimed == nil ? caller?.paddockId ?? onPaddock?.id : UUID()
         let on = claimed == nil ? ws.paddocks.first { $0.id == pad } : nil
         let at = claimed == nil ? cwd : (folder ?? repo)!.path
         let project = try allowed.flatMap { a throws(ProtocolError) in
@@ -185,12 +178,11 @@ extension CommandRouter {
             let all = warnings + undo
             throw ProtocolError(code: e.code, message: e.message + (all.isEmpty ? "" : " (" + all.joined(separator: "; ") + ")"))
         }
-        if let played, let me = caller {   // only of a herd that was applied
+        if let played, let me = caller {
             warnings.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
                                "\(played) is \(me.name) itself: it got no rules, context or prompt"))
         }
 
-        // Cursor's copy at the session's start is cut (the context first), and with its memory off there is none
         let cursorOff = CollieSettings.load(config.paths.root).cursorMemoryMode == .off
         for (key, rec) in j.terminals where Self.agentName(rec) == "cursor" {
             guard let t = pt.terminals.first(where: { $0.key == key }), !pt.composedContext(t).isEmpty else { continue }
@@ -260,7 +252,7 @@ extension CommandRouter {
             rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
-            do { try rulesStore.write(pt.composedContext(t), to: rulesStore.contextFile(rec.id)) }   // "" writes nothing
+            do { try rulesStore.write(pt.composedContext(t), to: rulesStore.contextFile(rec.id)) }
             catch { throw ProtocolError(code: .internal, message: tr("o contexto de \(rec.name) não foi gravado: \(error.localizedDescription)", "the context of \(rec.name) was not written: \(error.localizedDescription)")) }
             _ = try await launch(rec)
             try await ensurePaddock(of: rec)
@@ -335,13 +327,12 @@ extension CommandRouter {
         // through the normal remove: the work registry closes their works as "removed"; one never launched has nothing to remove
         var stillRunning = false
         for (_, t) in j.terminals.reversed() where ws.terminals.contains(where: { $0.id == t.id }) {
-            for x in summonedTree(of: t.id) + [t] {   // what it summoned meanwhile goes first, as `dismiss`
+            for x in summonedTree(of: t.id) + [t] {
                 do { try await remove(x) } catch { stillRunning = true; warnings.append(tr("terminal \(x.name) não foi removido", "terminal \(x.name) was not removed")) }
             }
         }
         // ponytail: a design file is never deleted (panel.close keeps them too); the user is told it stays
         for name in j.designFiles { warnings.append(tr("arquivo de design \(name) mantido", "design file \(name) kept")) }
-        // a launch that failed left no record to remove, but its rules and context are on disk (as `summon` cleans up)
         for (_, t) in j.terminals where !ws.terminals.contains(where: { $0.id == t.id }) { rulesStore.removeTerminal(t.id) }
         guard let f = j.paddock else { return warnings }
         // a terminal that may still run in the worktree keeps it (ours that failed to go, or one opened there meanwhile)

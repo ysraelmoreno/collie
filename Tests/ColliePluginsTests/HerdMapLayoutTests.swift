@@ -15,7 +15,6 @@ import CollieCore
         for (i, a) in rects.enumerated() {
             for b in rects.dropFirst(i + 1) { #expect(a.intersection(b).isEmpty, "\(a) × \(b)") }
         }
-        // one scale for both axes: sizes and distances keep the proportions of the frames that are applied
         let frames = Dictionary(uniqueKeysWithValues: herd.withGridFrames.terminals.map { ($0.key, $0.frame!) })
         let origin = try #require(fit["t0"]), from = try #require(frames["t0"])
         let scale = origin.width / from.w

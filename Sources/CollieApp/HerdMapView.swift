@@ -3,14 +3,11 @@ import CollieCore
 import ColliePlugins
 import CollieTheme
 
-/// The herd as the canvas will have it: terminals, panels and leashes, placed by `HerdMapLayout`. Everything a herd says
-/// is shown verbatim (never as markdown): it may come from someone else's file.
 struct HerdMapView: View {
     let herd: Herd
     var selected: String? = nil
     var onSelect: ((String) -> Void)? = nil
 
-    /// Room around the nodes, also for a leash that dips under a row.
     private static let inset: CGFloat = 14
 
     var body: some View {
@@ -36,7 +33,7 @@ struct HerdMapView: View {
         Path { path in
             for pair in herd.leashes where pair.count == 2 {
                 guard let a = rects[pair[0]], let b = rects[pair[1]] else { continue }
-                if abs(a.midY - b.midY) < 1 {   // same row: under it, so it does not run behind the ones between
+                if abs(a.midY - b.midY) < 1 {
                     path.move(to: CGPoint(x: a.midX, y: a.maxY))
                     path.addQuadCurve(to: CGPoint(x: b.midX, y: b.maxY), control: CGPoint(x: (a.midX + b.midX) / 2, y: a.maxY + 2 * Self.inset))
                 } else {
@@ -63,7 +60,6 @@ struct HerdMapView: View {
         .background(shape.fill(panel ? Color.collieRaised : Color.collieSurface))
         .overlay(shape.strokeBorder(chosen || shepherd ? Color.collieAccent : Color.collieBorder, lineWidth: chosen ? 2 : 1))
         .contentShape(shape)
-        // without `onSelect` a node is only read, not a button
         return Group {
             if let onSelect {
                 Button { onSelect(key) } label: { face }.buttonStyle(.plain)

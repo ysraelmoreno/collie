@@ -71,7 +71,6 @@ private let doc = HerdDoc(
         #expect(Set(j.keys) == ["name", "summary", "paddock", "folder", "context", "terminals", "panels"])
     }
 
-    /// Text a `|-` block would change (or a YAML reader would refuse) is written as an escaped JSON literal.
     @Test(arguments: ["ends\n", " indented\nx", "\nx", "a\r\nb", "a\n\tb", "a\n  ", "a\u{2028}b\nc", "del\u{7F}", "q\"\\ é 🐑", "\u{20}\u{301}x\ny", "\u{20}\u{200D}x\ny"])
     func unsafeTextIsQuoted(_ text: String) throws {
         let d = HerdDoc(name: text)
@@ -81,7 +80,6 @@ private let doc = HerdDoc(
         #expect(j == ["name": text])
     }
 
-    /// Only nil is omitted: an empty string comes back empty, not nil.
     @Test func emptyOptionalStringsAreWritten() {
         let d = HerdDoc(name: "x", folder: "", terminals: [HerdDocTerminal(key: "a", preset: .custom, command: "", prompt: "")])
         #expect(d.yaml() == """

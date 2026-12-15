@@ -1,15 +1,10 @@
 import Foundation
-// CYaml is a target of Yams, not a declared product: it imports only because SwiftPM lets transitive modules through.
-// Review on every Yams upgrade (the version is pinned in Package.swift).
 import CYaml
 import Yams
 import CollieCore
 import CollieProtocol
 
-/// A herd as YAML or JSON (untrusted text) to a `HerdDoc`. Walks Yams' nodes rather than `Decodable`, so every error
-/// names its line and nothing unknown is dropped; every scalar is text unless its field says otherwise.
 enum HerdYAML {
-    /// Deeper than any herd: Yams composes (and hashes keys) recursively.
     static let maxDepth = 32
 
     static func parse(_ text: String) throws(ProtocolError) -> HerdDoc {
@@ -26,10 +21,7 @@ enum HerdYAML {
         return try document(root)
     }
 
-    // MARK: before composing
 
-    /// Over libyaml's events, so nothing is built yet: refuses anchors and aliases (an alias expands, exponentially when
-    /// nested), explicit tags, too deep a nesting and a second document.
     private static func scan(_ text: String) throws(ProtocolError) {
         let bytes = Array(text.utf8)
         let problem: (line: Int, what: String)? = bytes.withUnsafeBufferPointer { buffer in
@@ -68,14 +60,12 @@ enum HerdYAML {
         if let problem { throw bad(problem.line, problem.what) }
     }
 
-    // MARK: errors
 
     private static func bad(_ line: Int, _ what: String) -> ProtocolError {
         ProtocolError(code: .invalidArgs, message: HerdFormat.printable(tr("rebanho: linha \(line): \(what)", "herd: line \(line): \(what)")))
     }
     private static func bad(_ node: Node, _ what: String) -> ProtocolError { bad(node.mark?.line ?? 1, what) }
 
-    /// Yams' own description quotes the file; only the line and the problem are kept.
     private static func syntax(_ error: any Error) -> ProtocolError {
         switch error as? YamlError {
         case .duplicatedKeysInMapping(_, let context): bad(context.mark.line, tr("chave repetida", "duplicate key"))
@@ -89,12 +79,9 @@ enum HerdYAML {
         bad(node, tr("chave desconhecida '\(key.prefix(40))'", "unknown key '\(key.prefix(40))'"))
     }
 
-    // MARK: nodes
 
-    /// A key with nothing after it is the same as no key.
     private static func absent(_ n: Node) -> Bool { n.scalar.map { $0.style == .plain && $0.string.isEmpty } ?? false }
 
-    /// The pairs of a mapping in document order; keys are unique text (`1` and `"1"` are the same key).
     private static func pairs(_ n: Node) throws(ProtocolError) -> [(key: String, at: Node, value: Node)] {
         if absent(n) { return [] }
         guard let mapping = n.mapping else { throw bad(n, tr("esperava chaves e valores", "expected keys and values")) }
@@ -131,7 +118,6 @@ enum HerdYAML {
         return s.string == "true"
     }
 
-    /// A text, a `{file}`, or a list of both.
     private static func texts(_ n: Node) throws(ProtocolError) -> [HerdText] {
         if absent(n) { return [] }
         guard let sequence = n.sequence else { return [try piece(n)] }
@@ -145,13 +131,12 @@ enum HerdYAML {
         let p = try pairs(n)
         guard p.count == 1, p[0].key == "file" else { throw bad(n, tr("esperava um texto ou {file: caminho}", "expected a text or {file: path}")) }
         let path = try text(p[0].value)
-        guard HerdFormat.printable(path) == path else {   // the same `clean` as a command or a name
+        guard HerdFormat.printable(path) == path else {
             throw bad(p[0].value, tr("caminho de {file} com caracteres de controle ou invisíveis", "{file} path has control or invisible characters"))
         }
         return .file(path)
     }
 
-    // MARK: document
 
     private static func document(_ root: Node) throws(ProtocolError) -> HerdDoc {
         var doc = HerdDoc(name: ""), named = false
@@ -233,7 +218,6 @@ enum HerdYAML {
         return HerdFrame(x: x, y: y, w: w, h: h)
     }
 
-    /// A panel's `state` is free-form, so here the plain scalars have JSON's types.
     private static func json(_ node: Node) throws(ProtocolError) -> JSONValue {
         if let s = node.scalar {
             if s.style == .plain, ["", "~", "null"].contains(s.string) { return .null }

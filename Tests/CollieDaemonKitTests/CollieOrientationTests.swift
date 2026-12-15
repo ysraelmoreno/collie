@@ -175,7 +175,10 @@ import CollieProtocol
         let bad = "a\nb\"c", nl = String(repeating: "\n", count: 40)
         let plain = text(shepherd: true, peers: ["p"], panels: [("q", "design"), ("r", "browser")])
         let t = text(shepherd: true, peers: [bad, nl], panels: [(bad, "design"), (nl, "browser")])
-        #expect(t.split(separator: "\n", omittingEmptySubsequences: false).count == plain.split(separator: "\n", omittingEmptySubsequences: false).count)
+        func body(_ s: String) -> Int {
+            s.split(separator: "\n", omittingEmptySubsequences: false).filter { $0 != CollieOrientation.fieldsHint && $0 != CollieOrientation.runHint }.count
+        }
+        #expect(body(t) == body(plain))
         #expect(t.contains("\"a bc\""))
         for l in t.split(separator: "\n") where l.hasPrefix("- Design panel") { #expect(l.filter { $0 == "\"" }.count == 2) }
     }
@@ -421,7 +424,7 @@ import CollieProtocol
         let named = plain.replacingOccurrences(of: "- Loop:", with: "- Loop (owner: /collie:loop <request>):")
         // M2.4: the line ends with how to wait for a loop, and that outranks the command's name where both do not fit
         let wait = " Wait for a loop: collie work wait, not a terminal notice."
-        for (agent, line) in [("claude", named + wait), ("cursor", plain + wait)] {
+        for (agent, line) in [("claude", named + wait), ("cursor", named + wait)] {
             let t = CollieOrientation.text(terminal: "Ana", isShepherd: true, paddock: "P", peers: ["Bob"], panels: [], agent: agent)
             #expect(t.count <= 1500 && t.split(separator: "\n").contains(Substring(line)), "\(agent) \(t.count)\n\(t)")
         }
@@ -429,7 +432,7 @@ import CollieProtocol
         let both = CollieOrientation.text(terminal: "Ana", isShepherd: true, paddock: "F1", peers: [], panels: [("Home", "design")],
                                           paddockPanels: [("Draft", "design")])
         let loop = both.split(separator: "\n").first { $0.hasPrefix("- Loop") }.map(String.init) ?? ""
-        #expect(both.contains("use design panel \"Home\" first") && loop == plain, "\(both.count)\n\(both)")   // no room for the wait either
+        #expect(both.contains("use design panel \"Home\" first") && loop == plain + " " + CollieOrientation.loopWaitShort, "\(both.count)\n\(both)")
         let codex = CollieOrientation.text(terminal: "Ana", isShepherd: true, paddock: "P", peers: ["Bob"], panels: [], agent: "codex")
         // M3c.4/M5.1: with room to spare (no command name), the line also says per-task notices are off, before the wait
         #expect(codex.split(separator: "\n").contains(Substring(plain + " " + CollieOrientation.loopNotify + wait)) && !codex.contains("/collie:loop"), "\(codex)")

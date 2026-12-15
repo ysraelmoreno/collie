@@ -15,7 +15,7 @@ private actor Fake {
     private var arrived: CheckedContinuation<Void, Never>?
 
     func check(_ text: String, gives doc: HerdDoc) { docs[text] = doc }
-    func fail(_ command: String, _ message: String) { failures[command] = ProtocolError(code: .invalidArgs, message: message) }
+    func fail(_ command: String, _ message: String, code: ErrorCode = .invalidArgs) { failures[command] = ProtocolError(code: code, message: message) }
     func recover(_ command: String) { failures[command] = nil }
     /// The next call waits for `release`.
     func holdNext() { holding = true }
@@ -248,6 +248,32 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         }
         m.rename("terminal-1", to: String(repeating: "a", count: 24))
         #expect(m.error == nil && m.doc.terminals[0].key.count == 24)
+    }
+
+    /// "Substituir" is only for an id already saved (`herd.import`'s answer, in either language).
+    @Test func onlyANameClashOffersReplace() async {
+        let answers: [(String, ErrorCode, Bool)] = [
+            ("já existe um rebanho Time", .invalidArgs, true), ("a herd named Time already exists", .invalidArgs, true),
+            ("rebanho: linha 1: x", .invalidArgs, false), ("rebanho de fábrica não pode ser substituído", .invalidArgs, false),
+            ("já existe um rebanho Time", .internal, false),
+        ]
+        for (message, code, clash) in answers {
+            let (m, f) = make()
+            await f.fail("herd.import", message, code: code)
+            #expect(await m.save(replace: false) == false)
+            #expect(m.nameClash == clash, "\(message)")
+        }
+        let (m, f) = make()
+        await f.fail("herd.import", "já existe um rebanho Time")
+        _ = await m.save(replace: false)
+        m.addTerminal()   // the id may no longer be the same
+        #expect(!m.nameClash)
+        _ = await m.save(replace: false)
+        await m.textChanged("outro")
+        #expect(!m.nameClash)
+        _ = await m.save(replace: false)
+        await f.recover("herd.import")
+        #expect(await m.save(replace: true) && !m.nameClash)
     }
 
     /// A refused save (an id already saved) leaves "Substituir" available.

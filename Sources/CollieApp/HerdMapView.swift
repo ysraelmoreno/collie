@@ -50,20 +50,30 @@ struct HerdMapView: View {
     private func node(_ key: String, detail: String, shepherd: Bool, panel: Bool, _ r: CGRect) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8)
         let chosen = key == selected
-        return Button { onSelect?(key) } label: {
-            VStack(spacing: 1) {
-                Text(verbatim: key).font(.collieMono(11, .medium)).foregroundStyle(Color.collieText)
-                Text(verbatim: detail).font(.collieMono(10)).foregroundStyle(Color.collieMuted)
-                if shepherd { Text(tr("Pastor", "Shepherd")).font(.collieMono(10, .medium)).foregroundStyle(Color.collieAccent) }
-            }
-            .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 4)
-            .frame(width: r.width, height: r.height).clipped()
-            .background(shape.fill(panel ? Color.collieRaised : Color.collieSurface))
-            .overlay(shape.strokeBorder(chosen || shepherd ? Color.collieAccent : Color.collieBorder, lineWidth: chosen ? 2 : 1))
-            .contentShape(shape)
+        let linked = herd.leashes.compactMap { pair in
+            pair.count == 2 && pair.contains(key) ? pair.first { $0 != key } : nil
         }
-        .buttonStyle(.plain)
+        let face = VStack(spacing: 1) {
+            Text(verbatim: key).font(.collieMono(11, .medium)).foregroundStyle(Color.collieText)
+            Text(verbatim: detail).font(.collieMono(10)).foregroundStyle(Color.collieMuted)
+            if shepherd { Text(tr("Pastor", "Shepherd")).font(.collieMono(10, .medium)).foregroundStyle(Color.collieAccent) }
+        }
+        .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 4)
+        .frame(width: r.width, height: r.height).clipped()
+        .background(shape.fill(panel ? Color.collieRaised : Color.collieSurface))
+        .overlay(shape.strokeBorder(chosen || shepherd ? Color.collieAccent : Color.collieBorder, lineWidth: chosen ? 2 : 1))
+        .contentShape(shape)
+        // without `onSelect` a node is only read, not a button
+        return Group {
+            if let onSelect {
+                Button { onSelect(key) } label: { face }.buttonStyle(.plain)
+            } else {
+                face.accessibilityElement(children: .combine)
+            }
+        }
         .help(Text(verbatim: "\(key) · \(detail)"))
+        .accessibilityValue(Text(verbatim: linked.isEmpty ? tr("sem guias", "no leashes")
+            : tr("ligado a ", "connected to ") + linked.joined(separator: ", ")))
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .position(x: r.midX, y: r.midY)
     }

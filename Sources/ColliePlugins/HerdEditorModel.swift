@@ -14,6 +14,8 @@ import CollieProtocol
     @Published public private(set) var formLocked = false
     /// `herd.import` is in flight: nothing changes and no second one is sent.
     @Published public private(set) var saving = false
+    /// The last "Salvar" was refused only because a herd of this id is saved: "Substituir" can help.
+    @Published public private(set) var nameClash = false
     @Published public var selected: String?
 
     private let cwd: String
@@ -47,6 +49,7 @@ import CollieProtocol
         text = new.yaml()
         revision += 1
         checkFailed = false
+        nameClash = false
         warnings = []
         dropRefusedOfGoneItems()
         error = refused.values.first
@@ -145,6 +148,7 @@ import CollieProtocol
         text = new
         revision += 1
         checkFailed = false
+        nameClash = false
         unchecked = true
         formLocked = true
         guard !checking else { return }
@@ -185,6 +189,7 @@ import CollieProtocol
     public func save(replace: Bool) async -> Bool {
         guard !saving, !formLocked, refused.isEmpty else { return false }
         saving = true
+        nameClash = false
         defer { saving = false }
         var args: [String: JSONValue] = ["text": .string(text)]
         if replace { args["replace"] = .bool(true) }
@@ -194,8 +199,15 @@ import CollieProtocol
             return true
         } catch {
             self.error = error.message
+            nameClash = Self.isNameClash(error)
             return false
         }
+    }
+
+    /// What `herd.import` answers for a saved id (HerdCommands.swift), in either language: the daemon's may not be the app's.
+    private static func isNameClash(_ e: ProtocolError) -> Bool {
+        e.code == .invalidArgs && (e.message.hasPrefix("já existe um rebanho ")
+            || e.message.hasPrefix("a herd named ") && e.message.hasSuffix(" already exists"))
     }
 
     // MARK: comments

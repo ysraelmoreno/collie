@@ -117,7 +117,8 @@ leashes: [[pastor, backend]]
   valendo para o que crescer depois; o contexto é o último a ser cortado.)
 - Cursor: a cópia do `sessionStart` é cortada no que sobra dos 10.000 caracteres (pode sobrar perto de 3.000,
   depois da memória e do texto do Pastor). O `.mdc` leva tudo, mas o cursor-agent 2026.11 ignorou uma regra só
-  em `.mdc`. A conferência avisa quando passar de 3.000. Medir com a versão atual antes de fechar a fatia 2.
+  em `.mdc`. A conferência avisa quando passar de 3.000. A medição manual com a versão atual foi adiada: até lá, o
+  aviso é a única proteção.
 - Um Pastor que aplica um rebanho faz o papel do **primeiro** Pastor do arquivo (ordem do documento) e já está
   aberto: esse não recebe `rules`, `context` nem `prompt`, e o resultado avisa. Os outros Pastores são criados,
   com os mesmos limites do `summon --shepherd` (profundidade e quantidade). (Decisão minha.)
@@ -135,8 +136,8 @@ leashes: [[pastor, backend]]
 ## Interface
 
 - "Importar…" oferece arquivo (`.yaml`, `.yml`, `.json`, `.collieherd`) ou uma caixa para colar, com "Conferir".
-- Conferência, nesta ordem: comandos, prompts, **regras**, **contexto** (texto integral, com o caminho de origem),
-  avisos, terminais, painéis, guias, cercado. O botão continua preso a rolar até o fim.
+- Conferência: avisos, contexto do rebanho e um cartão por terminal (comando, prompt, **regras**, **contexto**, texto
+  integral, com o caminho de origem), depois painéis, guias e cercado. O botão continua preso a rolar até o fim.
 - "Exportar…" grava o formato novo, YAML ou JSON pela extensão, com textos longos em bloco e `{file}` mantidos.
   `.collieherd` deixa de ser gerado (versões antigas não leriam o contexto); continua sendo importado.
 - Desenho do modal: `docs/pages/herds-modal/index.html` — lista por origem (repo, salvos, fábrica), mapa dos

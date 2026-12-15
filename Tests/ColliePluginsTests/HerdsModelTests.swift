@@ -21,7 +21,16 @@ private actor Fake {
         case "herd.import":
             if a["replace"] == nil, case .string(let t)? = a["text"], t.contains("Apague tudo") { throw ProtocolError(code: .conflict, message: "já existe") }
             return .object(["id": .string("imp")])
-        case "herd.get": return try! JSONDecoder().decode(JSONValue.self, from: HerdFormat.encode(Herd.factory[2]))
+        case "herd.get":
+            let herd = try! JSONDecoder().decode(JSONValue.self, from: HerdFormat.encode(Herd.factory[2]))
+            guard a["id"] == .string("com-doc"), case .object(var o) = herd else { return herd }
+            var doc = HerdDoc(Herd.factory[2])
+            doc.context = [.file("docs/todos.md")]
+            doc.terminals[0].rules = [.inline("escrita"), .file("docs/regras.md")]
+            doc.terminals[0].context = [.file("docs/dele.md")]
+            o["doc"] = json(doc)
+            o["warnings"] = .array([.string("o arquivo tem comentários")])
+            return .object(o)
         default: return .object([:])
         }
     }
@@ -163,6 +172,20 @@ private func tempFile(_ data: Data) throws -> URL {
         #expect(await f.last("herd.apply")?["source"] == .string("repo"))
         await m.select("investigar-bug", cwd: "/tmp/repo")
         #expect(await f.last("herd.get")?["source"] == nil)
+    }
+
+    /// A saved or repo herd shows where each `{file}` came from and the daemon's notes, when `herd.get` sends them.
+    @Test func getCarriesOriginsAndWarnings() async throws {
+        let (m, _) = make()
+        let key = Herd.factory[2].terminals[0].key
+        await m.select("com-doc", source: "repo", cwd: "/tmp/repo")
+        let pv = try #require(m.preview)
+        #expect(pv.warnings == ["o arquivo tem comentários"])
+        #expect(pv.files(rulesOf: key) == ["docs/regras.md"])
+        #expect(pv.files(contextOf: key) == ["docs/dele.md"])
+        #expect(pv.files(contextOf: nil) == ["docs/todos.md"])
+        await m.select("investigar-bug")   // a daemon that sends neither
+        #expect(m.preview?.warnings == [] && m.preview?.files(contextOf: nil) == [])
     }
 
     @Test func pasteChecksBeforeSaving() async throws {

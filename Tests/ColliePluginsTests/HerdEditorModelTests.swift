@@ -68,6 +68,16 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(added(HerdDoc(name: "x", terminals: terminals("a")), selecting: "a") == [])
     }
 
+    /// What the canvas draft left out or kept (a `?token` URL) stays on screen until "Salvar".
+    @Test func draftWarningsOutliveEdits() async {
+        let f = Fake()
+        let m = HerdEditorModel(warnings: ["url com token"], cwd: "/tmp/p", call: { c, a throws(ProtocolError) in try await f.handle(c, a) })
+        m.addTerminal()
+        #expect(m.draftWarnings == ["url com token"] && m.warnings.isEmpty)
+        await m.textChanged("outro")
+        #expect(m.draftWarnings == ["url com token"] && m.warnings == ["aviso"])
+    }
+
     @Test func severalShepherds() {
         let (m, _) = make(HerdDoc(name: "x", terminals: terminals("a", "b")))
         m.setShepherd("a", true)

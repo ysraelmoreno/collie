@@ -16,6 +16,11 @@ struct HerdEditorView: View {
     @State private var name = ""
     /// "Editar pelo formulário" on a file with comments.
     @State private var dropComments = false
+    /// The file as the editor opened with it: closing over a change asks first.
+    @State private var initial: String?
+    @State private var discarding = false
+
+    private var dirty: Bool { initial.map { model.text != $0 || file != $0 } ?? false }
 
     private var formDisabled: Bool { model.formLocked || model.saving || (model.losesComments && !dropComments) }
     private var terminal: HerdDocTerminal? { model.doc.terminals.first { $0.key == model.selected } }
@@ -39,14 +44,20 @@ struct HerdEditorView: View {
             footer
         }
         .frame(width: 960, height: 660).background(Color.collieSurface)
-        .onAppear { file = model.text; name = model.selected ?? "" }
+        .onAppear { if initial == nil { initial = model.text }; file = model.text; name = model.selected ?? "" }
+        .interactiveDismissDisabled(dirty || model.saving)
+        .confirmationDialog(tr("Descartar o que foi editado?", "Discard what was edited?"), isPresented: $discarding) {
+            Button(tr("Descartar", "Discard"), role: .destructive) { onClose(false) }
+            Button(tr("Continuar editando", "Keep editing"), role: .cancel) {}
+        }
         .onChange(of: model.text) { _, new in if new != file { file = new } }
         // the task reads `file` when it runs, so an older keystroke can never overwrite a newer one
         .onChange(of: file) { _, _ in Task { await model.textChanged(file) } }
         .onChange(of: model.losesComments) { _, loses in if !loses { dropComments = false } }
         .onChange(of: model.selected) { old, new in
+            // first: the field leaves `old`, so no longer shows a name refused for it (even one equal to `new`)
+            if let old { model.rename(old, to: old) }
             guard new != name else { return }
-            if let old { model.rename(old, to: old) }   // its field no longer shows a refused name
             name = new ?? ""
         }
     }
@@ -59,6 +70,10 @@ struct HerdEditorView: View {
                 caption(tr("Rebanho", "Herd"))
                 TextField(tr("Nome do rebanho", "Herd name"), text: Binding(get: { model.doc.name }, set: { v in model.edit { $0.name = v } }))
                     .collieField().disabled(formDisabled)
+                TextField(tr("Descrição", "Description"), text: Binding(get: { model.doc.summary }, set: { v in model.edit { $0.summary = v } }))
+                    .collieField().disabled(formDisabled)
+                Toggle(tr("Pede cercado", "Asks for paddock"), isOn: Binding(get: { model.doc.wantsPaddock }, set: { v in model.edit { $0.wantsPaddock = v } }))
+                    .toggleStyle(.checkbox).font(.collieUI(13)).foregroundStyle(Color.collieText).disabled(formDisabled)
                 caption(tr("Terminais", "Terminals"))
                 ForEach(model.doc.terminals, id: \.key) { t in
                     row(t.key, t.isShepherd ? "\(t.preset.rawValue) · \(tr("Pastor", "Shepherd"))" : t.preset.rawValue)
@@ -133,8 +148,10 @@ struct HerdEditorView: View {
         .labelsHidden()
         if t.preset == .custom {
             caption(tr("Comando", "Command"))
-            TextField(tr("Comando", "Command"), text: Binding(get: { t.command ?? "" }, set: { v in editTerminal(t.key) { $0.command = v } }))
-                .collieField(mono: true)
+            HerdCodeText(text: Binding(get: { t.command ?? "" }, set: { v in
+                editTerminal(t.key) { $0.command = v.replacingOccurrences(of: "\n", with: " ") }
+            }), label: tr("Comando", "Command"), field: true, singleLine: true)
+                .boxed(height: 30).id("command-\(t.key)")
         }
         Toggle(tr("É Pastor (delega aos terminais ligados a ele)", "Is a Shepherd (delegates to the terminals leashed to it)"),
                isOn: Binding(get: { t.isShepherd }, set: { model.setShepherd(t.key, $0) }))
@@ -144,9 +161,11 @@ struct HerdEditorView: View {
         HerdTextsEditor(title: tr("Contexto (no que trabalha)", "Context (what it works on)"), items: t.context) { v in editTerminal(t.key) { $0.context = v } }
             .id("context-\(t.key)")
         caption(tr("Prompt inicial (opcional)", "Initial prompt (optional)"))
-        TextField(tr("Sem prompt, abre parado", "Without one, it opens idle"),
-                  text: Binding(get: { t.prompt ?? "" }, set: { v in editTerminal(t.key) { $0.prompt = v.isEmpty ? nil : v } }), axis: .vertical)
-            .lineLimit(1...6).collieField()
+        HerdCodeText(text: Binding(get: { t.prompt ?? "" }, set: { v in editTerminal(t.key) { $0.prompt = v.isEmpty ? nil : v } }),
+                     label: tr("Prompt inicial", "Initial prompt"), field: true)
+            .boxed(height: 72).id("prompt-\(t.key)")
+        Text(tr("Sem prompt, o terminal abre parado.", "Without a prompt, the terminal opens idle."))
+            .font(.collieUI(12)).foregroundStyle(Color.collieMuted)
     }
 
     /// Terminals leash to anything; a panel only to terminals.
@@ -179,8 +198,8 @@ struct HerdEditorView: View {
     private var fileColumn: some View {
         VStack(alignment: .leading, spacing: 6) {
             caption(tr("Arquivo (edite aqui também)", "File (edit here too)"))
-            HerdFileText(text: $file, editable: !model.saving)
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.collieBorder, lineWidth: 1))
+            HerdCodeText(text: $file, label: tr("Arquivo do rebanho", "Herd file"))
+                .boxed().disabled(model.saving)
             if let error = model.error {
                 Text(verbatim: error).font(.collieUI(12)).foregroundStyle(Color.collieDanger).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -200,7 +219,7 @@ struct HerdEditorView: View {
             Rectangle().fill(Color.collieBorder).frame(height: 1)
             HStack(spacing: 8) {
                 Spacer()
-                Button(tr("Cancelar", "Cancel")) { onClose(false) }.keyboardShortcut(.cancelAction).disabled(model.saving)
+                Button(tr("Cancelar", "Cancel")) { if dirty { discarding = true } else { onClose(false) } }.keyboardShortcut(.cancelAction).disabled(model.saving)
                 if model.idTaken {
                     Button(tr("Substituir", "Replace")) { save(replace: true) }.disabled(model.saving || model.formLocked)
                 }
@@ -213,9 +232,7 @@ struct HerdEditorView: View {
     }
 
     private func save(replace: Bool) {
-        Task {
-            if await model.save(replace: replace) { onClose(true) }
-        }
+        Task { if await model.save(replace: replace) { onClose(true) } }
     }
 
     private func caption(_ title: String) -> some View {
@@ -248,7 +265,7 @@ private struct HerdTextsEditor: View {
     }
 
     private func editor(at index: Int?) -> some View {
-        TextEditor(text: Binding(
+        HerdCodeText(text: Binding(
             get: { if let index, index < items.count, case .inline(let s) = items[index] { s } else { "" } },
             set: { v in
                 var new = items
@@ -256,21 +273,28 @@ private struct HerdTextsEditor: View {
                     if v.isEmpty { new.remove(at: index) } else { new[index] = .inline(v) }
                 } else if !v.isEmpty { new.append(.inline(v)) }
                 set(new)
-            }))
-            .font(.collieMono(12)).scrollContentBackground(.hidden).padding(6).frame(height: 64)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.collieSunken))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.collieBorder, lineWidth: 1))
-            .accessibilityLabel(title)
+            }), label: title, field: true)
+            .boxed(height: 64)
     }
 }
 
-/// Monospaced text view with every automatic substitution off (quotes, dashes, spelling), so YAML stays YAML.
+/// Monospaced text view with every automatic substitution off (quotes, dashes, spelling): what is typed is what is
+/// saved. `field`: Tab moves the focus (in the file it is typed). `singleLine`: Return does nothing.
 // ponytail: the theme editor has its own private copy; share one when either needs more.
-private struct HerdFileText: NSViewRepresentable {
+struct HerdCodeText: NSViewRepresentable {
     @Binding var text: String
-    let editable: Bool
+    let label: String
+    var field = false
+    var singleLine = false
 
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    /// The border around it; `height` nil: whatever is left.
+    func boxed(height: CGFloat? = nil) -> some View {
+        frame(height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.collieBorder, lineWidth: 1))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -292,18 +316,19 @@ private struct HerdFileText: NSViewRepresentable {
         tv.insertionPointColor = CollieColor.accent
         tv.backgroundColor = CollieColor.sunken
         tv.drawsBackground = true
-        tv.textContainerInset = NSSize(width: 8, height: 10)
+        tv.textContainerInset = NSSize(width: 6, height: 7)
         tv.string = text
         scroll.drawsBackground = true
         scroll.backgroundColor = CollieColor.sunken
-        scroll.setAccessibilityLabel(tr("Arquivo do rebanho", "Herd file"))
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.text = $text
+        context.coordinator.view = self
         guard let tv = scroll.documentView as? NSTextView else { return }
-        tv.isEditable = editable
+        tv.isEditable = context.environment.isEnabled
+        tv.alphaValue = context.environment.isEnabled ? 1 : 0.5
+        tv.setAccessibilityLabel(label)
         guard tv.string != text else { return }
         let at = min(tv.selectedRange().location, (text as NSString).length)
         tv.string = text
@@ -311,10 +336,19 @@ private struct HerdFileText: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        var view: HerdCodeText
+        init(_ view: HerdCodeText) { self.view = view }
         func textDidChange(_ notification: Notification) {
-            if let tv = notification.object as? NSTextView { text.wrappedValue = tv.string }
+            if let tv = notification.object as? NSTextView { view.text = tv.string }
+        }
+        func textView(_ tv: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.insertTab(_:)) where view.field: tv.window?.selectNextKeyView(tv)
+            case #selector(NSResponder.insertBacktab(_:)) where view.field: tv.window?.selectPreviousKeyView(tv)
+            case #selector(NSResponder.insertNewline(_:)) where view.singleLine: break
+            default: return false
+            }
+            return true
         }
     }
 }

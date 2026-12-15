@@ -261,6 +261,9 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         #expect(m.idTaken)
         m.edit { $0.name = "Outro" }
         #expect(!m.idTaken)
+        _ = await m.save(replace: false)
+        await m.textChanged("outro")
+        #expect(!m.idTaken)
     }
 
     /// A refused save (an id already saved) leaves "Substituir" available.

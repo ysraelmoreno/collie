@@ -848,7 +848,7 @@ final class OSAllocatedUnfairLockBox: @unchecked Sendable {
         let cursor = try AgentLaunch.launchSpec(for: cr, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", innerSandboxOff: true)
         #expect(cursor.arguments == ["-lc", "cursor-agent --sandbox disabled --trust" + plugin(cr) + " --model x"])
         let cx = try AgentLaunch.launchSpec(for: rec(.custom, "codex exec hi"), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", innerSandboxOff: true)
-        #expect(cx.arguments == ["-lc", #"codex -c 'sandbox_mode="danger-full-access"' exec hi"#])
+        #expect(cx.arguments == ["-lc", #"codex -c 'sandbox_mode="danger-full-access"' -c 'check_for_update_on_startup=false' exec hi"#])
         let or = rec(.custom, "cursor-agent --sandbox enabled")
         let own = try AgentLaunch.launchSpec(for: or, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", innerSandboxOff: true)
         #expect(own.arguments == ["-lc", "cursor-agent --trust" + plugin(or) + " --sandbox enabled"])   // the user's own choice

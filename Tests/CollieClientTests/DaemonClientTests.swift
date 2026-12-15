@@ -74,10 +74,10 @@ let colliedURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().del
         d.kill9()
         #expect(await poll(2) { if case .disconnected = c.state { true } else { false } })
         try await d.start()   // rotates admin.token; the client re-reads it
-        #expect(await poll(5) { c.state == .connected && c.terminals.map(\.id) == [a] && c.badges[a] == .stopped },
+        #expect(await poll(5) { c.state == .connected && c.terminals.map(\.id) == [a] && c.badges[a] != nil && c.badges[a] != .stopped },
                 "\(c.state) \(c.terminals) \(c.badges)")
-        try await c.restart("A")
-        #expect(await poll(3) { c.badges[a] != nil && c.badges[a] != .stopped }, "\(c.badges)")
+        try await c.kill("A")
+        #expect(await poll(3) { c.terminals.isEmpty }, "\(c.terminals)")
     }
 
     @Test func streamReattachesAfterOverflow() async throws {

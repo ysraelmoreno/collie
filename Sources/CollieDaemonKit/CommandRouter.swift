@@ -1262,7 +1262,7 @@ actor CommandRouter {
         let p: PTYProcess, sb: ScrollbackBuffer?
         do {
             let spec = try launchSpec(rec, token: token, user: user, resume: resume, pluginDirs: pluginDirs, pretool: await harnessPretoolPolicy(rec), net: net,
-                                  rules: await composedRules(rec), session: session)
+                                  rules: await composedRules(rec), session: session, orientation: await launchOrientation(rec))
             p = try await registry.spawn(rec, launch: spec, sandbox: sandboxed(rec) ? try prepareSandbox(rec) : nil)
             sb = await registry.scrollback(rec.id)
             if let sb { await asks.attach(rec, process: p, scrollback: sb) }
@@ -1398,7 +1398,7 @@ actor CommandRouter {
     /// `user` (from `agentEnv`) under Collie's keys.
     func launchSpec(_ rec: TerminalRecord, token: String, user: [String: String], resume: Bool = false, pluginDirs: [URL] = [],
                     pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), net: [String: String] = [:],
-                    rules: String? = nil, session: String? = nil) throws -> LaunchSpec {
+                    rules: String? = nil, session: String? = nil, orientation: String? = nil) throws -> LaunchSpec {
         let env = ProcessInfo.processInfo.environment
         var e: [String: String] = [
             "COLLIE_SOCKET": config.paths.socket.path, "COLLIE_TERMINAL_ID": rec.id.uuidString, "COLLIE_TOKEN": token,
@@ -1436,7 +1436,7 @@ actor CommandRouter {
         return try AgentLaunch.launchSpec(for: rec, env: e, hooksDir: hooksDir, collie: config.collieExecutable,
                                           shell: config.shell, codexMCP: env["COLLIE_CODEX_MCP"] == "1", innerSandboxOff: sandboxed(rec),
                                           resume: resume, filesDir: sandboxed(rec) ? SandboxLaunch.filesDir(rec.id, root: config.paths.root) : nil,
-                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec), pretool: pretool, rules: rules, session: session)
+                                          pluginDirs: pluginDirs, reviewerNoMcp: reviewerHooksBare(rec), pretool: pretool, rules: rules, session: session, orientation: orientation)
     }
 
     /// A file the daemon made for a sandboxed caller (an `outputFile` command's `path`, built-in or external) cloned into the terminal's readable

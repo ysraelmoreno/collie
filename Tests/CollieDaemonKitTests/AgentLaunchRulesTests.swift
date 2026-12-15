@@ -40,6 +40,26 @@ import CollieProtocol
         let s = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", rules: "line1\nline2")
         #expect(s.arguments[1].contains(#"-c 'developer_instructions="line1\nline2"'"#))
     }
+    @Test func codexOrientationGoesFirstThenTheRules() throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
+        let both = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", rules: "R", orientation: "ORI")
+        #expect(both.arguments[1].contains(#"-c 'developer_instructions="ORI\n\nR"'"#))
+        let only = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", orientation: "ORI")
+        #expect(only.arguments[1].contains(#"-c 'developer_instructions="ORI"'"#))
+        let none = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh")
+        #expect(!none.arguments[1].contains("developer_instructions"))
+    }
+    @Test func aCustomCodexCommandGetsTheOrientationToo() throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
+        let r = TerminalRecord(id: UUID(), name: "A", preset: .custom, command: "codex --model x", cwd: "/tmp", isShepherd: false)
+        let s = try AgentLaunch.launchSpec(for: r, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", orientation: "ORI")
+        #expect(s.arguments[1].contains(#"developer_instructions="ORI""#))
+    }
+    @Test func reviewerNeverGetsTheOrientation() throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", reviewerNoMcp: true, orientation: "ORI")
+        #expect(!s.arguments[1].contains("developer_instructions"))
+    }
     @Test func repoRulesAreReadFromTheMainCheckoutOfAWorktree() async throws {
         let main = try await makeRepo()
         let wt = main.deletingLastPathComponent().appendingPathComponent("wt-\(UUID().uuidString)")

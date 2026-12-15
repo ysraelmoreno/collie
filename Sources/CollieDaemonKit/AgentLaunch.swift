@@ -175,10 +175,11 @@ public enum AgentLaunch {
                                   codexMCP: Bool = false, innerSandboxOff: Bool = false, resume: Bool = false,
                                   filesDir: URL? = nil, pluginDirs: [URL] = [], reviewerNoMcp: Bool = false,
                                   pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(),
-                                  rules: String? = nil, session: String? = nil) throws -> LaunchSpec {
+                                  rules: String? = nil, session: String? = nil, orientation: String? = nil) throws -> LaunchSpec {
         // Rules.md: never to a loop reviewer (text the judged agent may have written); no text: no file left from a past launch
         let rules = reviewerNoMcp ? nil : rules.flatMap { $0.isEmpty ? nil : $0 }
         let rulesPath = rulesFile(rec.id, in: hooksDir)
+        let codexText = reviewerNoMcp ? nil : [orientation, rules].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         if let rules {
             try write(rules, rulesPath)
         } else { try? FileManager.default.removeItem(at: rulesPath) }
@@ -238,7 +239,7 @@ public enum AgentLaunch {
                 if let m = rec.model, !c.contains("--model") { flags += " --model " + quote(m) }
                 if let session { flags += " --resume " + quote(session) }
             }
-            if agent.name == "codex", let rules, !c.contains("developer_instructions") { flags += codexRules(rules) }
+            if agent.name == "codex", let codexText, !codexText.isEmpty, !c.contains("developer_instructions") { flags += codexRules(codexText) }
             if agent.name == "codex", let session { flags = " resume " + quote(session) + flags }   // the subcommand goes first
             return spec(["-lc", String(c[..<agent.end]) + flags + c[agent.end...]])
         }
@@ -252,7 +253,7 @@ public enum AgentLaunch {
                 o += ["mcp_servers.collie.command=" + literal(collie.path), "mcp_servers.collie.args=" + literal(["mcp"]),
                       "mcp_servers.collie.env_vars=" + literal(mcpEnv)]
             }
-            if let rules { o.append("developer_instructions=" + literal(rules)) }
+            if let codexText, !codexText.isEmpty { o.append("developer_instructions=" + literal(codexText)) }
             return spec(["-lc", "codex" + (session.map { " resume " + quote($0) } ?? "") + (innerSandboxOff ? " --sandbox danger-full-access" : "") + o.map { " -c " + quote($0) }.joined()])
         case .cursor:
             // fail fast (nothing created): `env` is the user's interactive env, so its PATH is the login shell's.

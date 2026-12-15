@@ -121,7 +121,7 @@ extension CommandRouter {
         for t in herd.terminals {
             let context = herd.composedContext(t)
             guard t.rules != nil || !context.isEmpty else { continue }
-            if t.preset == .shell || t.preset == .custom {
+            if !AgentLaunch.receivesRules(TerminalRecord(id: UUID(), name: t.key, preset: t.preset, command: t.command, cwd: cwd, isShepherd: false)) {
                 out.append(tr("'\(t.key)': shell e custom não recebem regras nem contexto", "'\(t.key)': shell and custom get no rules or context"))
             }
             if t.preset == .cursor, !context.isEmpty {

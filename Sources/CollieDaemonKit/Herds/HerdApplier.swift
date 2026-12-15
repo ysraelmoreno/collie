@@ -159,7 +159,7 @@ extension CommandRouter {
             let context = pt.composedContext(t)
             guard t.rules != nil || !context.isEmpty else { continue }
             let probe = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: cwd, isShepherd: t.isShepherd, paddockId: pad)
-            if RulesComposer(store: rulesStore).detailed(terminal: probe, paddock: pad, projectRoot: rulesRoot, own: t.rules ?? "", context: context,
+            if AgentLaunch.receivesRules(probe), RulesComposer(store: rulesStore).detailed(terminal: probe, paddock: pad, projectRoot: rulesRoot, own: t.rules ?? "", context: context,
                                                          scrub: { LotBoards.scrub($0, secrets: secrets) }).truncated {
                 throw invalid(tr("'\(t.key)': regras e contexto, com as regras do projeto, passam de \(RulesComposer.limit / 1024) KiB",
                                  "'\(t.key)': rules and context, with the project's rules, are over \(RulesComposer.limit / 1024) KiB"))

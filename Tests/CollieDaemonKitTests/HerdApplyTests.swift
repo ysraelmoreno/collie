@@ -589,13 +589,24 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
     }
 
     @Test func overTheCapCreatesNothing() async throws {
-        try await withDaemon { d, p in
+        let fx = try FakeAgents(); defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
             let half = String(repeating: "x", count: 8600)
-            try await importHerd(d, p, Herd(id: "big", name: "Big", terminals: [HerdTerminal(key: "a", preset: .shell, rules: half)], context: half))
+            try await importHerd(d, p, Herd(id: "big", name: "Big", terminals: [HerdTerminal(key: "a", preset: .claude, rules: half)], context: half))
             let before = try await state(d, p)
             let r = try await apply(d, p, ["id": .string("big"), "name": .string("x"), "cwd": .string("/tmp")])
             #expect(r.error?.code == .invalidArgs && r.error?.message.contains("passam de 16 KiB") == true, "\(r)")
             #expect(try await state(d, p) == before)
+        }
+    }
+
+    @Test func capSkipsTerminalsThatGetNoRules() async throws {
+        try await withDaemon { d, p in
+            let half = String(repeating: "x", count: 8600)
+            try await importHerd(d, p, Herd(id: "obs", name: "Obs", terminals: [HerdTerminal(key: "a", preset: .shell, rules: half)], context: half))
+            let r = try await apply(d, p, ["id": .string("obs"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.ok, "\(r)")
+            #expect(try await send(p, Request(id: "k", token: d.adminToken, command: "admin.kill", args: ["target": .string("x-a")])).ok)
         }
     }
 
@@ -607,10 +618,11 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         let repo = try await makeRepo()
         try FileManager.default.createDirectory(at: repo.appendingPathComponent(".collie"), withIntermediateDirectories: true)
         try String(repeating: "r\n", count: 8000).write(to: repo.appendingPathComponent(".collie/rules.md"), atomically: true, encoding: .utf8)
-        try await withDaemon { d, p in
+        let fx = try FakeAgents(); defer { fx.cleanup() }
+        try await withDaemon(configure: fx.configure) { d, p in
             #expect(try await send(p, Request(id: "f", token: d.adminToken, command: "paddock.create",
                                               args: ["name": .string("y"), "repo": .string(repo.path)]), timeoutSeconds: 60).ok)
-            try await importHerd(d, p, withContext("ctx", String(repeating: "c", count: 2000)))
+            try await importHerd(d, p, withContext("ctx", preset: .claude, String(repeating: "c", count: 2000)))
             let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp"), "onPaddock": .string("y")])
             #expect(r.error?.code == .invalidArgs && r.error?.message.contains("passam de 16 KiB") == true, "\(r)")
             #expect(try await state(d, p).terminals.isEmpty)

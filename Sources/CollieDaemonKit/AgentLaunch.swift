@@ -150,6 +150,12 @@ public enum AgentLaunch {
         return (rec.preset == .claude || rec.preset == .custom) && EssentialPaths.commandAgent(c)?.name == "claude"
     }
 
+    static func receivesRules(_ rec: TerminalRecord) -> Bool {
+        if isClaude(rec) { return true }
+        guard let c = rec.command else { return rec.preset == .codex || rec.preset == .cursor }
+        return ["codex", "cursor-agent"].contains(EssentialPaths.commandAgent(c)?.name ?? "")
+    }
+
     /// `env` is used verbatim as the child environment; hooks are wired by flag only (no global config touched).
     /// `codexMCP`: also give Codex the collie MCP server (opt-in, `COLLIE_CODEX_MCP=1` in the daemon env: its `env_vars` key is
     /// unverified against an installed codex, and an unknown key could stop Codex from launching).

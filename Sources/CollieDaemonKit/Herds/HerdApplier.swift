@@ -22,7 +22,9 @@ extension CommandRouter {
         let id = try need(r, "id"), applyName = try need(r, "name")
         try refuseFree(r)   // a herd's terminals are always sandboxed
         if let me = caller { try refuseFreeSummoner(me) }
-        guard let pt = await herds.get(id)?.following(ws.designFirst) else { throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist")) }
+        // `{file}` read here, once: what `expect` is compared with is what the terminals get
+        let chosen = str(r, "cwd") ?? str(r, "onPaddock").flatMap { try? findPaddock($0).path }
+        let pt = try await herdDelivered(id, cwd: chosen, caller: caller)
         // one application at a time per workspace: the next waits
         // ponytail: 100 ms polling; a continuation queue if many ever wait at once
         while applyingHerd { try await Task.sleep(for: .milliseconds(100)) }
@@ -156,7 +158,7 @@ extension CommandRouter {
         } ?? ProjectRoot.resolve(cwd: at, paddock: on, home: sandboxHomeDir)
         let rulesRoot = Self.rulesRepoRoot(project.path)
         for t in made {
-            let context = Self.herdContext(pt, t)
+            let context = pt.composedContext(t)
             guard t.rules != nil || !context.isEmpty else { continue }
             let probe = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: cwd, isShepherd: t.isShepherd, paddockId: pad)
             if RulesComposer(store: rulesStore).detailed(terminal: probe, paddock: pad, projectRoot: rulesRoot, own: t.rules ?? "", context: context,
@@ -186,7 +188,7 @@ extension CommandRouter {
         // Cursor's copy at the session's start is cut (the context first), and with its memory off there is none
         let cursorOff = CollieSettings.load(config.paths.root).cursorMemoryMode == .off
         for (key, rec) in j.terminals where Self.agentName(rec) == "cursor" {
-            guard let t = pt.terminals.first(where: { $0.key == key }), !Self.herdContext(pt, t).isEmpty else { continue }
+            guard let t = pt.terminals.first(where: { $0.key == key }), !pt.composedContext(t).isEmpty else { continue }
             var cut = cursorOff
             if !cut { cut = await composedRules(rec)?.count ?? 0 > 3000 }
             if cut { warnings.append(tr("o contexto pode não chegar ao \(rec.name) (Cursor)", "the context may not reach \(rec.name) (Cursor)")) }
@@ -253,7 +255,7 @@ extension CommandRouter {
             rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
-            do { try rulesStore.write(Self.herdContext(pt, t), to: rulesStore.contextFile(rec.id)) }   // "" writes nothing
+            do { try rulesStore.write(pt.composedContext(t), to: rulesStore.contextFile(rec.id)) }   // "" writes nothing
             catch { throw ProtocolError(code: .internal, message: tr("o contexto de \(rec.name) não foi gravado: \(error.localizedDescription)", "the context of \(rec.name) was not written: \(error.localizedDescription)")) }
             _ = try await launch(rec)
             try await ensurePaddock(of: rec)
@@ -316,11 +318,6 @@ extension CommandRouter {
             catch where error == AskCoordinator.awaitingApproval(rec.name) { throw atApproval(rec) }
             catch { throw ProtocolError(code: error.code, message: tr("terminal \(rec.name): papel não entregue: \(error.message)", "terminal \(rec.name): role not delivered: \(error.message)")) }
         }
-    }
-
-    /// What `t` is told it works on: the herd's context, then its own; "" when neither.
-    private static func herdContext(_ pt: Herd, _ t: HerdTerminal) -> String {
-        [pt.context, t.context].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     /// Backwards: panels, then terminals (their leashes go with them; every leash made has a created end), then the paddock,

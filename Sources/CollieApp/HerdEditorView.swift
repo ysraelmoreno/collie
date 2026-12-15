@@ -16,8 +16,6 @@ struct HerdEditorView: View {
     @State private var name = ""
     /// "Editar pelo formulário" on a file with comments.
     @State private var dropComments = false
-    /// The last "Salvar" was refused: offer to replace a saved herd of the same id.
-    @State private var refused = false
 
     private var formDisabled: Bool { model.formLocked || model.saving || (model.losesComments && !dropComments) }
     private var terminal: HerdDocTerminal? { model.doc.terminals.first { $0.key == model.selected } }
@@ -44,7 +42,7 @@ struct HerdEditorView: View {
         .onAppear { file = model.text; name = model.selected ?? "" }
         .onChange(of: model.text) { _, new in if new != file { file = new } }
         // the task reads `file` when it runs, so an older keystroke can never overwrite a newer one
-        .onChange(of: file) { _, _ in refused = false; Task { await model.textChanged(file) } }
+        .onChange(of: file) { _, _ in Task { await model.textChanged(file) } }
         .onChange(of: model.losesComments) { _, loses in if !loses { dropComments = false } }
         .onChange(of: model.selected) { old, new in
             guard new != name else { return }
@@ -203,7 +201,7 @@ struct HerdEditorView: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button(tr("Cancelar", "Cancel")) { onClose(false) }.keyboardShortcut(.cancelAction).disabled(model.saving)
-                if refused {
+                if model.idTaken {
                     Button(tr("Substituir", "Replace")) { save(replace: true) }.disabled(model.saving || model.formLocked)
                 }
                 // not the default action: Enter in a field never saves
@@ -216,7 +214,7 @@ struct HerdEditorView: View {
 
     private func save(replace: Bool) {
         Task {
-            if await model.save(replace: replace) { onClose(true) } else { refused = true }
+            if await model.save(replace: replace) { onClose(true) }
         }
     }
 

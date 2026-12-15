@@ -14,6 +14,8 @@ import CollieProtocol
     @Published public private(set) var formLocked = false
     /// `herd.import` is in flight: nothing changes and no second one is sent.
     @Published public private(set) var saving = false
+    /// The last "Salvar" found a saved herd of this id: the only refusal "Substituir" answers.
+    @Published public private(set) var idTaken = false
     @Published public var selected: String?
 
     private let cwd: String
@@ -33,7 +35,7 @@ import CollieProtocol
     }
 
     /// The file has YAML comments, which the next change in the form drops (`doc.yaml()` writes none).
-    public var losesComments: Bool { Self.hasComment(text) }
+    public var losesComments: Bool { HerdDoc.hasComment(text) }
 
     // MARK: form
 
@@ -45,6 +47,7 @@ import CollieProtocol
         guard new != doc else { return }
         doc = new
         text = new.yaml()
+        idTaken = false
         revision += 1
         checkFailed = false
         warnings = []
@@ -143,6 +146,7 @@ import CollieProtocol
     public func textChanged(_ new: String) async {
         guard !saving, new != text || checkFailed else { return }
         text = new
+        idTaken = false
         revision += 1
         checkFailed = false
         unchecked = true
@@ -185,6 +189,7 @@ import CollieProtocol
     public func save(replace: Bool) async -> Bool {
         guard !saving, !formLocked, refused.isEmpty else { return false }
         saving = true
+        idTaken = false
         defer { saving = false }
         var args: [String: JSONValue] = ["text": .string(text)]
         if replace { args["replace"] = .bool(true) }
@@ -194,49 +199,8 @@ import CollieProtocol
             return true
         } catch {
             self.error = error.message
+            idTaken = error.code == .conflict
             return false
         }
-    }
-
-    // MARK: comments
-
-    /// Whether a YAML (or JSON) text has a comment: a `#` at the start of a line or after a blank, outside quoted scalars
-    /// and `|`/`>` blocks. Yams is the daemon's alone, and it drops comments anyway.
-    private static func hasComment(_ text: String) -> Bool {
-        var quote: Character?
-        var blockIndent: Int?
-        for line in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
-            let indent = line.prefix { $0 == " " }.count
-            if let b = blockIndent {
-                if indent > b || indent == line.count { continue }
-                blockIndent = nil
-            }
-            var previous: Character?          // the last character that is not a blank
-            var blank = true                  // the line start, or the character before is a blank
-            var escaped = false
-            for c in line {
-                if let q = quote {
-                    if escaped { escaped = false }
-                    else if q == "\"", c == "\\" { escaped = true }
-                    else if c == q { quote = nil; previous = c }   // `''` closes and opens again
-                    blank = false
-                    continue
-                }
-                if c == " " || c == "\t" { blank = true; continue }
-                if c == "#", blank { return true }
-                if c == "\"" || c == "'", previous.map({ ":-[{,?'".contains($0) }) ?? true { quote = c }
-                else if c == "|" || c == ">", blank, previous == ":" || previous == "-" {
-                    // the block's lines are indented past its key (past the dash when it has none)
-                    var column = indent, rest = line.dropFirst(indent)
-                    while rest.hasPrefix("- "), let first = rest.dropFirst(2).first, first != "|", first != ">" {
-                        rest = rest.dropFirst(2); column += 2
-                    }
-                    blockIndent = column
-                }
-                previous = c
-                blank = false
-            }
-        }
-        return false
     }
 }

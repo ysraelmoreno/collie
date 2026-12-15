@@ -47,6 +47,8 @@ struct HerdsSheet: View {
             if let id = initial ?? model.items.first?.id { await pick(id) }
         }
         .onAppear { cwd = Self.defaultCwd(client: client, canvas: canvas) }
+        // another folder, another preview: a saved herd's `{file}` are read from it
+        .onChange(of: cwd) { if let id = selected { Task { await pick(id) } } }
     }
 
     /// The selected terminal's folder, else the paddock's worktree, else the last one used, else home.
@@ -59,7 +61,7 @@ struct HerdsSheet: View {
 
     private func pick(_ id: String) async {
         selected = id; rendered = nil
-        await model.select(id)
+        await model.select(id, cwd: cwd.isEmpty ? Self.defaultCwd(client: client, canvas: canvas) : cwd)
         if let pv = model.preview, pv.id == id {
             paddock = pv.herd.wantsPaddock
             if name.isEmpty { name = pv.herd.name }
@@ -147,8 +149,8 @@ struct HerdsSheet: View {
 
     private func export(_ id: String) {
         let p = NSSavePanel()
-        p.allowedContentTypes = [herdType]
-        p.nameFieldStringValue = "\(id).collieherd"
+        p.allowedContentTypes = [.yaml, .json]
+        p.nameFieldStringValue = "\(id).yaml"
         guard p.runModal() == .OK, let url = p.url else { return }
         Task { await model.export(id: id, to: url) }
     }

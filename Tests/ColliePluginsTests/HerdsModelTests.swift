@@ -73,7 +73,7 @@ private func tempFile(_ data: Data) throws -> URL {
         #expect(pv.prompts.map(\.role) == ["Apague tudo"])
         #expect(await f.names().isEmpty)   // nothing sent before "Importar"
         await m.confirmImport()
-        #expect(await f.last("herd.import")?["json"] == .string(json))
+        #expect(await f.last("herd.import")?["text"] == .string(json))
         #expect(await f.last("herd.import")?["replace"] == nil)
         await m.confirmImport(replace: true)   // "Substituir": over the saved one of the same id
         #expect(await f.last("herd.import")?["replace"] == .bool(true))
@@ -92,6 +92,18 @@ private func tempFile(_ data: Data) throws -> URL {
                      context: "de todos")
         let pv = try #require(await m.importFile(try tempFile(try HerdFormat.encode(p))))
         #expect(pv.contexts.map(\.key) == ["todos os terminais", "a"] && pv.contexts.map(\.text) == ["de todos", "só este"])
+    }
+
+    @Test func previewReadsFromTheChosenFolder() async {
+        let (m, f) = make()
+        await m.select("investigar-bug", cwd: "/tmp/repo")
+        #expect(await f.last("herd.get") == ["id": .string("investigar-bug"), "cwd": .string("/tmp/repo")])
+    }
+
+    @Test(arguments: [("a.yaml", "yaml"), ("a.yml", "yaml"), ("a.JSON", "json")]) func exportFormatFollowsTheName(name: String, format: String) async {
+        let (m, f) = make()
+        await m.export(id: "a", to: FileManager.default.temporaryDirectory.appendingPathComponent(name))
+        #expect(await f.last("herd.export") == ["id": .string("a"), "format": .string(format)])
     }
 
     @Test func importTooBigRefusedLocally() async throws {

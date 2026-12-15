@@ -29,15 +29,10 @@ extension CommandRouter {
         let caller = try await principal(r, peer: peer)   // nil = admin (the app)
         func invalid(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
         if let caller {
-            if ["herd.remove", "herd.import", "herd.export"].contains(r.command) {
+            if ["herd.remove", "herd.import", "herd.export", "herd.check"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
-        }
-        func herd() async throws -> Herd {
-            let id = try need(r, "id")
-            guard let p = await herds.get(id) else { throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist")) }
-            return p.following(ws.designFirst)
         }
         switch r.command {
         case "herd.list":
@@ -45,8 +40,9 @@ extension CommandRouter {
                 .object(["id": .string(p.id), "name": .string(p.name), "summary": .string(p.summary), "wantsPaddock": .bool(p.wantsPaddock),
                          "builtIn": .bool(p.builtIn), "terminals": .number(Double(p.terminals.count)), "panels": .number(Double(p.panels.count))])
             })
+        case "herd.check": return try await checkHerd(try need(r, "text"), cwd: try need(r, "cwd"))
         case "herd.get":
-            let p = try await herd()
+            let p = try await herdDelivered(try need(r, "id"), cwd: str(r, "cwd"), caller: caller)
             guard case .object(var o) = try isoJSON(p) else { throw invalid(tr("rebanho: não foi possível codificar", "herd: could not encode")) }
             o["builtIn"] = .bool(p.builtIn)
             return .object(o)
@@ -55,17 +51,19 @@ extension CommandRouter {
         case "herd.remove":
             try await herds.setAside(try need(r, "id"))
             return .object([:])
-        case "herd.import":
-            let raw = Data(try need(r, "json").utf8)
-            let p = try HerdFormat.decode(raw)   // size, format, keys, state, leashes: nothing is written when it fails
-            if !flag(r, "replace"), let old = await herds.get(p.id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
-            try await herds.put(p)
-            return .object(["id": .string(p.id), "preview": p.preview])
+        case "herd.import": return try await importHerd(try need(r, "text"), replace: flag(r, "replace"))
         case "herd.export":
-            let p = try await herd()
-            let data = try HerdFormat.encode(p)
-            _ = try HerdFormat.decode(data)   // what leaves passes what comes in
-            return .object(["json": .string(String(decoding: data, as: UTF8.self))])
+            let id = try need(r, "id"), format = str(r, "format") ?? "yaml"
+            guard ["yaml", "json"].contains(format) else { throw invalid(tr("format deve ser yaml ou json", "format must be yaml or json")) }
+            let doc: HerdDoc
+            switch await herds.saved(id) {
+            case .herd(let p): doc = HerdDoc(p.following(ws.designFirst))
+            case .doc(let d): doc = d   // `{file}` kept
+            case nil: throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist"))
+            }
+            let text = format == "json" ? doc.json() : doc.yaml()
+            _ = try HerdYAML.parse(text)   // what leaves passes what comes in
+            return .object(["text": .string(text)])
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
         }
     }
@@ -209,8 +207,10 @@ extension CommandRouter {
             pt.leashes.append([a, b])
         }
         try HerdFormat.validate(pt)
-        if !flag(r, "replace"), let old = await herds.get(id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
-        try await herds.put(pt)
-        return .object(["id": .string(id), "warnings": .array(warnings.map { .string($0) })])
+        let notes = JSONValue.array(warnings.map { .string($0) })
+        if flag(r, "draft") { return .object(["doc": try isoJSON(HerdDoc(pt)), "warnings": notes]) }   // the editor's start: nothing written
+        if !flag(r, "replace"), let old = await herds.doc(id) { throw invalid(tr("já existe um rebanho \(old.name)", "a herd named \(old.name) already exists")) }
+        try await herds.put(id: id, text: HerdDoc(pt).yaml())
+        return .object(["id": .string(id), "warnings": notes])
     }
 }

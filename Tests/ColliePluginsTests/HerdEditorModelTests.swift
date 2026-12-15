@@ -15,7 +15,7 @@ private actor Fake {
     private var arrived: CheckedContinuation<Void, Never>?
 
     func check(_ text: String, gives doc: HerdDoc) { docs[text] = doc }
-    func fail(_ command: String, _ message: String) { failures[command] = ProtocolError(code: .invalidArgs, message: message) }
+    func fail(_ command: String, _ message: String, _ code: ErrorCode = .invalidArgs) { failures[command] = ProtocolError(code: code, message: message) }
     func recover(_ command: String) { failures[command] = nil }
     /// The next call waits for `release`.
     func holdNext() { holding = true }
@@ -248,6 +248,19 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         }
         m.rename("terminal-1", to: String(repeating: "a", count: 24))
         #expect(m.error == nil && m.doc.terminals[0].key.count == 24)
+    }
+
+    /// "Substituir" is offered for an id already saved only, and not after the file moved on.
+    @Test func onlyATakenIdOffersToReplace() async {
+        let (m, f) = make()
+        await f.fail("herd.import", "inválido")
+        _ = await m.save(replace: false)
+        #expect(!m.idTaken)
+        await f.fail("herd.import", "já existe", .conflict)
+        _ = await m.save(replace: false)
+        #expect(m.idTaken)
+        m.edit { $0.name = "Outro" }
+        #expect(!m.idTaken)
     }
 
     /// A refused save (an id already saved) leaves "Substituir" available.

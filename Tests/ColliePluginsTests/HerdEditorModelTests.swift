@@ -16,6 +16,7 @@ private actor Fake {
 
     func check(_ text: String, gives doc: HerdDoc) { docs[text] = doc }
     func fail(_ command: String, _ message: String) { failures[command] = ProtocolError(code: .invalidArgs, message: message) }
+    func recover(_ command: String) { failures[command] = nil }
     /// The next call waits for `release`.
     func holdNext() { holding = true }
     /// Returns once a call is waiting.
@@ -166,6 +167,87 @@ private func terminals(_ keys: String..., shepherds: Set<String> = []) -> [HerdD
         await first.value
         #expect(await f.texts() == [.string("um"), .string("três")])
         #expect(m.doc.name == "três" && !m.formLocked)
+    }
+
+    @Test func savingHoldsTheEditor() async {
+        let (m, f) = make()
+        let (doc, text) = (m.doc, m.text)
+        await f.holdNext()
+        let first = Task { await m.save(replace: false) }
+        await f.waiting()
+        #expect(m.saving)
+        #expect(await m.save(replace: false) == false)   // a double click
+        m.addTerminal()
+        m.rename("terminal-1", to: "api")
+        await m.textChanged("outro")
+        #expect(m.doc == doc && m.text == text && m.error == nil)
+        await f.release()
+        #expect(await first.value)
+        #expect(!m.saving)
+        #expect(await f.names() == ["herd.import"])
+    }
+
+    @Test func losesCommentsUntilTheFormRewrites() async {
+        let (m, _) = make()
+        #expect(!m.losesComments)
+        for text in ["# topo\nname: x", "name: x # fim", "name: x\r\n  # recuado", "a: |- # no cabeçalho\n  t",
+                     "- k: |\n    t\n  j: 1 # irmã do bloco", "name: say \"hi\" # c", "a: 'it''s' # c"] {
+            await m.textChanged(text)
+            #expect(m.losesComments, "\(text)")
+        }
+        for text in ["name: \"a # b\"", "name: 'a # b'", "name: a#b", "rules: |-\n  # Título\n\n  # outro\nx: 1",
+                     "- |\n  # no bloco", "{\"name\":\"# x\"}", "a: \"linha\n  # ainda dentro\""] {
+            await m.textChanged(text)
+            #expect(!m.losesComments, "\(text)")
+        }
+        await m.textChanged("name: x # c")
+        m.addTerminal()
+        #expect(!m.losesComments)
+    }
+
+    @Test func failedCheckCanBeRetried() async {
+        let (m, f) = make()
+        await m.textChanged("um")
+        #expect(m.warnings == ["aviso"])
+        await f.fail("herd.check", "fora do ar")
+        await m.textChanged("dois")
+        #expect(m.error == "fora do ar" && m.warnings.isEmpty)
+        await f.recover("herd.check")
+        await m.textChanged("dois")
+        #expect(m.error == nil && !m.formLocked && m.doc.name == "dois" && m.warnings == ["aviso"])
+        await m.textChanged("dois")   // read already: no new call
+        #expect(await f.texts().count == 3)
+        m.addTerminal()
+        #expect(m.warnings.isEmpty)
+    }
+
+    /// The field still shows the refused name, so only that item's rename settles it.
+    @Test func refusedNameStaysUntilThatKeyIsRenamed() async {
+        let (m, f) = make(HerdDoc(name: "x", terminals: terminals("a", "b")))
+        m.rename("b", to: "a")
+        let message = m.error
+        m.setShepherd("a", true)
+        m.rename("a", to: "c")
+        #expect(message != nil && m.error == message)
+        #expect(await m.save(replace: false) == false)
+        m.rename("b", to: "d")
+        #expect(m.error == nil)
+        #expect(await m.save(replace: false))
+        m.rename("d", to: "c")
+        m.remove("d")   // gone with its field
+        #expect(m.error == nil)
+        #expect(await m.save(replace: false))
+        #expect(await f.names().count == 2)
+    }
+
+    @Test func renameRefusesKeysTheDaemonWould() {
+        let (m, _) = make()
+        for name in ["API", "a b", "ação", "a_b", String(repeating: "a", count: 25)] {
+            m.rename("terminal-1", to: name)
+            #expect(m.error != nil && m.doc.terminals[0].key == "terminal-1", "\(name)")
+        }
+        m.rename("terminal-1", to: String(repeating: "a", count: 24))
+        #expect(m.error == nil && m.doc.terminals[0].key.count == 24)
     }
 
     /// A refused save (an id already saved) leaves "Substituir" available.

@@ -34,6 +34,19 @@ import CollieCore
         #expect(Set(fit.keys) == ["a", "web"] && fit.values.allSatisfy(inside))
     }
 
+    @Test func aDocDrawsWithoutItsFiles() {
+        let frame = HerdFrame(x: 10, y: 20, w: 640, h: 400)
+        let doc = HerdDoc(name: "x", context: [.file("c.md")], terminals: [
+            HerdDocTerminal(key: "a", preset: .codex, isShepherd: true, rules: [.file("r.md")], frame: frame),
+            HerdDocTerminal(key: "b", preset: .custom, command: "make"),
+        ], panels: [HerdPanel(key: "w", pluginId: "browser")], leashes: [["a", "w"]])
+        let herd = doc.mapHerd
+        #expect(herd.terminals.map(\.key) == ["a", "b"] && herd.terminals.map(\.preset) == [.codex, .custom])
+        #expect(herd.terminals.map(\.isShepherd) == [true, false] && herd.terminals[0].frame == frame)
+        #expect(herd.panels == doc.panels && herd.leashes == doc.leashes)
+        #expect(Set(HerdMapLayout.fit(herd, in: size).keys) == ["a", "b", "w"])
+    }
+
     @Test func nothingToShow() {
         #expect(HerdMapLayout.fit(Herd(id: "x", name: "X", terminals: []), in: size).isEmpty)
         #expect(HerdMapLayout.fit(Herd.factory[0], in: .zero).isEmpty)

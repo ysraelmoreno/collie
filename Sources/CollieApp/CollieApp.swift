@@ -582,7 +582,8 @@ struct ContentView: View {
                 } else { Color.clear.onAppear { sheet = nil } }   // the paddock is gone
             case .herds(let p, let s):
                 HerdsSheet(model: herds, client: client, canvas: canvas, anchor: p ?? canvas.toCanvas(CGPoint(x: 40, y: 40)), initial: s)
-            case .saveHerd: SaveHerdSheet(model: herds, client: client, canvas: canvas)
+            case .saveHerd:
+                HerdsSheet(model: herds, client: client, canvas: canvas, anchor: canvas.toCanvas(CGPoint(x: 40, y: 40)), fromCanvas: true)
             case .onboarding: OnboardingSheet(client: client) { open in sheet = open ? .newTerminal(nil) : nil }
             }
         }

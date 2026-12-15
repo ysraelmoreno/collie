@@ -67,6 +67,33 @@ collie work run    # laço autônomo: um agente novo por tentativa, o check deci
 
 ⌘K abre a paleta de comandos; ⌘, abre as Preferências.
 
+## Rebanhos em YAML
+
+Um rebanho (time de terminais, painéis e guias) é um texto que dá para revisar e compartilhar:
+
+```yaml
+name: Feature checkout
+paddock: true                          # cria um cercado novo
+context: { file: docs/Context.md }     # todos os terminais
+terminals:
+  pastor: { agent: claude, shepherd: true }
+  backend:
+    agent: claude
+    rules:                             # como agir
+      - { file: .collie/rules/backend.md }
+      - Responda ao Pastor com os arquivos alterados.
+    context: |                         # no que trabalha
+      Mexa apenas em services/payments.
+    prompt: Leia o contrato da API e proponha o plano.
+leashes: [[pastor, backend]]
+```
+
+`{file}` lê um `.md` ou `.txt` de dentro do projeto. Sem `prompt`, o terminal abre parado.
+
+Os arquivos em `<projeto>/.collie/herds/*.{yaml,yml,json}` são os rebanhos **do repo**, lidos do projeto do cercado na
+tela. Em **Rebanhos** dá para colar, abrir, criar no editor e exportar. Nada é criado antes de você conferir a prévia
+inteira e clicar em "Aplicar", e um Pastor não aplica rebanhos do repo.
+
 ## Mais
 
 - Referência completa (sandbox, memória, painéis, backup): [docs/referencia.md](docs/referencia.md)

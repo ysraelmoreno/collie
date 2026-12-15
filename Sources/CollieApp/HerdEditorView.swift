@@ -70,6 +70,10 @@ struct HerdEditorView: View {
                 caption(tr("Rebanho", "Herd"))
                 TextField(tr("Nome do rebanho", "Herd name"), text: Binding(get: { model.doc.name }, set: { v in model.edit { $0.name = v } }))
                     .collieField().disabled(formDisabled)
+                TextField(tr("Descrição", "Description"), text: Binding(get: { model.doc.summary }, set: { v in model.edit { $0.summary = v } }))
+                    .collieField().disabled(formDisabled)
+                Toggle(tr("Pede cercado", "Asks for paddock"), isOn: Binding(get: { model.doc.wantsPaddock }, set: { v in model.edit { $0.wantsPaddock = v } }))
+                    .toggleStyle(.checkbox).font(.collieUI(13)).foregroundStyle(Color.collieText).disabled(formDisabled)
                 caption(tr("Terminais", "Terminals"))
                 ForEach(model.doc.terminals, id: \.key) { t in
                     row(t.key, t.isShepherd ? "\(t.preset.rawValue) · \(tr("Pastor", "Shepherd"))" : t.preset.rawValue)
@@ -277,7 +281,7 @@ private struct HerdTextsEditor: View {
 /// Monospaced text view with every automatic substitution off (quotes, dashes, spelling): what is typed is what is
 /// saved. `field`: Tab moves the focus (in the file it is typed). `singleLine`: Return does nothing.
 // ponytail: the theme editor has its own private copy; share one when either needs more.
-private struct HerdCodeText: NSViewRepresentable {
+struct HerdCodeText: NSViewRepresentable {
     @Binding var text: String
     let label: String
     var field = false

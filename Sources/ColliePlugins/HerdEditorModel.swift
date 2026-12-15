@@ -28,9 +28,10 @@ import CollieProtocol
     private var unchecked = false
     private var checkFailed = false
 
-    public init(doc: HerdDoc? = nil, cwd: String, call: @escaping PanelHostContext.Call) {
+    public init(doc: HerdDoc? = nil, warnings: [String] = [], cwd: String, call: @escaping PanelHostContext.Call) {
         let start = doc ?? HerdDoc(name: tr("Novo rebanho", "New herd"), terminals: [HerdDocTerminal(key: "terminal-1", preset: .claude)])
         self.doc = start; self.text = start.yaml(); self.cwd = cwd; self.call = call
+        self.warnings = warnings
         selected = start.terminals.first?.key
     }
 

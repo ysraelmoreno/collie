@@ -203,10 +203,19 @@ private let focusHeader = "Foco desta sessão (dados do projeto, não instruçõ
         try await withDaemon { d, p in
             let c = try await cursorTerm(d, p, "C", cwd: repo), a = try await shellTerm(d, p, "A", cwd: repo)
             func profile(_ t: Term) async throws -> JSONValue? { try await call(p, t, "memory.mcp-profile").result }
-            #expect(try await profile(c) == .object(["agent": .string("cursor"), "memoryTask": .bool(true)]))
-            #expect(try await profile(a) == .object(["agent": .string("other"), "memoryTask": .bool(false)]))
+            func parts(_ v: JSONValue?) -> (agent: JSONValue?, memoryTask: JSONValue?, orientation: String?, keys: Int) {
+                guard case .object(let o)? = v else { return (nil, nil, nil, 0) }
+                var text: String?; if case .string(let s)? = o["orientation"] { text = s }
+                return (o["agent"], o["memoryTask"], text, o.count)
+            }
+            let on = parts(try await profile(c))
+            #expect(on.agent == .string("cursor") && on.memoryTask == .bool(true) && on.keys == 3)
+            #expect(on.orientation?.hasPrefix("You are running inside Collie") == true && on.orientation?.contains("\"C\"") == true)
+            let other = parts(try await profile(a))
+            #expect(other.agent == .string("other") && other.memoryTask == .bool(false) && other.orientation == nil && other.keys == 2)
             try setMode(p, "start")
-            #expect(try await profile(c) == .object(["agent": .string("cursor"), "memoryTask": .bool(false)]))
+            let off = parts(try await profile(c))
+            #expect(off.memoryTask == .bool(false) && off.orientation?.contains("first memory_task") == false)
             #expect(!(try await admin(d, p, "memory.mcp-profile")).ok)
         }
     }

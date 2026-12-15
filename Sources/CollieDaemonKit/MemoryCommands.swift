@@ -332,7 +332,9 @@ extension CommandRouter {
             guard let me = caller else { throw ProtocolError(code: .unauthorized, message: "'memory.mcp-profile' is for terminals only") }
             let agent = Self.agentName(me)
             let on = ["cursor", "codex"].contains(agent) && CollieSettings.load(config.paths.root).cursorMemoryMode == .full
-            return .object(["agent": .string(agent), "memoryTask": .bool(on)])
+            var profile: [String: JSONValue] = ["agent": .string(agent), "memoryTask": .bool(on)]
+            if ["cursor", "codex"].contains(agent) { profile["orientation"] = .string(await orientationText(for: me, agent: agent, memoryTask: on)) }
+            return .object(profile)
 
         case "memory.task":
             // spec 2026-11-17 cursor memory §3: what a prompt would bring, pulled by an agent with no prompt hook (Cursor,

@@ -5,18 +5,21 @@ import CollieProtocol
 extension Herd {
     /// What applying it would create, for the confirmation: every terminal with its command and prompt, panels with state, leashes.
     var preview: JSONValue {
-        .object([
+        var out: [String: JSONValue] = [
             "terminals": .array(terminals.map { t in
                 var o: [String: JSONValue] = ["key": .string(t.key), "preset": .string(t.preset.rawValue), "isShepherd": .bool(t.isShepherd)]
                 if let c = t.command { o["command"] = .string(c) }
                 if let r = t.role { o["role"] = .string(r) }
                 if let r = t.rules { o["rules"] = .string(r) }
+                if let x = t.context { o["context"] = .string(x) }
                 return .object(o)
             }),
             "panels": .array(panels.map { .object(["key": .string($0.key), "pluginId": .string($0.pluginId), "state": .object($0.state)]) }),
             "leashes": .array(leashes.map { .array($0.map { .string($0) }) }),
             "wantsPaddock": .bool(wantsPaddock),
-        ])
+        ]
+        if let context { out["context"] = .string(context) }
+        return .object(out)
     }
 }
 
@@ -180,19 +183,21 @@ extension CommandRouter {
         }
         let roles = try object(r, "roles").reduce(into: [String: String]()) { if case .string(let s) = $1.value { $0[$1.key.lowercased()] = s } }
 
-        // each terminal's own Rules.md travels with it (the project's layers do not: they belong to the folder)
-        var rulesOf: [UUID: String] = [:]
-        for t in terms {
-            let text = rulesStore.read(rulesStore.terminalFile(t.id)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { rulesOf[t.id] = String(text.prefix(RulesComposer.limit)) }
+        // each terminal's own Rules.md and context travel with it (the project's layers do not: they belong to the folder)
+        func own(_ file: URL) -> String? {
+            let text = rulesStore.read(file).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : String(text.prefix(RulesComposer.limit))
         }
+        var rulesOf: [UUID: String] = [:], contextOf: [UUID: String] = [:]
+        for t in terms { rulesOf[t.id] = own(rulesStore.terminalFile(t.id)); contextOf[t.id] = own(rulesStore.contextFile(t.id)) }
         let rulesSecrets = await auth.secrets()
         var pt = Herd(id: id, name: name, summary: str(r, "summary") ?? "", wantsPaddock: flag(r, "wantsPaddock"),
                            terminals: try terms.map { t throws(ProtocolError) in
                                if t.preset == .custom, (t.command ?? "").isEmpty { throw invalid("terminal '\(t.name)': preset custom sem comando") }
                                return HerdTerminal(key: keyOf[t.id]!, preset: t.preset, command: t.preset == .custom ? t.command : nil,
                                                         role: roles[t.name.lowercased()], isShepherd: t.isShepherd, frame: frame(t.name)?.clamped(terminal: true),
-                                                        rules: rulesOf[t.id].map { LotBoards.scrub($0, secrets: rulesSecrets) })
+                                                        rules: rulesOf[t.id].map { LotBoards.scrub($0, secrets: rulesSecrets) },
+                                                        context: contextOf[t.id].map { LotBoards.scrub($0, secrets: rulesSecrets) })
                            },
                            panels: kept.map { p, state in
                                HerdPanel(key: keyOf[p.id]!, pluginId: p.pluginId, placement: .canvas, state: state, frame: frame(p.name)?.clamped(terminal: false))

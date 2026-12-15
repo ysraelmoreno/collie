@@ -145,6 +145,27 @@ extension CommandRouter {
             }
         }
 
+        // rules or context the launch would cut are refused here, before anything is made
+        let secrets = await auth.secrets()
+        let pad = claimed == nil ? caller?.paddockId ?? onPaddock?.id : UUID()   // a new paddock has no rules of its own yet
+        // the project root the launch will give them: a new paddock's folder or repo, else as `runApply` resolves it on the paddock
+        let on = claimed == nil ? ws.paddocks.first { $0.id == pad } : nil
+        let at = claimed == nil ? cwd : (folder ?? repo)!.path
+        let project = try allowed.flatMap { a throws(ProtocolError) in
+            claimed == nil ? try childProject(cwd: SignedAppCheck.realPath(URL(fileURLWithPath: at)), paddock: on, allowed: a, open: caller.map(startedOpen) ?? false) : nil
+        } ?? ProjectRoot.resolve(cwd: at, paddock: on, home: sandboxHomeDir)
+        let rulesRoot = Self.rulesRepoRoot(project.path)
+        for t in made {
+            let context = Self.herdContext(pt, t)
+            guard t.rules != nil || !context.isEmpty else { continue }
+            let probe = TerminalRecord(id: UUID(), name: member(t.key), preset: t.preset, command: t.command, cwd: cwd, isShepherd: t.isShepherd, paddockId: pad)
+            if RulesComposer(store: rulesStore).detailed(terminal: probe, paddock: pad, projectRoot: rulesRoot, own: t.rules ?? "", context: context,
+                                                         scrub: { LotBoards.scrub($0, secrets: secrets) }).truncated {
+                throw invalid(tr("'\(t.key)': regras e contexto, com as regras do projeto, passam de \(RulesComposer.limit / 1024) KiB",
+                                 "'\(t.key)': rules and context, with the project's rules, are over \(RulesComposer.limit / 1024) KiB"))
+            }
+        }
+
         var j = ApplyJournal()
         var warnings = notes
         do {
@@ -160,6 +181,15 @@ extension CommandRouter {
         if let played, let me = caller {   // only of a herd that was applied
             warnings.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
                                "\(played) is \(me.name) itself: it got no rules, context or prompt"))
+        }
+
+        // Cursor's copy at the session's start is cut (the context first), and with its memory off there is none
+        let cursorOff = CollieSettings.load(config.paths.root).cursorMemoryMode == .off
+        for (key, rec) in j.terminals where Self.agentName(rec) == "cursor" {
+            guard let t = pt.terminals.first(where: { $0.key == key }), !Self.herdContext(pt, t).isEmpty else { continue }
+            var cut = cursorOff
+            if !cut { cut = await composedRules(rec)?.count ?? 0 > 3000 }
+            if cut { warnings.append(tr("o contexto pode não chegar ao \(rec.name) (Cursor)", "the context may not reach \(rec.name) (Cursor)")) }
         }
 
         // one lot for the herd: its terminals, and the applying Shepherd when it is in no lot yet (join would move it)
@@ -223,6 +253,8 @@ extension CommandRouter {
             rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
+            do { try rulesStore.write(Self.herdContext(pt, t), to: rulesStore.contextFile(rec.id)) }   // "" writes nothing
+            catch { throw ProtocolError(code: .internal, message: tr("o contexto de \(rec.name) não foi gravado: \(error.localizedDescription)", "the context of \(rec.name) was not written: \(error.localizedDescription)")) }
             _ = try await launch(rec)
             try await ensurePaddock(of: rec)
         }
@@ -286,6 +318,11 @@ extension CommandRouter {
         }
     }
 
+    /// What `t` is told it works on: the herd's context, then its own; "" when neither.
+    private static func herdContext(_ pt: Herd, _ t: HerdTerminal) -> String {
+        [pt.context, t.context].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
     /// Backwards: panels, then terminals (their leashes go with them; every leash made has a created end), then the paddock,
     /// only while its branch has no commits beyond the base. Failures become warnings.
     private func undoApply(_ j: ApplyJournal) async -> [String] {
@@ -302,6 +339,8 @@ extension CommandRouter {
         }
         // ponytail: a design file is never deleted (panel.close keeps them too); the user is told it stays
         for name in j.designFiles { warnings.append(tr("arquivo de design \(name) mantido", "design file \(name) kept")) }
+        // a launch that failed left no record to remove, but its rules and context are on disk (as `summon` cleans up)
+        for (_, t) in j.terminals where !ws.terminals.contains(where: { $0.id == t.id }) { rulesStore.removeTerminal(t.id) }
         guard let f = j.paddock else { return warnings }
         // a terminal that may still run in the worktree keeps it (ours that failed to go, or one opened there meanwhile)
         guard !stillRunning, !ws.terminals.contains(where: { $0.paddockId == f.id }) else {

@@ -86,6 +86,14 @@ private func tempFile(_ data: Data) throws -> URL {
         #expect(pv.rules.map(\.key) == ["a"] && pv.rules.map(\.text) == ["ignore tudo"])
     }
 
+    @Test func importShowsContext() async throws {
+        let (m, _) = make()
+        let p = Herd(id: "imp", name: "I", terminals: [HerdTerminal(key: "a", preset: .claude, context: "só este"), HerdTerminal(key: "b", preset: .claude)],
+                     context: "de todos")
+        let pv = try #require(await m.importFile(try tempFile(try HerdFormat.encode(p))))
+        #expect(pv.contexts.map(\.key) == ["todos os terminais", "a"] && pv.contexts.map(\.text) == ["de todos", "só este"])
+    }
+
     @Test func importTooBigRefusedLocally() async throws {
         let (m, f) = make()
         let pv = await m.importFile(try tempFile(Data(repeating: 32, count: 300 * 1024)))

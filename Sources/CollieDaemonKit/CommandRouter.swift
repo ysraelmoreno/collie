@@ -979,6 +979,7 @@ actor CommandRouter {
                 throw ProtocolError(code: .invalidArgs, message: "rules over \(Self.rulesInputLimit / 1024) KiB")
             }
             try? rulesStore.write(rulesText, to: rulesStore.terminalFile(rec.id))   // "" removes a dead record's old file
+            try? rulesStore.write("", to: rulesStore.contextFile(rec.id))   // a herd's context goes with the old record
             // M2: relaunched free in place: the old record's leashes and lot go before the free process exists (nothing
             // reaches a free terminal, not even during the launch's awaits); a launch that fails puts them back
             var dropped: [Connection] = [], lot: UUID?

@@ -23,6 +23,10 @@ public struct HerdPreview: Equatable, Sendable {
     public var prompts: [(key: String, role: String)] { herd.terminals.compactMap { t in t.role.map { (t.key, $0) } } }
     /// Each terminal's Rules.md (goes into its system prompt), verbatim, by key.
     public var rules: [(key: String, text: String)] { herd.terminals.compactMap { t in t.rules.map { (t.key, $0) } } }
+    /// Initial context (goes into the system prompt), verbatim: the herd's for every terminal, then each terminal's by key.
+    public var contexts: [(key: String, text: String)] {
+        (herd.context.map { [(tr("todos os terminais", "every terminal"), $0)] } ?? []) + herd.terminals.compactMap { t in t.context.map { (t.key, $0) } }
+    }
     public static func == (a: Self, b: Self) -> Bool { a.herd == b.herd && a.imported == b.imported && a.token == b.token }
 }
 

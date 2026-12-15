@@ -110,6 +110,20 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
         }
     }
 
+    /// A terminal's initial context travels with it, like its rules.
+    @Test func saveKeepsContext() async throws {
+        try await withDaemon { d, p in
+            _ = try await admin(d, p, "admin.spawn", ["name": .string("api"), "preset": .string("shell"), "cwd": .string("/tmp")])
+            let snap = try await admin(d, p, "ui.snapshot")
+            let ws = try JSONDecoder().decode(WorkspaceSnapshot.self, from: JSONEncoder().encode(snap.result))
+            let store = RulesStore(collieRoot: p.root)
+            try store.write("O QUE FAZEMOS\n", to: store.contextFile(try #require(ws.terminals.first).id))
+            #expect(try await admin(d, p, "herd.save", ["name": .string("Com contexto"), "terminals": .string("api")]).ok)
+            let pt = try #require(await d.router.herds.get("com-contexto"))
+            #expect(pt.terminals.map(\.context) == ["O QUE FAZEMOS"])
+        }
+    }
+
     @Test func saveKeepsOnlyAllowedState() async throws {
         let fid = "file-id-123", link = "https://www.figma.com/design/SECRETLINK"
         try await withDaemon(configure: { c in

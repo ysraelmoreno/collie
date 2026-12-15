@@ -27,7 +27,23 @@ extension CommandRouter {
 
     /// The herd `id` as it is delivered: `{file}` read from the project of `cwd`. A Shepherd gets none that cites a file:
     /// its content may have changed since a person last looked, and the daemon reads for nobody outside their own sandbox.
-    func herdDelivered(_ id: String, cwd: String?, caller: TerminalRecord?) async throws -> Herd {
+    func herdDelivered(_ id: String, source: String?, cwd: String?, caller: TerminalRecord?) async throws -> Herd {
+        switch source {
+        case nil, "saved", "factory": break
+        case "repo":
+            // a colleague's text: only the app applies it, after showing it
+            if caller != nil {
+                throw ProtocolError(code: .unauthorized, message: tr("rebanho do repo '\(id)': só o app o lê e aplica", "repo herd '\(id)': only the app reads and applies it"))
+            }
+            guard cwd?.hasPrefix("/") == true else {
+                throw ProtocolError(code: .invalidArgs, message: tr("o rebanho do repo '\(id)' pede a pasta do projeto", "repo herd '\(id)' needs the project folder"))
+            }
+            guard let found = await repoHerds(cwd).first(where: { $0.id == id }) else {
+                throw ProtocolError(code: .notFound, message: tr("o projeto não tem o rebanho '\(id)'", "the project has no herd '\(id)'"))
+            }
+            return try await resolve(found.doc, id: id, cwd: cwd)
+        default: throw ProtocolError(code: .invalidArgs, message: tr("source deve ser factory, saved ou repo", "source must be factory, saved or repo"))
+        }
         switch await herds.saved(id) {
         case .herd(let p): return p.following(ws.designFirst).scrubbed(await auth.secrets())
         case .doc(let doc):
@@ -38,6 +54,15 @@ extension CommandRouter {
             return try await resolve(doc, id: id, cwd: cwd)
         case nil: throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist"))
         }
+    }
+
+    /// The herds in `.collie/herds` of the project of `cwd` (a paddock's worktree, not the main checkout).
+    func repoHerds(_ cwd: String?) async -> [(id: String, doc: HerdDoc)] {
+        guard let cwd, cwd.hasPrefix("/") else { return [] }
+        let found = await HerdStore.repo(root: ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir), home: sandboxHomeDir)
+        // ponytail: stderr only; the list has no place for a note
+        for w in found.warnings { FileHandle.standardError.write(Data("collied: \(w)\n".utf8)) }
+        return found.herds
     }
 
     /// Off the actor: it reads untrusted files of an untrusted project.

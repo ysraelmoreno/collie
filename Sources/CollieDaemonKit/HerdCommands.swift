@@ -48,9 +48,16 @@ extension CommandRouter {
             return .array(own + repo.map { item($0, "repo") })
         case "herd.check": return try await checkHerd(try need(r, "text"), cwd: try need(r, "cwd"))
         case "herd.get":
-            let p = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller).herd
+            let got = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller)
+            let p = got.herd
+            // a Shepherd's warnings look at its own folder, and its document has no secret either
+            let notes = await herdWarnings(p, text: got.text, cwd: caller?.cwd ?? str(r, "cwd") ?? "/")
+            var doc = got.doc
+            if caller != nil { doc = doc.scrubbed(await auth.secrets()) }
             guard case .object(var o) = try isoJSON(p) else { throw invalid(tr("rebanho: não foi possível codificar", "herd: could not encode")) }
             o["builtIn"] = .bool(p.builtIn)
+            o["doc"] = try isoJSON(doc)
+            o["warnings"] = .array(notes.map { .string($0) })
             return .object(o)
         case "herd.save": return try await saveHerd(r, caller: caller)
         case "herd.apply": return try await applyHerd(r, caller: caller)
@@ -64,7 +71,7 @@ extension CommandRouter {
             let doc: HerdDoc
             switch await herds.saved(id) {
             case .herd(let p): doc = HerdDoc(p.following(ws.designFirst))
-            case .doc(let d): doc = d   // `{file}` kept
+            case .doc(let d, _): doc = d   // `{file}` kept
             case nil: throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist"))
             }
             let text = format == "json" ? doc.json() : doc.yaml()

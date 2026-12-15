@@ -18,6 +18,23 @@ extension Herd {
     }
 }
 
+extension HerdDoc {
+    /// The inline texts without the known secrets (`{file}` stays a reference).
+    func scrubbed(_ secrets: Set<String>) -> HerdDoc {
+        func clean(_ parts: [HerdText]) -> [HerdText] {
+            parts.map { if case .inline(let s) = $0 { .inline(LotBoards.scrub(s, secrets: secrets)) } else { $0 } }
+        }
+        var d = self
+        d.context = clean(context)
+        for i in d.terminals.indices { d.terminals[i].rules = clean(terminals[i].rules); d.terminals[i].context = clean(terminals[i].context) }
+        return d
+    }
+}
+
+/// A herd as delivered, with where it came from. `needsPreview`: from the repo or citing files, so applying it asks
+/// for the `expect` of what was shown. `text`: the stored one, "" for a factory herd or a `.collieherd`.
+struct DeliveredHerd: Sendable { var herd: Herd, doc: HerdDoc, text: String = "", needsPreview = false }
+
 extension CommandRouter {
     /// A `format: 1` document (`.collieherd`), as opposed to the authored one.
     static func isFormat1(_ text: String) -> Bool {
@@ -27,8 +44,7 @@ extension CommandRouter {
 
     /// The herd `id` as it is delivered: `{file}` read from the project of `cwd`. A Shepherd gets none that cites a file:
     /// its content may have changed since a person last looked, and the daemon reads for nobody outside their own sandbox.
-    /// `needsPreview`: from the repo or citing files, so applying it asks for the `expect` of what was shown.
-    func herdDelivered(_ id: String, source: String?, cwd: String?, caller: TerminalRecord?) async throws -> (herd: Herd, needsPreview: Bool) {
+    func herdDelivered(_ id: String, source: String?, cwd: String?, caller: TerminalRecord?) async throws -> DeliveredHerd {
         switch source {
         case nil, "saved", "factory": break
         case "repo":
@@ -42,17 +58,19 @@ extension CommandRouter {
             guard let found = await repoHerds(repoRoot(cwd)).first(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: tr("o projeto não tem o rebanho '\(id)'", "the project has no herd '\(id)'"))
             }
-            return (try await resolve(found.doc, id: id, cwd: cwd), true)
+            return DeliveredHerd(herd: try await resolve(found.doc, id: id, cwd: cwd), doc: found.doc, text: found.text, needsPreview: true)
         default: throw ProtocolError(code: .invalidArgs, message: tr("source deve ser factory, saved ou repo", "source must be factory, saved or repo"))
         }
         switch await herds.saved(id) {
-        case .herd(let p): return (p.following(ws.designFirst).scrubbed(await auth.secrets()), false)
-        case .doc(let doc):
+        case .herd(let p):
+            let herd = p.following(ws.designFirst).scrubbed(await auth.secrets())
+            return DeliveredHerd(herd: herd, doc: HerdDoc(herd))
+        case .doc(let doc, let text):
             if doc.usesFiles, caller != nil {
                 throw ProtocolError(code: .unauthorized, message: tr("o rebanho '\(id)' cita arquivos ({file}): só o app o lê e aplica",
                                                                      "herd '\(id)' cites files ({file}): only the app reads and applies it"))
             }
-            return (try await resolve(doc, id: id, cwd: cwd), doc.usesFiles)
+            return DeliveredHerd(herd: try await resolve(doc, id: id, cwd: cwd), doc: doc, text: text, needsPreview: doc.usesFiles)
         case nil: throw ProtocolError(code: .notFound, message: tr("rebanho '\(id)' não existe", "herd '\(id)' does not exist"))
         }
     }
@@ -64,7 +82,7 @@ extension CommandRouter {
     }
 
     /// The herds in `.collie/herds` of the project at `root`.
-    func repoHerds(_ root: URL?) async -> [(id: String, doc: HerdDoc)] {
+    func repoHerds(_ root: URL?) async -> [HerdStore.RepoHerd] {
         guard let root else { return [] }
         let found = await HerdStore.repo(root: root, home: sandboxHomeDir)
         // ponytail: stderr only; the list has no place for a note
@@ -107,6 +125,12 @@ extension CommandRouter {
         }
         return .object(["doc": try isoJSON(doc), "herd": try isoJSON(herd), "digest": .string(HerdFormat.digest(herd)),
                         "warnings": .array(warnings.map { .string($0) })])
+    }
+
+    /// The warnings of `herd.check` for a stored herd, off the actor (they read the project's rules).
+    func herdWarnings(_ herd: Herd, text: String, cwd: String) async -> [String] {
+        let home = sandboxHomeDir, store = rulesStore
+        return await Task.detached { Self.herdWarnings(herd, text: text, cwd: cwd, home: home, store: store) }.value
     }
 
     private nonisolated static func herdWarnings(_ herd: Herd, text: String, cwd: String, home: URL, store: RulesStore) -> [String] {

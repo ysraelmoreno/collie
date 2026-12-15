@@ -24,8 +24,9 @@ extension CommandRouter {
         if let me = caller { try refuseFreeSummoner(me) }
         // `{file}` read here, once: what `expect` is compared with is what the terminals get
         let chosen = str(r, "cwd") ?? str(r, "onPaddock").flatMap { try? findPaddock($0).path }
-        let (pt, needsPreview) = try await herdDelivered(id, source: str(r, "source"), cwd: chosen, caller: caller)
-        if needsPreview, str(r, "expect") == nil {
+        let delivered = try await herdDelivered(id, source: str(r, "source"), cwd: chosen, caller: caller)
+        let pt = delivered.herd
+        if delivered.needsPreview, str(r, "expect") == nil {
             throw invalid(tr("um rebanho do repo ou com {file} só é aplicado depois da prévia (expect)",
                              "a repo herd or one with {file} is applied only after its preview (expect)"))
         }

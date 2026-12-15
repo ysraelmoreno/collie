@@ -14,8 +14,8 @@ import CollieProtocol
     @Published public private(set) var formLocked = false
     /// `herd.import` is in flight: nothing changes and no second one is sent.
     @Published public private(set) var saving = false
-    /// The last "Salvar" was refused only because a herd of this id is saved: "Substituir" can help.
-    @Published public private(set) var nameClash = false
+    /// The last "Salvar" found a saved herd of this id: the only refusal "Substituir" answers.
+    @Published public private(set) var idTaken = false
     @Published public var selected: String?
 
     private let cwd: String
@@ -35,7 +35,7 @@ import CollieProtocol
     }
 
     /// The file has YAML comments, which the next change in the form drops (`doc.yaml()` writes none).
-    public var losesComments: Bool { Self.hasComment(text) }
+    public var losesComments: Bool { HerdDoc.hasComment(text) }
 
     // MARK: form
 
@@ -47,9 +47,9 @@ import CollieProtocol
         guard new != doc else { return }
         doc = new
         text = new.yaml()
+        idTaken = false
         revision += 1
         checkFailed = false
-        nameClash = false
         warnings = []
         dropRefusedOfGoneItems()
         error = refused.values.first
@@ -146,9 +146,9 @@ import CollieProtocol
     public func textChanged(_ new: String) async {
         guard !saving, new != text || checkFailed else { return }
         text = new
+        idTaken = false
         revision += 1
         checkFailed = false
-        nameClash = false
         unchecked = true
         formLocked = true
         guard !checking else { return }
@@ -189,7 +189,7 @@ import CollieProtocol
     public func save(replace: Bool) async -> Bool {
         guard !saving, !formLocked, refused.isEmpty else { return false }
         saving = true
-        nameClash = false
+        idTaken = false
         defer { saving = false }
         var args: [String: JSONValue] = ["text": .string(text)]
         if replace { args["replace"] = .bool(true) }
@@ -199,15 +199,9 @@ import CollieProtocol
             return true
         } catch {
             self.error = error.message
-            nameClash = Self.isNameClash(error)
+            idTaken = error.code == .conflict
             return false
         }
-    }
-
-    /// What `herd.import` answers for a saved id (HerdCommands.swift), in either language: the daemon's may not be the app's.
-    private static func isNameClash(_ e: ProtocolError) -> Bool {
-        e.code == .invalidArgs && (e.message.hasPrefix("já existe um rebanho ")
-            || e.message.hasPrefix("a herd named ") && e.message.hasSuffix(" already exists"))
     }
 
     // MARK: comments

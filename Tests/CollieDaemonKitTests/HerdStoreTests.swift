@@ -190,7 +190,7 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
             let m = try await term(d, p, "M", shepherd: true), s = try await term(d, p, "S")
             try await d.router.herds.put(sample())
             for cmd in ["herd.import", "herd.remove", "herd.export"] {
-                let args: [String: JSONValue] = ["id": .string("mine"), "json": .string("{}")]
+                let args: [String: JSONValue] = ["id": .string("mine"), "text": .string("{}")]
                 #expect(try await asTerm(p, m, cmd, args).error?.code == .unauthorized, Comment(rawValue: cmd))
             }
             #expect(try await asTerm(p, s, "herd.list").error?.code == .notShepherd)
@@ -211,34 +211,126 @@ private func sample(_ id: String = "mine", name: String = "Minha") -> Herd {
             let docs = [big, try doc { $0["format"] = 2 }, try doc { $0["leashes"] = [["a", "zz"]] },
                         try doc { $0["terminals"] = [["key": "a", "preset": "custom", "command": "x\u{1b}[2Jy"]] }, "not json"]
             for j in docs {
-                let r = try await admin(d, p, "herd.import", ["json": .string(j)])
+                let r = try await admin(d, p, "herd.import", ["text": .string(j)])
                 #expect(!r.ok && r.error?.code == .invalidArgs, "\(r.error?.message ?? "ok")")
             }
             #expect(await d.router.herds.list() == before)
             #expect(await d.router.herds.get("novo") == nil)
             // an id already saved is not replaced unless asked
             let dup = try doc { $0["id"] = "mine" }
-            #expect(try await admin(d, p, "herd.import", ["json": .string(dup)]).error?.code == .invalidArgs)
+            #expect(try await admin(d, p, "herd.import", ["text": .string(dup)]).error?.code == .conflict)
             #expect(await d.router.herds.list() == before)
+        }
+    }
+
+    private let authored = """
+        # comentário do time
+        name: Feature checkout
+        summary: Pastor e backend
+        terminals:
+          pastor: {agent: shell, shepherd: true}
+          backend:
+            agent: shell
+            context: |
+              Só services/payments.
+        leashes: [[pastor, backend]]
+
+        """
+
+    private func yamlFiles(_ p: Paths) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: p.root.appendingPathComponent("herds").path)) ?? []).sorted()
+    }
+
+    /// The authored text is what is kept, byte for byte, and the herd is listed and read.
+    @Test func importKeepsTheSource() async throws {
+        try await withDaemon { d, p in
+            let r = try await admin(d, p, "herd.import", ["text": .string(authored)])
+            #expect(r.ok && obj(r)["id"] == .string("feature-checkout"), "\(r)")
+            #expect(try Data(contentsOf: p.root.appendingPathComponent("herds/feature-checkout.yaml")) == Data(authored.utf8))
+            #expect(ids(try await admin(d, p, "herd.list")).contains("feature-checkout"))
+            let got = obj(try await admin(d, p, "herd.get", ["id": .string("feature-checkout")]))
+            #expect(got["name"] == .string("Feature checkout"), "\(got)")
+            // the same id again: told apart from any other refusal, so the app can offer to replace
+            #expect(try await admin(d, p, "herd.import", ["text": .string(authored)]).error?.code == .conflict)
+            #expect(try await admin(d, p, "herd.import", ["text": .string("name: Investigar bug\n")]).error?.code == .invalidArgs)
+            #expect(try await admin(d, p, "herd.import", ["text": .string(authored), "replace": .bool(true)]).ok)
+            #expect(try await admin(d, p, "herd.remove", ["id": .string("feature-checkout")]).ok)
+            #expect(yamlFiles(p) == [".removed"])
+        }
+    }
+
+    @Test func checkWritesNothing() async throws {
+        try await withDaemon { d, p in
+            let r = try await admin(d, p, "herd.check", ["text": .string(authored), "cwd": .string("/tmp")])
+            let o = obj(r)
+            let herd = try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(o["herd"], "\(r)")))
+            let doc = try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(try #require(o["doc"])))
+            #expect(herd.id == "feature-checkout" && herd.terminals[1].context == "Só services/payments.\n")
+            #expect(doc.name == "Feature checkout" && o["digest"] == .string(HerdFormat.digest(herd)))
+            guard case .array(let w)? = o["warnings"] else { Issue.record("\(o)"); return }
+            #expect(w.contains { if case .string(let s) = $0 { s.contains("backend") && s.contains("não recebe") } else { false } }, "\(w)")
+            #expect(w.contains { if case .string(let s) = $0 { s.contains("comentários") } else { false } }, "\(w)")
+            #expect(yamlFiles(p).isEmpty)
+            let m = try await term(d, p, "M", shepherd: true)
+            #expect(try await asTerm(p, m, "herd.check", ["text": .string(authored), "cwd": .string("/tmp")]).error?.code == .unauthorized)
+        }
+    }
+
+    /// What the preview shows is what is delivered: a known secret written inline is gone from both.
+    @Test func checkShowsSecretsScrubbed() async throws {
+        try await withDaemon { d, p in
+            let m = try await term(d, p, "M", shepherd: true)
+            let text = "name: S\nterminals:\n  a: {agent: claude, context: \"token \(m.token)\"}\n"
+            let r = try await admin(d, p, "herd.check", ["text": .string(text), "cwd": .string("/tmp")])
+            let herd = try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(obj(r)["herd"], "\(r)")))
+            #expect(herd.terminals[0].context?.contains(m.token) == false)
+        }
+    }
+
+    @Test(arguments: ["yaml", "json"]) func exportRoundTrip(format: String) async throws {
+        try await withDaemon { d, p in
+            try await d.router.herds.put(sample(name: "Mine"))
+            func digest() async throws -> String {
+                let got = try await admin(d, p, "herd.get", ["id": .string("mine")])
+                return HerdFormat.digest(try JSONDecoder().decode(Herd.self, from: JSONEncoder().encode(try #require(got.result, "\(got)"))))
+            }
+            let before = try await digest()
+            let ex = try await admin(d, p, "herd.export", ["id": .string("mine"), "format": .string(format)])
+            guard case .string(let text)? = obj(ex)["text"] else { Issue.record("\(ex)"); return }
+            #expect(text.hasPrefix(format == "json" ? "{" : "name:"), "\(text)")
+            #expect(try await admin(d, p, "herd.import", ["text": .string(text), "replace": .bool(true)]).ok)
+            #expect(try await digest() == before)
+            #expect(yamlFiles(p).filter { $0.hasPrefix("mine.") } == ["mine.yaml"])
+        }
+    }
+
+    @Test func saveDraftWritesNothing() async throws {
+        try await withDaemon { d, p in
+            _ = try await admin(d, p, "admin.spawn", ["name": .string("api"), "preset": .string("shell"), "cwd": .string("/tmp")])
+            let r = try await admin(d, p, "herd.save", ["name": .string("Rascunho"), "terminals": .string("api"), "draft": .bool(true)])
+            let doc = try JSONDecoder().decode(HerdDoc.self, from: JSONEncoder().encode(try #require(obj(r)["doc"], "\(r)")))
+            #expect(doc.name == "Rascunho" && doc.terminals.map(\.key) == ["api"] && obj(r)["warnings"] == .array([]))
+            #expect(yamlFiles(p).isEmpty)
+            #expect(try await admin(d, p, "herd.save", ["name": .string("Rascunho"), "terminals": .string("api")]).ok)
+            #expect(yamlFiles(p) == ["rascunho.yaml"])
         }
     }
 
     @Test func exportImportRoundTrip() async throws {
         try await withDaemon { d, p in
-            let pt = sample()
+            let pt = sample(name: "Mine")   // the authored format takes the id from the name
             try await d.router.herds.put(pt)
             let ex = try await admin(d, p, "herd.export", ["id": .string("mine")])
-            guard case .string(let json)? = obj(ex)["json"] else { Issue.record("\(ex)"); return }
-            _ = try HerdFormat.decode(Data(json.utf8))
+            guard case .string(let json)? = obj(ex)["text"] else { Issue.record("\(ex)"); return }
             #expect(try await admin(d, p, "herd.remove", ["id": .string("mine")]).ok)
-            let im = try await admin(d, p, "herd.import", ["json": .string(json)])
+            let im = try await admin(d, p, "herd.import", ["text": .string(json)])
             #expect(im.ok && obj(im)["id"] == .string("mine"), "\(im)")
             #expect(await d.router.herds.get("mine") == pt)
             guard case .object(let prev)? = obj(im)["preview"], case .array(let ts)? = prev["terminals"] else { Issue.record("no preview"); return }
             #expect(ts.count == 2 && prev["wantsPaddock"] == .bool(false))
             // a factory one exports and re-imports as "factory cannot be replaced"
-            guard case .string(let f)? = obj(try await admin(d, p, "herd.export", ["id": .string("investigar-bug")]))["json"] else { return }
-            #expect(try await admin(d, p, "herd.import", ["json": .string(f), "replace": .bool(true)]).error?.code == .invalidArgs)
+            guard case .string(let f)? = obj(try await admin(d, p, "herd.export", ["id": .string("investigar-bug")]))["text"] else { return }
+            #expect(try await admin(d, p, "herd.import", ["text": .string(f), "replace": .bool(true)]).error?.code == .invalidArgs)
         }
     }
 }

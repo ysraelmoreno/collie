@@ -216,7 +216,7 @@ struct HerdEditorView: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button(tr("Cancelar", "Cancel")) { if dirty { discarding = true } else { onClose(false) } }.keyboardShortcut(.cancelAction).disabled(model.saving)
-                if model.nameClash {
+                if model.idTaken {
                     Button(tr("Substituir", "Replace")) { save(replace: true) }.disabled(model.saving || model.formLocked)
                 }
                 // not the default action: Enter in a field never saves

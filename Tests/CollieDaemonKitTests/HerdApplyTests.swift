@@ -609,6 +609,69 @@ private let fullstack = Herd.factory.first { $0.id == "feature-fullstack" }!
         }
     }
 
+    private func withContext(_ id: String, preset: Preset = .shell, _ context: String) -> Herd {
+        Herd(id: id, name: id, terminals: [HerdTerminal(key: "a", preset: preset, context: context)])
+    }
+
+    /// The cap counts the rules of the project the terminal will run in: the paddock's repo, not the cwd's.
+    @Test func capCountsThePaddocksProjectRules() async throws {
+        let repo = try await makeRepo()
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".collie"), withIntermediateDirectories: true)
+        try String(repeating: "r\n", count: 8000).write(to: repo.appendingPathComponent(".collie/rules.md"), atomically: true, encoding: .utf8)
+        try await withDaemon { d, p in
+            #expect(try await send(p, Request(id: "f", token: d.adminToken, command: "paddock.create",
+                                              args: ["name": .string("y"), "repo": .string(repo.path)]), timeoutSeconds: 60).ok)
+            try await importHerd(d, p, withContext("ctx", String(repeating: "c", count: 2000)))
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp"), "onPaddock": .string("y")])
+            #expect(r.error?.code == .invalidArgs && r.error?.message.contains("passam de 16 KiB") == true, "\(r)")
+            #expect(try await state(d, p).terminals.isEmpty)
+        }
+    }
+
+    /// A launch that fails leaves no rules or context behind for a terminal that never was.
+    @Test func failedLaunchLeavesNoRulesFiles() async throws {
+        try await withDaemon(configure: { $0.shell = "/nonexistent-collie-sh" }) { d, p in
+            try await importHerd(d, p, withContext("ctx", "GERAL"))
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(!r.ok, "\(r)")
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: p.root.appendingPathComponent("rules/terminals").path)) ?? []
+            #expect(left.isEmpty, "\(left)")
+        }
+    }
+
+    @Test func unwritableContextFailsTheApply() async throws {
+        try await withDaemon { d, p in
+            try await importHerd(d, p, withContext("ctx", "GERAL"))
+            try FileManager.default.createDirectory(at: p.root.appendingPathComponent("rules"), withIntermediateDirectories: true)
+            try Data().write(to: p.root.appendingPathComponent("rules/terminals"))   // a file where the folder goes
+            let r = try await apply(d, p, ["id": .string("ctx"), "name": .string("x"), "cwd": .string("/tmp")])
+            #expect(r.error?.message.contains("contexto de x-a não foi gravado") == true, "\(r)")
+            #expect(try await state(d, p).terminals.isEmpty)
+        }
+    }
+
+    /// Cursor gets the context cut first at the session's start, and none with its memory off: the apply says so.
+    @Test func cursorContextMayNotArrive() async throws {
+        let fx = try FakeAgents(); defer { fx.cleanup() }
+        try FileManager.default.copyItem(at: fx.claude, to: fx.dir.appendingPathComponent("bin/cursor-agent"))
+        let note = JSONValue.string("o contexto pode não chegar ao x-a (Cursor)")
+        try await withDaemon(configure: fx.configure) { d, p in
+            try await importHerd(d, p, withContext("curto", preset: .cursor, "curto"))
+            try await importHerd(d, p, withContext("longo", preset: .cursor, String(repeating: "c", count: 3100)))
+            func warnings(_ id: String) async throws -> [JSONValue] {
+                let r = try await apply(d, p, ["id": .string(id), "name": .string("x"), "cwd": .string("/tmp")])
+                guard case .object(let o)? = r.result, case .array(let w)? = o["warnings"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+                let x = try #require(try await state(d, p).terminals.first { $0.name == "x-a" })
+                #expect(try await send(p, Request(id: "k", token: d.adminToken, command: "admin.kill", args: ["target": .string(x.name)])).ok)
+                return w
+            }
+            #expect(try await !warnings("curto").contains(note))
+            #expect(try await warnings("longo").contains(note))
+            #expect(try await send(p, Request(id: "o", token: d.adminToken, command: "memory.cursor-mode", args: ["value": .string("off")])).ok)
+            #expect(try await warnings("curto").contains(note))
+        }
+    }
+
     @Test func savedPreviewCarriesContext() {
         let preview = Herd(id: "x", name: "X", terminals: [HerdTerminal(key: "a", preset: .shell, context: "MEU")], context: "GERAL").preview
         guard case .object(let o) = preview, case .array(let ts)? = o["terminals"], case .object(let t)? = ts.first else { Issue.record("\(preview)"); return }

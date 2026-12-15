@@ -148,7 +148,13 @@ extension CommandRouter {
         // rules or context the launch would cut are refused here, before anything is made
         let secrets = await auth.secrets()
         let pad = claimed == nil ? caller?.paddockId ?? onPaddock?.id : UUID()   // a new paddock has no rules of its own yet
-        let rulesRoot = Self.rulesRepoRoot(ProjectRoot.resolve(cwd: folder?.path ?? cwd, paddock: nil, home: sandboxHomeDir).path)
+        // the project root the launch will give them: a new paddock's folder or repo, else as `runApply` resolves it on the paddock
+        let on = claimed == nil ? ws.paddocks.first { $0.id == pad } : nil
+        let at = claimed == nil ? cwd : (folder ?? repo)!.path
+        let project = try allowed.flatMap { a throws(ProtocolError) in
+            claimed == nil ? try childProject(cwd: SignedAppCheck.realPath(URL(fileURLWithPath: at)), paddock: on, allowed: a, open: caller.map(startedOpen) ?? false) : nil
+        } ?? ProjectRoot.resolve(cwd: at, paddock: on, home: sandboxHomeDir)
+        let rulesRoot = Self.rulesRepoRoot(project.path)
         for t in made {
             let context = Self.herdContext(pt, t)
             guard t.rules != nil || !context.isEmpty else { continue }
@@ -175,6 +181,15 @@ extension CommandRouter {
         if let played, let me = caller {   // only of a herd that was applied
             warnings.append(tr("\(played) é o próprio \(me.name): não recebeu regras, contexto nem prompt",
                                "\(played) is \(me.name) itself: it got no rules, context or prompt"))
+        }
+
+        // Cursor's copy at the session's start is cut (the context first), and with its memory off there is none
+        let cursorOff = CollieSettings.load(config.paths.root).cursorMemoryMode == .off
+        for (key, rec) in j.terminals where Self.agentName(rec) == "cursor" {
+            guard let t = pt.terminals.first(where: { $0.key == key }), !Self.herdContext(pt, t).isEmpty else { continue }
+            var cut = cursorOff
+            if !cut { cut = await composedRules(rec)?.count ?? 0 > 3000 }
+            if cut { warnings.append(tr("o contexto pode não chegar ao \(rec.name) (Cursor)", "the context may not reach \(rec.name) (Cursor)")) }
         }
 
         // one lot for the herd: its terminals, and the applying Shepherd when it is in no lot yet (join would move it)
@@ -238,7 +253,8 @@ extension CommandRouter {
             rec.summonedBy = caller?.id   // like summon
             j.terminals.append((t.key, rec))   // before the launch: a launch that fails halfway is undone too
             if let rules = t.rules { try? rulesStore.write(rules, to: rulesStore.terminalFile(rec.id)) }
-            try? rulesStore.write(Self.herdContext(pt, t), to: rulesStore.contextFile(rec.id))   // "" writes nothing
+            do { try rulesStore.write(Self.herdContext(pt, t), to: rulesStore.contextFile(rec.id)) }   // "" writes nothing
+            catch { throw ProtocolError(code: .internal, message: tr("o contexto de \(rec.name) não foi gravado: \(error.localizedDescription)", "the context of \(rec.name) was not written: \(error.localizedDescription)")) }
             _ = try await launch(rec)
             try await ensurePaddock(of: rec)
         }
@@ -323,6 +339,8 @@ extension CommandRouter {
         }
         // ponytail: a design file is never deleted (panel.close keeps them too); the user is told it stays
         for name in j.designFiles { warnings.append(tr("arquivo de design \(name) mantido", "design file \(name) kept")) }
+        // a launch that failed left no record to remove, but its rules and context are on disk (as `summon` cleans up)
+        for (_, t) in j.terminals where !ws.terminals.contains(where: { $0.id == t.id }) { rulesStore.removeTerminal(t.id) }
         guard let f = j.paddock else { return warnings }
         // a terminal that may still run in the worktree keeps it (ours that failed to go, or one opened there meanwhile)
         guard !stillRunning, !ws.terminals.contains(where: { $0.paddockId == f.id }) else {

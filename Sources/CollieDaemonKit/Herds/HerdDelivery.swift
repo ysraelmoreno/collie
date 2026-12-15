@@ -39,7 +39,7 @@ extension CommandRouter {
             guard cwd?.hasPrefix("/") == true else {
                 throw ProtocolError(code: .invalidArgs, message: tr("o rebanho do repo '\(id)' pede a pasta do projeto", "repo herd '\(id)' needs the project folder"))
             }
-            guard let found = await repoHerds(cwd).first(where: { $0.id == id }) else {
+            guard let found = await repoHerds(repoRoot(cwd)).first(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: tr("o projeto não tem o rebanho '\(id)'", "the project has no herd '\(id)'"))
             }
             return (try await resolve(found.doc, id: id, cwd: cwd), true)
@@ -57,10 +57,16 @@ extension CommandRouter {
         }
     }
 
-    /// The herds in `.collie/herds` of the project of `cwd` (a paddock's worktree, not the main checkout).
-    func repoHerds(_ cwd: String?) async -> [(id: String, doc: HerdDoc)] {
-        guard let cwd, cwd.hasPrefix("/") else { return [] }
-        let found = await HerdStore.repo(root: ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir), home: sandboxHomeDir)
+    /// The project of the folder the app chose (a paddock's worktree, not the main checkout).
+    func repoRoot(_ cwd: String?) -> URL? {
+        guard let cwd, cwd.hasPrefix("/") else { return nil }
+        return ProjectRoot.resolve(cwd: cwd, paddock: nil, home: sandboxHomeDir)
+    }
+
+    /// The herds in `.collie/herds` of the project at `root`.
+    func repoHerds(_ root: URL?) async -> [(id: String, doc: HerdDoc)] {
+        guard let root else { return [] }
+        let found = await HerdStore.repo(root: root, home: sandboxHomeDir)
         // ponytail: stderr only; the list has no place for a note
         for w in found.warnings { FileHandle.standardError.write(Data("collied: \(w)\n".utf8)) }
         return found.herds

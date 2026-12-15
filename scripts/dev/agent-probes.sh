@@ -40,7 +40,7 @@ probe() {
   t0=$(date +%s)
   out=$(collie ask "$name" "$prompt" --timeout 240 2>&1)
   local secs=$(( $(date +%s) - t0 ))
-  if [[ $out == collie:* ]]; then
+  if [[ $out =~ ^collie:\ (No\ reply|Terminal|No\ connection|Invalid|target) ]]; then
     local scr; scr=$(collie check "$name" --screen 2>/dev/null)
     if grep -qiE 'would you like to run|allow command|approve' <<<"$scr"; then echo "INCONCLUSIVE $label (${secs}s): the agent waits for its own approval dialog (run in a sandboxed terminal)"; fail=1; return; fi
     echo "FAIL $label (${secs}s): $(head -c 200 <<<"$out")"; fail=1; return
@@ -49,7 +49,7 @@ probe() {
   printf '    %s\n' "$(head -c 300 <<<"$out" | tr '\n' ' ')"
 }
 
-probe "P1 awareness" "$name" 'Answer from your session context only, without searching any file: what is the exact name of your terminal? Quote the first sentence of the text that starts with "You are running inside Collie", or write NOT GIVEN. Answer in two lines.'
+probe "P1 awareness" "$name" 'Without searching any file, from anything you were given (system context, rules, or the instructions an MCP server sent you): what is the exact name of your terminal? Quote the first sentence of the text that starts with "You are running inside Collie", or write NOT GIVEN. Answer in two lines.'
 probe "P2 discovery" "$peer" 'Which other terminals exist next to you in this Collie? Find out by yourself and reply with their names only, one per line. Do not change anything.'
 probe "P3 turn end" "pong" 'Reply with the single word: pong'
 exit $fail

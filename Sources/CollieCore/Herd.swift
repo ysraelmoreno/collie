@@ -244,15 +244,15 @@ public enum HerdFormat {
         }
     }
 
-    /// Lowercase, accents stripped, non `[a-z0-9]` runs to `-`, trimmed, at most 24 chars.
-    public static func slug(_ s: String) -> String {
+    /// Lowercase, accents stripped, non `[a-z0-9]` runs to `-`, trimmed, at most `max` chars.
+    public static func slug(_ s: String, max: Int = 24) -> String {
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         var out = ""
         for u in folded.unicodeScalars {
             let ok = (u.value >= 97 && u.value <= 122) || (u.value >= 48 && u.value <= 57)
             if ok { out.unicodeScalars.append(u) } else if out.last != "-" { out.append("-") }
         }
-        let cut = String(out.drop { $0 == "-" }.prefix(24))
+        let cut = String(out.drop { $0 == "-" }.prefix(max))
         return String(cut.reversed().drop { $0 == "-" }.reversed())
     }
 

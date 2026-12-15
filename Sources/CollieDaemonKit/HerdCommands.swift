@@ -42,8 +42,8 @@ extension CommandRouter {
                          "terminals": .number(Double(p.terminals.count)), "panels": .number(Double(p.panels.count))])
             }
             // a Shepherd's project is its own, whatever it asks for
-            let folder = caller.map { me in me.paddockId.flatMap { id in ws.paddocks.first { $0.id == id }?.path } ?? me.cwd } ?? str(r, "cwd")
-            let repo = await repoHerds(folder).map { HerdStore.outline($0.doc, id: $0.id) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+            let root: URL? = if let me = caller { try await projectRoot(of: me) } else { repoRoot(str(r, "cwd")) }   // as `apply` bounds it
+            let repo = await repoHerds(root).map { HerdStore.outline($0.doc, id: $0.id) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
             let own = await herds.list().map { $0.following(ws.designFirst) }.map { item($0, $0.builtIn ? "factory" : "saved") }
             return .array(own + repo.map { item($0, "repo") })
         case "herd.check": return try await checkHerd(try need(r, "text"), cwd: try need(r, "cwd"))

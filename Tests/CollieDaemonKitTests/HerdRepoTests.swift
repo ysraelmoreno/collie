@@ -44,6 +44,50 @@ private let home = URL(fileURLWithPath: NSHomeDirectory())
         }
     }
 
+    /// Two files with one id would let a colleague's `time.json` stand where `time.yaml` was read: all are listed.
+    @Test func collidingIdsAreAllListed() async throws {
+        let long = String(repeating: "a", count: 30)
+        let dir = try repoDir(["time.json": "{\"name\": \"Json\", \"terminals\": {\"a\": {\"agent\": \"shell\"}}}", "Time!.yml": yaml("Yml"),
+                               "time.yaml": yaml("Yaml"), "time-2.yaml": yaml("Dois"), "\(long)-um.yaml": yaml("Um"), "\(long)-outro.yaml": yaml("Outro")])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let found = await HerdStore.repo(root: dir, home: home)
+        let byId = Dictionary(found.herds.map { ($0.id, $0.doc.name) }) { a, _ in a }
+        #expect(byId == ["time": "Yaml", "time-2": "Dois", "time-3": "Yml", "time-4": "Json", "\(long)-um": "Um", "\(long)-outro": "Outro"])
+        #expect(found.herds.count == 6 && found.warnings.isEmpty, "\(found.warnings)")
+    }
+
+    /// A paddock's worktree (`.git` is a file) is read, not the checkout it hangs from.
+    @Test func worktreeIsReadNotTheMainCheckout() async throws {
+        let dir = try repoDir(["principal.yaml": yaml("Principal")]); defer { try? FileManager.default.removeItem(at: dir) }
+        let fm = FileManager.default, tree = dir.appendingPathComponent(".collie/paddocks/wt")
+        try fm.createDirectory(at: tree.appendingPathComponent(".collie/herds"), withIntermediateDirectories: true)
+        try Data("gitdir: \(dir.path)/.git/worktrees/wt\n".utf8).write(to: tree.appendingPathComponent(".git"))
+        try Data(yaml("Da worktree").utf8).write(to: tree.appendingPathComponent(".collie/herds/worktree.yaml"))
+        try await withDaemon { d, p in
+            let r = try await admin(d, p, "herd.list", ["cwd": .string(tree.path)])
+            #expect(sources(r) == ["worktree:repo"], "\(r)")
+        }
+    }
+
+    /// A Shepherd lists the project it was given, as `apply` bounds it: a `.git` made later in a subfolder changes nothing.
+    @Test func shepherdListsItsOwnProject() async throws {
+        let dir = try repoDir(["time.yaml": yaml("Time")]); defer { try? FileManager.default.removeItem(at: dir) }
+        let fm = FileManager.default, sub = dir.appendingPathComponent("sub")
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try await withDaemon { d, p in
+            let spawned = try await admin(d, p, "admin.spawn", ["name": .string("M"), "preset": .string("shell"), "cwd": .string(sub.path), "shepherd": .bool(true)])
+            guard case .string(let id)? = obj(spawned)["id"] else { Issue.record("\(spawned)"); return }
+            let list = Request(id: "t", terminalId: id, token: try await tokenOf(d, id), command: "herd.list")
+            let before = try await send(p, list)
+            #expect(sources(before) == ["time:repo"], "\(before)")
+            try fm.createDirectory(at: sub.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            try fm.createDirectory(at: sub.appendingPathComponent(".collie/herds"), withIntermediateDirectories: true)
+            try Data(yaml("Plantado").utf8).write(to: sub.appendingPathComponent(".collie/herds/plantado.yaml"))
+            let after = try await send(p, list)
+            #expect(sources(after) == ["time:repo"], "\(after)")
+        }
+    }
+
     @Test func repoIdDoesNotReplaceSaved() async throws {
         let dir = try repoDir(["time.yaml": yaml("Do repo")]); defer { try? FileManager.default.removeItem(at: dir) }
         try await withDaemon { d, p in

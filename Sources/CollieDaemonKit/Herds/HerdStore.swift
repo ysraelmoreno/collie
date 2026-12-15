@@ -53,31 +53,41 @@ actor HerdStore {
     /// project, read with the guards of `{file}`. One that does not pass is left out, with a warning.
     static func repo(root: URL, home: URL) async -> (herds: [(id: String, doc: HerdDoc)], warnings: [String]) {
         let found = try? await UnixSocketClient.offPool { () -> (herds: [(id: String, doc: HerdDoc)], warnings: [String]) in
-            var herds: [(id: String, doc: HerdDoc)] = [], warnings: [String] = []
+            var read: [(base: String, doc: HerdDoc)] = [], warnings: [String] = []
             let dir = root.appendingPathComponent(".collie/herds")
             // a root that holds the home folder is no project; a folder linked outside is not listed at all
             guard !HerdResolver.holds(root, home), ProjectRoot.contains(dir.path, root: root) else { return ([], []) }
             let exts = ["yaml", "yml", "json"]
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
-                .filter { exts.contains(($0 as NSString).pathExtension.lowercased()) }.sorted()
+                .filter { exts.contains(($0 as NSString).pathExtension.lowercased()) }
+                // the .yaml first: of the files that share an id, it is the one that keeps it
+                .sorted { (exts.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 0, $0) < (exts.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 0, $1) }
             if names.count > repoMaxFiles {
                 warnings.append(tr(".collie/herds: só os primeiros \(repoMaxFiles) arquivos", ".collie/herds: only the first \(repoMaxFiles) files"))
             }
             for name in names.prefix(repoMaxFiles) {
-                let id = HerdFormat.slug((name as NSString).deletingPathExtension)
+                let base = HerdFormat.slug((name as NSString).deletingPathExtension, max: 64)
                 do {
                     let text = try HerdResolver.read(dir.appendingPathComponent(name).path, root: root, extensions: exts,
                                                      limit: HerdFormat.maxBytes, label: tr("rebanho do repo", "repo herd"))
                     let doc = try HerdYAML.parse(text)
-                    try HerdFormat.validate(outline(doc, id: id))
-                    guard !herds.contains(where: { $0.id == id }) else {
-                        warnings.append(HerdFormat.printable(tr("\(name): id '\(id)' repetido", "\(name): duplicate id '\(id)'")))
-                        continue
-                    }
-                    herds.append((id, doc))
+                    try HerdFormat.validate(outline(doc, id: base))
+                    read.append((base, doc))
                 } catch {
                     warnings.append(HerdFormat.printable("\(name): \((error as? ProtocolError)?.message ?? "\(error)")"))
                 }
+            }
+            // none is hidden: a repeated id gets -2, -3, never one another file is named after
+            let named = Set(read.map(\.base))
+            var used: Set<String> = [], herds: [(id: String, doc: HerdDoc)] = []
+            for (base, doc) in read {
+                var id = base, n = 1
+                while used.contains(id) || (n > 1 && named.contains(id)) {
+                    n += 1
+                    id = "\(base.prefix(64 - "-\(n)".count))-\(n)"
+                }
+                used.insert(id)
+                herds.append((id, doc))
             }
             return (herds, warnings)
         }

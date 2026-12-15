@@ -43,9 +43,12 @@ extension CommandRouter {
             }
             // a Shepherd's project is its own, whatever it asks for
             let root: URL? = if let me = caller { try await projectRoot(of: me) } else { repoRoot(str(r, "cwd")) }   // as `apply` bounds it
-            let repo = await repoHerds(root).map { HerdStore.outline($0.doc, id: $0.id) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+            let found = await repoHerds(root)
+            let repo = found.herds.map { HerdStore.outline($0.doc, id: $0.id) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
             let own = await herds.list().map { $0.following(ws.designFirst) }.map { item($0, $0.builtIn ? "factory" : "saved") }
-            return .array(own + repo.map { item($0, "repo") })
+            let items = JSONValue.array(own + repo.map { item($0, "repo") })
+            guard flag(r, "warnings") else { return items }
+            return .object(["items": items, "warnings": .array(found.warnings.map { .string($0) })])
         case "herd.check": return try await checkHerd(try need(r, "text"), cwd: try need(r, "cwd"))
         case "herd.get":
             let got = try await herdDelivered(try need(r, "id"), source: str(r, "source"), cwd: str(r, "cwd"), caller: caller)

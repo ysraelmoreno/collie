@@ -135,6 +135,13 @@ private func error(_ text: String) -> String? {
         #expect(try HerdYAML.parse("\u{FEFF}" + text.replacingOccurrences(of: "\n", with: "\r\n")) == doc)
     }
 
+    /// A path is shown in the preview and in messages: none hides what it names, even before a folder is chosen.
+    @Test(arguments: ["\\u202E", "\\u200B", "\\u001B", "\\n"])
+    func filePathWithHiddenCharactersIsRefused(_ hidden: String) {
+        #expect(error("name: x\ncontext: {file: \"a\(hidden)b.md\"}\n")?.contains("caminho") == true)
+        #expect(error("name: x\nterminals:\n  a: {agent: shell, rules: {file: \"a\(hidden)b.md\"}}\n")?.contains("caminho") == true)
+    }
+
     @Test func tooBig() {
         let m = error("name: x\nsummary: \"" + String(repeating: "a", count: 300 * 1024))   // unterminated: never read
         #expect(m?.contains("256 KiB") == true)

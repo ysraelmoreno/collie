@@ -55,7 +55,7 @@ extension CommandRouter {
             guard cwd?.hasPrefix("/") == true else {
                 throw ProtocolError(code: .invalidArgs, message: tr("o rebanho do repo '\(id)' pede a pasta do projeto", "repo herd '\(id)' needs the project folder"))
             }
-            guard let found = await repoHerds(repoRoot(cwd)).first(where: { $0.id == id }) else {
+            guard let found = await repoHerds(repoRoot(cwd)).herds.first(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: tr("o projeto não tem o rebanho '\(id)'", "the project has no herd '\(id)'"))
             }
             return DeliveredHerd(herd: try await resolve(found.doc, id: id, cwd: cwd), doc: found.doc, text: found.text, needsPreview: true)
@@ -82,12 +82,9 @@ extension CommandRouter {
     }
 
     /// The herds in `.collie/herds` of the project at `root`.
-    func repoHerds(_ root: URL?) async -> [HerdStore.RepoHerd] {
-        guard let root else { return [] }
-        let found = await HerdStore.repo(root: root, home: sandboxHomeDir)
-        // ponytail: stderr only; the list has no place for a note
-        for w in found.warnings { FileHandle.standardError.write(Data("collied: \(w)\n".utf8)) }
-        return found.herds
+    func repoHerds(_ root: URL?) async -> (herds: [HerdStore.RepoHerd], warnings: [String]) {
+        guard let root else { return ([], []) }
+        return await HerdStore.repo(root: root, home: sandboxHomeDir)
     }
 
     /// Off the actor: it reads untrusted files of an untrusted project.

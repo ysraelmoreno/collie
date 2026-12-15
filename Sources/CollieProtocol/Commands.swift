@@ -597,7 +597,9 @@ public enum Commands {
                     timeoutSeconds: 10, exposedToMCP: false),
         // Herds (saved team layouts): list/get/save for the app and Shepherds; remove/import/export are the app's.
         CommandSpec(name: "herd.list", summary: "List herds (factory, saved and the project's .collie/herds)",
-                    params: [ParamSpec("cwd", .string, help: "Project folder (the app only; a Shepherd lists its own)")], timeoutSeconds: 30, shepherdOnly: true),
+                    params: [ParamSpec("cwd", .string, help: "Project folder (the app only; a Shepherd lists its own)"),
+                             ParamSpec("warnings", .flag, help: "Return {items, warnings}: the project's files left out and why")],
+                    timeoutSeconds: 30, shepherdOnly: true),
         CommandSpec(name: "herd.get", summary: "Read one herd",
                     params: [ParamSpec("id", .string, positional: true, required: true, help: "Herd id"),
                              ParamSpec("cwd", .string, help: "Project folder its {file} are read from (the app only)"),

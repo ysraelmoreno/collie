@@ -144,7 +144,11 @@ enum HerdYAML {
         if let s = n.scalar { return .inline(s.string) }
         let p = try pairs(n)
         guard p.count == 1, p[0].key == "file" else { throw bad(n, tr("esperava um texto ou {file: caminho}", "expected a text or {file: path}")) }
-        return .file(try text(p[0].value))
+        let path = try text(p[0].value)
+        guard HerdFormat.printable(path) == path else {   // the same `clean` as a command or a name
+            throw bad(p[0].value, tr("caminho de {file} com caracteres de controle ou invisíveis", "{file} path has control or invisible characters"))
+        }
+        return .file(path)
     }
 
     // MARK: document

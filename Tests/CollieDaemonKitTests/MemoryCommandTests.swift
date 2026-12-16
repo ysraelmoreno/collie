@@ -53,6 +53,21 @@ private func commitAll(_ repo: URL) async throws {
         }
     }
 
+    @Test func searchReturnsFiveHitsByDefault() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let t = try await term(d, p, "T", cwd: repo)
+            for i in 1...7 {
+                _ = try await call(p, t, "memory.save", ["kind": "decision", "subject": "cache-\(i)", "title": "Cache rule \(i)",
+                                                         "body": "cache eviction detail \(i)"])
+            }
+            #expect(rows(try await call(p, t, "memory.search", ["query": "cache eviction"]).result).count == 5)
+            let seven = try await UnixSocketClient.send(Request(id: "m", terminalId: t.id, token: t.token, command: "memory.search",
+                                                                args: ["query": .string("cache eviction"), "limit": .number(7)]), to: p.socket, timeoutSeconds: 60)
+            #expect(rows(seven.result).count == 7)
+        }
+    }
+
     @Test func terminalSavesAndSearches() async throws {
         let repo = try await makeRepo()
         try await withDaemon { d, p in

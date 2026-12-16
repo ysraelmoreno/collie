@@ -218,6 +218,7 @@ enum MCPServer {
         do {
             let result = try await Client.call(command, sent)
             if adapted.kind == .askDetached, let note = CursorMCPPolicy.askNote(result: result) { return content(note, isError: false) }
+            if command == "memory.search", sent["full"] != .bool(true), let t = MemorySearchText.text(result) { return content(t, isError: false) }
             if case .object(let r) = result, case .string(let out)? = r["output"] {
                 return content(r["truncated"] == .bool(true) ? out + "\n[collie: output truncated]" : out, isError: false)
             }

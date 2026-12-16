@@ -1182,7 +1182,9 @@ public actor AskCoordinator {
     static let cursorWorking = "ctrl+c to stop"
     /// ponytail: "latest frame" = last 10 non-empty lines, since scrollback appends every repaint (spike REPORT §4).
     static func cursorIsWorking(_ sb: ScrollbackBuffer) -> Bool {
-        ApprovalTracker.lines(sb, 10).contains { $0.contains(cursorWorking) }
+        let lines = ApprovalTracker.lines(sb, 10)
+        guard let bar = lines.lastIndex(where: { $0.contains("→") }) else { return lines.last?.contains(cursorWorking) == true }
+        return lines[bar].contains(cursorWorking)
     }
 
     private func pollIdle(_ to: UUID, _ id: UUID) -> Bool {

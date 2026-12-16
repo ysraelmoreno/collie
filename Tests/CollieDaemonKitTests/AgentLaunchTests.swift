@@ -92,7 +92,7 @@ import CollieProtocol
     }
     @Test func codexSpecUsesNotifyOverride() throws {
         let s = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: tmp(), collie: collie, shell: "/bin/zsh")
-        #expect(s.arguments[1] == #"codex -c 'notify=["/opt/o rq/collie","hook","codex-notify"]'"#)   // MCP is opt-in
+        #expect(s.arguments[1] == #"codex -c 'notify=["/opt/o rq/collie","hook","codex-notify"]' -c 'check_for_update_on_startup=false'"#)   // MCP is opt-in
     }
     @Test func mcpConfigWritten() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
@@ -132,7 +132,7 @@ import CollieProtocol
     @Test func codexGetsMcpWithoutSecretsInArgv() throws {
         let s = try AgentLaunch.launchSpec(for: rec(.codex), env: ["COLLIE_TOKEN": "sekret-token"], hooksDir: tmp(), collie: collie, shell: "/bin/zsh",
                                            codexMCP: true)
-        #expect(s.arguments[1] == #"codex -c 'notify=["/opt/o rq/collie","hook","codex-notify"]'"#
+        #expect(s.arguments[1] == #"codex -c 'notify=["/opt/o rq/collie","hook","codex-notify"]' -c 'check_for_update_on_startup=false'"#
                 + #" -c 'mcp_servers.collie.command="/opt/o rq/collie"' -c 'mcp_servers.collie.args=["mcp"]'"#
                 + #" -c 'mcp_servers.collie.env_vars=["COLLIE_SOCKET","COLLIE_TERMINAL_ID","COLLIE_TOKEN","COLLIE_TERMINAL_NAME","COLLIE_WORKSPACE_ID","COLLIE_SHEPHERD"]'"#)
         #expect(!s.arguments[1].contains("sekret-token"))

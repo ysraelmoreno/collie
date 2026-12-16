@@ -90,6 +90,7 @@ enum HookCommands {
                                                        timeout: o.timeout, failClosed: o.failClosed, onError: { log("claude-pretool: \($0)") }).json(.pretool) { print(out) }
             return
         case "codex-notify":
+            if a.count > 1, HookPayload.codexIsTitleTurn(argJSON: a[1]) { return }
             source = "codex"
             message = a.count > 1 ? HookPayload.codexNotifyMessage(argJSON: a[1]) : nil
             session = a.count > 1 ? HookPayload.codexThreadId(argJSON: a[1]) : nil

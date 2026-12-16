@@ -241,18 +241,7 @@ extension CommandRouter {
                             .filter { MemoryService.visible($0, paddock: paddockName, lot: s.lotId) }.count
                     }
                 }
-                let orientation = CollieOrientation.text(
-                    terminal: me.name, isShepherd: me.isShepherd, paddock: paddockName,
-                    peers: ConnectionGraph.reachable(from: me.id, in: ws).map(\.name),
-                    panels: ConnectionGraph.reachablePanels(from: me.id, in: ws).map { ($0.name, $0.pluginId) },
-                    paddockPanels: ws.panels.filter { $0.paddockId != nil && $0.paddockId == me.paddockId }.map { ($0.name, $0.pluginId) },
-                    designFirst: ws.designFirst, lot: myLot.map { ($0.name, $0.goal) }, morePanels: !PluginRegistry.externalSpecs.isEmpty,
-                    agent: cursor ? "cursor" : "claude",
-                    sharedFolder: await sharedFolder(me),
-                    figcraftAvailable: { if case .installed = engineState() { true } else { false } }(), memoryTask: cursor && mode == .full, candidates: candidates,
-                    parent: me.isShepherd ? me.summonedBy.flatMap { up in ws.terminals.first { $0.id == up }?.name } : nil,
-                    field: me.field?.name, bay: me.bayId.flatMap { id in ws.bays.first { $0.id == id }?.name },
-                    net: me.net == true)
+                let orientation = await orientationText(for: me, agent: cursor ? "cursor" : "claude", memoryTask: cursor && mode == .full, candidates: candidates)
                 if cursor && mode == .off { text = orientation; return .object(["output": .string(text)]) }   // "Desligada": no memory block
                 // Cursor `full`: the time line (≤ 70 B) and the focus block, all under `cursorCap` with the orientation
                 let stamp = cursor && mode == .full ? tr("memória de \(Self.hourMinute.string(from: Date())); novidades e memória da tarefa: memory_task", "memory as of \(Self.hourMinute.string(from: Date())); news and the task's memory: memory_task") : ""
@@ -343,7 +332,9 @@ extension CommandRouter {
             guard let me = caller else { throw ProtocolError(code: .unauthorized, message: "'memory.mcp-profile' is for terminals only") }
             let agent = Self.agentName(me)
             let on = ["cursor", "codex"].contains(agent) && CollieSettings.load(config.paths.root).cursorMemoryMode == .full
-            return .object(["agent": .string(agent), "memoryTask": .bool(on)])
+            var profile: [String: JSONValue] = ["agent": .string(agent), "memoryTask": .bool(on)]
+            if ["cursor", "codex"].contains(agent) { profile["orientation"] = .string(await orientationText(for: me, agent: agent, memoryTask: on)) }
+            return .object(profile)
 
         case "memory.task":
             // spec 2026-11-17 cursor memory §3: what a prompt would bring, pulled by an agent with no prompt hook (Cursor,

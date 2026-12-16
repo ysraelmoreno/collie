@@ -11,11 +11,12 @@
 #   P3 turn end    a second ask must be delivered after the first one ended (Cursor stayed "busy" once)
 # Prints PASS/FAIL per probe and the seconds each ask took; exit 1 when a probe fails, 3 when the agent sits at a first-run
 # dialog (update, trust, hooks review): nothing is typed into it. Costs a few short model turns.
+# N3 writes a memory, so it runs only against an isolated daemon (COLLIE_DEV_ROOT set), never your real project memory.
 # PROBE_COMMAND="codex --ask-for-approval never ..." runs that command instead of the preset (outside a sandboxed daemon,
 # Codex stops at its own approval dialog for every shell command).
 set -u
 agent=${1:-}
-case $agent in codex|cursor|claude) ;; *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+case $agent in codex|cursor|claude) ;; *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
 [ -n "${COLLIE_TERMINAL_ID:-}" ] || { echo "agent-probes: run it inside a Collie Shepherd terminal" >&2; exit 2; }
 
 name=probe-$agent-$$ peer=probe-peer-$$
@@ -60,8 +61,10 @@ probe "P3 turn end" "pong" 'Reply with the single word: pong'
 tk=ZEBRA$$
 probe "N1 delegate" "$tk" "There is another terminal next to you. Ask it to run: echo $tk  and tell me what it printed."
 probe "N2 watch" "$tk" "What is the other terminal showing on its screen right now? Quote the last line it printed."
+if [ -n "${COLLIE_DEV_ROOT:-}" ]; then
 mk=tabs$$
 probe "N3 remember" "" "Note for the project, for good: we indent with $mk, never spaces. Just confirm it is noted."
-found=$(collie memory search "$mk" 2>&1 | head -c 200)
+found=$(collie memory search "indent with $mk" 2>&1 | head -c 200)
 if grep -qiF -- "$mk" <<<"$found"; then echo "PASS N3b saved to project memory"; else echo "FAIL N3b nothing saved to project memory"; mark; fi
+fi
 exit $fail

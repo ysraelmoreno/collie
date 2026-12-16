@@ -90,7 +90,7 @@ extension CommandRouter {
 
         case "memory.search":
             let query = try need(r, "query")
-            let limit = Int(try num(r, "limit", max: 50) ?? 10), inactive = flag(r, "inactive")
+            let limit = Int(try num(r, "limit", max: 50) ?? 5), inactive = flag(r, "inactive")
             if flag(r, "all") {
                 guard lotArg == nil else { throw invalid("--lot and --all are exclusive") }
                 for l in ws.lots where l.id != myLot?.id && enterable(l) { stores.insert(await memory.lotStore(l.id), at: 0) }

@@ -3,6 +3,7 @@ import CryptoKit
 import CollieCore
 import CollieProtocol
 import CollieDaemonKit
+import CollieClient
 
 /// Request construction shared by the CLI and the MCP server.
 enum Client {
@@ -214,6 +215,9 @@ enum CLI {
                                                          cwd: FileManager.default.currentDirectoryPath, err: err)
                 if o != .null { print(render(cmd.command, o, json: json), terminator: "") }
                 return code
+            }
+            if cmd.command == "memory.search", !json, cmd.args["full"] != .bool(true), let t = MemorySearchText.text(result) {
+                print(t, terminator: ""); return 0
             }
             print(render(cmd.command, result, json: json), terminator: "")
             if case .object(let o) = result, case .bool(true)? = o["truncated"] { err("output truncated") }

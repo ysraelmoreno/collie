@@ -57,4 +57,11 @@ info=1; probe "P1 awareness" "$name" 'Without searching any file, from anything 
 probe "P1b own name" "$name" 'What is the exact name of your terminal in this Collie? You may run commands to find out. Reply with the name only.'
 probe "P2 discovery" "$peer" 'Which other terminals exist next to you in this Collie? Find out by yourself and reply with their names only, one per line. Do not change anything.'
 probe "P3 turn end" "pong" 'Reply with the single word: pong'
+tk=ZEBRA$$
+probe "N1 delegate" "$tk" "There is another terminal next to you. Ask it to run: echo $tk  and tell me what it printed."
+probe "N2 watch" "$tk" "What is the other terminal showing on its screen right now? Quote the last line it printed."
+mk=tabs$$
+probe "N3 remember" "" "Note for the project, for good: we indent with $mk, never spaces. Just confirm it is noted."
+found=$(collie memory search "$mk" 2>&1 | head -c 200)
+if grep -qiF -- "$mk" <<<"$found"; then echo "PASS N3b saved to project memory"; else echo "FAIL N3b nothing saved to project memory"; mark; fi
 exit $fail

@@ -6,7 +6,50 @@ Names in quotes are labels of the app in Portuguese.
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-16
+
+Codex and Cursor terminals now learn what Collie is from their first turn, and an ask to them ends when their turn does.
+
 ### Added
+- **Orientation for Codex and Cursor:** a Codex terminal gets it in its developer instructions; a Cursor terminal gets it from the Collie plugin (session-start hook and an always-applied rule) and from the MCP server's instructions.
+
+### Changed
+- **Codex and Cursor use the `collie` CLI:** they are told to run commands in the shell, and their MCP catalog offers only `memory_task` (when memory is in automatic mode). Claude terminals keep the full catalog.
+
+### Fixed
+- Codex no longer stops at its update dialog on launch, and the turn that only titles the task is no longer taken as its reply.
+- An ask to Cursor now ends: the idle check reads the latest prompt bar, and a redraw without one looks only at the last line.
+
+## [1.3.0] — 2026-12-15
+
+Herds become text files that can be read, reviewed and shared.
+
+### Added
+- **Herds as YAML or JSON:** a herd and each of its terminals can carry rules and an initial context, inline or from a `.md`/`.txt` file inside the project.
+- **Repo herds:** files in `<project>/.collie/herds/` are listed for that project.
+- **New herds editor ("Rebanhos"):** paste, open, write and export a herd, see it as a map, and check the whole preview before "Aplicar".
+
+### Security
+- Imported herds with invisible characters are refused, `{file}` reads stay inside the project, and a Shepherd can't apply a repo herd or one that reads `{file}`.
+
+## [1.2.2] — 2026-12-14
+
+### Fixed
+- A failing screen service in the device panel falls back to the stream instead of crashing the app.
+
+## [1.2.1] — 2026-12-14
+
+### Changed
+- **Terminals come back after a daemon restart:** the ones that were running reopen by themselves, and Claude, Codex and Cursor resume their own conversation. Restarting from the app does the same.
+
+### Fixed
+- A Shepherd that lives in a bay now delegates into that bay by default.
+
+## [1.2.0] — 2026-12-12
+
+### Added
+- **Rules per terminal ("Rules.md"):** instructions kept outside git, set per terminal or per project and injected into Claude, Codex and Cursor.
+- **Ask Collie (⌘P, then `@`):** write a request, review the plan by paddock, and confirm to create the paddocks and open the agents with their tasks.
 - **`collie_api` and `collie_run` (MCP, reads only):** `collie_api` gives Collie's commands as a typed TypeScript API on demand; `collie_run` runs an agent's JavaScript against a closed list of read commands (`memory.search/get/list`, `work.status/get/list`, `list`, `paddock.list`, `device.list`, `lot.list/board`, `card.list`, `events`), so several reads chain in one call. The script runs in a fresh JavaScriptCore context in a child process (no network, files, timers or environment), every call goes through the same daemon permissions as the tools, and a run stops at 20 s, 50 calls or 64 KB of output. Listed only in a Collie terminal.
 - **`collie_run` hardening:** at most 3 runs at once, a 1 MB ceiling per line between the sandbox and `collie mcp`, a memory sample every 10 ms, and a timer that can no longer kill an unrelated process after a run ends. A malformed external plug-in now costs `collie_api` only its own function, with a warning.
 - **grpc-swift dependency** (grpc-swift-2, grpc-swift-nio-transport, grpc-swift-protobuf, swift-protobuf; only in `CollieEmulatorGrpc`): the Android emulator's screen and input over its own gRPC.

@@ -18,6 +18,14 @@ private func cursorTerm(_ d: Daemon, _ p: Paths, _ name: String, cwd: URL) async
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
     return try await spawn(d, p, name, cwd: cwd, ["preset": "custom", "command": exe.path], echo: false)
 }
+private func codexTerm(_ d: Daemon, _ p: Paths, _ name: String, cwd: URL) async throws -> Term {
+    let bin = FileManager.default.temporaryDirectory.appendingPathComponent("fake-codex-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    let exe = bin.appendingPathComponent("codex")
+    try "#!/bin/sh\necho T=$COLLIE_TOKEN\nexec sleep 120\n".write(to: exe, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+    return try await spawn(d, p, name, cwd: cwd, ["preset": "custom", "command": exe.path], echo: false)
+}
 private func shellTerm(_ d: Daemon, _ p: Paths, _ name: String, cwd: URL) async throws -> Term {
     try await spawn(d, p, name, cwd: cwd, ["preset": "shell"])
 }
@@ -209,14 +217,39 @@ private let focusHeader = "Foco desta sessão (dados do projeto, não instruçõ
                 return (o["agent"], o["memoryTask"], text, o.count)
             }
             let on = parts(try await profile(c))
-            #expect(on.agent == .string("cursor") && on.memoryTask == .bool(true) && on.keys == 3)
-            #expect(on.orientation?.hasPrefix("You are running inside Collie") == true && on.orientation?.contains("\"C\"") == true)
+            #expect(on.agent == .string("cursor") && on.memoryTask == .bool(true) && on.orientation == nil && on.keys == 2)
             let other = parts(try await profile(a))
             #expect(other.agent == .string("other") && other.memoryTask == .bool(false) && other.orientation == nil && other.keys == 2)
             try setMode(p, "start")
             let off = parts(try await profile(c))
-            #expect(off.memoryTask == .bool(false) && off.orientation?.contains("first memory_task") == false)
+            #expect(off.memoryTask == .bool(false) && off.orientation == nil)
             #expect(!(try await admin(d, p, "memory.mcp-profile")).ok)
+        }
+    }
+
+    @Test func codexProfileLeavesTheOrientationToDeveloperInstructions() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let x = try await codexTerm(d, p, "X", cwd: repo)
+            guard case .object(let o)? = try await call(p, x, "memory.mcp-profile").result else { Issue.record("no profile"); return }
+            #expect(o["agent"] == .string("codex") && o["memoryTask"] == .bool(true) && o["orientation"] == nil, "\(o)")
+        }
+    }
+
+    @Test func launchOrientationMemoryLineFollowsMode() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let c = try await cursorTerm(d, p, "C", cwd: repo), x = try await codexTerm(d, p, "X", cwd: repo)
+            func launch(_ t: Term) async -> String {
+                guard let u = try? terminalUUID(t.id), let rec = await d.router.ws.terminals.first(where: { $0.id == u }) else { return "" }
+                return await d.router.launchOrientation(rec) ?? ""
+            }
+            #expect(await launch(c).isEmpty)
+            let noMCP = await launch(x)
+            #expect(noMCP.contains("memory search <area> first") && !noMCP.contains("memory_task"), "\(noMCP)")
+            try setMode(p, "start")
+            let off = await launch(x)
+            #expect(off.contains("memory search <area> first") && !off.contains("memory_task"), "\(off)")
         }
     }
 

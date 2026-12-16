@@ -650,8 +650,10 @@ actor CommandRouter {
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
                 let model: [String: JSONValue] = t.model.map { ["model": .string($0)] } ?? [:]
                 if flag(req, "screen") { return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(try await screen(t))]) { $1 })) }
-                let s = await registry.scrollback(t.id)?.tail(lines: Int(try num(req, "lines", max: 1_000_000) ?? 200)) ?? (text: "", truncated: false)
-                return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(s.text), "truncated": .bool(s.truncated)]) { $1 }))
+                let lines = try num(req, "lines", max: 1_000_000).map(Int.init)
+                let s = await registry.scrollback(t.id)?.tail(lines: lines ?? CheckOutput.defaultLines) ?? (text: "", truncated: false)
+                let text = lines == nil ? CheckOutput.trim(s.text) : s.text
+                return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(text), "truncated": .bool(s.truncated)]) { $1 }))
             case "wait":
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
                 return Response(id: req.id, ok: true, result: try await waitTurn(t, from: tid, timeout: .seconds(try num(req, "timeout", min: asks.limits.minTimeoutSeconds, max: 86_400) ?? 1800)))

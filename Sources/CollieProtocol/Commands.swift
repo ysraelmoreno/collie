@@ -82,7 +82,7 @@ public enum Commands {
                     timeoutSeconds: 20, exposedToMCP: false),
         CommandSpec(name: "check", summary: "Read recent output of an agent",
                     params: [ParamSpec("target", .string, positional: true, required: true, help: "Agent name"),
-                             ParamSpec("lines", .int, help: "Number of lines (default 200)"),
+                             ParamSpec("lines", .int, help: "Number of lines, as written (default: the last 60, trailing blanks and repeated spinner/status lines trimmed)"),
                              ParamSpec("screen", .flag, help: "The screen as drawn now (rendered), instead of the output stream")],
                     timeoutSeconds: 10),
         CommandSpec(name: "turn.completed", summary: "Hook: agent turn finished",

@@ -72,7 +72,7 @@ public enum ArgvParser {
             name = n
         }
         let group = Commands.all.filter { $0.name.hasPrefix(name + ".") && !name.isEmpty }
-        let list = group.map { "  " + usageLine($0).dropFirst("usage: ".count) + "\t" + $0.summary }.joined(separator: "\n") + "\n"
+        let list = group.map { "  " + usageLine($0).dropFirst("usage: ".count) + "\t" + cap($0.summary, 100) }.joined(separator: "\n") + "\n"
         if let s = Commands.spec(name) {
             var out = usageLine(s) + "\n\n" + s.summary + "\n"
             for p in s.params {
@@ -82,6 +82,25 @@ public enum ArgvParser {
         }
         return group.isEmpty ? nil : list
     }
+
+    public static func helpIndex() -> String {
+        var order: [String] = [], byFirst: [String: [CommandSpec]] = [:]
+        for c in Commands.all where c.name != "turn.completed" && !c.name.hasPrefix("ui.") {
+            let f = String(c.name.split(separator: ".")[0])
+            if byFirst[f] == nil { order.append(f) }
+            byFirst[f, default: []].append(c)
+        }
+        var s = "usage: collie [--json] <command> [args]\n       collie mcp\n       collie <group> --help   a group's commands\n"
+            + "       collie --help --all     every command\n\n"
+        for f in order {
+            let cs = byFirst[f] ?? []
+            let subs = cs.map { $0.name == f ? f : String($0.name.dropFirst(f.count + 1)).replacingOccurrences(of: ".", with: " ") }
+            s += "  \(f)\t" + cap(cs.count == 1 && cs[0].name == f ? cs[0].summary : "\(cs.count): " + subs.joined(separator: ", "), 56) + "\n"
+        }
+        return s
+    }
+
+    static func cap(_ s: String, _ max: Int) -> String { s.count <= max ? s : String(s.prefix(max - 1)) + "…" }
 
     /// `usage: collie memory save --kind <kind> --subject <subject> --title <title> [<body>…]`
     static func usageLine(_ s: CommandSpec) -> String {

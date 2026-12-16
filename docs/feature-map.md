@@ -533,7 +533,7 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 
 ## CLI (`collie <grupo>`)
 
-- **Nome na UI:** `collie <grupo> <comando>`; a lista inteira sai de `collie --help`.
+- **Nome na UI:** `collie <grupo> <comando>`; `collie --help` dá um índice por grupo; a lista inteira sai de `collie --help --all`.
 - **Para que serve:** o que os agentes (e o dono, no terminal) pedem ao Collie.
 - **Arquivos:** `Sources/collie/CLI.swift`, `Sources/collie/MCPServer.swift`,
   `Sources/CollieDaemonKit/CommandRouter.swift`; texto em `docs/referencia.md`.

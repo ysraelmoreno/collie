@@ -170,7 +170,9 @@ enum CLI {
             return PluginPublishCLI.run(Array(argv.dropFirst()))
         }
         if let h = ArgvParser.help(argv) { print(h, terminator: ""); return 0 }   // `collie summon --help`, `collie help memory`
-        if argv.first == "help" || argv.first == "--help" { print(usage(), terminator: ""); return 0 }
+        if argv.first == "help" || argv.first == "--help" || (argv.contains("--all") && argv.contains("--help")) {
+            print(argv.contains("--all") ? usage() : ArgvParser.helpIndex(), terminator: ""); return 0
+        }
         if argv.isEmpty { FileHandle.standardError.write(Data(usage().utf8)); return 2 }
         var cmd: (command: String, args: [String: JSONValue])
         do { cmd = try await parse(argv) } catch { err(error.message); return 2 }

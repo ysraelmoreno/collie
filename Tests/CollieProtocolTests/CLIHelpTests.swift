@@ -23,6 +23,24 @@ import Testing
         #expect(h.contains("collie memory save") && h.contains("collie memory search"), "\(h)")
     }
 
+    @Test func indexHasOneLinePerGroupAndFitsTwoKilobytes() throws {
+        let h = ArgvParser.helpIndex()
+        #expect(h.utf8.count <= 2_300, "\(h.utf8.count) bytes")
+        #expect(h.contains("collie --help --all") && h.contains("collie <group> --help"), "\(h)")
+        let firsts = Set(Commands.all.filter { $0.name != "turn.completed" && !$0.name.hasPrefix("ui.") }.map { String($0.name.split(separator: ".")[0]) })
+        let lines = h.split(separator: "\n").filter { $0.hasPrefix("  ") && !$0.hasPrefix("   ") }.map { String($0.dropFirst(2).split(separator: "\t")[0]) }
+        #expect(Set(lines) == firsts && lines.count == firsts.count, "\(lines)")
+        #expect(h.split(separator: "\n").allSatisfy { $0.count <= 110 }, "\(h)")
+    }
+
+    @Test func groupHelpCapsEachDescription() throws {
+        for g in ["work", "memory", "admin", "factory"] {
+            let h = try #require(ArgvParser.help([g, "--help"]))
+            let descs = h.split(separator: "\n").compactMap { $0.split(separator: "\t", maxSplits: 1).dropFirst().first }
+            #expect(!descs.isEmpty && descs.allSatisfy { $0.count <= 100 }, "\(g): \(descs.filter { $0.count > 100 })")
+        }
+    }
+
     @Test func everyMissingRequiredArgumentAtOnce() {
         do { _ = try ArgvParser.parse(["memory", "save", "body"]); Issue.record("parsed") } catch {
             #expect(error.message.hasPrefix("missing required: --kind, --subject, --title"), "\(error.message)")

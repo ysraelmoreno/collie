@@ -98,25 +98,14 @@ import CollieProtocol
         let out = RulesComposer(store: store).compose(terminal: t, paddock: nil, projectRoot: CommandRouter.rulesRepoRoot(wtReal))
         #expect(out?.contains("REPO RULE") == true)
     }
-    @Test func cursorOrientationRuleIsAlwaysAppliedAndRemoved() throws {
-        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
-        let id = UUID()
-        let plugin = try AgentLaunch.cursorPlugin(id, hooksDir: dir, collie: collie, orientation: "ORI")
-        let mdc = plugin.appendingPathComponent("rules/collie-orientation.mdc")
-        let text = try String(contentsOf: mdc, encoding: .utf8)
-        #expect(text.contains("alwaysApply: true") && text.hasSuffix("ORI"))
-        _ = try AgentLaunch.cursorPlugin(id, hooksDir: dir, collie: collie)
-        #expect(!FileManager.default.fileExists(atPath: mdc.path))
-    }
-    @Test func aCursorAgentCommandGetsTheOrientationRule() throws {
+    @Test func cursorGetsNoOrientationRuleAndAnOldOneIsRemoved() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
         let r = TerminalRecord(id: UUID(), name: "A", preset: .custom, command: "cursor-agent", cwd: "/tmp", isShepherd: false)
-        _ = try AgentLaunch.launchSpec(for: r, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", orientation: "ORI")
         let mdc = AgentLaunch.cursorPluginDir(r.id, in: dir).appendingPathComponent("rules/collie-orientation.mdc")
-        #expect(try String(contentsOf: mdc, encoding: .utf8).hasSuffix("ORI"))
-        let rev = TerminalRecord(id: UUID(), name: "B", preset: .custom, command: "cursor-agent", cwd: "/tmp", isShepherd: false)
-        _ = try AgentLaunch.launchSpec(for: rev, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", reviewerNoMcp: true, orientation: "ORI")
-        #expect(!FileManager.default.fileExists(atPath: AgentLaunch.cursorPluginDir(rev.id, in: dir).appendingPathComponent("rules/collie-orientation.mdc").path))
+        try FileManager.default.createDirectory(at: mdc.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "old".write(to: mdc, atomically: true, encoding: .utf8)
+        _ = try AgentLaunch.launchSpec(for: r, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", orientation: "ORI")
+        #expect(!FileManager.default.fileExists(atPath: mdc.path))
     }
     @Test func cursorRuleFileCreatedAndRemoved() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }

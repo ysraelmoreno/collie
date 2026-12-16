@@ -65,7 +65,7 @@ public enum AgentLaunch {
     /// SHELL/TERM/USER from cursor, so the COLLIE_* names are listed as `${env:NAME}` (cursor expands them; no values on disk).
     /// hb6 m1: `pretool` (the harness at launch) sets `cursor-pretool`'s timeout and argv (`HarnessHook.PretoolPolicy`).
     static func cursorPlugin(_ id: UUID, hooksDir: URL, collie: URL, shepherd: Bool = false,
-                             pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), rules: String? = nil, orientation: String? = nil) throws -> URL {
+                             pretool: HarnessHook.PretoolPolicy = HarnessHook.PretoolPolicy(), rules: String? = nil) throws -> URL {
         let dir = cursorPluginDir(id, in: hooksDir)
         // a Shepherd's delegation rule is a rule (always applied), not a line of the orientation: that text has a 1500-character
         // cap, where it lost the "then hand over the task" step, and a Cursor Shepherd opened the terminal and did the work itself
@@ -74,8 +74,7 @@ public enum AgentLaunch {
         // Rules.md: always applied, like the delegate rule (sessionStart's additional_context carries it too: see `delegateBrief`)
         let rulesRule = dir.appendingPathComponent("rules/\(rulesRuleFile)")
         if let rules, !rules.isEmpty { try write(rulesRuleText(rules), rulesRule) } else { try? FileManager.default.removeItem(at: rulesRule) }
-        let orientationRule = dir.appendingPathComponent("rules/\(orientationRuleFile)")
-        if let orientation, !orientation.isEmpty { try write(orientationRuleText(orientation), orientationRule) } else { try? FileManager.default.removeItem(at: orientationRule) }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("rules/\(orientationRuleFile)"))
         try write(["name": "collie", "version": "1.0.0", "description": "Collie orientation and tools"],
                   dir.appendingPathComponent(".cursor-plugin/plugin.json"))
         // preToolUse/postToolUse (spike REPORT §11): the in-turn mark, and a write becomes the plug-ins' `edit` (D1)
@@ -95,9 +94,6 @@ public enum AgentLaunch {
     static let delegateRuleFile = "collie-delegate.mdc"
     static let rulesRuleFile = "collie-rules.mdc"
     static let orientationRuleFile = "collie-orientation.mdc"
-    static func orientationRuleText(_ text: String) -> String {
-        "---\ndescription: Where this terminal runs and the Collie commands it can use\nalwaysApply: true\n---\n" + text
-    }
     static func rulesRuleText(_ rules: String) -> String {
         "---\ndescription: Collie rules for this terminal (Rules.md)\nalwaysApply: true\n---\n" + rules
     }
@@ -186,7 +182,6 @@ public enum AgentLaunch {
         // Rules.md: never to a loop reviewer (text the judged agent may have written); no text: no file left from a past launch
         let rules = reviewerNoMcp ? nil : rules.flatMap { $0.isEmpty ? nil : $0 }
         let rulesPath = rulesFile(rec.id, in: hooksDir)
-        let cursorOrientation = reviewerNoMcp ? nil : orientation
         let codexText = reviewerNoMcp ? nil : [orientation, rules].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         if let rules {
             try write(rules, rulesPath)
@@ -243,7 +238,7 @@ public enum AgentLaunch {
             if agent.name == "cursor-agent" {
                 // --trust only under Collie's sandbox (a free terminal keeps the dialog); never a second --model/--trust
                 if innerSandboxOff && !c.contains("--trust") { flags += " --trust" }
-                flags += " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules, orientation: cursorOrientation).path)
+                flags += " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules).path)
                 if let m = rec.model, !c.contains("--model") { flags += " --model " + quote(m) }
                 if let session { flags += " --resume " + quote(session) }
             }
@@ -272,7 +267,7 @@ public enum AgentLaunch {
                 throw ProtocolError(code: .invalidArgs, message: tr("cursor-agent não encontrado (instale com: curl https://cursor.com/install -fsS | bash)", "cursor-agent not found (install with: curl https://cursor.com/install -fsS | bash)"))
             }
             return spec(["-lc", "exec cursor-agent" + (innerSandboxOff ? " --sandbox disabled --trust" : "")
-                         + " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules, orientation: cursorOrientation).path)
+                         + " --plugin-dir " + quote(try cursorPlugin(rec.id, hooksDir: hooksDir, collie: collie, shepherd: rec.isShepherd, pretool: pretool, rules: rules).path)
                          + (rec.model.map { " --model " + quote($0) } ?? "") + (session.map { " --resume " + quote($0) } ?? "")])
         case .custom: throw ProtocolError(code: .invalidArgs, message: "custom preset needs a command")
         }

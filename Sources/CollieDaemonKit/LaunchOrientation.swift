@@ -22,7 +22,8 @@ extension CommandRouter {
 
     func launchOrientation(_ rec: TerminalRecord) async -> String? {
         let agent = Self.agentName(rec)
-        guard agent == "codex" || agent == "cursor", !reviewerHooksBare(rec) else { return nil }
-        return await orientationText(for: rec, agent: agent)
+        guard agent == "codex", !reviewerHooksBare(rec) else { return nil }
+        let mcp = ProcessInfo.processInfo.environment["COLLIE_CODEX_MCP"] == "1"
+        return await orientationText(for: rec, agent: agent, memoryTask: mcp && CollieSettings.load(config.paths.root).cursorMemoryMode == .full)
     }
 }

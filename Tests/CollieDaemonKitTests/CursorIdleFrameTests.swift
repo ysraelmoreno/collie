@@ -20,6 +20,9 @@ import CollieTerminal
         #expect(AskCoordinator.cursorIsWorking(scrollback([idle, working])))
         #expect(AskCoordinator.cursorIsWorking(scrollback(["Editing\n", "ctrl+c to stop\n"])))
     }
+    @Test func aRedrawWithoutAPromptBarDoesNotTrustAnOldFooter() {
+        #expect(!AskCoordinator.cursorIsWorking(scrollback(["Editing\n", "ctrl+c to stop\n", "tool output line 1\ntool output line 2\n"])))
+    }
     @Test func aTypedPromptBarIsStillTheLatestBar() {
         let typing = "→ pong\nComposer 2.5 · 8.2%   Run Everything\n~/p/probe-neutral · feat/x\n"
         #expect(!AskCoordinator.cursorIsWorking(scrollback([working, typing])))

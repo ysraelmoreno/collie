@@ -1183,7 +1183,7 @@ public actor AskCoordinator {
     /// ponytail: "latest frame" = last 10 non-empty lines, since scrollback appends every repaint (spike REPORT §4).
     static func cursorIsWorking(_ sb: ScrollbackBuffer) -> Bool {
         let lines = ApprovalTracker.lines(sb, 10)
-        guard let bar = lines.lastIndex(where: { $0.contains("→") }) else { return lines.contains { $0.contains(cursorWorking) } }
+        guard let bar = lines.lastIndex(where: { $0.contains("→") }) else { return lines.last?.contains(cursorWorking) == true }
         return lines[bar].contains(cursorWorking)
     }
 

@@ -66,6 +66,12 @@ import CollieProtocol
         let s = try AgentLaunch.launchSpec(for: r, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", orientation: "ORI")
         #expect(s.arguments[1].contains(#"developer_instructions="ORI""#))
     }
+    @Test func aCustomCodexCommandWithItsOwnInstructionsKeepsThemUntouched() throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
+        let r = TerminalRecord(id: UUID(), name: "A", preset: .custom, command: "codex -c developer_instructions='mine'", cwd: "/tmp", isShepherd: false)
+        let s = try AgentLaunch.launchSpec(for: r, env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", orientation: "ORI")
+        #expect(s.arguments[1].contains("developer_instructions='mine'") && !s.arguments[1].contains("ORI"))
+    }
     @Test func reviewerNeverGetsTheOrientation() throws {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
         let s = try AgentLaunch.launchSpec(for: rec(.codex), env: [:], hooksDir: dir, collie: collie, shell: "/bin/zsh", reviewerNoMcp: true, orientation: "ORI")

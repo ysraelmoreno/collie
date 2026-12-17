@@ -20,6 +20,12 @@ struct CheckOutcome: Sendable, Equatable {
     var output: String
 }
 
+enum LandOutcome: Sendable, Equatable {
+    case landed(String)
+    case redo
+    case blocked(String)
+}
+
 protocol FabHost: Sendable {
     func openBay(item: FabItem, flow: String, existing: BayRef?) async throws(ProtocolError) -> BayRef
     func runTask(_ step: FabStep, bay: BayRef, spec: String, failure: String?) async -> TaskOutcome
@@ -27,6 +33,21 @@ protocol FabHost: Sendable {
     func check(_ cmd: String, bay: BayRef, timeout: Duration) async -> CheckOutcome
     func closeBay(_ bay: BayRef) async
     func now() -> Date
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict
+    func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool
+    func land(bay: BayRef, flow: String) async -> LandOutcome
+}
+
+extension FabHost {
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict {
+        .fail(tr("este host não tem juiz", "this host has no judge"))
+    }
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict {
+        .fail(tr("este host não tem revisor", "this host has no reviewer"))
+    }
+    func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool { false }
+    func land(bay: BayRef, flow: String) async -> LandOutcome { .blocked(tr("este host não entrega", "this host lands nothing")) }
 }
 
 extension FabHost {
@@ -131,6 +152,51 @@ struct RouterFabHost: FabHost {
     func closeBay(_ bay: BayRef) async { await router.fabCloseBay(bay) }
 
     func now() -> Date { Date() }
+
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict {
+        let j: FabJudging
+        do { j = try await router.fabJudging(bay) } catch { return .fail(error.message) }
+        if quick {
+            let curator = router.curator
+            return await FabJudge.quick(criterion: criterion, diff: j.diff) { (call: CuratorCall) async throws(ProtocolError) -> CuratorOutput in
+                try await curator.ask(call)
+            }
+        }
+        var preset: String?
+        if case .decide(_, _, let agent?) = step.kind, !agent.isEmpty { preset = CommandRouter.fabPreset(agent) }
+        return await FabJudge.judge(criterion: criterion, head: j.head, repo: j.repo, diff: j.diff, evidence: j.evidence, agent: j.agent,
+                                    host: j.host, preset: preset)
+    }
+
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict {
+        let j: FabJudging
+        do { j = try await router.fabJudging(bay) } catch { return .fail(error.message) }
+        let p: Persona
+        switch await FabJudge.persona(persona, base: j.tip, repo: j.repo, host: j.host) {
+        case .success(let found): p = found
+        case .failure(let e): return .fail(e.message)
+        }
+        let spec = tr("passo '\(step.id)', rodada \(round)", "step '\(step.id)', round \(round)")
+        return await FabJudge.review(persona: p, until: until, spec: spec, head: j.head, repo: j.repo, diff: j.diff, evidence: j.evidence,
+                                     agent: j.agent, host: j.host)
+    }
+
+    func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool {
+        await router.fabAskHuman(flow: flow, step: step, summary: summary, bay: bay)
+    }
+
+    func land(bay: BayRef, flow: String) async -> LandOutcome { await router.fabLand(bay, flow: flow) }
+}
+
+struct FabJudging: Sendable {
+    var host: RouterLoopHost
+    var head: String
+    var base: String
+    var tip: String
+    var repo: URL
+    var diff: String
+    var evidence: String
+    var agent: String
 }
 
 extension CommandRouter {
@@ -311,6 +377,92 @@ extension CommandRouter {
         return try await checkGate.withSlot(.loop) { () async throws(ProtocolError) -> ProcessResult in
             try await runner(command, dir, chosen, env, timeout)
         }
+    }
+
+    func fabJudging(_ bay: BayRef) async throws(ProtocolError) -> FabJudging {
+        let place = try fabBay(bay)
+        let dir = URL(fileURLWithPath: place.bay.path)
+        let host = RouterLoopHost(router: self, starter: place.shepherd, root: config.paths.root, work: UUID(), paddock: place.paddock.id, dir: dir,
+                                  sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) }, bay: place.bay)
+        func read(_ args: [String], in d: URL) async throws(ProtocolError) -> String {
+            let r = try await host.laneGit(args, in: d)
+            guard r.status == 0 else {
+                throw ProtocolError(code: .internal, message: "git \(args.first ?? ""): " + FabIntake.clean(r.stderr, max: 300))
+            }
+            return r.stdout
+        }
+        let head = try await read(["rev-parse", "--verify", "HEAD^{commit}"], in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
+        let tip = try await read(["rev-parse", "--verify", "HEAD^{commit}"], in: URL(fileURLWithPath: place.paddock.path))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = try await read(["merge-base", tip, head], in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
+        let diff = try await read(["diff", base, head], in: dir)
+        let stat = (try? await read(["diff", "--shortstat", base, head], in: dir)) ?? ""
+        let log = (try? await read(["log", "--format=%h", "-n", "30", "\(base)..\(head)"], in: dir)) ?? ""
+        return FabJudging(host: host, head: head, base: base, tip: tip, repo: dir, diff: diff,
+                          evidence: (stat + log).trimmingCharacters(in: .whitespacesAndNewlines), agent: place.bay.name)
+    }
+
+    static let fabHumanApp = "fab-human"
+    static let fabHumanWait: Double = 7 * 86_400
+
+    static func fabHumanCard(flow: String, step: String, summary: String, bay: String, paddock p: Paddock) -> AppCard {
+        let head = tr("Fábrica '\(FabIntake.clean(flow, max: 100))', baia '\(FabIntake.clean(bay, max: 100))', passo '\(FabIntake.clean(step, max: 100))'",
+                      "Factory '\(FabIntake.clean(flow, max: 100))', bay '\(FabIntake.clean(bay, max: 100))', step '\(FabIntake.clean(step, max: 100))'")
+        let text = FabIntake.clean(summary, max: 1000)
+        return AppCard(kind: .confirm, paddock: p.id, paddockName: p.name, app: fabHumanApp, name: FabIntake.clean(flow, max: 100), base: nil,
+                       call: text.isEmpty ? head : head + ": " + text, command: nil, by: nil)
+    }
+
+    func fabAskHuman(flow: String, step: String, summary: String, bay: BayRef) async -> Bool {
+        guard let a = ws.bays.first(where: { $0.id == bay.id }), let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { return false }
+        let card = Self.fabHumanCard(flow: flow, step: step, summary: summary, bay: a.name, paddock: p)
+        let id = card.id
+        return await withTaskCancellationHandler {
+            if Task.isCancelled { return false }
+            return await confirmCard(card, wait: Self.fabHumanWait)
+        } onCancel: {
+            Task { await self.fabDropHuman(id) }
+        }
+    }
+
+    func fabDropHuman(_ id: UUID) async {
+        appWaiters.removeValue(forKey: id)?.resume(returning: false)
+        await dropAppCard(id)
+    }
+
+    func fabLand(_ bay: BayRef, flow: String) async -> LandOutcome {
+        guard let status = await fabState.get(flow)?.status, [.running, .paused].contains(status) else {
+            return .blocked(tr("a fábrica '\(FabIntake.clean(flow, max: 100))' está sem o Allow do fluxo: nada é entregue",
+                               "factory '\(FabIntake.clean(flow, max: 100))' has no flow Allow: nothing lands"))
+        }
+        let place: (bay: Bay, paddock: Paddock, shepherd: UUID)
+        do { place = try fabBay(bay) } catch { return .blocked(error.message) }
+        switch await BayLandConfig.load(paddock: place.paddock) {
+        case .failure(let e): return .blocked(e.message)
+        case .success(let c):
+            guard c.rules != nil else {
+                return .blocked(BayLandBlock.noLandRuleMessage(paddockPath: place.paddock.path, branch: await landRuleBranch(place.paddock)))
+            }
+        }
+        guard let r = try? await GitRunner.run(["rev-parse", "--verify", "\(place.bay.branch)^{commit}"], in: URL(fileURLWithPath: place.paddock.repoRoot),
+                                               timeout: .seconds(30)), r.status == 0 else {
+            return .blocked(tr("a cabeça da baia não pôde ser lida", "the bay's head could not be read"))
+        }
+        let head = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reply: JSONValue
+        do { reply = try await bayLandCommand("bay.land", place.bay, paddock: place.paddock, by: place.shepherd, owner: true, approved: head) } catch {
+            let why = (error as? ProtocolError)?.message ?? "\(error)"
+            return why == BayLandFlow.headChanged ? .redo : .blocked(FabIntake.clean(why, max: 1000))
+        }
+        let now = ws.bays.first { $0.id == bay.id }
+        if case .object(let o) = reply, case .bool(true)? = o["landed"], case .string(let sha)? = o["sha"] {
+            return .landed(sha)
+        }
+        if now?.state == .bloqueado, let b = now?.blockedReason {
+            return b.kind == .baseMudou ? .redo : .blocked(FabIntake.clean(b.message, max: 1000))
+        }
+        if case .object(let o) = reply, case .string(let m)? = o["message"] { return .blocked(FabIntake.clean(m, max: 1000)) }
+        return .blocked(tr("a entrega não terminou", "the landing did not finish"))
     }
 
     func fabCloseBay(_ bay: BayRef) async {

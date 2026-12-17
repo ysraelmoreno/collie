@@ -90,4 +90,55 @@ actor FabFakeHost: FabHost {
     func closeBay(_ bay: BayRef) async { closed.append(bay.name) }
 
     nonisolated func now() -> Date { wall.now }
+    var verdicts: [String: [FabVerdict]] = [:]
+    var judged: [String] = []
+    func verdict(_ step: String, _ v: [FabVerdict]) { verdicts[step] = v }
+    private func nextVerdict(_ step: String) -> FabVerdict {
+        guard var queue = verdicts[step], !queue.isEmpty else { return FabVerdict(pass: true, reason: "ok", evidence: []) }
+        let v = queue.removeFirst()
+        verdicts[step] = queue
+        return v
+    }
+
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict {
+        judged.append("judge \(step.id)" + (quick ? " quick" : ""))
+        return nextVerdict(step.id)
+    }
+
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict {
+        judged.append("review \(step.id) \(round)")
+        return nextVerdict(step.id)
+    }
+
+    var humans: [Bool] = [], asked: [String] = [], summaries: [String] = []
+    var holdHuman = false
+    nonisolated let humansAsked = Arrivals()
+    func answering(_ a: [Bool], hold: Bool = false) {
+        humans = a
+        holdHuman = hold
+    }
+    func releaseHuman() {
+        holdHuman = false
+        releaseAll()
+    }
+
+    func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool {
+        asked.append(step)
+        summaries.append(summary)
+        await humansAsked.hit()
+        if holdHuman { await park() }
+        if Task.isCancelled || humans.isEmpty { return false }
+        return humans.removeFirst()
+    }
+
+    var landings: [LandOutcome] = []
+    var landed = 0
+    func landing(_ o: [LandOutcome]) { landings = o }
+
+    func land(bay: BayRef, flow: String) async -> LandOutcome {
+        landed += 1
+        guard !landings.isEmpty else { return .landed(String(repeating: "a", count: 40)) }
+        return landings.removeFirst()
+    }
+
 }

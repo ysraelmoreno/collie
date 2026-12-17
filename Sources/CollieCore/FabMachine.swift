@@ -114,7 +114,7 @@ public struct FabMachine: Sendable {
         switch event {
         case .stopped: stop(&c, &fx)
         case .elapsed(let minutes): elapsed(minutes, &c, &fx)
-        case .humanDenied: failItem(&c, &fx)
+        case .humanDenied: deny(&c, &fx)
         case .blocked: block(&c, &fx)
         case .humanAllowed(let id): allow(id, &c, &fx)
         case .passed(let id): pass(id, &c, &fx)
@@ -193,6 +193,17 @@ public struct FabMachine: Sendable {
         c.passed.insert(id)
         settle(&c, &fx)
         advance(&c, &fx)
+    }
+
+    private func deny(_ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
+        guard c.blocked == nil, let id = doc.steps.first(where: { c.stage[$0.id] == .human })?.id, let s = byId[id],
+              case .human = s.kind, let f = s.onFail, byId[f.goto] != nil else {
+            failItem(&c, &fx)
+            return
+        }
+        c.stage[id] = .run
+        fail(id, &c, &fx)
+        if c.phase == .running { settle(&c, &fx) }
     }
 
     private func pass(_ id: String, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {

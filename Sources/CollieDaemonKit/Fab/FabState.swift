@@ -1,4 +1,5 @@
 import Foundation
+import CollieCore
 
 struct FabEvent: Codable, Sendable, Equatable {
     var at: Date
@@ -17,6 +18,10 @@ struct FabItemState: Codable, Sendable, Equatable {
     var workId: UUID?
     var note: String?
     var events: [FabEvent]
+    var cursor: FabItemCursor?
+    var bay: BayRef?
+    var item: FabItem?
+    var failure: String?
 }
 
 struct FabRunState: Codable, Sendable, Equatable {

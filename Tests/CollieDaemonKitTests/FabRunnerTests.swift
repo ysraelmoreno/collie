@@ -1,0 +1,166 @@
+import Testing
+import Foundation
+import CollieCore
+import CollieProtocol
+@testable import CollieDaemonKit
+
+private func work(_ id: String, needs: [String] = [], check: String? = nil, fail: FabFail? = nil) -> FabStep {
+    FabStep(id: id, needs: needs, kind: .task(agent: "claude", spec: "\(id).md", scope: [], check: check, produces: nil, delegate: nil), onFail: fail)
+}
+private func decide(_ id: String, needs: [String], check: String) -> FabStep {
+    FabStep(id: id, needs: needs, kind: .decide(check: check, criterion: nil, judge: nil))
+}
+
+private struct Rig {
+    let dir: URL, state: FabState, host: FabFakeHost, runner: FabRunner
+    init(dir given: URL? = nil) async {
+        dir = given ?? URL(fileURLWithPath: "/tmp/collie-fabrun-\(UUID().uuidString.prefix(8))")
+        state = FabState(dir: dir, now: { Date() })
+        await state.load()
+        host = FabFakeHost()
+        runner = FabRunner(state: state, host: host, clock: ManualClock())
+    }
+    func settled(_ flow: String, _ ok: (FabRunState) -> Bool) async -> FabRunState {
+        while true {
+            let v = await state.version(flow)
+            if let r = await state.get(flow), ok(r) { return r }
+            _ = await state.changed(flow, since: v)
+        }
+    }
+    func cleanup() { try? FileManager.default.removeItem(at: dir) }
+}
+
+private func ended(_ r: FabRunState) -> Bool {
+    !r.items.isEmpty && r.items.allSatisfy { [.done, .failed, .blocked, .human].contains($0.phase) }
+}
+
+@Suite struct FabRunnerTests {
+    @Test func itemPercorreGrafoAteODone() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan"), work("build", needs: ["plan"], check: "make test"), decide("decide", needs: ["build"], check: "lint")])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1", title: "T"))
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .done)
+        #expect(s.items[0].cursor?.phase == .done)
+        #expect(await r.host.tasks == ["i1/plan", "i1/build"])
+        #expect(await r.host.checks == ["make test", "lint"])
+        #expect(await r.host.opened == ["i1"])
+        #expect(s.items[0].events.contains { $0.text == "status done" })
+    }
+
+    @Test func falhaDeConferirVoltaAoGotoComMotivo() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan"), work("build", needs: ["plan"], check: "make test", fail: FabFail(goto: "plan", max: .count(3)))])
+        await r.host.checking("make test", [CheckOutcome(passed: false, output: "boom")])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .done)
+        #expect(await r.host.tasks == ["i1/plan", "i1/build", "i1/plan", "i1/build"])
+        let given = await r.host.given
+        #expect(given.count == 4 && given[0] == nil && given[1] == nil && given[3] == nil)
+        #expect(given[2]?.contains("boom") == true)
+        #expect(s.items[0].loops["build>plan"] == 1)
+        #expect(s.items[0].failure == nil)
+    }
+
+    @Test func motivoDaFalhaEntregueComoArquivo() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan"), work("build", needs: ["plan"], fail: FabFail(goto: "plan"))])
+        await r.host.script("build", [.failed("compile error")])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .done)
+        let given = await r.host.given
+        #expect(given == [nil, nil, "compile error", nil])
+    }
+
+    @Test func itemsEmParaleloRespeitamWip() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", lanes: [FabLane(id: "dev", wip: 2, steps: ["plan"])], steps: [work("plan")])
+        await r.host.hold(["plan"])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        for id in ["i1", "i2", "i3"] { await r.runner.add("f", FabItem(id: id)) }
+        await r.host.started.wait(for: 2)
+        #expect(await r.runner.live("f") == 2)
+        #expect(await r.host.running == 2)
+        await r.host.releaseAll()
+        let s = await r.settled("f") { $0.items.count == 3 && $0.items.allSatisfy { $0.phase == .done } }
+        #expect(s.items.map(\.id) == ["i1", "i2", "i3"])
+        #expect(await r.host.most == 2)
+        #expect(await r.host.tasks.count == 3)
+    }
+
+    @Test func stopCancelaTarefasEmVoo() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan")])
+        await r.host.hold(["plan"])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        await r.host.started.wait(for: 1)
+        await r.runner.stop("f")
+        await r.host.cancels.wait(for: 1)
+        let s = await r.settled("f") { $0.items.first?.phase == .waiting }
+        #expect(s.status == .off)
+        #expect(await r.host.cancelled == ["i1/plan"])
+        #expect(await r.host.closed.isEmpty)
+        #expect(await r.runner.live("f") == 0)
+    }
+
+    @Test func restartRetomaDoPassoSemDuplicarBaia() async throws {
+        let first = await Rig(); defer { first.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan"), work("build", needs: ["plan"])])
+        await first.host.hold(["build"])
+        await first.runner.start("f", doc: doc, cwd: "/p")
+        await first.runner.add("f", FabItem(id: "i1", title: "T", body: "B"))
+        await first.host.started.wait(for: 2)
+        await first.runner.stop("f")
+        await first.host.cancels.wait(for: 1)
+        let before = await first.settled("f") { $0.items.first?.phase == .waiting }
+        let bay = try #require(before.items[0].bay)
+
+        let again = await Rig(dir: first.dir)
+        await again.state.reconcile()
+        await again.runner.start("f", doc: doc, cwd: "/p")
+        let s = await again.settled("f", ended)
+        #expect(s.items[0].phase == .done && s.items[0].bay == bay)
+        #expect(await again.host.opened.isEmpty)
+        #expect(await again.host.reopened == ["i1"])
+        #expect(await again.host.tasks == ["i1/build"])
+        #expect(s.items[0].item?.body == "B")
+    }
+
+    @Test func baiaFechadaNoFim() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan"), work("build", needs: ["plan"], check: "make test", fail: FabFail(goto: "plan", max: .count(1), then: .stop))])
+        let red = CheckOutcome(passed: false, output: "red")
+        await r.host.checking("make test", [red, red])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .failed)
+        #expect(await r.host.closed == ["i1"])
+        #expect(await r.host.tasks == ["i1/plan", "i1/build", "i1/plan", "i1/build"])
+
+        let ok = await Rig(); defer { ok.cleanup() }
+        await ok.runner.start("g", doc: FabDoc(name: "G", steps: [work("plan")]), cwd: "/p")
+        await ok.runner.add("g", FabItem(id: "i2"))
+        _ = await ok.settled("g", ended)
+        #expect(await ok.host.closed == ["i2"])
+    }
+
+    @Test func retomarSemCursorNemBloqueio() {
+        let doc = FabDoc(name: "F", steps: [work("plan"), work("build", needs: ["plan"], check: "x")])
+        var c = FabItemCursor(item: "i1")
+        c.stage = ["build": .check]
+        #expect(FabRunner.resume(c, doc) == [.check("build")])
+        c.blocked = "build"
+        #expect(FabRunner.resume(c, doc) == [.askHuman("build")])
+        c.phase = .done
+        #expect(FabRunner.resume(c, doc).isEmpty)
+        #expect(FabRunner.wip(doc) == Int.max)
+        #expect(FabRunner.wip(FabDoc(name: "F", lanes: [FabLane(id: "a", wip: 3, steps: ["plan"])], steps: [work("plan")])) == 3)
+    }
+}

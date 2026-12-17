@@ -22,12 +22,91 @@ public struct FabDetail: Decodable, Equatable, Sendable {
     public let worstCaseTerminals: Int?
 }
 
+public enum FabRunPhase: String, Decodable, Sendable { case waiting, running, passed, failed, blocked, human, done }
+
+public enum FabRunMode: String, Decodable, Sendable { case off, awaitingAllow, running, paused }
+
+public struct FabRunItem: Decodable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let step: String
+    public let phase: FabRunPhase
+    public let note: String?
+    public let lane: String?
+    public let log: [String]
+
+    public init(id: String, step: String, phase: FabRunPhase, note: String? = nil, lane: String? = nil, log: [String] = []) {
+        self.id = id; self.step = step; self.phase = phase; self.note = note; self.lane = lane; self.log = log
+    }
+
+    private enum Keys: String, CodingKey { case id, step, phase, note, lane, log }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        step = try c.decode(String.self, forKey: .step)
+        phase = (try? c.decode(FabRunPhase.self, forKey: .phase)) ?? .waiting
+        note = try? c.decodeIfPresent(String.self, forKey: .note)
+        lane = try? c.decodeIfPresent(String.self, forKey: .lane)
+        log = (try? c.decode([String].self, forKey: .log)) ?? []
+    }
+}
+
+public struct FabRunStatus: Decodable, Equatable, Sendable {
+    public let id: String
+    public let mode: FabRunMode
+    public let awaitingCard: Bool
+    public let items: [FabRunItem]
+    public let sourceError: String?
+    public let daily: Int
+
+    public init(id: String, mode: FabRunMode, awaitingCard: Bool = false, items: [FabRunItem] = [], sourceError: String? = nil, daily: Int = 0) {
+        self.id = id; self.mode = mode; self.awaitingCard = awaitingCard; self.items = items; self.sourceError = sourceError; self.daily = daily
+    }
+
+    private enum Keys: String, CodingKey { case id, status, awaitingCard, items, sourceError, daily }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        mode = (try? c.decode(FabRunMode.self, forKey: .status)) ?? .off
+        awaitingCard = (try? c.decode(Bool.self, forKey: .awaitingCard)) ?? false
+        items = (try? c.decode([FabRunItem].self, forKey: .items)) ?? []
+        sourceError = try? c.decodeIfPresent(String.self, forKey: .sourceError)
+        if let n = try? c.decode(Int.self, forKey: .daily) {
+            daily = n
+        } else if let m = try? c.decode([String: Int].self, forKey: .daily) {
+            daily = m.values.reduce(0, +)
+        } else {
+            daily = 0
+        }
+    }
+
+    public var byStep: [(step: String, items: [FabRunItem])] {
+        var order: [String] = []
+        var groups: [String: [FabRunItem]] = [:]
+        for i in items {
+            if groups[i.step] == nil { order.append(i.step) }
+            groups[i.step, default: []].append(i)
+        }
+        return order.map { ($0, groups[$0] ?? []) }
+    }
+}
+
+public extension FabDetail {
+    var hasNoItemBudget: Bool { issues.contains { $0.step == nil && $0.message.contains("(budget: attempts") } }
+    var hasNoDailyCap: Bool { issues.contains { $0.step == nil && $0.message.contains("budget.daily") } }
+    var hasNoLimit: Bool { hasNoItemBudget || hasNoDailyCap }
+}
+
 @MainActor public final class FabModel: ObservableObject {
     @Published public private(set) var items: [FabItem] = []
     @Published public private(set) var listWarnings: [String] = []
     @Published public private(set) var selected: FabDetail?
     @Published public private(set) var error: String?
     @Published public private(set) var busy = false
+    @Published public private(set) var run: FabRunStatus?
+    @Published public private(set) var runBusy = false
+    @Published public private(set) var runError: String?
 
     private let call: PanelHostContext.Call
     private var listed: String?
@@ -60,5 +139,32 @@ public struct FabDetail: Decodable, Equatable, Sendable {
         defer { busy = false }
         guard let v = await send("fab.get", ["id": .string(id), "cwd": .string(cwd)]), opening == id else { return }
         do { selected = try decode(FabDetail.self, v); error = nil } catch { self.error = tr("fábrica inválida", "invalid factory") }
+    }
+
+    public func refreshRun(_ id: String, cwd: String) async {
+        let v: JSONValue
+        do { v = try await call("fab.status", ["id": .string(id), "cwd": .string(cwd)]) } catch {
+            if error.code == .notFound { run = nil } else { runError = error.message }
+            return
+        }
+        do { run = try decode(FabRunStatus.self, v); runError = nil } catch { runError = tr("estado inválido", "invalid status") }
+    }
+
+    public func clearRun() { run = nil; runError = nil }
+
+    public func startRun(_ id: String, cwd: String) async { await act("fab.start", id, cwd) }
+    public func pauseRun(_ id: String, cwd: String) async { await act("fab.pause", id, cwd) }
+    public func resumeRun(_ id: String, cwd: String) async { await act("fab.resume", id, cwd) }
+    public func stopRun(_ id: String, cwd: String) async { await act("fab.stop", id, cwd) }
+
+    private func act(_ command: String, _ id: String, _ cwd: String) async {
+        guard !runBusy else { return }
+        runBusy = true
+        defer { runBusy = false }
+        do {
+            _ = try await call(command, ["id": .string(id), "cwd": .string(cwd)])
+            runError = nil
+        } catch { runError = error.message }
+        await refreshRun(id, cwd: cwd)
     }
 }

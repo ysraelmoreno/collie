@@ -59,6 +59,8 @@ struct FabSheet: View {
         }
         .frame(width: 1040, height: 680).background(Color.collieSurface)
         .task { await start() }
+        .task(id: selected) { model.clearRun(); await refreshRun() }
+        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in Task { await refreshRun() } }
         .onChange(of: client.currentPaddock) { Task { selected = nil; await start() } }
     }
 
@@ -82,6 +84,11 @@ struct FabSheet: View {
             await model.reload(cwd: cwd)
             await pick(id)
         }
+    }
+
+    private func refreshRun() async {
+        guard let id = selected, !cwd.isEmpty else { return }
+        await model.refreshRun(id, cwd: cwd)
     }
 
     private func pick(_ id: String) async {
@@ -118,7 +125,8 @@ struct FabSheet: View {
                    selected: selected == it.id, action: { Task { await pick(it.id) } }) {
             HStack(spacing: 6) {
                 if it.continuous { CollieTag(tr("contínua", "continuous"), tone: .secondary) }
-                if it.running { CollieTag(tr("ligada", "running"), tone: .accent) }
+                if it.running || (selected == it.id && (model.run?.mode ?? .off) != .off) { CollieTag(tr("ligada", "running"), tone: .accent) }
+                if model.selected?.id == it.id, model.selected?.hasNoLimit == true { CollieTag(tr("sem limite", "no limit"), tone: .danger) }
                 if it.errors > 0 { CollieTag(tr("\(it.errors) erros", "\(it.errors) errors"), tone: .danger) }
                 if it.warnings > 0 { CollieTag(tr("\(it.warnings) avisos", "\(it.warnings) warnings"), tone: .attention) }
                 Spacer()
@@ -132,11 +140,13 @@ struct FabSheet: View {
                 HStack(spacing: 8) {
                     Text(verbatim: FabText.shown(d.doc.name, max: 80)).font(.collieUI(16, .semibold)).foregroundStyle(Color.collieText).lineLimit(1)
                     if d.doc.isContinuous { CollieTag(tr("contínua", "continuous"), tone: .secondary) }
+                    if d.hasNoLimit { CollieTag(tr("sem limite", "no limit"), tone: .danger) }
                     Spacer()
                     Button(tr("Editar", "Edit")) { startEditing(d) }.buttonStyle(CollieButtonStyle(.secondary))
                     Text(verbatim: tr("\(d.doc.steps.count) passos · \(d.doc.lanes.count) etapas", "\(d.doc.steps.count) steps · \(d.doc.lanes.count) lanes"))
                         .font(.collieMono(12)).foregroundStyle(Color.collieMuted)
                 }
+                FabRunView(model: model, detail: d, cwd: cwd)
                 FabGraphView(doc: d.doc, issues: d.issues).frame(maxWidth: .infinity, maxHeight: .infinity)
                 terminals(d)
                 issueList(d.issues)

@@ -255,7 +255,7 @@ private func branching() -> FabDoc {
         m.renameStage("etapa1", to: "deploy")
         #expect(m.stages.map(\.id) == ["dev", "qa", "deploy", "etapa2"])
         _ = m.addAction(.human, in: "deploy")
-        #expect(m.actions(in: "deploy").map(\.id) == ["approve"])
+        #expect(m.actions(in: "deploy").map(\.id) == ["approve", "ship"])
         m.moveStage("deploy", by: -1)
         #expect(m.stages.map(\.id) == ["dev", "deploy", "qa", "etapa2"])
         #expect(m.order.last == "ship")

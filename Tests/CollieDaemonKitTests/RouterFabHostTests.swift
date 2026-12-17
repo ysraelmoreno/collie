@@ -89,12 +89,12 @@ private let plan = FabStep(id: "plan", kind: .task(agent: "claude", spec: "plan.
             do {
                 _ = try await worker.openBay(item: FabItem(id: "1"), flow: "f", existing: nil)
                 Issue.record("abriu baia sem Pastor")
-            } catch { #expect(error.code == .notShepherd) }
+            } catch { #expect((error as? ProtocolError)?.code == .notShepherd) }
             let none = RouterFabHost(router: d.router)
             do {
                 _ = try await none.openBay(item: FabItem(id: "1"), flow: "f", existing: nil)
                 Issue.record("abriu baia sem Pastor-iniciador")
-            } catch { #expect(error.code == .notShepherd) }
+            } catch { #expect((error as? ProtocolError)?.code == .notShepherd) }
             let bays = await d.router.ws.bays
             #expect(bays.isEmpty)
         }

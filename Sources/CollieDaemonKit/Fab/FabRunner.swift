@@ -95,9 +95,9 @@ actor FabRunner {
         await edit(flow, id) { if $0.phase == .running { $0.phase = .waiting } }
     }
 
-    private static func stopwatch<C: Clock>(_ c: C) -> @Sendable () -> Duration where C.Duration == Duration {
-        let start = c.now
-        return { start.duration(to: c.now) }
+    private func stopwatch() -> @Sendable () -> Duration {
+        let host = host, start = host.now()
+        return { .seconds(host.now().timeIntervalSince(start)) }
     }
 
     private func drive(_ flow: String, _ id: String) async {
@@ -125,7 +125,7 @@ actor FabRunner {
         }
         var failure = item.failure
         await save(flow, id, cursor, doc, failure)
-        let elapsed = Self.stopwatch(clock)
+        let elapsed = stopwatch()
         while !queue.isEmpty {
             let fx = queue.removeFirst()
             if Task.isCancelled { await park(flow, id); return }

@@ -73,7 +73,7 @@ import CollieProtocol
     @Test func authorComesFromTheFieldNotTheBody() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
         try r.put("issues.json", issues)
-        let items = try await r.source().list(query: "")
+        let items = try await r.source(labels: labels).list(query: "")
         #expect(items[0].author == "stranger" && items[0].body.contains("author: maintainer-a"))
         let intake = try FabIntake(accept: FabAccept(authors: ["maintainer-a"]))
         #expect(await intake.admit(items).isEmpty)

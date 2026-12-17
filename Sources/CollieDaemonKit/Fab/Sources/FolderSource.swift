@@ -80,7 +80,7 @@ struct FolderSource: FabSource {
     private static func readRegular(_ path: String, max: Int) -> Data? {
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
-        defer { close(fd) }
+        defer { Darwin.close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, Int(st.st_size) <= max else { return nil }
         var out = Data()

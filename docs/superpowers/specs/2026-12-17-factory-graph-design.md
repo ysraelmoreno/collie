@@ -240,10 +240,11 @@ steps:
 
 ### 7. Ingestão genérica de tarefas (a fonte e o retorno de status)
 
-A fonte é um **contrato**, não uma integração fixa. Um provedor implementa quatro operações:
+A fonte é um **contrato**, não uma integração fixa. Um provedor implementa estas operações:
 
 | Operação | O que faz |
 |---|---|
+| `discover()` | descreve o que o provedor tem: status, rótulos/colunas, campos e capacidades (o que ele aceita escrever) |
 | `list(query)` | devolve itens novos ou atualizados que casam com o filtro |
 | `claim(item)` | reivindica o item (evita rodar duas vezes) |
 | `report(item, evento)` | comunica o andamento (status, comentário, evidência) |
@@ -254,12 +255,33 @@ A fonte é um **contrato**, não uma integração fixa. Um provedor implementa q
 
 **Provedores previstos:**
 
-- `github`: issues e Projects, por `gh` ou token; é o primeiro a ser entregue.
-- `command`: o usuário informa comandos (`list`, `claim`, `report`, `close`) que falam JSON; serve **qualquer**
-  sistema que tenha um CLI ou script. É a porta universal e a base para os demais.
-- `mcp`: usa as ferramentas de um servidor MCP configurado (Linear, Jira, Notion…), com mapeamento declarado.
+- `github`: issues e Projects, por `gh` ou token. A descoberta lê rótulos e colunas do repositório.
+- `command`: o usuário informa comandos (`discover`, `list`, `claim`, `report`, `close`) que falam JSON; serve
+  **qualquer** sistema que tenha um CLI ou script. É a porta universal. **Descoberta:** `discover` é um comando que
+  imprime um JSON `{ statuses, labels, fields, capabilities }`; sem ele o provedor funciona, mas o editor não valida
+  status nem filtros (aviso na validação).
+- `mcp`: usa as ferramentas de um servidor MCP já configurado no Collie (Linear, Jira, Notion…). **Descoberta
+  automática:** o Collie lê `tools/list` do servidor e o editor sugere o mapeamento `list/claim/report/close` a partir
+  dos nomes e dos schemas; o usuário confirma. Só as ferramentas mapeadas podem ser chamadas; o resultado é dado, nunca
+  instrução; as credenciais ficam na configuração do servidor MCP.
 - `folder`: arquivos `.md` numa pasta do repo, para quem não tem sistema nenhum.
 - O Quadro do repositório pode ser um exemplo de `command`; não é dependência.
+
+**Descoberta no editor:** o botão "Descobrir" do nó `source` chama `discover()` e guarda o resultado. Com ele, os
+campos `status: { enter, done, fail }` das raias passam a oferecer os status reais da origem, e um status que não
+existe vira aviso (por exemplo `in-reveiw`). O cartão de Allow lista o que foi descoberto. Também ajuda a descobrir o
+que há na máquina: o editor propõe provedores a partir dos CLIs conhecidos no `PATH` (`gh`, `glab`, `jira`, `linear`) e
+dos servidores MCP já configurados no Collie.
+
+```yaml
+intake:
+  source:
+    provider: mcp
+    server: linear
+    tools: { list: list_issues, claim: update_issue, report: create_comment, close: close_issue }
+    query: "team:ENG state:Ready"
+    accept: { authors: [maintainer-a] }
+```
 
 Um provedor pode ser **só de leitura** (sem `report`/`close`): nesse caso o motor guarda o próprio estado e o painel
 mostra o andamento, sem escrever na origem.
@@ -309,9 +331,9 @@ Delegar é o núcleo do Collie, e na fábrica **quem fixa os limites é o usuár
 - Voltar a um `expand` (por exemplo, falha na revisão) refaz o plano ou reaproveita o anterior, conforme `reset`.
 
 Fatias novas (depois de F3): **F6** raias como agrupamento visual e herd dono (execução ainda única); **F7** contrato de
-ingestão com os provedores `command` e `github`, itens, filas, `wip` e eventos de status, sobre o orquestrador
-persistente; **F8** teto diário, pausa e desligar; **F9** delegação configurável por passo e `expand`; **F10** provedores
-`mcp` e `folder`.
+ingestão (com `discover`) e os provedores `github`, `command` e `mcp`, itens, filas, `wip` e eventos de status, sobre o
+orquestrador persistente; **F8** teto diário, pausa e desligar; **F9** delegação configurável por passo e `expand`;
+**F10** provedor `folder`.
 
 ## Decisões minhas (o dono pode mudar)
 

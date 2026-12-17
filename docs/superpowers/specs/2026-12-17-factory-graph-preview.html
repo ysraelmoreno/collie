@@ -66,7 +66,7 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
 
 <script id="core">
 const KINDS={
- source:{label:"Fonte (ingest)",desc:"Lê itens de qualquer sistema de tarefas e entrega um por vez",out:["done"],props:[["provider","Provedor (github, command, mcp, folder)"],["query","Filtro do provedor"],["authors","Autores aceitos (vírgula)"]]},
+ source:{label:"Fonte (ingest)",desc:"Lê itens de qualquer sistema de tarefas e entrega um por vez",out:["done"],props:[["provider","Provedor (github, command, mcp, folder)"],["server","Servidor MCP (se mcp)"],["discover","Comando de descoberta (se command)"],["query","Filtro do provedor"],["authors","Autores aceitos (vírgula)"]]},
  task:{label:"Tarefa",desc:"Um agente trabalha, com check opcional; pode delegar",out:["done"],props:[["agent","Agente"],["spec","Spec (arquivo)"],["scope","Escopo (globs)"],["check","Check (comando)"],["produces","Produz (arquivo)"],["delegate","Delegação: workers (vazio = nenhum, * = sem limite)"],["agents","Agentes dos workers (vírgula)"]]},
  expand:{label:"Expandir",desc:"O planejador gera subtarefas; o motor cria um passo para cada",out:["done"],props:[["from","Plano (arquivo JSON)"],["agent","Agente das subtarefas"],["max","Máx. subtarefas (vazio = sem limite)"],["delegate","Workers por subtarefa (vazio = nenhum, * = sem limite)"],["agents","Agentes dos workers (vírgula)"]]},
  decide:{label:"Decisão",desc:"Check e/ou critério em linguagem natural",out:["pass","fail"],props:[["check","Check (comando)"],["criterion","Critério (linguagem natural)"]]},
@@ -76,7 +76,7 @@ const KINDS={
 };
 const FWD={done:1,pass:1,approved:1};
 const BASE={source:"intake",task:"step",expand:"expand",decide:"decide",review:"review",human:"approve",land:"ship"};
-const DEF={source:()=>({provider:"github",query:"",authors:""}),task:()=>({agent:"",spec:"",scope:"",check:"",produces:"",delegate:"",agents:""}),expand:()=>({from:"plan.json",agent:"",max:"",delegate:"",agents:""}),decide:()=>({check:"",criterion:""}),review:()=>({persona:"security",rounds:3}),human:()=>({}),land:()=>({})};
+const DEF={source:()=>({provider:"github",server:"",discover:"",query:"",authors:""}),task:()=>({agent:"",spec:"",scope:"",check:"",produces:"",delegate:"",agents:""}),expand:()=>({from:"plan.json",agent:"",max:"",delegate:"",agents:""}),decide:()=>({check:"",criterion:""}),review:()=>({persona:"security",rounds:3}),human:()=>({}),land:()=>({})};
 function clone(o){return JSON.parse(JSON.stringify(o))}
 function fwdEdges(G){return G.edges.filter(e=>FWD[e.port])}
 function continuous(G){return Object.values(G.nodes).some(n=>n.kind=="source")}
@@ -92,6 +92,11 @@ function laneAt(G,y){const l=Object.values(G.lanes).find(l=>y>=l.y&&y<l.y+l.h);r
 function addNode(G,kind,x,y){const id=uid(G,kind);G.nodes[id]={id,kind,x:Math.round(x),y:Math.round(y),lane:laneAt(G,y+40),p:DEF[kind]()};return id}
 function removeNode(G,id){delete G.nodes[id];G.edges=G.edges.filter(e=>e.from!=id&&e.to!=id)}
 function addLane(G){let i=1;while(G.lanes["lane"+i])i++;const id="lane"+i,ls=Object.values(G.lanes),y=ls.length?Math.max(...ls.map(l=>l.y+l.h))+14:20;G.lanes[id]={id,herd:"",wip:1,enter:"",done:"",fail:"",y,h:220};return id}
+function discoverFor(p){const base={statuses:["ready-for-dev","claimed","in-progress","in-review","rework","done"],labels:["bug","feature","security","backend","frontend"],tools:[]};
+ if(p.provider=="mcp")base.tools=["list_issues","update_issue","create_comment","close_issue"];
+ if(p.provider=="command"&&!p.discover)return null;
+ if(p.provider=="mcp"&&!p.server)return null;
+ return Object.assign(base,{provider:p.provider,from:p.provider=="mcp"?p.server:p.provider=="command"?p.discover:p.provider})}
 function workers(v){const s=String(v===undefined?"":v).trim();return s==""?0:s=="*"?Infinity:Number(s)}
 function maxTerminals(G){let t=0;Object.values(G.lanes).forEach(l=>{let m=0;Object.values(G.nodes).filter(n=>n.lane==l.id).forEach(n=>{if(n.kind=="task")m=Math.max(m,workers(n.p.delegate));if(n.kind=="expand"){const c=String(n.p.max||"").trim()==""?Infinity:Number(n.p.max);m=Math.max(m,c*(1+workers(n.p.delegate)))}});t+=l.wip*(1+m)});return t}
 function removeLane(G,id){delete G.lanes[id];Object.values(G.nodes).forEach(n=>{if(n.lane==id)n.lane=""})}
@@ -108,7 +113,7 @@ function genYaml(G){
   if(ne.length)L.push("    needs: ["+ne.join(", ")+"]");
   const add=(k,v)=>{if(v!==undefined&&String(v)!=="")L.push("    "+k+": "+yamlStr(String(v)))};
   const dlg=()=>{if(String(p.delegate===undefined?"":p.delegate).trim()!=="")L.push("    delegate: { workers: "+(String(p.delegate).trim()=="*"?"unlimited":p.delegate)+(p.agents?", agents: ["+p.agents.split(",").map(s=>s.trim()).filter(Boolean).join(", ")+"]":"")+" }")};
-  if(n.kind=="source"){const a=(p.authors||"").split(",").map(s=>s.trim()).filter(Boolean);L.push("    source: { provider: "+yamlStr(p.provider||"")+", query: "+yamlStr(p.query||"")+", accept: { authors: ["+a.join(", ")+"] } }")}
+  if(n.kind=="source"){const a=(p.authors||"").split(",").map(s=>s.trim()).filter(Boolean);L.push("    source: { provider: "+yamlStr(p.provider||"")+(p.server?", server: "+yamlStr(p.server):"")+(p.discover?", discover: "+yamlStr(p.discover):"")+", query: "+yamlStr(p.query||"")+", accept: { authors: ["+a.join(", ")+"] } }")}
   if(n.kind=="task"){add("agent",p.agent);add("spec",p.spec);add("scope",p.scope);add("check",p.check);add("produces",p.produces);dlg()}
   if(n.kind=="expand"){L.push("    expand: { from: "+yamlStr(p.from||"")+", agent: "+yamlStr(p.agent||"")+", max: "+(String(p.max||"").trim()?p.max:"unlimited")+" }");dlg()}
   if(n.kind=="decide"){add("check",p.check);add("criterion",p.criterion)}
@@ -124,6 +129,7 @@ function anc(G,id){const seen=new Set(),q=[id];while(q.length){const c=q.pop();f
 function hasCycle(G){const F=fwdEdges(G),col={};let bad=false;const go=u=>{col[u]=1;F.filter(e=>e.from==u).forEach(e=>{if(col[e.to]==1)bad=true;else if(!col[e.to])go(e.to)});col[u]=2};Object.keys(G.nodes).forEach(k=>{if(!col[k])go(k)});return bad}
 function validate(G){
  const out=[],ids=Object.keys(G.nodes),F=fwdEdges(G),add=(id,level,msg)=>out.push({id,level,msg}),cont=continuous(G);
+ if(G.disc)Object.values(G.lanes).forEach(l=>["enter","done","fail"].forEach(k=>{if(l[k]&&!G.disc.statuses.includes(l[k]))add(null,"warn","raia "+l.id+": status \""+l[k]+"\" não existe na fonte ("+k+")")}));
  if(!(G.budget.attempts>0))add(null,"error","orçamento: tentativas obrigatórias");
  if(cont&&!G.budget.daily)add(null,"error","fábrica ligada exige teto diário de custo (daily)");
  if(ids.length&&hasCycle(G))add(null,"error","ciclo em fios de ordem; volte com um fio fail");
@@ -134,6 +140,9 @@ function validate(G){
   if(n.kind!="task"&&n.kind!="source"&&!F.some(e=>e.to==id))add(id,"error",id+": sem entrada (nada o liga)");
   if(n.kind=="source"&&F.some(e=>e.to==id))add(id,"error",id+": a fonte não recebe fios");
   if(n.kind=="source"&&!p.provider)add(id,"error",id+": sem provedor");
+  if(n.kind=="source"&&p.provider=="mcp"&&!p.server)add(id,"error",id+": provedor mcp sem servidor");
+  if(n.kind=="source"&&p.provider=="command"&&!p.discover)add(id,"warn",id+": provedor command sem comando de descoberta (status e filtros ficam sem validação)");
+  if(n.kind=="source"&&G.disc&&G.disc.provider!=p.provider)add(id,"warn",id+": a descoberta é de outro provedor; descubra de novo");
   if(n.kind=="source"&&!(p.authors||"").trim())add(id,"warn",id+": sem autores aceitos (qualquer um que escreva na fonte alimenta a fábrica)");
   if(n.kind=="expand"&&!p.from)add(id,"error",id+": sem arquivo de plano");
   if((n.kind=="task"||n.kind=="expand")&&Number.isNaN(workers(p.delegate)))add(id,"error",id+": delegação inválida (número, vazio ou *)");
@@ -235,11 +244,14 @@ function renderYaml(){$("y").textContent=genYaml(G);const iss=validate(G),er=iss
  $("pb").querySelectorAll("[data-id]").forEach(d=>d.onclick=()=>{if(d.dataset.id){sel={type:"node",id:d.dataset.id};renderAll()}})}
 function field(l,id,v,tx){return`<label>${l}</label>${tx?`<textarea data-f="${id}">${v}</textarea>`:`<input data-f="${id}" value="${String(v).replace(/"/g,"&quot;")}">`}`}
 function renderInsp(){const el=$("insp");let h="";
- if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">Contrato genérico: o provedor lista, reivindica e atualiza itens (github, command, mcp, folder). O corpo do item é dado: chega num arquivo, nunca como instrução. Itens de quem não está em "autores aceitos" são ignorados.</div>`:"")+(n.kind=="expand"?`<div class="nt">O planejador escreve um JSON de subtarefas; o motor valida e cria um passo para cada. Cada subtarefa fica dentro do escopo do passo e só usa os agentes listados.</div>`:"")+(n.kind=="task"||n.kind=="expand"?`<div class="nt">Delegação: o limite é seu. Vazio = o agente não delega; um número limita os workers; * não limita.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
+ if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">Contrato genérico: o provedor lista, reivindica e atualiza itens (github, command, mcp, folder). O corpo do item é dado: chega num arquivo, nunca como instrução. Itens de quem não está em "autores aceitos" são ignorados.</div><div class="nt"><button id="disc">Descobrir</button> pergunta ao provedor o que ele tem (status, rótulos${p.provider=="mcp"?", ferramentas":""}).</div>${G.disc&&G.disc.provider==p.provider?`<div class="nt">Descoberto em <b>${G.disc.from}</b>: ${G.disc.statuses.length} status, ${G.disc.labels.length} rótulos${G.disc.tools.length?", ferramentas: "+G.disc.tools.join(", "):""}. Os status das raias passam a ser validados contra essa lista.</div>${p.provider=="mcp"?`<div class="nt">Mapeamento sugerido: list → ${G.disc.tools[0]} · claim/report → ${G.disc.tools[1]}, ${G.disc.tools[2]} · close → ${G.disc.tools[3]}. Só essas ferramentas podem ser chamadas.</div>`:""}`:(p.provider=="command"&&!p.discover||p.provider=="mcp"&&!p.server?`<div class="nt">Informe ${p.provider=="mcp"?"o servidor MCP":"o comando de descoberta"} para poder descobrir.</div>`:"")}`:"")+(n.kind=="expand"?`<div class="nt">O planejador escreve um JSON de subtarefas; o motor valida e cria um passo para cada. Cada subtarefa fica dentro do escopo do passo e só usa os agentes listados.</div>`:"")+(n.kind=="task"||n.kind=="expand"?`<div class="nt">Delegação: o limite é seu. Vazio = o agente não delega; um número limita os workers; * não limita.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
  else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).${G.nodes[e.from].lane!=G.nodes[e.to].lane?" Atravessa raias: o item passa para a fila da raia seguinte.":""}</div>`:field("Teto de voltas (max)","max",e.max)+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
  else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt">Status que o motor comunica à fonte (os nomes são do seu sistema):</div>`+field("Ao entrar","enter",l.enter||"")+field("Ao passar","done",l.done||"")+field("Ao falhar","fail",l.fail||"")+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
  else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Por item: tentativas","attempts",G.budget.attempts)+field("Por item: tokens","tokens",G.budget.tokens)+field("Por item: minutos","minutes",G.budget.minutes)+(continuous(G)?field("Teto diário de custo (obrigatório)","daily",G.budget.daily||""):"")+`<div class="nt">Com uma fonte (board) a fábrica fica ligada e puxa itens sozinha. Selecione um nó, fio ou raia para editar. Botão direito no fundo cria um nó.</div>`;
+ if(sel&&sel.type=="lane"&&G.disc)h+=`<datalist id="dl">${G.disc.statuses.map(s=>`<option value="${s}">`).join("")}</datalist>`;
  el.innerHTML=h;
+ if(sel&&sel.type=="lane"&&G.disc)el.querySelectorAll('[data-f="enter"],[data-f="done"],[data-f="fail"]').forEach(i=>i.setAttribute("list","dl"));
+ const db=$("disc");if(db)db.onclick=()=>{const n=G.nodes[sel.id],r=discoverFor(n.p);if(!r){renderInsp();return}snap();G.disc=r;renderAll()};
  el.querySelectorAll("[data-f]").forEach(i=>{i.onfocus=()=>snap();i.onchange=()=>{if(i.dataset.f=="lane"){snap();undo.pop()}};i.oninput=()=>{const f=i.dataset.f,v=i.value;
   if(sel&&sel.type=="node"){if(f=="lane")G.nodes[sel.id].lane=v;else G.nodes[sel.id].p[f]=f=="rounds"?(+v||0):v}
   else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);e[f]=f=="max"?(+v||0):v}

@@ -6,11 +6,11 @@ lanes:
   dev: { herd: dev-team, wip: 1, steps: [do, verify, approve, ship], status: { enter: doing, done: done, fail: failed } }
 steps:
   intake:
-    source: { provider: folder, query: tasks/inbox, accept: { unverified: true } }
+    source: { provider: folder, folder: tasks/inbox, accept: { unverified: true } }
   do:
     needs: [intake]
     agent: backend
-    spec: Leia item.md e faça o que a tarefa pede.
+    spec: docs/factory/do.md
     scope: [docs/**]
     check: ./scripts/test.sh
   verify:

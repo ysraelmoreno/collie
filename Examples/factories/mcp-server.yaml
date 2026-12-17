@@ -6,11 +6,16 @@ lanes:
   dev: { herd: dev-team, wip: 2, steps: [plan, build, verify, ship], status: { enter: in-progress, done: in-review, fail: rework } }
 steps:
   intake:
-    source: { provider: mcp, server: tasks, query: "state:ready", accept: { authors: [maintainer-a] } }
+    source:
+      provider: mcp
+      server: tasks
+      tools: { list: list_issues, claim: update_issue, report: create_comment, close: close_issue }
+      query: "state:ready"
+      accept: { authors: [maintainer-a] }
   plan:
     needs: [intake]
     agent: shepherd
-    spec: Leia item.md e escreva plan.json, uma subtarefa por item, cada uma com id, title, spec e scope.
+    spec: docs/factory/plan.md
     produces: plan.json
   build:
     needs: [plan]

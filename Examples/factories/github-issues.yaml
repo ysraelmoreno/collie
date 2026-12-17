@@ -10,7 +10,7 @@ steps:
   fix:
     needs: [intake]
     agent: backend
-    spec: Leia item.md, corrija o problema descrito e acrescente um teste que o cubra.
+    spec: docs/factory/fix.md
     scope: [src/**, tests/**]
     check: ./scripts/test.sh
     delegate: { workers: 2, agents: [sonnet] }

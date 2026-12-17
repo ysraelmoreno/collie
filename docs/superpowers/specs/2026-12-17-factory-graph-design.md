@@ -345,6 +345,43 @@ Delegar é o núcleo do Collie, e na fábrica **quem fixa os limites é o usuár
   falha e segue o `on.fail`. `max` é um limite que **o usuário** escolhe (vazio = sem limite, com aviso na validação).
 - Voltar a um `expand` (por exemplo, falha na revisão) refaz o plano ou reaproveita o anterior, conforme `reset`.
 
+### 10. Criação guiada (o caminho fácil; o grafo é o caminho avançado)
+
+O primeiro contato não pode exigir que o usuário entenda grafo, `needs`, `wip` ou `steps`. A criação tem **duas
+portas para o mesmo arquivo**: o **assistente** (simples, linear) e o **editor visual** (completo, qualquer grafo).
+O assistente grava o mesmo `factory.yaml`; "Abrir no editor visual" está sempre à mão.
+
+**Vocabulário da tela** (o YAML mantém os termos técnicos):
+
+| Na tela | No arquivo | Em uma frase |
+|---|---|---|
+| Etapa | `lanes` (raia) | uma fase do processo, como Desenvolvimento ou QA |
+| Time | `herd` | os terminais que executam a etapa (a página Rebanhos que já existe) |
+| Tarefas ao mesmo tempo | `wip` | quantas tarefas passam pela etapa juntas; as outras esperam na fila |
+| Ação | nó (`task`, `expand`, `decide`, `review`, `human`, `land`) | o que acontece na etapa, em ordem |
+| Se não passar | `on.fail` | voltar a uma ação anterior (quantas vezes, ou sem limite) ou chamar o usuário |
+
+**Quatro telas, nesta ordem:**
+
+1. **Começar:** nome e modelo (Features, Correção de bugs, Em branco). O modelo já vem com valores de exemplo, para o
+   usuário ver um fluxo completo e trocar o que for dele.
+2. **De onde vêm as tarefas:** provedor (GitHub, Comando, MCP, Pasta), filtro, quem pode criar tarefas e "Descobrir".
+3. **Etapas:** uma lista de cartões. Cada etapa responde às mesmas perguntas: nome, **time** (com "+ Criar time", que
+   abre a página Rebanhos), **quantas tarefas ao mesmo tempo**, e a lista de **ações** em ordem. Cada ação é uma frase
+   que se abre para editar: *Fazer* (agente, o que fazer, comando de prova, delegação), *Dividir* (plano em
+   subtarefas), *Conferir* (comando e/ou critério em texto), *Revisar*, *Sua aprovação*, *Entregar*. Conferir e
+   Revisar têm o bloco **Se não passar**. "Avisar a fonte do andamento" fica recolhido em cada etapa.
+4. **Limites e ligar:** resumo em frases, terminais no pior caso, limites opcionais (vazio = sem limite), avisos e
+   os botões "Abrir no editor visual" e "Ligar fábrica…".
+
+À direita, em todas as telas, **"Seu fluxo"** desenha a fábrica em tempo real (entrada, etapas, ações e as voltas) e
+os avisos; o YAML fica recolhido ("Ver o arquivo").
+
+**Limite honesto do assistente:** só edita fluxos **em sequência** (cada ação leva a uma próxima, com voltas
+para trás). Se o arquivo tem ramificações (o editor visual permite), o assistente avisa e oferece abrir o editor.
+Mover ou apagar uma ação religa a sequência sozinho; a "Entregar" fica sempre por último e pertence à última etapa.
+Nomes de ação e de etapa só aceitam `a-z`, números, hífen e sublinhado (são as chaves do arquivo).
+
 Fatias novas (depois de F3): **F6** raias como agrupamento visual e herd dono (execução ainda única); **F7** contrato de
 ingestão (com `discover`) e os provedores `github`, `command` e `mcp`, itens, filas, `wip` e eventos de status, sobre o
 orquestrador persistente; **F8** teto diário, pausa e desligar; **F9** delegação configurável por passo e `expand`;

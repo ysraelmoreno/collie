@@ -77,6 +77,26 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
 #wzf{display:flex;justify-content:space-between;padding:12px 26px;border-top:1px solid var(--line);background:var(--panel)}#wzf span{display:flex;gap:8px}
 #wzp{width:340px;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0;flex:0 0 auto}
 #wzp h2{margin:0;padding:7px 14px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+#wzp{overflow:auto}#wzd{padding:6px 14px}#wzd summary{cursor:pointer;color:var(--mute);font-size:12px;padding:4px 0}#wzd pre{font-size:11px;white-space:pre-wrap}
+#wzfl{padding:8px 14px;font-size:12px}#wzfl .src{padding:6px 9px;border:1px solid #2c6b4e;border-radius:8px;background:#14281f;color:#9be6c3}
+#wzfl .ar{text-align:center;color:var(--mute);line-height:1}#wzfl .st{border:1px solid var(--line);border-radius:9px;padding:6px 8px;background:#12182c}#wzfl .st small{display:block;color:var(--mute);margin-bottom:4px}
+#wzfl .fa{padding:3px 6px;margin:3px 0;border-radius:6px;background:#1d2a44;display:flex;justify-content:space-between;gap:6px}#wzfl .fa em{color:#c9a8ff;font-style:normal}
+#wzfl .fa.k-decide,#wzfl .fa.k-review{background:#2a2147}#wzfl .fa.k-expand{background:#1d3444}#wzfl .fa.k-human{background:#3a2b17}#wzfl .fa.k-land{background:#3a2b17}
+#wzb .rec{display:flex;gap:10px;flex-wrap:wrap}#wzb .big{max-width:900px}
+#wzb .sc{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:12px 14px;margin:12px 0;max-width:900px}
+#wzb .sh{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}#wzb .sh>div{flex:1 1 170px}#wzb .sh .nar{flex:0 0 140px}
+#wzb .hp{color:var(--mute);font-size:11.5px;margin:6px 0 8px}
+#wzb .ac{border:1px solid var(--line);border-radius:9px;margin:7px 0;background:#10142a}#wzb .ac.op{border-color:var(--acc)}
+#wzb .ah{display:flex;gap:8px;align-items:center;padding:7px 10px;cursor:pointer}#wzb .ah span{flex:1;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wzb .ah .tl{display:flex;gap:4px;flex:0 0 auto}#wzb .ah .tl button{padding:1px 7px}
+#wzb .ak{padding:0 12px 10px;border-top:1px solid var(--line)}#wzb .r2{display:flex;gap:10px}#wzb .r2>div{flex:1}
+#wzb i.k{font-style:normal;font-size:10.5px;padding:1px 7px;border-radius:9px;background:#1d2a44;color:#9ec1ff;flex:0 0 auto}
+#wzb i.k-decide,#wzb i.k-review{background:#2a2147;color:#c9a8ff}#wzb i.k-expand{background:#1d3444;color:#8fd6ff}#wzb i.k-human,#wzb i.k-land{background:#3a2b17;color:#ffcf8a}
+#wzb .bg{background:#2a2147;color:#c9a8ff;border-radius:9px;padding:1px 7px;font-size:10.5px;flex:0 0 auto}
+#wzb details{margin:8px 0}#wzb summary{cursor:pointer;color:var(--mute);font-size:12px}
+#wzb .ent{display:inline-block;padding:5px 11px;border-radius:9px;border:1px solid #2c6b4e;background:#14281f;color:#9be6c3;margin-top:6px}
+#wzb .err{color:var(--bad);margin:6px 0}
+#wzb .sum li{margin:5px 0}
 #wzpb{padding:6px 14px;max-height:150px;overflow:auto;font-size:12px}#wzpb .error{color:var(--bad)}#wzpb .warn{color:var(--run)}#wzpb .ok{color:var(--ok)}
 </style>
 </head>
@@ -94,7 +114,7 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
 <div class="hint"><span>arraste de um pino para outro nó</span><span>solte no vazio: cria nó ligado</span><span>botão direito: novo nó</span><span>arraste o nó para outra raia</span><span>Del apaga · ⌘Z desfaz</span><span>roda: zoom · fundo: mover</span></div>
 <div id="ov"><div id="card"></div></div>
 <div id="hf"><div id="hfc"></div></div>
-<div id="wz"><div id="wzr"></div><div id="wzm"><div id="wzh"></div><div id="wzb"></div><div id="wzf"></div></div><div id="wzp"><h2>Problemas</h2><div id="wzpb"></div><h2>factory.yaml (gerado)</h2><pre id="wzy"></pre></div></div>
+<div id="wz"><div id="wzr"></div><div id="wzm"><div id="wzh"></div><div id="wzb"></div><div id="wzf"></div></div><div id="wzp"><h2>Seu fluxo</h2><div id="wzfl"></div><h2>Avisos</h2><div id="wzpb"></div><details id="wzd"><summary>Ver o arquivo (factory.yaml)</summary><pre id="wzy"></pre></details></div></div>
 
 <script id="core">
 const KINDS={
@@ -163,13 +183,13 @@ function anc(G,id){const seen=new Set(),q=[id];while(q.length){const c=q.pop();f
 function hasCycle(G){const F=fwdEdges(G),col={};let bad=false;const go=u=>{col[u]=1;F.filter(e=>e.from==u).forEach(e=>{if(col[e.to]==1)bad=true;else if(!col[e.to])go(e.to)});col[u]=2};Object.keys(G.nodes).forEach(k=>{if(!col[k])go(k)});return bad}
 function validate(G){
  const out=[],ids=Object.keys(G.nodes),F=fwdEdges(G),add=(id,level,msg)=>out.push({id,level,msg}),cont=continuous(G);
- if(G.disc)Object.values(G.lanes).forEach(l=>["enter","done","fail"].forEach(k=>{if(l[k]&&!G.disc.statuses.includes(l[k]))add(null,"warn","raia "+l.id+": status \""+l[k]+"\" não existe na fonte ("+k+")")}));
+ if(G.disc)Object.values(G.lanes).forEach(l=>["enter","done","fail"].forEach(k=>{if(l[k]&&!G.disc.statuses.includes(l[k]))add(null,"warn","etapa "+l.id+": status \""+l[k]+"\" não existe na fonte ("+k+")")}));
  const bb=G.budget,none=k=>String(bb[k]||"").trim()===""||bb[k]===0;
  if(none("attempts")&&none("tokens")&&none("minutes"))add(null,"warn","sem orçamento por item (tentativas, tokens, minutos): um item pode rodar sem fim");
  if(cont&&none("daily"))add(null,"warn","fábrica ligada sem teto diário: ela puxa itens e gasta sem parar até você desligar");
  if(ids.length&&hasCycle(G))add(null,"error","ciclo em fios de ordem; volte com um fio fail");
  const roots=ids.filter(i=>!F.some(e=>e.to==i)),r=reach(roots,G.edges);
- Object.values(G.lanes).forEach(l=>{if(!(l.wip>=1))add(null,"error","raia "+l.id+": wip deve ser 1 ou mais");if(!l.herd)add(null,"warn","raia "+l.id+": sem herd (time) dono");else if(!HERDS.some(h=>h.id==l.herd))add(null,"warn","raia "+l.id+": o herd \""+l.herd+"\" não existe (crie com \"+ Criar herd\")")});
+ Object.values(G.lanes).forEach(l=>{if(!(l.wip>=1))add(null,"error","etapa "+l.id+": tarefas ao mesmo tempo deve ser 1 ou mais");if(!l.herd)add(null,"warn","etapa "+l.id+": sem time (herd) dono");else if(!HERDS.some(h=>h.id==l.herd))add(null,"warn","etapa "+l.id+": o time \""+l.herd+"\" não existe (crie com \"+ Criar time\")")});
  ids.forEach(id=>{const n=G.nodes[id],p=n.p;
   if(!r.has(id))add(id,"error",id+": inalcançável");
   if(n.kind!="task"&&n.kind!="source"&&!F.some(e=>e.to==id))add(id,"error",id+": sem entrada (nada o liga)");
@@ -183,7 +203,7 @@ function validate(G){
   if((n.kind=="task"||n.kind=="expand")&&Number.isNaN(workers(p.delegate)))add(id,"error",id+": delegação inválida (número, vazio ou *)");
   if((n.kind=="task"||n.kind=="expand")&&workers(p.delegate)==Infinity)add(id,"warn",id+": delegação sem limite");
   if(n.kind=="expand"&&!(String(p.max||"").trim()))add(id,"warn",id+": expand sem máximo de subtarefas");
-  if(Object.keys(G.lanes).length&&!n.lane)add(id,"warn",id+": fora de qualquer raia");
+  if(Object.keys(G.lanes).length&&!n.lane)add(id,"warn",id+": fora de qualquer etapa");
   if(n.kind=="task"&&!p.agent)add(id,"warn",id+": sem agente");
   if(n.kind=="decide"&&!p.check&&!p.criterion)add(id,"error",id+": sem check nem critério");
   if(n.kind=="review"&&!p.persona)add(id,"warn",id+": sem persona");
@@ -217,6 +237,27 @@ function simFinish(G,S,id){const f=G.edges.find(e=>e.from==id&&!FWD[e.port]);S.b
   if(f.max>=1&&S.loops[f.id]>f.max){S.st[id]="failed";S.stopped=f.then||"human";return"stop"}
   reach([f.to],fwdEdges(G)).forEach(k=>{delete S.st[k]});delete S.st[id];return"loop"}
  S.st[id]="passed";return"pass"}
+function chainOf(G){const F=fwdEdges(G),ids=Object.keys(G.nodes);if(!ids.length)return[];
+ const roots=ids.filter(i=>!F.some(e=>e.to==i));if(roots.length!=1)return null;
+ const o=[],seen=new Set();let c=roots[0];
+ while(c){if(seen.has(c))return null;seen.add(c);o.push(c);const out=F.filter(e=>e.from==c);if(out.length>1)return null;c=out[0]?out[0].to:null}
+ return o.length==ids.length?o:null}
+function rewire(G,order){const fails=G.edges.filter(e=>!FWD[e.port]&&G.nodes[e.from]&&G.nodes[e.to]);
+ G.edges=[];order.forEach((id,i)=>{if(i){const a=G.nodes[order[i-1]],p=KINDS[a.kind].out[0];if(p)connect(G,a.id,p,id)}});
+ fails.forEach(e=>{if(order.indexOf(e.to)>=0&&order.indexOf(e.to)<order.indexOf(e.from)){const n=connect(G,e.from,e.port,e.to);if(n){n.max=e.max;n.then=e.then}}});
+ const lst=G.nodes[order[order.length-1]];if(lst&&lst.kind=="land"&&order.length>1)lst.lane=G.nodes[order[order.length-2]].lane}
+const NAMEOK=/^[a-z0-9][a-z0-9_-]*$/;
+function renameNode(G,a,b){if(!NAMEOK.test(b||"")||G.nodes[b]||!G.nodes[a])return false;const n=G.nodes[a];delete G.nodes[a];n.id=b;G.nodes[b]=n;G.edges.forEach(e=>{if(e.from==a)e.from=b;if(e.to==a)e.to=b});return true}
+function renameLane(G,a,b){if(!NAMEOK.test(b||"")||G.lanes[b]||!G.lanes[a])return false;const L={};Object.keys(G.lanes).forEach(k=>{if(k==a){G.lanes[a].id=b;L[b]=G.lanes[a]}else L[k]=G.lanes[k]});G.lanes=L;Object.values(G.nodes).forEach(n=>{if(n.lane==a)n.lane=b});return true}
+function addAction(G,lane,kind,afterId){const o=chainOf(G);if(!o||!G.lanes[lane])return null;
+ const lk=Object.keys(G.lanes),li=lk.indexOf(lane);let at=0;
+ if(afterId&&o.indexOf(afterId)>=0)at=o.indexOf(afterId)+1;else o.forEach((i,k)=>{if(lk.indexOf(G.nodes[i].lane)<=li)at=k+1});
+ if(kind!="land"&&at>0&&G.nodes[o[at-1]].kind=="land"&&!afterId)at--;
+ const id=uid(G,kind);G.nodes[id]={id,kind,x:0,y:0,lane,p:DEF[kind]()};o.splice(at,0,id);rewire(G,o);layout(G);return id}
+function removeAction(G,id){const n=G.nodes[id];if(!n||n.kind=="source")return false;const o=chainOf(G);removeNode(G,id);if(o)rewire(G,o.filter(i=>i!=id));layout(G);return true}
+function moveAction(G,id,dir){const o=chainOf(G);if(!o)return false;const i=o.indexOf(id),j=i+dir;if(i<0||j<1||j>=o.length||G.nodes[o[j]].lane!=G.nodes[id].lane)return false;[o[i],o[j]]=[o[j],o[i]];rewire(G,o);layout(G);return true}
+function sortChain(G){const o=chainOf(G);if(!o)return;const lk=Object.keys(G.lanes);rewire(G,o.map((id,k)=>[id,k]).sort((a,b)=>(G.nodes[a[0]].kind=="land"?1e9:lk.indexOf(G.nodes[a[0]].lane))-(G.nodes[b[0]].kind=="land"?1e9:lk.indexOf(G.nodes[b[0]].lane))||a[1]-b[1]).map(x=>x[0]));layout(G)}
+function removeStage(G,lid){if(!G.lanes[lid])return false;Object.values(G.nodes).filter(n=>n.lane==lid&&n.kind!="source").forEach(n=>removeAction(G,n.id));delete G.lanes[lid];layout(G);return true}
 function templateGraph(kind){const G={name:"",budget:{attempts:4,tokens:"",minutes:180,daily:""},seq:0,nodes:{},edges:[],lanes:{}};
  const L=(id,a,b,c)=>{G.lanes[id]={id,herd:"",wip:1,enter:a,done:b,fail:c,y:0,h:0}};
  const N=(id,k,lane,p)=>{G.nodes[id]={id,kind:k,lane,x:0,y:0,p:Object.assign(DEF[k](),p||{})}};
@@ -358,64 +399,93 @@ renderAll();fit();
 </script>
 
 <script id="wizard">
-let wi=0,applied={},prevG=null;
+let wi=0,prevG=null,ui={act:null,err:"",first:true};
+const esc=s=>String(s===undefined||s===null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
 const srcNode=()=>Object.values(G.nodes).find(n=>n.kind=="source");
-const byKind=(...k)=>Object.values(G.nodes).filter(n=>k.includes(n.kind));
-function setPath(path,v){const[t,a,b]=path.split(":");
- if(t=="name")G.name=v;
- else if(t=="src")srcNode().p[a]=v;
- else if(t=="node")G.nodes[a].p[b]=b=="rounds"?(+v||0):v;
- else if(t=="lane")G.lanes[a][b]=b=="wip"?(+v||0):v;
- else if(t=="budget")G.budget[a]=(a=="attempts"||a=="minutes")?(+v||0):v;
- else if(t=="edge"){const e=G.edges.find(x=>x.id==a);e[b]=b=="max"?(+v||0):v}}
-const esc=s=>String(s===undefined?"":s).replace(/"/g,"&quot;").replace(/</g,"&lt;");
-const inp=(p,l,v,ph)=>`<label>${l}</label><input data-p="${p}" value="${esc(v)}" ${ph?`placeholder="${ph}"`:""}>`;
-const tpl=k=>{const nm=G.name;G=templateGraph(k);G.name=nm;applied={0:applied[0]}};
+const KL={task:"Fazer",expand:"Dividir",decide:"Conferir",review:"Revisar",human:"Sua aprovação",land:"Entregar"};
+const KADD=[["task","Fazer: um agente executa algo"],["expand","Dividir: transforma um plano em várias subtarefas"],["decide","Conferir: comando e/ou critério em texto"],["review","Revisar: um revisor independente avalia"],["human","Sua aprovação: espera você"],["land","Entregar: merge na base"]];
+const order=()=>chainOf(G)||Object.keys(G.nodes);
+const actsOf=l=>order().filter(i=>G.nodes[i].lane==l&&G.nodes[i].kind!="source");
+const stages=()=>Object.values(G.lanes).filter(l=>{const ns=Object.values(G.nodes).filter(n=>n.lane==l.id);return !(ns.length&&ns.every(n=>n.kind=="source"))});
+const failEdge=id=>G.edges.find(e=>e.from==id&&!FWD[e.port]);
+const cut=(s,n)=>{s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s};
+function sentence(n){const p=n.p;
+ if(n.kind=="task")return(p.agent||"um agente")+" faz"+(p.spec?": "+cut(p.spec,70):" (descreva o que fazer)");
+ if(n.kind=="expand")return"divide "+(p.from||"o plano")+" em até "+(String(p.max||"").trim()||"∞")+" subtarefas";
+ if(n.kind=="decide")return"confere: "+([p.check&&"comando",p.criterion&&"critério em texto"].filter(Boolean).join(" + ")||"defina como conferir");
+ if(n.kind=="review")return"revisão independente ("+(p.persona||"sem persona")+", até "+(p.rounds||3)+" rodadas)";
+ if(n.kind=="human")return"espera a sua aprovação";
+ return"entrega na base (merge)"}
+function fillExample(G,kind){const s=Object.values(G.nodes).find(n=>n.kind=="source");
+ Object.assign(s.p,{provider:"github",query:"label:ready-for-dev",authors:"maintainer-a, maintainer-b"});G.disc=discoverFor(s.p);
+ G.budget={attempts:4,tokens:"3M",minutes:180,daily:"40M"};G.lanes.intake.herd="triage";
+ if(kind=="blank"){const l=addLane(G);renameLane(G,l,"etapa1");return}
+ renameLane(G,"dev","desenvolvimento");const d=G.lanes.desenvolvimento,q=G.lanes.qa;d.herd="backend-team";d.wip=3;q.herd="qa-team";q.wip=1;
+ const N=G.nodes;
+ if(N.plan)Object.assign(N.plan.p,{agent:"shepherd",spec:"Leia item.md e escreva plan.json: uma subtarefa por item (id, título, spec, escopo).",produces:"plan.json",delegate:"3",agents:"sonnet"});
+ if(N.build)Object.assign(N.build.p,{agent:"backend",max:"6",delegate:"2",agents:"sonnet, haiku"});
+ if(N.repro)Object.assign(N.repro.p,{agent:"shepherd",spec:"Leia item.md e reproduza o bug; escreva repro.md com os passos.",produces:"repro.md"});
+ if(N.fix)Object.assign(N.fix.p,{agent:"backend",spec:"Corrija o bug descrito em repro.md.",scope:"services/**",check:"swift test --filter Pay"});
+ Object.assign(N.decide.p,{check:"scripts/ci/check-architecture.sh",criterion:"The diff does not touch authentication and every new function has a test"});
+ N.review.p.persona="security"}
+const inp=(b,l,v,ph,x)=>`<label>${l}</label><input data-b="${b}" value="${esc(v)}" ${ph?`placeholder="${esc(ph)}"`:""} ${x||""}>`;
+const area=(b,l,v,ph,r)=>`<label>${l}</label><textarea data-b="${b}" rows="${r||2}" ${ph?`placeholder="${esc(ph)}"`:""}>${esc(v)}</textarea>`;
+function setB(b,v){const p=b.split(":");
+ if(p[0]=="gn")G.name=v;
+ else if(p[0]=="bd")G.budget[p[1]]=(p[1]=="attempts"||p[1]=="minutes")?(+v||0):v;
+ else if(p[0]=="s")srcNode().p[p[1]]=v;
+ else if(p[0]=="n")G.nodes[p[1]].p[p[2]]=p[2]=="rounds"?(+v||0):v;
+ else if(p[0]=="l")G.lanes[p[1]][p[2]]=p[2]=="wip"?(+v||0):v;
+ else if(p[0]=="e"){const e=failEdge(p[1]);if(e)e[p[2]]=p[2]=="max"?(+v||0):v}}
+function failHtml(n){const o=order(),ear=o.slice(0,o.indexOf(n.id)).filter(i=>G.nodes[i].kind!="source"),fe=failEdge(n.id);
+ return`<label>Se não passar</label><select data-b="ft:${n.id}"><option value="">chamar você (aprovação humana)</option>${ear.map(i=>`<option value="${i}" ${fe&&fe.to==i?"selected":""}>voltar para ${i}</option>`).join("")}</select>`
+ +(fe?`<div class="r2"><div>${inp("e:"+n.id+":max","Quantas vezes pode voltar (vazio = sem limite)",fe.max>=1?fe.max:"","sem limite")}</div><div><label>Depois disso</label><select data-b="e:${n.id}:then">${["human","defer","stop"].map(x=>`<option value="${x}" ${x==fe.then?"selected":""}>${{human:"chamar você",defer:"adiar o item",stop:"parar o item"}[x]}</option>`).join("")}</select></div></div>`:"")}
+function actBody(n){const p=n.p,i=n.id,N=(k,l,ph)=>inp("n:"+i+":"+k,l,p[k],ph);let h=`<div class="ak">${inp("nm:"+i,"Nome desta ação",i)}`;
+ if(n.kind=="task")h+=N("agent","Quem faz (agente)","ex.: claude, codex, backend")+area("n:"+i+":spec","O que fazer (texto ou arquivo .md)",p.spec,"descreva a tarefa para o agente",3)+N("check","Comando que prova que ficou pronto (opcional)","ex.: swift test --filter Pay")
+  +`<details><summary>Mais opções (escopo, arquivo de resultado, delegação)</summary>${N("scope","Pastas que ele pode alterar","ex.: services/**")}${N("produces","Escreve um arquivo de resultado","ex.: plan.json")}<div class="r2"><div>${N("delegate","Pode delegar a quantos workers? (vazio = não, * = sem limite)")}</div><div>${N("agents","Agentes permitidos aos workers","ex.: sonnet, haiku")}</div></div></details>`;
+ if(n.kind=="expand"){const prod=order().map(x=>G.nodes[x]).filter(x=>x.p&&x.p.produces).map(x=>x.p.produces);
+  h+=inp("n:"+i+":from","Arquivo do plano (JSON)",p.from,prod.length?"ex.: "+prod[0]:"",prod.length?'list="dpl"':"")+(prod.length?`<datalist id="dpl">${prod.map(x=>`<option value="${esc(x)}">`).join("")}</datalist>`:"")+N("agent","Quem executa cada subtarefa (agente)")+N("max","No máximo quantas subtarefas (vazio = sem limite)")
+  +`<details><summary>Delegação de cada subtarefa</summary><div class="r2"><div>${N("delegate","Workers (vazio = não, * = sem limite)")}</div><div>${N("agents","Agentes permitidos","ex.: sonnet, haiku")}</div></div></details><div class="hp">O agente anterior escreve o plano; o Collie valida e cria uma tarefa para cada item, no escopo desta ação.</div>`}
+ if(n.kind=="decide")h+=N("check","Comando que precisa passar (opcional)","ex.: scripts/ci/check-architecture.sh")+area("n:"+i+":criterion","Critério em texto (opcional)",p.criterion,"ex.: o diff não mexe em autenticação e toda função nova tem teste",3)+`<div class="hp">Se preencher os dois, os dois precisam passar. O critério é julgado por um agente independente, só de leitura.</div>`+failHtml(n);
+ if(n.kind=="review")h+=N("persona","Perfil do revisor","ex.: security")+N("rounds","Rodadas (até não haver problema grave)")+failHtml(n);
+ if(n.kind=="human")h+=`<div class="hp">A fábrica espera você aprovar no cartão de Allow. Reprovando, o item vai para o humano.</div>`;
+ if(n.kind=="land")h+=`<div class="hp">Entrega só se o pré-check da árvore e o <code>factory.land</code> da base passarem.</div>`;
+ return h+`</div>`}
+function actHtml(n){const open=ui.act==n.id,fe=failEdge(n.id),o=order(),ix=o.indexOf(n.id);
+ const bd=(n.kind=="decide"||n.kind=="review")?`<em class="bg">${fe?"↩ "+esc(fe.to)+(fe.max>=1?" ("+fe.max+"x)":" (sem limite)"):"↩ você decide"}</em>`:"";
+ return`<div class="ac ${open?"op":""}"><div class="ah" data-a="open:${n.id}"><i class="k k-${n.kind}">${KL[n.kind]}</i><b>${esc(n.id)}</b><span>${esc(sentence(n))}</span>${bd}<div class="tl"><button class="g" data-a="up:${n.id}" title="subir">↑</button><button class="g" data-a="down:${n.id}" title="descer">↓</button><button class="g" data-a="delAct:${n.id}" title="remover">✕</button></div></div>${open?actBody(n):""}</div>`}
+function stageHtml(l){const acts=actsOf(l.id),st=(k,t)=>inp("l:"+l.id+":"+k,t,l[k]||"","","list=\"dlw\"");
+ return`<div class="sc"><div class="sh"><div>${inp("lm:"+l.id,"Nome da etapa",l.id)}</div><div>${inp("l:"+l.id+":herd","Time que trabalha aqui",l.herd||"","escolha ou crie","list=\"dh\"")}<button class="g" style="margin-top:6px" data-a="mkh:${l.id}">+ Criar time</button></div><div class="nar">${inp("l:"+l.id+":wip","Tarefas ao mesmo tempo",l.wip)}</div><div class="nar"><button class="g" data-a="stUp:${l.id}">↑</button> <button class="g" data-a="stDown:${l.id}">↓</button> <button class="g" data-a="delStage:${l.id}">Remover</button></div></div>`
+ +`<div class="hp">Time = o conjunto de terminais (herd) que executa. Se há mais tarefas que o limite, as outras esperam na fila desta etapa.</div>`
+ +`<label>O que acontece nesta etapa, em ordem</label><div class="al">${acts.map(id=>actHtml(G.nodes[id])).join("")||`<div class="hp">Nenhuma ação ainda. Adicione abaixo.</div>`}</div>`
+ +`<select data-add="${l.id}"><option value="">+ Adicionar ação…</option>${KADD.map(k=>`<option value="${k[0]}">${k[1]}</option>`).join("")}</select>`
+ +`<details><summary>Avisar a fonte do andamento (opcional)</summary><div class="r2"><div>${st("enter","Ao entrar, marcar como")}</div><div>${st("done","Ao passar, marcar como")}</div><div>${st("fail","Ao falhar, marcar como")}</div></div><div class="hp">Quem muda o status na fonte é o Collie, nunca o agente. Os nomes são os do seu sistema${G.disc?"; sugeri os que descobri":""}.</div></details></div>`}
+function lists(){return`<datalist id="dh">${HERDS.map(h=>`<option value="${esc(h.id)}">`).join("")}</datalist>`+(G.disc?`<datalist id="dlw">${G.disc.statuses.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>`:"")+`<datalist id="dag">${["claude","codex","cursor","shepherd","backend","front","reviewer"].map(s=>`<option value="${s}">`).join("")}</datalist>`}
 const WS=[
- {t:"Modelo",h:"Dê um nome e escolha um ponto de partida. Tudo pode ser mudado depois no editor.",
-  ex:()=>{tpl("feature");G.name="Fábrica de features"},
-  r:()=>`${inp("name","Nome da fábrica",G.name,"ex.: Fábrica de features")}<label>Ponto de partida</label><div class="cards">${[["feature","Features","fonte → plano → construir (expand) → decisão → revisão → entrega"],["bug","Correção de bugs","fonte → reproduzir → corrigir → decisão → revisão → entrega"],["blank","Em branco","só a fonte; você monta o resto no editor"]].map(([k,a,b])=>`<div class="cd ${wzKind()==k?"on":""}" data-act="tpl:${k}"><b>${a}</b><small>${b}</small></div>`).join("")}</div>`},
- {t:"Fonte de tarefas",h:"De onde a fábrica puxa o trabalho. O Collie não impõe um sistema: escolha o provedor.",
-  ex:()=>{const p=srcNode().p;p.provider="github";p.query="label:ready-for-dev";p.authors="maintainer-a, maintainer-b";G.disc=discoverFor(p)},
-  r:()=>{const p=srcNode().p;return`<label>Provedor</label><div class="cards">${[["github","GitHub","issues e Projects"],["command","Comando","qualquer sistema com CLI ou script"],["mcp","MCP","Linear, Jira, Notion…"],["folder","Pasta","arquivos .md no repositório"]].map(([k,a,b])=>`<div class="cd ${p.provider==k?"on":""}" data-act="prov:${k}"><b>${a}</b><small>${b}</small></div>`).join("")}</div>`
-   +(p.provider=="mcp"?inp("src:server","Servidor MCP (já configurado no Collie)",p.server,"ex.: linear"):"")+(p.provider=="command"?inp("src:discover","Comando de descoberta",p.discover,"ex.: ./tasks.sh discover"):"")
-   +inp("src:query","Filtro (na sintaxe do provedor)",p.query,"ex.: label:ready-for-dev")+inp("src:authors","Autores aceitos (separe por vírgula)",p.authors,"quem pode alimentar a fábrica")
-   +`<div class="nt"><button data-act="disc">Descobrir</button> pergunta ao provedor o que ele tem.</div>`
-   +(G.disc&&G.disc.provider==p.provider?`<div class="nt">Descoberto em <b>${G.disc.from}</b>: ${G.disc.statuses.length} status (${G.disc.statuses.join(", ")})${G.disc.tools.length?"; ferramentas: "+G.disc.tools.join(", "):""}.</div>`:`<div class="nt w">Ainda não descoberto: os status das raias não serão validados.</div>`)
-   +(!(p.authors||"").trim()?`<div class="nt e">Sem autores aceitos, qualquer pessoa que escreva na fonte alimenta a fábrica.</div>`:"")}},
- {t:"Raias e times",h:"Cada raia é uma etapa com um time dono (herd) e um limite de itens ao mesmo tempo (wip).",
-  ex:()=>{const H={intake:["triage",1],dev:["backend-team",3],qa:["qa-team",1]};Object.values(G.lanes).forEach(l=>{if(H[l.id]){l.herd=H[l.id][0];l.wip=H[l.id][1]}})},
-  r:()=>Object.values(G.lanes).map(l=>`<div class="row"><div><b>${l.id}</b>${(Object.values(G.nodes).filter(n=>n.lane==l.id).map(n=>n.id).join(" · "))||"sem passos"}</div><div>${inp("lane:"+l.id+":herd","Herd dono",l.herd,"ex.: backend-team")}<button class="g" style="margin-top:6px" data-act="mkh:${l.id}">+ Criar herd</button></div><div>${inp("lane:"+l.id+":wip","WIP",l.wip)}</div></div>`).join("")+`<datalist id="dh">${HERDS.map(h=>`<option value="${h.id}">`).join("")}</datalist><div class="nt">Herds existentes: ${HERDS.map(h=>h.id+(h.from=="repo"?"":" (novo)")).join(", ")}. O herd é o time de terminais que roda a raia; se o time que você quer não existe, crie aqui. O WIP limita quantos itens passam pela raia ao mesmo tempo.</div>`},
- {t:"Como cada passo trabalha",h:"Quem faz o trabalho em cada passo, o que ele lê e o que produz. O plano é um arquivo por item, não um arquivo fixo.",
-  ex:()=>{byKind("task").forEach(n=>{const pl=n.id=="plan"||n.id=="repro";n.p.agent=pl?"shepherd":"backend";n.p.spec=pl?"docs/"+n.id+"-prompt.md":"";n.p.scope=pl?"":"services/**";n.p.check=pl?"":"swift test --filter Pay"});byKind("expand").forEach(n=>{n.p.agent="backend";n.p.max="6"})},
-  r:()=>byKind("task").map(n=>`<div class="row"><div><b>${n.id}</b>tarefa${n.p.produces?" · produz "+n.p.produces:""}</div><div>${inp("node:"+n.id+":agent","Agente",n.p.agent)}</div><div>${inp("node:"+n.id+":spec","Spec / prompt (arquivo)",n.p.spec)}</div><div>${inp("node:"+n.id+":scope","Escopo (globs)",n.p.scope)}</div><div>${inp("node:"+n.id+":check","Check",n.p.check)}</div></div>`).join("")
-   +byKind("expand").map(n=>`<div class="row"><div><b>${n.id}</b>expandir: o plano vira um passo por subtarefa</div><div>${inp("node:"+n.id+":from","Plano (JSON)",n.p.from)}</div><div>${inp("node:"+n.id+":agent","Agente das subtarefas",n.p.agent)}</div><div>${inp("node:"+n.id+":max","Máx. subtarefas (vazio = sem limite)",n.p.max)}</div></div>`).join("")
-   +`<div class="nt">As subtarefas do expand só podem ser tarefas, ficam dentro do escopo do passo e só usam os agentes permitidos.</div>`},
- {t:"Quando conta como feito",h:"Critérios de aceite: um check (comando) e/ou um critério em linguagem natural julgado por um agente independente.",
-  ex:()=>{byKind("decide").forEach(n=>{n.p.check="scripts/ci/check-architecture.sh";n.p.criterion="The diff does not touch authentication and every new function has a test"});byKind("review").forEach(n=>{n.p.persona="security"})},
-  r:()=>byKind("decide").map(n=>`<div class="row"><div><b>${n.id}</b>decisão</div><div>${inp("node:"+n.id+":check","Check (comando)",n.p.check)}</div><div><label>Critério (linguagem natural)</label><textarea data-p="node:${n.id}:criterion" rows="3">${esc(n.p.criterion)}</textarea></div></div>`).join("")
-   +byKind("review").map(n=>`<div class="row"><div><b>${n.id}</b>revisão independente</div><div>${inp("node:"+n.id+":persona","Persona do revisor",n.p.persona)}</div><div>${inp("node:"+n.id+":rounds","Rodadas",n.p.rounds)}</div></div>`).join("")
-   +`<div class="nt">Com check e critério, os dois precisam passar; o check roda primeiro. A revisão e o critério são julgados por um agente novo, só de leitura, sem memória.</div>`
-   +validate(G).filter(i=>i.msg.includes("só por juiz")||i.msg.includes("nenhum critério")).map(i=>`<div class="nt w">▲ ${i.msg}</div>`).join("")},
- {t:"Delegação",h:"Quanto cada agente pode delegar. O limite é seu: vazio = não delega, número = limita, * = sem limite.",
-  ex:()=>{byKind("task").forEach(n=>{if(n.id=="plan"||n.id=="repro"){n.p.delegate="3";n.p.agents="sonnet"}else{n.p.delegate="2";n.p.agents="sonnet"}});byKind("expand").forEach(n=>{n.p.delegate="2";n.p.agents="sonnet, haiku"})},
-  r:()=>byKind("task","expand").map(n=>`<div class="row"><div><b>${n.id}</b>${n.kind=="expand"?"cada subtarefa":"o agente do passo"}</div><div>${inp("node:"+n.id+":delegate","Workers (vazio / número / *)",n.p.delegate)}</div><div>${inp("node:"+n.id+":agents","Agentes permitidos",n.p.agents,"vazio = quaisquer")}</div></div>`).join("")
-   +`<div class="nt ${maxTerminals(G)==Infinity?"e":""}">Terminais ao mesmo tempo, no pior caso: <b>${maxTerminals(G)==Infinity?"sem teto":maxTerminals(G)}</b> (por raia: WIP × (1 + workers)).</div><div class="nt">Os workers ficam no escopo do passo, só usam os agentes permitidos, rodam no sandbox e o gasto conta no orçamento do item.</div>`},
- {t:"Status de volta à fonte",h:"Como o motor avisa a origem do andamento. Quem muda o status é o motor, nunca o agente.",
-  ex:()=>{if(!G.disc)G.disc=discoverFor(srcNode().p)},
-  r:()=>Object.values(G.lanes).map(l=>`<div class="row"><div><b>${l.id}</b></div><div>${inp("lane:"+l.id+":enter","Ao entrar",l.enter)}</div><div>${inp("lane:"+l.id+":done","Ao passar",l.done)}</div><div>${inp("lane:"+l.id+":fail","Ao falhar",l.fail)}</div></div>`).join("")
-   +(G.disc?`<datalist id="dlw">${G.disc.statuses.map(s=>`<option value="${s}">`).join("")}</datalist><div class="nt">Status da origem: ${G.disc.statuses.join(", ")}. Um nome que não existe vira aviso.</div>`:`<div class="nt w">Sem descoberta, os nomes não são validados.</div>`)
-   +`<div class="nt">O agente só tem <code>collie item note | block | ask</code>: comentar, mandar ao humano ou perguntar. Nenhum deles encerra o item.</div>`},
- {t:"Limites e custo",h:"Tudo aqui é opcional. Vazio = sem limite: o laço pode rodar até passar, e a fábrica ligada gasta até você desligar.",
-  ex:()=>{Object.assign(G.budget,{attempts:4,tokens:"3M",minutes:180,daily:"40M"});G.edges.filter(e=>!FWD[e.port]).forEach((e,i)=>{e.max=3-i;e.then="human"})},
-  r:()=>`<div class="row"><div>${inp("budget:attempts","Tentativas por item",G.budget.attempts||"","sem limite")}</div><div>${inp("budget:tokens","Tokens por item",G.budget.tokens,"sem limite")}</div><div>${inp("budget:minutes","Minutos por item",G.budget.minutes||"","sem limite")}</div><div>${inp("budget:daily","Teto diário de custo",G.budget.daily,"sem limite (ex.: 40M)")}</div></div>`
-   +G.edges.filter(e=>!FWD[e.port]).map(e=>`<div class="row"><div><b>volta ${e.from} → ${e.to}</b>fio fail</div><div>${inp("edge:"+e.id+":max","Teto de voltas (vazio = sem limite)",e.max>=1?e.max:"")}</div><div><label>Depois do teto</label><select data-p="edge:${e.id}:then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select></div></div>`).join("")
-   +`<div class="nt">Se você definir um teto diário, ao estourar a fábrica pausa e avisa. Sem teto ela segue até você desligar; o cartão de Allow mostra isso em destaque. Só você a liga e desliga.</div>`},
- {t:"Revisar e ligar",h:"Confira o resultado. Você pode abri-lo no editor ou ligar a fábrica.",
-  ex:()=>{},
-  r:()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error").length;return`<div class="nt">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · terminais no pior caso: <b>${maxTerminals(G)==Infinity?"sem teto":maxTerminals(G)}</b> · teto diário: <b>${G.budget.daily||"—"}</b></div>`
-   +(er?`<div class="nt e">${er} erro(s) impedem ligar: veja a lista à direita.</div>`:`<div class="nt" style="color:var(--ok)">✔ Sem erros. Ao ligar, o cartão de Allow mostra o resumo e os avisos.</div>`)
-   +`<div class="nt"><button id="wOpen" class="g">Abrir no editor</button> <button id="wGo" ${er?"disabled":""}>Ligar fábrica…</button></div>`}}
+ {t:"Começar",h:"Dê um nome e escolha um modelo. Você ajusta tudo depois, no assistente ou no editor visual.",
+  r:()=>`${inp("gn","Nome da fábrica",G.name,"ex.: Fábrica de features")}<label>Modelo</label><div class="rec">${[["feature","Features","Entrada → planejar → dividir em subtarefas → conferir → revisar → entregar"],["bug","Correção de bugs","Entrada → reproduzir → corrigir → conferir → revisar → entregar"],["blank","Em branco","Só a entrada; você monta as etapas"]].map(([k,a,b])=>`<div class="cd ${wzKind()==k?"on":""}" data-a="tpl:${k}"><b>${a}</b><small>${b}</small></div>`).join("")}</div><div class="nt">O modelo vem com valores de exemplo (times, comandos, critérios). Troque pelos seus nas próximas telas.</div>`},
+ {t:"De onde vêm as tarefas",h:"A fábrica fica ligada e puxa as tarefas de um sistema que você já usa.",
+  r:()=>{const p=srcNode().p;return`<div class="rec">${[["github","GitHub","issues e Projects"],["command","Comando","qualquer sistema, via seu script"],["mcp","MCP","Linear, Jira, Notion…"],["folder","Pasta","arquivos .md no repositório"]].map(([k,a,b])=>`<div class="cd ${p.provider==k?"on":""}" data-a="prov:${k}"><b>${a}</b><small>${b}</small></div>`).join("")}</div>`
+   +(p.provider=="mcp"?inp("s:server","Servidor MCP (já configurado no Collie)",p.server,"ex.: linear"):"")+(p.provider=="command"?inp("s:discover","Comando que descreve o sistema (descoberta)",p.discover,"ex.: ./tasks.sh discover"):"")
+   +inp("s:query","Quais tarefas entram (filtro, na sintaxe do sistema)",p.query,"ex.: label:ready-for-dev")+inp("s:authors","Quem pode criar tarefas para a fábrica (separe por vírgula)",p.authors,"ex.: maria, joao")
+   +(!(p.authors||"").trim()?`<div class="nt e">Sem isso, qualquer pessoa que escreva no sistema alimenta a fábrica.</div>`:`<div class="nt">Tarefas de outras pessoas são ignoradas.</div>`)
+   +`<div class="nt"><button data-a="disc">Descobrir</button> pergunta ao sistema quais status e rótulos existem, para sugerir nomes e avisar se você errar um.</div>`
+   +(G.disc&&G.disc.provider==p.provider?`<div class="nt">Descoberto em <b>${esc(G.disc.from)}</b>: status ${esc(G.disc.statuses.join(", "))}${G.disc.tools.length?"; ferramentas "+esc(G.disc.tools.join(", ")):""}.</div>`:"")
+   +`<div class="nt">O texto das tarefas chega ao agente como arquivo (dado), nunca como instrução.</div>`}},
+ {t:"Etapas",h:"Uma etapa é uma fase do seu processo (ex.: Desenvolvimento, QA). Cada uma tem um time e uma lista do que acontece nela.",
+  r:()=>{const st=stages(),ch=chainOf(G);
+   if(!ch)return`<div class="nt e">Este fluxo tem ramificações; o assistente só edita fluxos em sequência. Abra o editor visual para mexer nele.</div><div class="nt"><button data-a="editor">Abrir no editor visual</button></div>`;
+   return(ui.first?`<div class="ban" style="margin:0 0 8px">Já deixei um exemplo pronto. Abra cada ação para ver e trocar pelos seus valores.</div>`:"")
+   +`<div class="ent">Entrada: ${esc(srcNode().p.provider)}${srcNode().p.query?" · "+esc(srcNode().p.query):""}</div><div class="hp">As tarefas entram por aqui e passam pelas etapas na ordem. Dentro de uma etapa, as ações também rodam em ordem; uma conferência pode devolver para uma ação anterior.</div>`
+   +(ui.err?`<div class="err">${esc(ui.err)}</div>`:"")+st.map(stageHtml).join("")+`<button class="g" data-a="addStage">+ Adicionar etapa</button>`+lists()}},
+ {t:"Limites e ligar",h:"Os limites são opcionais: vazio significa sem limite. Depois confira o resumo e ligue.",
+  r:()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error").length,mt=maxTerminals(G),b=G.budget;
+   return`<ul class="sum" style="padding-left:18px;max-width:760px"><li>Pega tarefas de <b>${esc(srcNode().p.provider)}</b>${srcNode().p.query?" ("+esc(srcNode().p.query)+")":""} e fica ligada até você desligar.</li>`
+   +stages().map(l=>`<li><b>${esc(l.id)}</b>: time ${esc(l.herd||"(sem time)")}, ${l.wip} ao mesmo tempo: ${actsOf(l.id).map(i=>esc(i)).join(" → ")||"sem ações"}</li>`).join("")
+   +`<li>No pior caso, ${mt==Infinity?`<b style="color:var(--bad)">sem teto de terminais</b> (há delegação sem limite)`:`<b>${mt}</b> terminais ao mesmo tempo`}.</li></ul>`
+   +`<details open><summary>Limites (todos opcionais; valores sugeridos, apague para ficar sem limite)</summary><div class="r2" style="max-width:760px"><div>${inp("bd:attempts","Tentativas por tarefa",b.attempts||"","sem limite")}</div><div>${inp("bd:minutes","Minutos por tarefa",b.minutes||"","sem limite")}</div><div>${inp("bd:tokens","Tokens por tarefa",b.tokens,"sem limite")}</div><div>${inp("bd:daily","Gasto por dia",b.daily,"sem limite (ex.: 40M)")}</div></div><div class="hp">Sem limite, um laço pode rodar até passar e a fábrica gasta até você desligar; o cartão de Allow mostra isso em destaque.</div></details>`
+   +`<div class="nt">${er?`<span class="e">${er} erro(s) impedem ligar; veja os avisos à direita.</span>`:`<span style="color:var(--ok)">✔ Nada impede de ligar.</span>`}</div>`
+   +`<div class="nt"><button id="wOpen" class="g" data-a="editor">Abrir no editor visual</button> <button id="wGo" data-a="go" ${er?"disabled":""}>Ligar fábrica…</button></div>`}}
 ];
 function openHerdForm(laneId,done){
  const lane=G.lanes[laneId],slug=s=>s.trim().toLowerCase().replace(/\s+/g,"-").replace(/[^a-z0-9-]/g,"");
@@ -444,32 +514,51 @@ function openHerdForm(laneId,done){
   $("hfok").onclick=()=>{const id=slug(d.name);HERDS.push({id,from:"novo"});if(lane)lane.herd=id;$("hf").style.display="none";done&&done();wzSide()};
   side()};
  $("hf").style.display="flex";draw()}
-function wzKind(){return G.nodes.repro?"bug":G.nodes.plan?"feature":"blank"}
-function wzSide(){$("wzy").textContent=genYaml(G);const iss=validate(G);$("wzpb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}">${i.level=="error"?"✖":"▲"} ${i.msg}</div>`).join(""):`<div class="ok">✔ nenhum problema</div>`}
-function wzRender(){const s=WS[wi],first=!applied[wi];if(first){applied[wi]=true;if(s.ex)s.ex()}
+function wzKind(){return ui.kind}
+function wzSide(){$("wzy").textContent=genYaml(G);const iss=validate(G);
+ $("wzpb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}">${i.level=="error"?"✖":"▲"} ${esc(i.msg)}</div>`).join(""):`<div class="ok">✔ nenhum aviso</div>`;
+ const src=srcNode();let h=`<div class="src">Entrada: ${src?esc(src.p.provider)+(src.p.query?" · "+esc(src.p.query):""):"—"}</div>`;
+ stages().forEach(l=>{h+=`<div class="ar">↓</div><div class="st"><b>${esc(l.id)}</b><small>${esc(l.herd||"sem time")} · ${l.wip} ao mesmo tempo</small>`+actsOf(l.id).map(id=>{const n=G.nodes[id],fe=failEdge(id);return`<div class="fa k-${n.kind}"><span>${KL[n.kind]} <b>${esc(id)}</b></span>${fe?`<em>↩ ${esc(fe.to)}${fe.max>=1?" ("+fe.max+"x)":" (∞)"}</em>`:""}</div>`}).join("")+`</div>`});
+ $("wzfl").innerHTML=h}
+function wzRender(){const s=WS[wi];
  $("wzr").innerHTML=`<div style="color:var(--ink);font-weight:700;cursor:default;padding-bottom:10px">Nova fábrica</div>`+WS.map((x,i)=>`<div class="${i==wi?"on":i<wi?"ok":""}" data-go="${i}"><i>${i<wi?"✔":i+1}</i>${x.t}</div>`).join("");
  $("wzh").innerHTML=`<h1>${wi+1}. ${s.t}</h1><p>${s.h}</p>`;
- $("wzb").innerHTML=(first&&s.ex&&wi<WS.length-1?`<div class="ban" style="margin:0 0 6px">Preenchi um exemplo neste passo para você ver; edite o que quiser.</div>`:"")+s.r();
+ $("wzb").innerHTML=s.r();
  $("wzf").innerHTML=`<button class="g" id="wCancel">Fechar assistente</button><span>${wi>0?`<button class="g" id="wBack">Voltar</button>`:""}${wi<WS.length-1?`<button id="wNext">Próximo</button>`:""}</span>`;
- wzBind();wzSide()}
-function wzBind(){
- $("wzb").querySelectorAll("[data-p]").forEach(i=>{i.oninput=()=>{setPath(i.dataset.p,i.value);wzSide()};i.onchange=()=>{if(i.tagName=="SELECT")setPath(i.dataset.p,i.value);wzSide()}});
- $("wzb").querySelectorAll("[data-p^='lane:'][data-p$=':herd']").forEach(i=>i.setAttribute("list","dh"));
- $("wzb").querySelectorAll("[data-p^='lane:'][data-p$=':enter'],[data-p^='lane:'][data-p$=':done'],[data-p^='lane:'][data-p$=':fail']").forEach(i=>i.setAttribute("list","dlw"));
- $("wzb").querySelectorAll("[data-act]").forEach(d=>d.onclick=()=>{const[a,v]=d.dataset.act.split(":");
-  if(a=="tpl"){const nm=G.name;tpl(v);G.name=nm;wzRender()}
-  if(a=="mkh")openHerdForm(v,()=>wzRender());
-  if(a=="prov"){const p=srcNode().p;p.provider=v;G.disc=null;wzRender()}
-  if(a=="disc"){const r=discoverFor(srcNode().p);if(r)G.disc=r;wzRender()}});
+ $("wzb").querySelectorAll("[data-b^='l:'][data-b$=':herd']").forEach(i=>i.setAttribute("list","dh"));
  $("wzr").querySelectorAll("[data-go]").forEach(d=>d.onclick=()=>{wi=+d.dataset.go;wzRender()});
  const n=$("wNext"),b=$("wBack");if(n)n.onclick=()=>{wi++;wzRender()};if(b)b.onclick=()=>{wi--;wzRender()};
- $("wCancel").onclick=wzClose;
- const o=$("wOpen");if(o)o.onclick=()=>wzFinish(false);const g=$("wGo");if(g)g.onclick=()=>wzFinish(true)}
-function wzOpen(){prevG=JSON.stringify(G);G=templateGraph("blank");applied={};wi=0;sel=null;$("wz").style.display="flex";wzRender()}
+ $("wCancel").onclick=wzClose;wzSide()}
+function wzAct(a){const[k,x,y]=a.split(":");
+ if(k=="tpl"){const nm=G.name;G=templateGraph(x);fillExample(G,x);G.name=nm||({feature:"Fábrica de features",bug:"Fábrica de correção de bugs",blank:"Minha fábrica"})[x];ui.act=null;ui.first=true;ui.kind=x}
+ else if(k=="prov"){srcNode().p.provider=x;G.disc=null}
+ else if(k=="disc"){const r=discoverFor(srcNode().p);if(r)G.disc=r}
+ else if(k=="mkh"){openHerdForm(x,()=>wzRender());return}
+ else if(k=="open"){ui.act=ui.act==x?null:x;ui.first=false}
+ else if(k=="up"||k=="down")moveAction(G,x,k=="up"?-1:1);
+ else if(k=="delAct"){removeAction(G,x);if(ui.act==x)ui.act=null}
+ else if(k=="addStage"){const l=addLane(G);let i=1;while(G.lanes["etapa"+i])i++;renameLane(G,l,"etapa"+i);layout(G)}
+ else if(k=="delStage"){removeStage(G,x)}
+ else if(k=="stUp"||k=="stDown"){moveLane(G,x,k=="stUp"?-1:1);sortChain(G)}
+ else if(k=="editor"){wzFinish(false);return}
+ else if(k=="go"){wzFinish(true);return}
+ wzRender()}
+function wzInit(){const b=$("wzb");
+ b.addEventListener("click",e=>{const t=e.target.closest("[data-a]");if(t&&!t.disabled)wzAct(t.dataset.a)});
+ b.addEventListener("input",e=>{const t=e.target,d=t.dataset.b;if(d&&!/^(nm|lm|ft):/.test(d)){setB(d,t.value);wzSide()}});
+ b.addEventListener("change",e=>{const t=e.target,d=t.dataset.b;ui.err="";
+  if(t.dataset.add){if(t.value){const id=addAction(G,t.dataset.add,t.value);if(id)ui.act=id;ui.first=false}wzRender();return}
+  if(!d)return;const p=d.split(":");
+  if(p[0]=="nm"){if(p[1]!=t.value&&!renameNode(G,p[1],t.value.trim())){ui.err='Nome inválido ou já usado: use a-z, 0-9, hífen e sublinhado.'}else if(ui.act==p[1])ui.act=t.value.trim();wzRender()}
+  else if(p[0]=="lm"){if(p[1]!=t.value&&!renameLane(G,p[1],t.value.trim()))ui.err='Nome da etapa inválido ou já usado: use a-z, 0-9, hífen e sublinhado.';wzRender()}
+  else if(p[0]=="ft"){if(!t.value){G.edges=G.edges.filter(x=>!(x.from==p[1]&&!FWD[x.port]))}else connect(G,p[1],"fail",t.value);wzRender()}
+  else if(t.tagName=="SELECT"){setB(d,t.value);wzSide()}
+  else wzSide()})}
+function wzOpen(){prevG=JSON.stringify(G);G=templateGraph("feature");fillExample(G,"feature");G.name="Fábrica de features";wi=0;sel=null;ui={act:null,err:"",first:true,kind:"feature"};$("wz").style.display="flex";wzRender()}
 function wzClose(){if(prevG){G=JSON.parse(prevG);prevG=null}$("wz").style.display="none";sel=null;renderAll();fit()}
 function wzFinish(go){prevG=null;layout(G);$("wz").style.display="none";sel=null;renderAll();fit();if(go)$("bGo").click()}
 $("bWz").onclick=wzOpen;
-wzOpen();
+wzInit();wzOpen();
 </script>
 </body>
 </html>

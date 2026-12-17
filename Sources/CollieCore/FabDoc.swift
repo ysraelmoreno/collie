@@ -81,11 +81,12 @@ public struct FabDoc: Codable, Sendable, Equatable {
     public var name: String
     public var budget: FabBudget
     public var gate: String?
+    public var maxTerminals: Int?
     public var lanes: [FabLane]
     public var steps: [FabStep]
-    public init(name: String, budget: FabBudget = FabBudget(), gate: String? = nil,
+    public init(name: String, budget: FabBudget = FabBudget(), gate: String? = nil, maxTerminals: Int? = nil,
                 lanes: [FabLane] = [], steps: [FabStep] = []) {
-        self.name = name; self.budget = budget; self.gate = gate; self.lanes = lanes; self.steps = steps
+        self.name = name; self.budget = budget; self.gate = gate; self.maxTerminals = maxTerminals; self.lanes = lanes; self.steps = steps
     }
 
     public var isContinuous: Bool {

@@ -71,6 +71,8 @@ actor FabRunner {
 
     func live(_ flow: String) -> Int { tasks[flow]?.count ?? 0 }
 
+    func doc(_ flow: String) -> FabDoc? { docs[flow] }
+
     static func wip(_ doc: FabDoc, lane: String) -> Int {
         guard let l = doc.lanes.first(where: { $0.id == lane }) else { return Int.max }
         return Swift.max(1, l.wip)
@@ -79,22 +81,27 @@ actor FabRunner {
     func schedule(_ flow: String) async {
         guard let doc = docs[flow], let run = await state.get(flow), run.status == .running || run.status == .paused else { return }
         let open = run.status == .running
+        var counted: Int?
+        if doc.maxTerminals != nil { counted = await host.liveTerminals(flow: flow) }
         let machine = FabMachine(doc: doc)
         let today = Self.day(host.now())
         let cap = Self.cap(doc)
         var used = starts[flow] ?? run.daily
         var gate = gates[flow] ?? FabLaneGate()
         var live = tasks[flow] ?? [:]
+        var alive = Swift.max(counted ?? 0, live.count)
         var went = false
         let items = Dictionary(run.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         func may(_ item: FabItemState) -> Bool {
             guard item.cursor == nil else { return true }
             guard open else { return false }
+            if let ceiling = doc.maxTerminals, alive >= ceiling { return false }
             guard let cap else { return true }
             return (used[today] ?? 0) < cap
         }
         func begin(_ item: FabItemState) {
             if item.cursor == nil { used[today, default: 0] += 1; went = true }
+            alive += 1
             live[item.id] = Task { [weak self] in
                 let exit = await self?.drive(flow, item.id) ?? .finished
                 await self?.ended(flow, item.id, exit)

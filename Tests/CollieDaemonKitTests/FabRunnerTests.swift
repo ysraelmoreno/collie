@@ -93,6 +93,40 @@ private func ended(_ r: FabRunState) -> Bool {
         #expect(await r.host.tasks.count == 3)
     }
 
+    @Test func maxTerminalsSegura() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", maxTerminals: 2, steps: [work("plan")])
+        await r.host.hold(["plan"])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        for id in ["i1", "i2", "i3"] { await r.runner.add("f", FabItem(id: id)) }
+        await r.host.started.wait(for: 2)
+        let live = await r.runner.live("f")
+        #expect(live == 2, "\(live)")
+        let held = await r.state.get("f")?.items.first { $0.id == "i3" }?.phase
+        #expect(held == .waiting, "\(String(describing: held))")
+        await r.host.releaseAll()
+        let s = await r.settled("f") { $0.items.count == 3 && $0.items.allSatisfy { $0.phase == .done } }
+        let most = await r.host.most
+        #expect(most <= 2 && s.items.count == 3, "\(most)")
+    }
+
+    @Test func maxTerminalsContaOsOperariosVivos() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", maxTerminals: 3, steps: [work("plan")])
+        await r.host.counting(3)
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        let idle = await r.runner.live("f")
+        let tasks = await r.host.tasks
+        #expect(idle == 0 && tasks.isEmpty, "\(idle) \(tasks)")
+        await r.host.counting(0)
+        await r.runner.add("f", FabItem(id: "i2"))
+        let s = await r.settled("f") { $0.items.count == 2 && $0.items.allSatisfy { $0.phase == .done } }
+        #expect(s.items.map(\.id) == ["i1", "i2"])
+        let open = await r.host.opened
+        #expect(Set(open) == ["i1", "i2"] && open.count == 2, "\(open)")
+    }
+
     @Test func stopCancelaTarefasEmVoo() async throws {
         let r = await Rig(); defer { r.cleanup() }
         let doc = FabDoc(name: "F", steps: [work("plan")])

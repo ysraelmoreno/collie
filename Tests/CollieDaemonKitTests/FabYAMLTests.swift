@@ -234,4 +234,19 @@ private func failure(_ text: String) -> String? {
         #expect(failure("name: x\nsteps:\n  b:\n    check: make\n    on:\n      fail: stop") != nil)
         #expect(failure("name: x\nsteps:\n  b:\n    check: make\n    on:\n      fail: { max: 2 }") != nil)
     }
+
+    @Test func maxTerminalsOpcional() throws {
+        let set = try FabYAML.parse("name: x\nmax-terminals: 8\nsteps:\n  a: { agent: z, spec: s }")
+        #expect(set.maxTerminals == 8, "\(set)")
+        let open = try FabYAML.parse("name: x\nmax-terminals: unlimited\nsteps:\n  a: { agent: z, spec: s }")
+        #expect(open.maxTerminals == nil, "\(open)")
+        let none = try FabYAML.parse("name: x\nsteps:\n  a: { agent: z, spec: s }")
+        #expect(none.maxTerminals == nil, "\(none)")
+        let zero = failure("name: x\nmax-terminals: 0")
+        #expect(zero?.contains(" 2:") == true, "\(zero ?? "")")
+        let text = failure("name: x\nmax-terminals: \"8\"")
+        #expect(text?.contains(" 2:") == true, "\(text ?? "")")
+        let json = try FabYAML.parse(#"{"name": "x", "max-terminals": 3, "steps": {"a": {"agent": "z", "spec": "s"}}}"#)
+        #expect(json.maxTerminals == 3, "\(json)")
+    }
 }

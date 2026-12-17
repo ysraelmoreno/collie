@@ -52,4 +52,14 @@ import Foundation
         #expect(!FabDoc.hasComment("name: \"a # b\""))
         #expect(!FabDoc.hasComment(doc().yaml()))
     }
+
+    @Test func maxTerminalsEscrito() throws {
+        var d = doc()
+        #expect(!d.yaml().contains("max-terminals"))
+        d.maxTerminals = 5
+        let y = d.yaml()
+        #expect(y.contains("max-terminals: 5"), "\(y)")
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(d.json().utf8)) as? [String: Any])
+        #expect(object["max-terminals"] as? Int == 5, "\(object)")
+    }
 }

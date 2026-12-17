@@ -21,6 +21,7 @@ extension FabDoc {
         if isContinuous { root.append(("mode", .word("continuous"))) }
         root.append(("budget", Self.node(budget)))
         if let gate { root.append(("gate", .text(gate))) }
+        if let maxTerminals { root.append(("max-terminals", .literal(String(maxTerminals)))) }
         if !lanes.isEmpty { root.append(("lanes", .map(lanes.map { ($0.id, Self.node($0)) }, inline: false))) }
         root.append(("steps", .map(steps.map { ($0.id, Self.node($0)) }, inline: false)))
         return .map(root, inline: false)

@@ -15,6 +15,7 @@ struct FabSheet: View {
     @State private var selected: String?
     @State private var showFile = false
     @State private var editor: FabEditorModel?
+    @State private var wizard = false
 
     init(client: DaemonClient, canvas: CanvasState) {
         self.client = client; self.canvas = canvas
@@ -24,9 +25,22 @@ struct FabSheet: View {
     private var paddockPath: String? { client.paddocks.first { $0.id == client.currentPaddock }?.path }
 
     var body: some View {
+        if wizard {
+            FabWizardView(cwd: cwd, existing: model.items.map(\.id),
+                          call: { cmd, args throws(ProtocolError) in try await client.adminCall(cmd, args) }) { saved in
+                wizard = false
+                if let saved { Task { await model.reload(cwd: cwd); await pick(saved) } }
+            }
+        } else {
+            main
+        }
+    }
+
+    private var main: some View {
         VStack(spacing: 0) {
             PanelHeader(tr("Fábrica de software", "Software factory"),
                         subtitle: tr("fluxos de agentes em .collie/factories", "agent flows in .collie/factories")) {
+                Button(tr("Nova fábrica", "New factory")) { wizard = true }.buttonStyle(CollieButtonStyle(.secondary))
                 Button(tr("Fechar", "Close")) { dismiss() }.buttonStyle(CollieButtonStyle(.secondary)).keyboardShortcut(.cancelAction)
             }
             HStack(alignment: .top, spacing: 0) {
@@ -51,7 +65,7 @@ struct FabSheet: View {
     private func start() async {
         cwd = paddockPath ?? HerdsSheet.defaultCwd(client: client, canvas: canvas)
         await model.reload(cwd: cwd)
-        if let first = model.items.first { await pick(first.id) }
+        if selected == nil, let first = model.items.first { await pick(first.id) }
     }
 
     private func startEditing(_ d: FabDetail) {

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Fábrica — prévia do grafo</title>
+<style>
+:root{--bg:#0f1115;--panel:#161920;--node:#1b1f28;--line:#2a2f3b;--ink:#e8eaf0;--mute:#8a91a3;--acc:#6E9BFF;--run:#FFB86B;--ok:#5fd38d;--bad:#ff6b6b;--judge:#c792ea}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,Manrope,sans-serif;height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:14px;margin:0;font-weight:700}
+.chip{padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);font-size:12px}
+.bar{flex:0 0 160px;height:6px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+.sp{flex:1}button{background:var(--acc);color:#0b1020;border:0;border-radius:7px;padding:6px 12px;font-weight:700;cursor:pointer}
+button.g{background:transparent;color:var(--ink);border:1px solid var(--line)}
+main{flex:1;display:flex;min-height:0}
+#cv{flex:1;position:relative;overflow:auto;background:radial-gradient(#242938 1px,transparent 1px) 0 0/22px 22px}
+#cv svg{position:absolute;inset:0;pointer-events:none}
+.n{position:absolute;width:150px;background:var(--node);border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer;transition:border-color .25s,box-shadow .25s}
+.n:hover{border-color:#44506a}.n.sel{outline:2px solid var(--acc)}
+.n .t{font-size:10px;letter-spacing:.06em;color:var(--mute);text-transform:uppercase;display:flex;justify-content:space-between}
+.n .k{font-weight:700;margin:2px 0}.n .s{font-size:12px;color:var(--mute)}
+.n .tags{margin-top:6px;display:flex;gap:4px;flex-wrap:wrap}
+.tag{font-size:10px;padding:1px 6px;border-radius:5px;background:#232838;color:var(--mute)}.tag.j{background:#2a2140;color:var(--judge)}.tag.c{background:#1c2c3f;color:var(--acc)}.tag.w{background:#3a2020;color:var(--bad)}
+.n::before,.n::after{content:"";position:absolute;top:50%;width:9px;height:9px;border-radius:50%;background:var(--panel);border:2px solid #44506a;margin-top:-5px}
+.n::before{left:-6px}.n::after{right:-6px}
+.n.running{border-color:var(--run);box-shadow:0 0 0 3px #ffb86b22}.n.passed{border-color:var(--ok)}.n.failed{border-color:var(--bad)}
+.n.running .s{color:var(--run)}.n.passed .s{color:var(--ok)}.n.failed .s{color:var(--bad)}
+path.e{fill:none;stroke:#44506a;stroke-width:2}path.e.back{stroke-dasharray:6 5;stroke:#7b6bd1}path.e.on{stroke:var(--run)}path.e.done{stroke:#3d7a59}
+text.lb{fill:#a79af0;font-size:11px}
+aside{width:340px;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+aside h2{margin:0;padding:10px 14px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+#insp{padding:12px 14px;border-bottom:1px solid var(--line);min-height:150px}
+#insp b{display:block;margin-bottom:4px}#insp p{margin:4px 0;color:var(--mute)}#insp q{color:var(--ink)}
+pre{margin:0;padding:10px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,"DM Mono",monospace;color:#b9c0d4}
+.blk{padding:0 4px;border-radius:4px}.blk.sel{background:#6e9bff22}
+.legend{padding:8px 16px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;display:flex;gap:16px;background:var(--panel)}
+#ov{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center}
+#card{width:460px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+#card h3{margin:0 0 8px}#card ul{padding-left:18px;margin:8px 0;color:var(--mute)}#card li.w{color:var(--bad)}
+#card .r{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Fábrica: Feature com revisão</h1>
+  <span class="chip" id="c1">0/6 passos</span><span class="chip" id="c2">0 voltas</span>
+  <div class="bar" title="orçamento"><i id="bud"></i></div><span class="chip" id="c3">orçamento 0%</span>
+  <span class="sp"></span>
+  <button class="g" id="rs">Reiniciar</button><button id="go">Iniciar execução…</button>
+</header>
+<main>
+  <div id="cv"><svg id="sv" width="920" height="660"></svg></div>
+  <aside><h2>Inspetor</h2><div id="insp"></div><h2>factory.yaml</h2><pre id="y"></pre></aside>
+</main>
+<div class="legend"><span>◉ rodando</span><span style="color:var(--ok)">◉ passou</span><span style="color:var(--bad)">◉ falhou</span><span style="color:var(--judge)">tracejado roxo = volta (n/max)</span><span>selo <b style="color:var(--judge)">juiz</b> = decidido só por agente juiz</span><span>Prévia: dados fictícios</span></div>
+<div id="ov"><div id="card">
+  <h3>Iniciar esta fábrica?</h3>
+  <div style="color:var(--mute)">6 passos · 2 faixas em paralelo · orçamento 12 tentativas, 3M tokens, 180 min</div>
+  <ul><li>2 fios de volta (<code>decide→plan</code> máx. 3, <code>review→code</code> máx. 2)</li><li>Gate: <code>scripts/ci/lint.sh</code> após cada passo</li><li class="w">Aterrissagem decidida só por juiz: o passo <b>ship</b> não tem check nem aprovação humana no caminho</li></ul>
+  <div class="r"><button class="g" id="no">Cancelar</button><button id="yes">Permitir e iniciar</button></div>
+</div></div>
+<script>
+const W=150,H=78;
+const S={
+ plan:{x:20,y:260,t:"tarefa",k:"plan",ag:"shepherd",tags:[["c","check"]],info:"Pastor escreve o plano a partir da spec.",y_:"plan:\n  agent: shepherd\n  spec: docs/plan.md\n  check: scripts/lint-plan.sh"},
+ code:{x:200,y:130,t:"tarefa",k:"code",ag:"backend",tags:[["c","check"]],info:"Backend implementa em services/**.",y_:"code:\n  needs: [plan]\n  agent: backend\n  scope: services/**\n  check: swift test --filter Pay"},
+ front:{x:200,y:390,t:"tarefa",k:"front",ag:"front",tags:[["c","check"]],info:"Front em paralelo: escopo que não se sobrepõe.",y_:"front:\n  needs: [plan]\n  agent: front\n  scope: app/**\n  check: npm test"},
+ decide:{x:380,y:260,t:"decisão",k:"decide",ag:"check+juiz",tags:[["c","check"],["j","juiz"]],info:"Check de arquitetura e critério em linguagem natural. Os dois precisam passar; o check roda primeiro.",crit:"O diff não altera autenticação e cada função nova tem teste",y_:"decide:\n  needs: [code, front]\n  check: scripts/ci/check-architecture.sh\n  criterion: \"The diff does not touch\n    authentication and every new\n    function has a test\"\n  on:\n    pass: review\n    fail: { goto: plan, max: 3,\n            then: human }"},
+ review:{x:560,y:260,t:"revisão",k:"review",ag:"segurança",tags:[["j","juiz"]],info:"Revisão independente em rodadas até não sobrar problema grave. Juiz novo, só leitura, sem memória.",y_:"review:\n  needs: [decide]\n  review: { persona: security,\n            rounds: 3, until: no-major }\n  on:\n    pass: ship\n    fail: { goto: code, max: 2,\n            then: human }"},
+ ship:{x:740,y:260,t:"aterrissagem",k:"ship",ag:"land",tags:[["j","juiz"],["w","só juiz"]],info:"Aterrissagem. O pré-check do hash da árvore e o factory.land da base continuam valendo.",y_:"ship:\n  needs: [review]\n  land: true"}
+};
+const E=[["plan","code"],["plan","front"],["code","decide"],["front","decide"],["decide","review"],["review","ship"]];
+const B=[{f:"decide",t:"plan",max:3,key:"decide",d:"b"},{f:"review",t:"code",max:2,key:"review",d:"t"}];
+const st={},loops={decide:0,review:0};let budget=0,sel="decide",timers=[];
+const cv=document.getElementById("cv"),sv=document.getElementById("sv");
+for(const id in S){const n=S[id],d=document.createElement("div");d.className="n";d.id="n_"+id;d.style.left=n.x+"px";d.style.top=n.y+"px";
+ d.onclick=()=>{sel=id;draw()};cv.appendChild(d)}
+function pin(id,side){const n=S[id];return side=="o"?[n.x+W+6,n.y+H/2]:side=="i"?[n.x-6,n.y+H/2]:side=="t"?[n.x+W/2,n.y]:[n.x+W/2,n.y+H]}
+function fwd(a,b){const[p,q]=[pin(a,"o"),pin(b,"i")],m=(q[0]-p[0])/2;return`M${p[0]} ${p[1]}C${p[0]+m} ${p[1]} ${q[0]-m} ${q[1]} ${q[0]} ${q[1]}`}
+function back(a,b,d){const p=pin(a,d),q=pin(b,d),y=d=="b"?610:20;return`M${p[0]} ${p[1]}C${p[0]} ${y} ${q[0]} ${y} ${q[0]} ${q[1]}`}
+function draw(){
+ let h="";E.forEach(([a,b])=>{const c=st[a]=="passed"?(st[b]?"on":"done"):"";h+=`<path class="e ${st[a]=="passed"?"done":""} ${st[b]=="running"&&st[a]=="passed"?"on":""}" d="${fwd(a,b)}"/>`});
+ B.forEach(b=>{const m=(pin(b.f,b.d)[0]+pin(b.t,b.d)[0])/2,y=b.d=="b"?550:52;h+=`<path class="e back" d="${back(b.f,b.t,b.d)}"/><text class="lb" x="${m}" y="${y}" text-anchor="middle">fail ${loops[b.key]}/${b.max}</text>`});
+ sv.innerHTML=h;
+ for(const id in S){const n=S[id],d=document.getElementById("n_"+id),s=st[id]||"";d.className="n "+s+(sel==id?" sel":"");
+  const lab={running:"rodando…",passed:"passou",failed:"falhou"}[s]||"aguardando";
+  d.innerHTML=`<div class="t"><span>${n.t}</span><span>${n.ag}</span></div><div class="k">${n.k}</div><div class="s">${lab}</div><div class="tags">${n.tags.map(t=>`<span class="tag ${t[0]}">${t[1]}</span>`).join("")}</div>`}
+ const n=S[sel];document.getElementById("insp").innerHTML=`<b>${n.k} · ${n.t}</b><p>${n.info}</p>${n.crit?`<p>critério: <q>${n.crit}</q></p>`:""}<p>${n.tags.some(t=>t[1]=="juiz")?"Decide por agente juiz: novo, só leitura, sem memória, devolve {pass, reason, evidence}.":"Decide por check: comando que sai 0 ou não."}</p>`;
+ document.getElementById("y").innerHTML=Object.keys(S).map(k=>`<div class="blk ${k==sel?"sel":""}">${S[k].y_.replace(/</g,"&lt;")}</div>`).join("\n");
+ const done=Object.keys(S).filter(k=>st[k]=="passed").length;
+ c1.textContent=done+"/6 passos";c2.textContent=(loops.decide+loops.review)+" voltas";bud.style.width=budget+"%";c3.textContent="orçamento "+budget+"%";
+}
+function at(ms,f){timers.push(setTimeout(()=>{f();draw()},ms))}
+function run(){
+ const q=[["plan","running",0,6],["plan","passed",900,6],["code","running",1000,6],["front","running",1000,0],["code","passed",2200,10],["front","passed",2600,8],
+ ["decide","running",2800,0],["decide","failed",4000,12],["LOOP","decide",4400,0],["plan","running",4800,0],["plan","passed",5600,5],["code","running",5700,0],["front","running",5700,0],["code","passed",6700,8],["front","passed",7000,6],
+ ["decide","running",7100,0],["decide","passed",8200,8],["review","running",8300,0],["review","passed",9800,12],["ship","running",9900,0],["ship","passed",11000,5]];
+ q.forEach(([a,b,ms,cost])=>at(ms,()=>{budget=Math.min(100,budget+cost);
+  if(a=="LOOP"){loops.decide++;["plan","code","front","decide"].forEach(k=>delete st[k])}else st[a]=b}))}
+function reset(){timers.forEach(clearTimeout);timers=[];for(const k in st)delete st[k];loops.decide=loops.review=0;budget=0;draw()}
+go.onclick=()=>ov.style.display="flex";no.onclick=()=>ov.style.display="none";
+yes.onclick=()=>{ov.style.display="none";reset();run()};rs.onclick=reset;draw();
+</script>
+</body>
+</html>

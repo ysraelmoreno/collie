@@ -491,7 +491,7 @@ private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
         let doc = FabDoc(name: "ok", steps: [FabStep(id: "a", kind: .task(agent: "claude", spec: "x.md", scope: [], check: nil, produces: nil, delegate: nil))])
         let text = FabAllowText.summary(doc, place: (paddock: "meu-cercado", shepherd: "pastor\u{202E}x"))
         let first = text.split(separator: "\n").first.map(String.init) ?? ""
-        #expect(first.contains("«meu-cercado»") && first.contains("«pastorx»"), "\(first)")
+        #expect(first.contains("«meu-cercado»") && first.contains("«pastor x»"), "\(first)")
         #expect(!FabAllowText.summary(doc).contains("«meu-cercado»"))
     }
 

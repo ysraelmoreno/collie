@@ -1,0 +1,23 @@
+name: Tarefas de um script
+mode: continuous
+budget: { attempts: 2, tokens: 1M, minutes: 60, daily: 10M }
+lanes:
+  intake: { herd: triage, wip: 1, steps: [intake], status: { enter: doing } }
+  dev: { herd: dev-team, wip: 2, steps: [do, verify, ship], status: { enter: doing, done: done, fail: failed } }
+steps:
+  intake:
+    source: { provider: command, discover: "sh scripts/factory/tasks.sh", query: "status:open", accept: { authors: [maintainer-a] } }
+  do:
+    needs: [intake]
+    agent: backend
+    spec: Leia item.md e faça o que a tarefa pede, só dentro da pasta docs.
+    scope: [docs/**]
+    check: ./scripts/test.sh
+  verify:
+    needs: [do]
+    check: ./scripts/test.sh
+    on:
+      fail: { goto: do, max: 2, then: human }
+  ship:
+    needs: [verify]
+    land: true

@@ -1,0 +1,28 @@
+name: Correções a partir de issues
+mode: continuous
+budget: { attempts: 3, tokens: 2M, minutes: 120, daily: 20M }
+lanes:
+  intake: { herd: triage, wip: 1, steps: [intake], status: { enter: claimed } }
+  dev: { herd: dev-team, wip: 2, steps: [fix, verify, approve, ship], status: { enter: in-progress, done: in-review, fail: rework } }
+steps:
+  intake:
+    source: { provider: github, query: "label:ready", accept: { authors: [maintainer-a, maintainer-b] } }
+  fix:
+    needs: [intake]
+    agent: backend
+    spec: Leia item.md, corrija o problema descrito e acrescente um teste que o cubra.
+    scope: [src/**, tests/**]
+    check: ./scripts/test.sh
+    delegate: { workers: 2, agents: [sonnet] }
+  verify:
+    needs: [fix]
+    check: ./scripts/test.sh
+    criterion: A correção resolve o que o item pede e não altera nada além do necessário.
+    on:
+      fail: { goto: fix, max: 3, then: human }
+  approve:
+    needs: [verify]
+    human: allow
+  ship:
+    needs: [approve]
+    land: true

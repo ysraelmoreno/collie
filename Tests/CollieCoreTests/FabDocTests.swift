@@ -10,8 +10,8 @@ import Foundation
             gate: "scripts/ci/lint.sh",
             lanes: [FabLane(id: "dev", herd: "backend-team", wip: 3, steps: ["plan"], enter: "claimed", done: "in-review", fail: "rework")],
             steps: [
-                FabStep(id: "intake", kind: .source(provider: "github", server: nil, discover: nil, query: "label:ready",
-                                                     authors: ["maintainer-a"], unverified: false)),
+                FabStep(id: "intake", kind: .source(FabSourceSpec(provider: "github", server: nil, discover: nil, query: "label:ready",
+                                                     authors: ["maintainer-a"], unverified: false))),
                 FabStep(id: "plan", needs: ["intake"],
                          kind: .task(agent: "shepherd", spec: "docs/plan.md", scope: ["services/**"], check: "make test",
                                      produces: "plan.json", delegate: FabDelegate(workers: .count(3), agents: ["sonnet"]))),

@@ -205,9 +205,9 @@ public struct FabWizardDiscovery: Equatable, Sendable {
 
     public var source: FabWizardSource {
         var s = FabWizardSource()
-        if case .source(let provider, let server, let discover, let query, let authors, let unverified)? = doc.steps.first(where: Self.isSource)?.kind {
-            s.provider = provider; s.server = server ?? ""; s.discover = discover ?? ""
-            s.query = query; s.authors = authors; s.unverified = unverified
+        if case .source(let src)? = doc.steps.first(where: Self.isSource)?.kind {
+            s.provider = src.provider; s.server = src.server ?? ""; s.discover = src.discover ?? ""
+            s.query = src.query; s.authors = src.authors; s.unverified = src.unverified
         }
         return s
     }
@@ -280,10 +280,15 @@ public struct FabWizardDiscovery: Equatable, Sendable {
         guard let i = doc.steps.firstIndex(where: Self.isSource) else { return }
         var s = source
         change(&s)
-        doc.steps[i].kind = .source(provider: s.provider,
-                                    server: s.server.isEmpty ? nil : s.server,
-                                    discover: s.discover.isEmpty ? nil : s.discover,
-                                    query: s.query, authors: s.authors, unverified: s.unverified)
+        var src = FabSourceSpec(provider: s.provider)
+        if case .source(let old) = doc.steps[i].kind { src = old }
+        src.provider = s.provider
+        src.server = s.server.isEmpty ? nil : s.server
+        src.discover = s.discover.isEmpty ? nil : s.discover
+        src.query = s.query
+        src.authors = s.authors
+        src.unverified = s.unverified
+        doc.steps[i].kind = .source(src)
     }
 
     public func setProvider(_ p: FabWizardProvider) {
@@ -635,8 +640,8 @@ public struct FabWizardDiscovery: Equatable, Sendable {
     public func sentence(of id: String) -> String {
         guard let s = step(id) else { return "" }
         switch s.kind {
-        case .source(let provider, _, _, let query, _, _):
-            return FabText.shown(query.isEmpty ? provider : "\(provider) · \(query)", max: 70)
+        case .source(let src):
+            return FabText.shown(src.query.isEmpty ? src.provider : "\(src.provider) · \(src.query)", max: 70)
         case .task(let agent, let spec, _, _, _, _):
             let who = agent.isEmpty ? tr("um agente", "an agent") : FabText.shown(agent, max: 30)
             let what = spec.isEmpty ? tr(" (descreva o que fazer)", " (describe what to do)") : ": " + FabText.shown(spec, max: 70)

@@ -55,8 +55,8 @@ private func failure(_ text: String) -> String? {
         #expect(doc.budget == FabBudget(attempts: 4, tokens: "3M", minutes: 180, daily: "40M"))
         #expect(doc.lanes[1] == FabLane(id: "dev", herd: "backend-team", wip: 3, steps: ["plan", "build", "decide"],
                                          enter: "in-progress", done: "in-review", fail: "rework"))
-        #expect(doc.steps[0].kind == .source(provider: "github", server: nil, discover: nil, query: "label:ready-for-dev",
-                                             authors: ["maintainer-a", "maintainer-b"], unverified: false))
+        #expect(doc.steps[0].kind == .source(FabSourceSpec(provider: "github", server: nil, discover: nil, query: "label:ready-for-dev",
+                                             authors: ["maintainer-a", "maintainer-b"], unverified: false)))
         #expect(doc.steps[1].kind == .task(agent: "shepherd", spec: "docs/plan-prompt.md", scope: [], check: nil,
                                            produces: "plan.json", delegate: FabDelegate(workers: .count(3), agents: ["sonnet"])))
         #expect(doc.steps[2].kind == .expand(from: "plan.json", agent: "backend", max: .count(6),
@@ -248,5 +248,46 @@ private func failure(_ text: String) -> String? {
         #expect(text?.contains(" 2:") == true, "\(text ?? "")")
         let json = try FabYAML.parse(#"{"name": "x", "max-terminals": 3, "steps": {"a": {"agent": "z", "spec": "s"}}}"#)
         #expect(json.maxTerminals == 3, "\(json)")
+    }
+
+    @Test func fonteLeCamposDeCadaProvedor() throws {
+        let command = try FabYAML.parse("""
+        name: x
+        steps:
+          in:
+            source:
+              provider: command
+              command: sh tasks.sh
+              list: ./list.sh --open
+              claim: ./claim.sh
+              report: ./report.sh
+              close: ./close.sh
+              discover: ./discover.sh
+              query: "status:open"
+              poll: 120
+              accept: { authors: [a], unverified: false }
+        """)
+        let want = FabSourceSpec(provider: "command", discover: "./discover.sh", query: "status:open", authors: ["a"], poll: 120,
+                                 command: "sh tasks.sh",
+                                 commands: FabSourceOps(list: "./list.sh --open", claim: "./claim.sh", report: "./report.sh", close: "./close.sh"))
+        #expect(command.steps.first?.kind == .source(want), "\(command.steps)")
+        let mcp = try FabYAML.parse("name: x\nsteps:\n  in:\n    source: { provider: mcp, server: t, tools: { list: l, claim: c, report: r, close: k }, accept: { unverified: true } }")
+        #expect(mcp.steps.first?.kind == .source(FabSourceSpec(provider: "mcp", server: "t", unverified: true,
+                                                                tools: FabSourceOps(list: "l", claim: "c", report: "r", close: "k"))), "\(mcp.steps)")
+        let gh = try FabYAML.parse("name: x\nsteps:\n  in:\n    source: { provider: github, repo: owner/name, poll: unlimited }")
+        #expect(gh.steps.first?.kind == .source(FabSourceSpec(provider: "github", repo: "owner/name")), "\(gh.steps)")
+        let folder = try FabYAML.parse("name: x\nsteps:\n  in:\n    source: { provider: folder, folder: tasks/inbox }")
+        #expect(folder.steps.first?.kind == .source(FabSourceSpec(provider: "folder", folder: "tasks/inbox")), "\(folder.steps)")
+    }
+
+    @Test func fonteRecusaChaveOuTipoErrado() {
+        let tool = failure("name: x\nsteps:\n  in:\n    source:\n      provider: mcp\n      tools: { list: l, delete: d }")
+        #expect(tool?.contains(" 6:") == true && tool?.contains("delete") == true, "\(tool ?? "")")
+        let poll = failure("name: x\nsteps:\n  in:\n    source:\n      provider: github\n      poll: \"30\"")
+        #expect(poll?.contains(" 6:") == true, "\(poll ?? "")")
+        let zero = failure("name: x\nsteps:\n  in:\n    source:\n      provider: github\n      poll: 0")
+        #expect(zero?.contains(" 6:") == true, "\(zero ?? "")")
+        let extra = failure("name: x\nsteps:\n  in:\n    source:\n      provider: github\n      token: abc")
+        #expect(extra?.contains("token") == true, "\(extra ?? "")")
     }
 }

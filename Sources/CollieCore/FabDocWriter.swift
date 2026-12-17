@@ -59,21 +59,40 @@ extension FabDoc {
         return .map(m, inline: true)
     }
 
+    private static func entries(_ ops: FabSourceOps) -> [(String, Node)] {
+        var m: [(String, Node)] = []
+        if let v = ops.list { m.append(("list", .text(v))) }
+        if let v = ops.claim { m.append(("claim", .text(v))) }
+        if let v = ops.report { m.append(("report", .text(v))) }
+        if let v = ops.close { m.append(("close", .text(v))) }
+        return m
+    }
+
+    private static func node(_ src: FabSourceSpec) -> Node {
+        var m: [(String, Node)] = [("provider", .text(src.provider))]
+        if let v = src.server { m.append(("server", .text(v))) }
+        if let v = src.repo { m.append(("repo", .text(v))) }
+        if let v = src.folder { m.append(("folder", .text(v))) }
+        if let v = src.command { m.append(("command", .text(v))) }
+        m += entries(src.commands)
+        if let v = src.discover { m.append(("discover", .text(v))) }
+        if !src.tools.isEmpty { m.append(("tools", .map(entries(src.tools), inline: true))) }
+        m.append(("query", .text(src.query)))
+        if let v = src.poll { m.append(("poll", .literal(String(v)))) }
+        var accept: [(String, Node)] = []
+        if !src.authors.isEmpty { accept.append(("authors", .list(src.authors.map(Node.text)))) }
+        if src.unverified { accept.append(("unverified", .literal("true"))) }
+        if !accept.isEmpty { m.append(("accept", .map(accept, inline: true))) }
+        return .map(m, inline: true)
+    }
+
     private static func node(_ s: FabStep) -> Node {
         var m: [(String, Node)] = []
         if !s.needs.isEmpty { m.append(("needs", .list(s.needs.map(Node.word)))) }
         var failsToHuman = false
         switch s.kind {
-        case .source(let provider, let server, let discover, let query, let authors, let unverified):
-            var src: [(String, Node)] = [("provider", .text(provider))]
-            if let server { src.append(("server", .text(server))) }
-            if let discover { src.append(("discover", .text(discover))) }
-            src.append(("query", .text(query)))
-            var accept: [(String, Node)] = []
-            if !authors.isEmpty { accept.append(("authors", .list(authors.map(Node.text)))) }
-            if unverified { accept.append(("unverified", .literal("true"))) }
-            if !accept.isEmpty { src.append(("accept", .map(accept, inline: true))) }
-            m.append(("source", .map(src, inline: true)))
+        case .source(let spec):
+            m.append(("source", node(spec)))
         case .task(let agent, let spec, let scope, let check, let produces, let delegate):
             m.append(("agent", .text(agent)))
             m.append(("spec", .text(spec)))

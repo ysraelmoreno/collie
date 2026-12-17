@@ -36,11 +36,31 @@ import CollieCore
 
     @Test func fonteComTodosOsCampos() throws {
         let doc = FabDoc(name: "f", steps: [
-            FabStep(id: "in", kind: .source(provider: "mcp", server: "linear", discover: "cmd d", query: "q: 1", authors: ["a", "b"], unverified: true)),
+            FabStep(id: "in", kind: .source(FabSourceSpec(provider: "mcp", server: "linear", discover: "cmd d", query: "q: 1", authors: ["a", "b"], unverified: true))),
             FabStep(id: "ex", needs: ["in"], kind: .expand(from: "p/*.json", agent: "x", max: .count(3),
                                                            delegate: FabDelegate(workers: .unlimited, agents: []))),
         ])
         #expect(try FabYAML.parse(doc.yaml()) == doc)
         #expect(try FabYAML.parse(doc.json()) == doc)
+    }
+
+    @Test func fonteDeCadaProvedorIdaEVolta() throws {
+        let specs = [
+            FabSourceSpec(provider: "command", discover: "./d.sh --json", query: "status: open", authors: ["a"], poll: 90,
+                          command: "sh \"tasks\".sh", commands: FabSourceOps(list: "./l.sh", claim: "./c.sh", report: "./r.sh", close: "./x.sh")),
+            FabSourceSpec(provider: "mcp", server: "tracker", authors: ["@b"], tools: FabSourceOps(list: "list_issues", close: "close_issue")),
+            FabSourceSpec(provider: "github", query: "label:ready", authors: ["a", "b"], repo: "owner/name"),
+            FabSourceSpec(provider: "folder", unverified: true, folder: "tasks/inbox"),
+        ]
+        for spec in specs {
+            let doc = FabDoc(name: "f", steps: [
+                FabStep(id: "in", kind: .source(spec)),
+                FabStep(id: "a", needs: ["in"], kind: .task(agent: "x", spec: "docs/do.md", scope: [], check: nil, produces: nil, delegate: nil)),
+            ])
+            let yaml = try FabYAML.parse(doc.yaml())
+            #expect(yaml == doc, "\(doc.yaml())")
+            let json = try FabYAML.parse(doc.json())
+            #expect(json == doc, "\(doc.json())")
+        }
     }
 }

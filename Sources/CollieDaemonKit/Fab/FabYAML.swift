@@ -215,25 +215,49 @@ enum FabYAML: YAMLReading {
     }
 
     private static func source(_ node: Node) throws(ProtocolError) -> FabStepKind {
-        var provider = "", server: String?, discover: String?, query = "", authors: [String] = [], unverified = false
+        var spec = FabSourceSpec(provider: "")
         for (key, at, value) in try pairs(node) {
             switch key {
-            case "provider": provider = try text(value)
-            case "server": server = try optionalText(value)
-            case "discover": discover = try optionalText(value)
-            case "query": query = try text(value)
+            case "provider": spec.provider = try text(value)
+            case "server": spec.server = try optionalText(value)
+            case "discover": spec.discover = try optionalText(value)
+            case "query": spec.query = try optionalText(value) ?? ""
+            case "poll": spec.poll = try optionalCount(value)
+            case "repo": spec.repo = try optionalText(value)
+            case "folder": spec.folder = try optionalText(value)
+            case "command": spec.command = try optionalText(value)
+            case "list": spec.commands.list = try optionalText(value)
+            case "claim": spec.commands.claim = try optionalText(value)
+            case "report": spec.commands.report = try optionalText(value)
+            case "close": spec.commands.close = try optionalText(value)
+            case "tools": spec.tools = try ops(value)
             case "accept":
                 for (k, a, v) in try pairs(value) {
                     switch k {
-                    case "authors": authors = try strings(v)
-                    case "unverified": unverified = try bool(v)
+                    case "authors": spec.authors = try strings(v)
+                    case "unverified": spec.unverified = try bool(v)
                     default: throw unknown(k, a)
                     }
                 }
             default: throw unknown(key, at)
             }
         }
-        return .source(provider: provider, server: server, discover: discover, query: query, authors: authors, unverified: unverified)
+        return .source(spec)
+    }
+
+    private static func ops(_ node: Node) throws(ProtocolError) -> FabSourceOps {
+        var o = FabSourceOps()
+        if absent(node) { return o }
+        for (key, at, value) in try pairs(node) {
+            switch key {
+            case "list": o.list = try optionalText(value)
+            case "claim": o.claim = try optionalText(value)
+            case "report": o.report = try optionalText(value)
+            case "close": o.close = try optionalText(value)
+            default: throw unknown(key, at)
+            }
+        }
+        return o
     }
 
     private static func expand(_ node: Node, delegate: FabDelegate?) throws(ProtocolError) -> FabStepKind {

@@ -24,11 +24,11 @@ extension FabStepKind {
 
     func value(_ f: FabField) -> String? {
         switch (self, f) {
-        case (.source(let p, _, _, _, _, _), .provider): return p
-        case (.source(_, let s, _, _, _, _), .server): return s ?? ""
-        case (.source(_, _, let d, _, _, _), .discover): return d ?? ""
-        case (.source(_, _, _, let q, _, _), .query): return q
-        case (.source(_, _, _, _, let a, _), .authors): return a.joined(separator: ", ")
+        case (.source(let src), .provider): return src.provider
+        case (.source(let src), .server): return src.server ?? ""
+        case (.source(let src), .discover): return src.discover ?? ""
+        case (.source(let src), .query): return src.query
+        case (.source(let src), .authors): return src.authors.joined(separator: ", ")
         case (.task(let a, _, _, _, _, _), .agent): return a
         case (.task(_, let s, _, _, _, _), .spec): return s
         case (.task(_, _, let s, _, _, _), .scope): return s.joined(separator: ", ")
@@ -52,15 +52,16 @@ extension FabStepKind {
         let opt: String? = t.isEmpty ? nil : t
         let list = t.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         switch self {
-        case .source(let p, let s, let d, let q, let a, let u):
+        case .source(var src):
             switch f {
-            case .provider: return .source(provider: t, server: s, discover: d, query: q, authors: a, unverified: u)
-            case .server: return .source(provider: p, server: opt, discover: d, query: q, authors: a, unverified: u)
-            case .discover: return .source(provider: p, server: s, discover: opt, query: q, authors: a, unverified: u)
-            case .query: return .source(provider: p, server: s, discover: d, query: t, authors: a, unverified: u)
-            case .authors: return .source(provider: p, server: s, discover: d, query: q, authors: list, unverified: u)
+            case .provider: src.provider = t
+            case .server: src.server = opt
+            case .discover: src.discover = opt
+            case .query: src.query = t
+            case .authors: src.authors = list
             default: return self
             }
+            return .source(src)
         case .task(let a, let s, let sc, let c, let p, let d):
             switch f {
             case .agent: return .task(agent: t, spec: s, scope: sc, check: c, produces: p, delegate: d)
@@ -197,13 +198,14 @@ extension FabStepKind {
     public static func value(_ field: FabField, of step: FabStep) -> String { step.kind.value(field) ?? "" }
 
     public static func unverified(_ step: FabStep) -> Bool {
-        if case .source(_, _, _, _, _, let u) = step.kind { u } else { false }
+        if case .source(let src) = step.kind { src.unverified } else { false }
     }
 
     public func setUnverified(_ on: Bool, of id: String) {
         update(step: id) {
-            if case .source(let p, let s, let d, let q, let a, _) = $0.kind {
-                $0.kind = .source(provider: p, server: s, discover: d, query: q, authors: a, unverified: on)
+            if case .source(var src) = $0.kind {
+                src.unverified = on
+                $0.kind = .source(src)
             }
         }
     }

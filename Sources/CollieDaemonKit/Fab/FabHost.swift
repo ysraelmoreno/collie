@@ -26,6 +26,17 @@ protocol FabHost: Sendable {
     func check(_ cmd: String, bay: BayRef, timeout: Duration) async -> CheckOutcome
     func closeBay(_ bay: BayRef) async
     func now() -> Date
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict
+}
+
+extension FabHost {
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict {
+        .fail(tr("este host não tem juiz", "this host has no judge"))
+    }
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict {
+        .fail(tr("este host não tem revisor", "this host has no reviewer"))
+    }
 }
 
 enum FabItemFile {
@@ -120,6 +131,45 @@ struct RouterFabHost: FabHost {
     func closeBay(_ bay: BayRef) async { await router.fabCloseBay(bay) }
 
     func now() -> Date { Date() }
+
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict {
+        let j: FabJudging
+        do { j = try await router.fabJudging(bay) } catch { return .fail(error.message) }
+        if quick {
+            let curator = router.curator
+            return await FabJudge.quick(criterion: criterion, diff: j.diff) { (call: CuratorCall) async throws(ProtocolError) -> CuratorOutput in
+                try await curator.ask(call)
+            }
+        }
+        var preset: String?
+        if case .decide(_, _, let agent?) = step.kind, !agent.isEmpty { preset = CommandRouter.fabPreset(agent) }
+        return await FabJudge.judge(criterion: criterion, head: j.head, repo: j.repo, diff: j.diff, evidence: j.evidence, agent: j.agent,
+                                    host: j.host, preset: preset)
+    }
+
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict {
+        let j: FabJudging
+        do { j = try await router.fabJudging(bay) } catch { return .fail(error.message) }
+        let p: Persona
+        switch await FabJudge.persona(persona, base: j.tip, repo: j.repo, host: j.host) {
+        case .success(let found): p = found
+        case .failure(let e): return .fail(e.message)
+        }
+        let spec = tr("passo '\(step.id)', rodada \(round)", "step '\(step.id)', round \(round)")
+        return await FabJudge.review(persona: p, until: until, spec: spec, head: j.head, repo: j.repo, diff: j.diff, evidence: j.evidence,
+                                     agent: j.agent, host: j.host)
+    }
+}
+
+struct FabJudging: Sendable {
+    var host: RouterLoopHost
+    var head: String
+    var base: String
+    var tip: String
+    var repo: URL
+    var diff: String
+    var evidence: String
+    var agent: String
 }
 
 extension CommandRouter {
@@ -293,6 +343,29 @@ extension CommandRouter {
         return try await checkGate.withSlot(.loop) { () async throws(ProtocolError) -> ProcessResult in
             try await runner(command, dir, chosen, env, timeout)
         }
+    }
+
+    func fabJudging(_ bay: BayRef) async throws(ProtocolError) -> FabJudging {
+        let place = try fabBay(bay)
+        let dir = URL(fileURLWithPath: place.bay.path)
+        let host = RouterLoopHost(router: self, starter: place.shepherd, root: config.paths.root, work: UUID(), paddock: place.paddock.id, dir: dir,
+                                  sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) }, bay: place.bay)
+        func read(_ args: [String], in d: URL) async throws(ProtocolError) -> String {
+            let r = try await host.laneGit(args, in: d)
+            guard r.status == 0 else {
+                throw ProtocolError(code: .internal, message: "git \(args.first ?? ""): " + FabIntake.clean(r.stderr, max: 300))
+            }
+            return r.stdout
+        }
+        let head = try await read(["rev-parse", "--verify", "HEAD^{commit}"], in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
+        let tip = try await read(["rev-parse", "--verify", "HEAD^{commit}"], in: URL(fileURLWithPath: place.paddock.path))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = try await read(["merge-base", tip, head], in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
+        let diff = try await read(["diff", base, head], in: dir)
+        let stat = (try? await read(["diff", "--shortstat", base, head], in: dir)) ?? ""
+        let log = (try? await read(["log", "--format=%h", "-n", "30", "\(base)..\(head)"], in: dir)) ?? ""
+        return FabJudging(host: host, head: head, base: base, tip: tip, repo: dir, diff: diff,
+                          evidence: (stat + log).trimmingCharacters(in: .whitespacesAndNewlines), agent: place.bay.name)
     }
 
     func fabCloseBay(_ bay: BayRef) async {

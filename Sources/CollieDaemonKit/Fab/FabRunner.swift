@@ -195,6 +195,18 @@ actor FabRunner {
         }
     }
 
+    private func judged(_ sid: String, _ v: FabVerdict, _ failure: inout String?, _ flow: String, _ id: String) async -> FabEventIn {
+        if v.pass {
+            await log(flow, id, "\(sid) pass")
+            failure = nil
+            return .passed(sid)
+        }
+        let why = tr("o juiz de '\(sid)' reprovou:", "the judge of '\(sid)' failed it:") + "\n" + String(v.findings.suffix(Self.failureMax))
+        failure = why
+        await log(flow, id, "\(sid) fail")
+        return .failed(sid, why)
+    }
+
     private func perform(_ fx: FabEffect, _ doc: FabDoc, _ bay: BayRef, _ failure: inout String?, _ flow: String, _ id: String) async -> FabEventIn? {
         func step(_ sid: String) -> FabStep? { doc.steps.first { $0.id == sid } }
         switch fx {
@@ -224,7 +236,26 @@ actor FabRunner {
             failure = why
             await log(flow, id, "check \(sid) failed")
             return .failed(sid, why)
-        case .runExpand(let sid), .judge(let sid), .review(let sid, _), .land(let sid):
+        case .judge(let sid):
+            guard let s = step(sid), case .decide(_, let criterion?, let agent) = s.kind, !criterion.isEmpty else {
+                return .failed(sid, tr("o passo '\(sid)' não tem critério", "step '\(sid)' has no criterion"))
+            }
+            await log(flow, id, "judge \(sid)")
+            let v = await host.judge(s, criterion: criterion, quick: agent == FabJudge.quickName, bay: bay)
+            return await judged(sid, v, &failure, flow, id)
+        case .review(let sid, let round):
+            guard let s = step(sid), case .review(let persona, let rounds, let until) = s.kind else {
+                return .failed(sid, tr("o passo '\(sid)' não é uma revisão", "step '\(sid)' is not a review"))
+            }
+            guard FabJudge.roundAllowed(round, rounds: rounds) else {
+                await log(flow, id, "review \(sid) rounds over")
+                await edit(flow, id) { $0.note = tr("a revisão '\(sid)' não aprovou em \(rounds) rodadas", "review '\(sid)' did not approve in \(rounds) rounds") }
+                return .humanDenied
+            }
+            await log(flow, id, "review \(sid) round \(round)")
+            let v = await host.review(s, persona: persona, until: until, round: round, bay: bay)
+            return await judged(sid, v, &failure, flow, id)
+        case .runExpand(let sid), .land(let sid):
             await log(flow, id, "unsupported \(sid)")
             return .blocked(tr("o passo '\(sid)' ainda não roda nesta versão", "step '\(sid)' does not run in this version yet"))
         case .askHuman(let sid):

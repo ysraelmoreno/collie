@@ -73,5 +73,25 @@ actor FabFakeHost: FabHost {
 
     func closeBay(_ bay: BayRef) async { closed.append(bay.name) }
 
+    var verdicts: [String: [FabVerdict]] = [:]
+    var judged: [String] = []
+    func verdict(_ step: String, _ v: [FabVerdict]) { verdicts[step] = v }
+    private func nextVerdict(_ step: String) -> FabVerdict {
+        guard var queue = verdicts[step], !queue.isEmpty else { return FabVerdict(pass: true, reason: "ok", evidence: []) }
+        let v = queue.removeFirst()
+        verdicts[step] = queue
+        return v
+    }
+
+    func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict {
+        judged.append("judge \(step.id)" + (quick ? " quick" : ""))
+        return nextVerdict(step.id)
+    }
+
+    func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict {
+        judged.append("review \(step.id) \(round)")
+        return nextVerdict(step.id)
+    }
+
     nonisolated func now() -> Date { Date() }
 }

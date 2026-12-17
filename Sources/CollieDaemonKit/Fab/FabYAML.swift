@@ -41,6 +41,7 @@ enum FabYAML: YAMLReading {
                 guard try text(value) == "continuous" else { throw bad(value, tr("'mode' só aceita continuous", "'mode' only accepts continuous")) }
             case "budget": doc.budget = try budget(value)
             case "gate": if !absent(value) { doc.gate = try text(value) }
+            case "max-terminals": doc.maxTerminals = try optionalCount(value)
             case "lanes": for l in try pairs(value) { doc.lanes.append(try lane(l.key, l.value)) }
             case "steps":
                 let entries = try pairs(value)

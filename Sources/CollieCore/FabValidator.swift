@@ -48,6 +48,9 @@ public enum FabValidator {
             warn(nil, "sem orçamento por item (budget: attempts, tokens, minutes): um item pode rodar sem fim",
                  "no per-item budget (attempts, tokens, minutes): an item can run forever")
         }
+        if let m = doc.maxTerminals, m < 1 {
+            error(nil, "max-terminals deve ser 1 ou mais", "max-terminals must be 1 or more")
+        }
         if doc.isContinuous && b.daily == nil {
             warn(nil, "fábrica ligada sem teto diário (budget.daily): puxa itens e gasta até você desligar",
                  "running factory without a daily cap (budget.daily): it pulls items and spends until you stop it")

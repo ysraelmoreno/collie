@@ -19,6 +19,7 @@ import CollieCore
             name: "Ação \"nova\" 🐑: # x",
             budget: FabBudget(attempts: 1, tokens: "3000000", minutes: 5, daily: "1.5M"),
             gate: "make: all",
+            maxTerminals: 7,
             lanes: [FabLane(id: "a_1", herd: "", wip: 2, steps: ["s_1"], enter: "em: curso", done: nil, fail: "rework")],
             steps: [
                 FabStep(id: "s_1", kind: .task(agent: "", spec: "l1\n\nl2 \"q\"\n  indentada", scope: ["a/**", "b c"], check: "echo 'x' | cat",

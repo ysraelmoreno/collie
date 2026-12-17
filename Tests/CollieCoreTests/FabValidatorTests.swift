@@ -205,4 +205,13 @@ private func example() -> FabDoc {
         let taskCheck = doc([task("a", check: "make"), FabStep(id: "l", needs: ["a"], kind: .land)])
         #expect(!has(taskCheck, .warning, "land"))
     }
+
+    @Test func maxTerminalsValida() {
+        var d = doc([task("a")])
+        #expect(!has(d, .error, "max-terminals"))
+        d.maxTerminals = 4
+        #expect(!has(d, .error, "max-terminals"))
+        d.maxTerminals = 0
+        #expect(has(d, .error, "max-terminals"), "\(FabValidator.validate(d))")
+    }
 }

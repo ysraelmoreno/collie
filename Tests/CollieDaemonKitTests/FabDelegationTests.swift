@@ -220,7 +220,7 @@ private func record(_ d: Daemon, _ name: String) async -> TerminalRecord? {
             let subTok = try await tokenOf(d, subId.uuidString)
             var capped: [Response] = []
             for i in 1...(CommandRouter.subShepherdCeiling + 1) { capped.append(try await worker(p, (subId, subTok), "c\(i)")) }
-            #expect(capped.prefix(CommandRouter.subShepherdCeiling).allSatisfy(\.ok), "\(capped)")
+            #expect(capped.prefix(CommandRouter.subShepherdCeiling).allSatisfy { $0.ok }, "\(capped)")
             #expect(capped.last?.error?.code == .invalidArgs, "\(String(describing: capped.last))")
         }
     }

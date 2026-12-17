@@ -7,11 +7,11 @@ private func card(_ app: String, kind: AppCard.Kind = .confirm) -> AppCard {
     AppCard(kind: kind, paddock: UUID(), paddockName: "feat", app: app, name: app, base: nil, call: "x", by: nil)
 }
 
-@Test func fabRunNaoTemSempreNemSessao() {
+@MainActor @Test func fabRunNaoTemSempreNemSessao() {
     #expect(AppCardView.extraActions(card("fab-run")).isEmpty)
 }
 
-@Test func outrosCartoesMantemSuasAcoes() {
+@MainActor @Test func outrosCartoesMantemSuasAcoes() {
     #expect(AppCardView.extraActions(card("work-loop")) == [.always])
     #expect(AppCardView.extraActions(card("restart")) == [.session])
     #expect(AppCardView.extraActions(card("network")).isEmpty)

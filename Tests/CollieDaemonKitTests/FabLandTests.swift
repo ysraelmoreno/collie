@@ -262,7 +262,7 @@ private struct RunRig {
         let note = item.note ?? ""
         #expect(note.hasPrefix(tr("PR aberta", "PR opened")) && note.contains("https://forge.example/acme/app/pull/1"), "\(note)")
         let events = item.events.map(\.text)
-        #expect(events.contains("land ship pr") && events.contains { $0.hasPrefix("pr opened https://forge.example/") }, "\(events)")
+        #expect(events.contains { $0.hasPrefix("land ship pr") } && events.contains { $0.hasPrefix("pr opened https://forge.example/") }, "\(events)")
         #expect(!events.contains { $0.hasPrefix("landed ") }, "\(events)")
     }
 

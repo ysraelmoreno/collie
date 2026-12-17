@@ -69,7 +69,7 @@ private func task(_ id: String, needs: [String] = [], check: String? = "make tes
 
     @Test func avisoDePRCabeNoLimiteSemOmitirOutros() {
         var steps = (0..<80).map { i in
-            FabStep(id: "s\(i)", needs: i > 0 ? ["s\(i - 1)"] : [], kind: .task(agent: "claude", spec: "x.md", scope: [], check: "swift test", produces: nil, delegate: nil),
+            FabStep(id: "s\(i)", needs: i > 0 ? ["s\(i - 1)"] : [], kind: .task(agent: "claude", spec: "x.md", scope: [], check: nil, produces: nil, delegate: nil),
                     onFail: i > 0 ? FabFail(goto: "s\(i - 1)", max: .unlimited) : nil)
         }
         steps.append(FabStep(id: "j", needs: ["s0"], kind: .decide(check: nil, criterion: "bom", judge: nil)))

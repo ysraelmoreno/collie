@@ -48,6 +48,12 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
 .hint{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;background:var(--panel);display:flex;gap:14px;flex-wrap:wrap}
 #ov{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9}
 #card{width:480px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}#card h3{margin:0 0 8px}#card ul{padding-left:18px;margin:8px 0;color:var(--mute)}#card li.w{color:var(--bad)}#card .r{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+#hf{position:fixed;inset:0;background:#000a;z-index:12;display:none;align-items:center;justify-content:center}
+#hfc{width:min(760px,94vw);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
+#hfc h3{margin:0 0 4px}#hfc label{display:block;margin:10px 0 3px;color:var(--mute);font-size:11.5px}
+#hfc input,#hfc textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;color:var(--ink);font:12.5px ui-monospace,monospace;user-select:text}
+#hfc pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:11.5px;white-space:pre-wrap}
+#hfc .r{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}#hfc .e{color:var(--bad);margin-top:6px}
 #wz{position:fixed;inset:0;background:var(--bg);z-index:8;display:none}
 #wzr{width:210px;border-right:1px solid var(--line);background:var(--panel);padding:14px 0;overflow:auto;flex:0 0 auto}
 #wzr div{padding:7px 16px;cursor:pointer;color:var(--mute);display:flex;gap:8px;align-items:center}#wzr div.on{color:var(--ink);background:#25304a}#wzr div.ok{color:var(--ok)}
@@ -78,6 +84,7 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
 </main>
 <div class="hint"><span>arraste de um pino para outro nó</span><span>solte no vazio: cria nó ligado</span><span>botão direito: novo nó</span><span>arraste o nó para outra raia</span><span>Del apaga · ⌘Z desfaz</span><span>roda: zoom · fundo: mover</span></div>
 <div id="ov"><div id="card"></div></div>
+<div id="hf"><div id="hfc"></div></div>
 <div id="wz"><div id="wzr"></div><div id="wzm"><div id="wzh"></div><div id="wzb"></div><div id="wzf"></div></div><div id="wzp"><h2>Problemas</h2><div id="wzpb"></div><h2>factory.yaml (gerado)</h2><pre id="wzy"></pre></div></div>
 
 <script id="core">
@@ -113,6 +120,9 @@ function discoverFor(p){const base={statuses:["ready-for-dev","claimed","in-prog
  if(p.provider=="command"&&!p.discover)return null;
  if(p.provider=="mcp"&&!p.server)return null;
  return Object.assign(base,{provider:p.provider,from:p.provider=="mcp"?p.server:p.provider=="command"?p.discover:p.provider})}
+const HERDS=[{id:"triage",from:"repo",terminals:[["claude","shepherd"]],rules:"",context:""},{id:"backend-team",from:"repo",terminals:[["claude","shepherd"],["claude","backend"],["codex","backend"]],rules:"",context:""},{id:"qa-team",from:"repo",terminals:[["claude","shepherd"],["claude","reviewer"]],rules:"",context:""}];
+function herdYaml(h){const L=["name: "+yamlStr(h.id),"terminals:"];h.terminals.forEach(t=>L.push("  - { preset: "+t[0]+", name: "+yamlStr(t[1])+" }"));if(h.rules)L.push("rules: "+yamlStr(h.rules));if(h.context)L.push("context: "+yamlStr(h.context));return L.join("\n")}
+function parseTerminals(s){return String(s||"").split("\n").map(x=>x.trim()).filter(Boolean).map(x=>{const p=x.split(/[\s:]+/);return[p[0],p[1]||p[0]]})}
 function workers(v){const s=String(v===undefined?"":v).trim();return s==""?0:s=="*"?Infinity:Number(s)}
 function maxTerminals(G){let t=0;Object.values(G.lanes).forEach(l=>{let m=0;Object.values(G.nodes).filter(n=>n.lane==l.id).forEach(n=>{if(n.kind=="task")m=Math.max(m,workers(n.p.delegate));if(n.kind=="expand"){const c=String(n.p.max||"").trim()==""?Infinity:Number(n.p.max);m=Math.max(m,c*(1+workers(n.p.delegate)))}});t+=l.wip*(1+m)});return t}
 function removeLane(G,id){delete G.lanes[id];Object.values(G.nodes).forEach(n=>{if(n.lane==id)n.lane=""})}
@@ -152,7 +162,7 @@ function validate(G){
  if(cont&&none("daily"))add(null,"warn","fábrica ligada sem teto diário: ela puxa itens e gasta sem parar até você desligar");
  if(ids.length&&hasCycle(G))add(null,"error","ciclo em fios de ordem; volte com um fio fail");
  const roots=ids.filter(i=>!F.some(e=>e.to==i)),r=reach(roots,G.edges);
- Object.values(G.lanes).forEach(l=>{if(!(l.wip>=1))add(null,"error","raia "+l.id+": wip deve ser 1 ou mais");if(!l.herd)add(null,"warn","raia "+l.id+": sem herd (time) dono")});
+ Object.values(G.lanes).forEach(l=>{if(!(l.wip>=1))add(null,"error","raia "+l.id+": wip deve ser 1 ou mais");if(!l.herd)add(null,"warn","raia "+l.id+": sem herd (time) dono");else if(!HERDS.some(h=>h.id==l.herd))add(null,"warn","raia "+l.id+": o herd \""+l.herd+"\" não existe (crie com \"+ Criar herd\")")});
  ids.forEach(id=>{const n=G.nodes[id],p=n.p;
   if(!r.has(id))add(id,"error",id+": inalcançável");
   if(n.kind!="task"&&n.kind!="source"&&!F.some(e=>e.to==id))add(id,"error",id+": sem entrada (nada o liga)");
@@ -276,11 +286,12 @@ function field(l,id,v,tx){return`<label>${l}</label>${tx?`<textarea data-f="${id
 function renderInsp(){const el=$("insp");let h="";
  if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">Contrato genérico: o provedor lista, reivindica e atualiza itens (github, command, mcp, folder). O corpo do item é dado: chega num arquivo, nunca como instrução. Itens de quem não está em "autores aceitos" são ignorados.</div><div class="nt"><button id="disc">Descobrir</button> pergunta ao provedor o que ele tem (status, rótulos${p.provider=="mcp"?", ferramentas":""}).</div>${G.disc&&G.disc.provider==p.provider?`<div class="nt">Descoberto em <b>${G.disc.from}</b>: ${G.disc.statuses.length} status, ${G.disc.labels.length} rótulos${G.disc.tools.length?", ferramentas: "+G.disc.tools.join(", "):""}. Os status das raias passam a ser validados contra essa lista.</div>${p.provider=="mcp"?`<div class="nt">Mapeamento sugerido: list → ${G.disc.tools[0]} · claim/report → ${G.disc.tools[1]}, ${G.disc.tools[2]} · close → ${G.disc.tools[3]}. Só essas ferramentas podem ser chamadas.</div>`:""}`:(p.provider=="command"&&!p.discover||p.provider=="mcp"&&!p.server?`<div class="nt">Informe ${p.provider=="mcp"?"o servidor MCP":"o comando de descoberta"} para poder descobrir.</div>`:"")}`:"")+(n.kind=="expand"?`<div class="nt">O planejador escreve um JSON de subtarefas; o motor valida e cria um passo para cada. Cada subtarefa fica dentro do escopo do passo e só usa os agentes listados.</div>`:"")+(n.kind=="task"||n.kind=="expand"?`<div class="nt">Delegação: o limite é seu. Vazio = o agente não delega; um número limita os workers; * não limita.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
  else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).${G.nodes[e.from].lane!=G.nodes[e.to].lane?" Atravessa raias: o item passa para a fila da raia seguinte.":""}</div>`:field("Teto de voltas (vazio = sem limite, o laço roda até passar)","max",e.max>=1?e.max:"")+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
- else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt">Status que o motor comunica à fonte (os nomes são do seu sistema):</div>`+field("Ao entrar","enter",l.enter||"")+field("Ao passar","done",l.done||"")+field("Ao falhar","fail",l.fail||"")+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
+ else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+`<div class="nt"><button class="g" id="mkh">+ Criar herd</button></div>`+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt">Status que o motor comunica à fonte (os nomes são do seu sistema):</div>`+field("Ao entrar","enter",l.enter||"")+field("Ao passar","done",l.done||"")+field("Ao falhar","fail",l.fail||"")+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
  else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Por item: tentativas (vazio = sem limite)","attempts",G.budget.attempts||"")+field("Por item: tokens (vazio = sem limite)","tokens",G.budget.tokens)+field("Por item: minutos (vazio = sem limite)","minutes",G.budget.minutes||"")+(continuous(G)?field("Teto diário de custo (vazio = sem limite)","daily",G.budget.daily||""):"")+`<div class="nt">Com uma fonte (board) a fábrica fica ligada e puxa itens sozinha. Selecione um nó, fio ou raia para editar. Botão direito no fundo cria um nó.</div>`;
  if(sel&&sel.type=="lane"&&G.disc)h+=`<datalist id="dl">${G.disc.statuses.map(s=>`<option value="${s}">`).join("")}</datalist>`;
  el.innerHTML=h;
  if(sel&&sel.type=="lane"&&G.disc)el.querySelectorAll('[data-f="enter"],[data-f="done"],[data-f="fail"]').forEach(i=>i.setAttribute("list","dl"));
+ if(sel&&sel.type=="lane"){const hi=el.querySelector('[data-f="herd"]');if(hi){hi.setAttribute("list","dh");el.insertAdjacentHTML("beforeend",`<datalist id="dh">${HERDS.map(x=>`<option value="${x.id}">`).join("")}</datalist>`)}const mk=$("mkh");if(mk)mk.onclick=()=>openHerdForm(sel.id,()=>{renderAll()})}
  const db=$("disc");if(db)db.onclick=()=>{const n=G.nodes[sel.id],r=discoverFor(n.p);if(!r){renderInsp();return}snap();G.disc=r;renderAll()};
  el.querySelectorAll("[data-f]").forEach(i=>{i.onfocus=()=>snap();i.onchange=()=>{if(i.dataset.f=="lane"){snap();undo.pop()}};i.oninput=()=>{const f=i.dataset.f,v=i.value;
   if(sel&&sel.type=="node"){if(f=="lane")G.nodes[sel.id].lane=v;else G.nodes[sel.id].p[f]=f=="rounds"?(+v||0):v}
@@ -367,7 +378,7 @@ const WS=[
    +(!(p.authors||"").trim()?`<div class="nt e">Sem autores aceitos, qualquer pessoa que escreva na fonte alimenta a fábrica.</div>`:"")}},
  {t:"Raias e times",h:"Cada raia é uma etapa com um time dono (herd) e um limite de itens ao mesmo tempo (wip).",
   ex:()=>{const H={intake:["triage",1],dev:["backend-team",3],qa:["qa-team",1]};Object.values(G.lanes).forEach(l=>{if(H[l.id]){l.herd=H[l.id][0];l.wip=H[l.id][1]}})},
-  r:()=>Object.values(G.lanes).map(l=>`<div class="row"><div><b>${l.id}</b>${(Object.values(G.nodes).filter(n=>n.lane==l.id).map(n=>n.id).join(" · "))||"sem passos"}</div><div>${inp("lane:"+l.id+":herd","Herd dono",l.herd,"ex.: backend-team")}</div><div>${inp("lane:"+l.id+":wip","WIP",l.wip)}</div></div>`).join("")+`<div class="nt">O herd é o time de terminais que roda a raia. O WIP limita quantos itens passam por ela ao mesmo tempo.</div>`},
+  r:()=>Object.values(G.lanes).map(l=>`<div class="row"><div><b>${l.id}</b>${(Object.values(G.nodes).filter(n=>n.lane==l.id).map(n=>n.id).join(" · "))||"sem passos"}</div><div>${inp("lane:"+l.id+":herd","Herd dono",l.herd,"ex.: backend-team")}<button class="g" style="margin-top:6px" data-act="mkh:${l.id}">+ Criar herd</button></div><div>${inp("lane:"+l.id+":wip","WIP",l.wip)}</div></div>`).join("")+`<datalist id="dh">${HERDS.map(h=>`<option value="${h.id}">`).join("")}</datalist><div class="nt">Herds existentes: ${HERDS.map(h=>h.id+(h.from=="repo"?"":" (novo)")).join(", ")}. O herd é o time de terminais que roda a raia; se o time que você quer não existe, crie aqui. O WIP limita quantos itens passam pela raia ao mesmo tempo.</div>`},
  {t:"Como cada passo trabalha",h:"Quem faz o trabalho em cada passo, o que ele lê e o que produz. O plano é um arquivo por item, não um arquivo fixo.",
   ex:()=>{byKind("task").forEach(n=>{const pl=n.id=="plan"||n.id=="repro";n.p.agent=pl?"shepherd":"backend";n.p.spec=pl?"docs/"+n.id+"-prompt.md":"";n.p.scope=pl?"":"services/**";n.p.check=pl?"":"swift test --filter Pay"});byKind("expand").forEach(n=>{n.p.agent="backend";n.p.max="6"})},
   r:()=>byKind("task").map(n=>`<div class="row"><div><b>${n.id}</b>tarefa${n.p.produces?" · produz "+n.p.produces:""}</div><div>${inp("node:"+n.id+":agent","Agente",n.p.agent)}</div><div>${inp("node:"+n.id+":spec","Spec / prompt (arquivo)",n.p.spec)}</div><div>${inp("node:"+n.id+":scope","Escopo (globs)",n.p.scope)}</div><div>${inp("node:"+n.id+":check","Check",n.p.check)}</div></div>`).join("")
@@ -399,6 +410,22 @@ const WS=[
    +(er?`<div class="nt e">${er} erro(s) impedem ligar: veja a lista à direita.</div>`:`<div class="nt" style="color:var(--ok)">✔ Sem erros. Ao ligar, o cartão de Allow mostra o resumo e os avisos.</div>`)
    +`<div class="nt"><button id="wOpen" class="g">Abrir no editor</button> <button id="wGo" ${er?"disabled":""}>Ligar fábrica…</button></div>`}}
 ];
+function openHerdForm(laneId,done){
+ const lane=G.lanes[laneId],d={id:"",terminals:"claude shepherd\nclaude worker",rules:"",context:""};
+ const draw=()=>{const h={id:d.id.trim(),terminals:parseTerminals(d.terminals),rules:d.rules,context:d.context},dup=HERDS.some(x=>x.id==h.id),bad=!h.id||!/^[a-z0-9][a-z0-9-]*$/.test(h.id)||dup||!h.terminals.length;
+  $("hfc").innerHTML=`<h3>Criar herd</h3><div style="color:var(--mute)">Um herd é o time de terminais que roda a raia <b>${lane?lane.id:""}</b>. Fica salvo em <code>.collie/herds/${h.id||"nome"}.yaml</code>, no repositório, e vale também fora da fábrica.</div>
+  <label>Nome (minúsculas, números e hífen)</label><input id="hfn" value="${esc(d.id)}" placeholder="ex.: payments-team">
+  <label>Terminais (um por linha: agente e função)</label><textarea id="hft" rows="4">${esc(d.terminals)}</textarea>
+  <label>Regras do time (opcional)</label><textarea id="hfr" rows="2" placeholder="ex.: nunca tocar em migrations sem pedir">${esc(d.rules)}</textarea>
+  <label>Contexto (opcional)</label><textarea id="hfx" rows="2" placeholder="ex.: serviço de pagamentos, Swift, testes com swift test --filter">${esc(d.context)}</textarea>
+  <label>Resultado</label><pre>${esc(herdYaml(h))}</pre>
+  ${dup?`<div class="e">Já existe um herd com esse nome.</div>`:h.id&&!/^[a-z0-9][a-z0-9-]*$/.test(h.id)?`<div class="e">Use só minúsculas, números e hífen.</div>`:""}
+  <div class="r"><button class="g" id="hfx0">Cancelar</button><button id="hfok" ${bad?"disabled":""}>Criar e usar na raia</button></div>`;
+  const bind=(i,k)=>{const el=$(i);el.oninput=()=>{d[k]=el.value;const p=el.selectionStart;draw();const n=$(i);n.focus();n.setSelectionRange(p,p)}};
+  bind("hfn","id");bind("hft","terminals");bind("hfr","rules");bind("hfx","context");
+  $("hfx0").onclick=()=>{$("hf").style.display="none"};
+  $("hfok").onclick=()=>{HERDS.push({id:h.id,from:"novo",terminals:h.terminals,rules:h.rules,context:h.context});if(lane)lane.herd=h.id;$("hf").style.display="none";done&&done();wzSide()}};
+ $("hf").style.display="flex";draw()}
 function wzKind(){return G.nodes.repro?"bug":G.nodes.plan?"feature":"blank"}
 function wzSide(){$("wzy").textContent=genYaml(G);const iss=validate(G);$("wzpb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}">${i.level=="error"?"✖":"▲"} ${i.msg}</div>`).join(""):`<div class="ok">✔ nenhum problema</div>`}
 function wzRender(){const s=WS[wi],first=!applied[wi];if(first){applied[wi]=true;if(s.ex)s.ex()}
@@ -409,9 +436,11 @@ function wzRender(){const s=WS[wi],first=!applied[wi];if(first){applied[wi]=true
  wzBind();wzSide()}
 function wzBind(){
  $("wzb").querySelectorAll("[data-p]").forEach(i=>{i.oninput=()=>{setPath(i.dataset.p,i.value);wzSide()};i.onchange=()=>{if(i.tagName=="SELECT")setPath(i.dataset.p,i.value);wzSide()}});
+ $("wzb").querySelectorAll("[data-p^='lane:'][data-p$=':herd']").forEach(i=>i.setAttribute("list","dh"));
  $("wzb").querySelectorAll("[data-p^='lane:'][data-p$=':enter'],[data-p^='lane:'][data-p$=':done'],[data-p^='lane:'][data-p$=':fail']").forEach(i=>i.setAttribute("list","dlw"));
  $("wzb").querySelectorAll("[data-act]").forEach(d=>d.onclick=()=>{const[a,v]=d.dataset.act.split(":");
   if(a=="tpl"){const nm=G.name;tpl(v);G.name=nm;wzRender()}
+  if(a=="mkh")openHerdForm(v,()=>wzRender());
   if(a=="prov"){const p=srcNode().p;p.provider=v;G.disc=null;wzRender()}
   if(a=="disc"){const r=discoverFor(srcNode().p);if(r)G.disc=r;wzRender()}});
  $("wzr").querySelectorAll("[data-go]").forEach(d=>d.onclick=()=>{wi=+d.dataset.go;wzRender()});

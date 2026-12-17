@@ -209,6 +209,22 @@ struct MCPSource: FabSource {
         _ = try await call(tool, ["id": .string(item.id), "event": .string(event.rawValue), "comment": .string(GitHubSource.comment(event))])
     }
 
+    static let noteFields = ["note", "comment", "body"]
+
+    func report(_ item: FabItem, _ event: FabStatusEvent, word: String?, note: String) async throws {
+        guard let tool = tools.report else { return }
+        let text = FabIntake.clean(note, max: FabLimits.note)
+        guard !text.isEmpty else { return }
+        let fields = try await describe().tools.first { $0.name == tool }?.fields ?? []
+        guard let field = Self.noteFields.first(where: { fields.contains($0) }) else {
+            try await report(item, event)
+            return
+        }
+        var args: [String: JSONValue] = ["id": .string(item.id), "event": .string(event.rawValue), "comment": .string(GitHubSource.comment(event))]
+        args[field] = .string(text)
+        _ = try await call(tool, args)
+    }
+
     func close(_ item: FabItem, _ result: FabCloseResult) async throws {
         guard let tool = tools.close else { return }
         _ = try await call(tool, ["id": .string(item.id), "result": .string(result.rawValue)])

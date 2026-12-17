@@ -97,7 +97,7 @@ extension FabSource {
 enum FabLimits {
     static let id = 200, title = 200, body = 64 * 1024, labels = 50, label = 100, url = 2048, author = 100
     static let fields = 50, fieldKey = 100, fieldValue = 1000, discovered = 100, discoveredText = 100
-    static let items = 500, output = 16 << 20
+    static let items = 500, output = 16 << 20, note = 300
 }
 
 struct FabAccept: Sendable, Equatable {

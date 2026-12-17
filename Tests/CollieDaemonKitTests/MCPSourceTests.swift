@@ -87,6 +87,25 @@ private func mcpFailure(_ body: () async throws -> Void) async -> ProtocolError?
         #expect(!FileManager.default.fileExists(atPath: "pwned"))
     }
 
+    @Test func notaVaiNoCampoDaFerramentaOuCaiNoReportSimples() async throws {
+        let p = try FabMCPProject(); defer { p.remove() }
+        let note = "PR aberta\n\u{1b}[31m " + String(repeating: "x", count: 900)
+        try await source(p).report(FabItem(id: "ENG-1"), .done, word: nil, note: note)
+        let calls = p.toolCalls
+        let head = "tools/call create_comment "
+        #expect(calls.count == 1 && calls[0].hasPrefix(head), "\(p.calls)")
+        let json = String(calls.first?.dropFirst(head.count) ?? "")
+        let args = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        let body = args?["body"] as? String ?? ""
+        #expect(body.hasPrefix("PR aberta") && body.count <= 300 && !body.unicodeScalars.contains { $0.value < 0x20 }, "\(json)")
+        #expect(!calls.contains { $0.hasPrefix("tools/call close_issue") }, "\(calls)")
+        let q = try FabMCPProject(); defer { q.remove() }
+        let plain = MCPMapping(list: "list_issues", report: "update_issue", close: "close_issue")
+        try await source(q, plain).report(FabItem(id: "ENG-1"), .done, word: nil, note: note)
+        let fallback = q.toolCalls
+        #expect(fallback.count == 1 && fallback[0].hasPrefix("tools/call update_issue ") && !fallback[0].contains("PR aberta"), "\(q.calls)")
+    }
+
     @Test func listaNormalizaEFiltraAutores() async throws {
         let p = try FabMCPProject(); defer { p.remove() }
         let items = try await source(p).list(query: "team:ENG state:Ready")

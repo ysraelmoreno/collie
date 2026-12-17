@@ -82,6 +82,12 @@ struct GitHubSource: FabSource {
         try await apply(item, event)
     }
 
+    func report(_ item: FabItem, _ event: FabStatusEvent, word: String?, note: String) async throws {
+        let text = FabIntake.clean(note, max: FabLimits.note)
+        guard !text.isEmpty else { return }
+        _ = try await run(["issue", "comment", try number(item), "--body", text] + (try repoArgs()))
+    }
+
     func close(_ item: FabItem, _ result: FabCloseResult) async throws {
         switch result {
         case .done:

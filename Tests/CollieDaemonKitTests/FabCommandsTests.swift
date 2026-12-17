@@ -1,0 +1,144 @@
+import Testing
+import Foundation
+import CollieCore
+import CollieProtocol
+@testable import CollieDaemonKit
+
+private func admin(_ d: Daemon, _ p: Paths, _ cmd: String, _ args: [String: JSONValue] = [:]) async throws -> Response {
+    try await send(p, Request(id: "a", token: d.adminToken, command: cmd, args: args), timeoutSeconds: 60)
+}
+private func obj(_ r: Response) -> [String: JSONValue] { if case .object(let o)? = r.result { o } else { [:] } }
+private func ids(_ r: Response) -> [String] {
+    guard case .array(let a)? = r.result else { return [] }
+    return a.compactMap { if case .object(let o) = $0, case .string(let id)? = o["id"] { id } else { nil } }.sorted()
+}
+private func project(_ files: [String: String] = [:]) throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("collie-fabcmd-\(UUID().uuidString)")
+    let folder = dir.appendingPathComponent(".collie/factories")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: dir.appendingPathComponent(".git"), withIntermediateDirectories: true)
+    for (name, text) in files { try Data(text.utf8).write(to: folder.appendingPathComponent(name)) }
+    return dir
+}
+private func flow(_ name: String, spec: String = "faca") -> String { "name: \(name)\nsteps:\n  a:\n    agent: x\n    spec: \(spec)\n" }
+
+private func spawn(_ d: Daemon, _ p: Paths, cwd: URL, shepherd: Bool) async throws -> (id: String, token: String) {
+    let r = try await admin(d, p, "admin.spawn", ["name": .string(shepherd ? "M" : "W"), "preset": .string("shell"), "cwd": .string(cwd.path), "shepherd": .bool(shepherd)])
+    guard case .string(let id)? = obj(r)["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+    return (id, try await tokenOf(d, id))
+}
+private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: String, _ args: [String: JSONValue] = [:]) async throws -> Response {
+    try await send(p, Request(id: "t", terminalId: t.id, token: t.token, command: cmd, args: args), timeoutSeconds: 60)
+}
+
+@Suite(.serialized, .daemonPt) struct FabCommandsTests {
+    @Test func listaDoProjeto() async throws {
+        let dir = try project(["um.yaml": flow("Um"), "dois.yml": flow("Dois"), "quebrado.yaml": "name: ["])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let cwd = JSONValue.string(dir.path)
+            #expect(ids(try await admin(d, p, "fab.list", ["cwd": cwd])) == ["dois", "um"])
+            #expect(ids(try await admin(d, p, "fab.list")).isEmpty)
+            let r = try await admin(d, p, "fab.list", ["cwd": cwd, "warnings": .bool(true)])
+            guard case .array(let w)? = obj(r)["warnings"], case .array(let items)? = obj(r)["items"] else { Issue.record("\(r)"); return }
+            #expect(w.count == 1 && items.count == 2)
+            guard case .object(let first) = items[0] else { Issue.record("\(items)"); return }
+            #expect(first["name"] == .string("Dois") && first["continuous"] == .bool(false) && first["steps"] == .number(1)
+                    && first["lanes"] == .number(0) && first["errors"] == .number(0) && first["running"] == .bool(false))
+        }
+    }
+
+    @Test func getDevolveDocEIssues() async throws {
+        let dir = try project(["um.yaml": flow("Um")])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let r = try await admin(d, p, "fab.get", ["id": .string("um"), "cwd": .string(dir.path)])
+            let o = obj(r)
+            #expect(r.ok && o["id"] == .string("um") && o["name"] == .string("Um") && o["text"] == .string(flow("Um")), "\(r)")
+            guard case .object(let doc)? = o["doc"], case .array = o["issues"] else { Issue.record("\(r)"); return }
+            #expect(doc["name"] == .string("Um"))
+        }
+    }
+
+    @Test func idInexistenteNotFound() async throws {
+        let dir = try project(["um.yaml": flow("Um")])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            #expect(try await admin(d, p, "fab.get", ["id": .string("nao"), "cwd": .string(dir.path)]).error?.code == .notFound)
+            #expect(try await admin(d, p, "fab.get", ["id": .string("um")]).error?.code == .invalidArgs)
+        }
+    }
+
+    @Test func agenteNaoPastorRecusado() async throws {
+        let dir = try project(["um.yaml": flow("Um")])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let worker = try await spawn(d, p, cwd: dir, shepherd: false)
+            for cmd in ["fab.list", "fab.get"] {
+                #expect(try await asTerminal(p, worker, cmd, ["id": .string("um")]).error?.code == .notShepherd, "\(cmd)")
+            }
+        }
+    }
+
+    @Test func pastorSoLeOProprioProjeto() async throws {
+        let dir = try project(["um.yaml": flow("Um")]), other = try project(["fora.yaml": flow("Fora")])
+        defer { try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: other) }
+        try await withDaemon { d, p in
+            let shepherd = try await spawn(d, p, cwd: dir, shepherd: true)
+            #expect(ids(try await asTerminal(p, shepherd, "fab.list")) == ["um"])
+            #expect(ids(try await asTerminal(p, shepherd, "fab.list", ["cwd": .string(other.path)])) == ["um"])
+            #expect(try await asTerminal(p, shepherd, "fab.get", ["id": .string("fora"), "cwd": .string(other.path)]).error?.code == .notFound)
+            #expect(try await asTerminal(p, shepherd, "fab.get", ["id": .string("um"), "cwd": .string(other.path)]).ok)
+        }
+    }
+
+    @Test func segredoNoTextoLimpoParaPastor() async throws {
+        let dir = try project()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let secret = d.adminToken
+            try Data(flow("Seg", spec: "use \(secret) aqui").utf8).write(to: dir.appendingPathComponent(".collie/factories/seg.yaml"))
+            let shepherd = try await spawn(d, p, cwd: dir, shepherd: true)
+            let theirs = try await asTerminal(p, shepherd, "fab.get", ["id": .string("seg")])
+            #expect(theirs.ok && !"\(theirs)".contains(secret), "o Pastor viu o segredo")
+            let mine = try await admin(d, p, "fab.get", ["id": .string("seg"), "cwd": .string(dir.path)])
+            #expect("\(mine)".contains(secret))
+        }
+    }
+
+    @Test func saveEremoveSoDoApp() async throws {
+        let dir = try project()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let shepherd = try await spawn(d, p, cwd: dir, shepherd: true)
+            let args: [String: JSONValue] = ["id": .string("novo"), "text": .string(flow("Novo")), "cwd": .string(dir.path)]
+            for cmd in ["fab.save", "fab.remove", "fab.check"] {
+                #expect(try await asTerminal(p, shepherd, cmd, args).error?.code == .unauthorized, "\(cmd)")
+            }
+            #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])).isEmpty)
+            let saved = try await admin(d, p, "fab.save", args)
+            #expect(saved.ok && obj(saved)["id"] == .string("novo"), "\(saved)")
+            #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])) == ["novo"])
+            #expect(try await admin(d, p, "fab.save", args).error?.code == .conflict)
+            #expect(try await admin(d, p, "fab.save", args.merging(["replace": .bool(true)]) { a, _ in a }).ok)
+            #expect(try await admin(d, p, "fab.remove", ["id": .string("novo"), "cwd": .string(dir.path)]).ok)
+            #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])).isEmpty)
+            #expect(try await admin(d, p, "fab.remove", ["id": .string("novo"), "cwd": .string(dir.path)]).error?.code == .notFound)
+            #expect(try await admin(d, p, "fab.save", ["id": .string("../x"), "text": .string(flow("X")), "cwd": .string(dir.path)]).error?.code == .invalidArgs)
+        }
+    }
+
+    @Test func checkNaoGrava() async throws {
+        let dir = try project()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let r = try await admin(d, p, "fab.check", ["text": .string(flow("Novo")), "cwd": .string(dir.path)])
+            guard case .object(let doc)? = obj(r)["doc"], case .array = obj(r)["issues"] else { Issue.record("\(r)"); return }
+            #expect(doc["name"] == .string("Novo"))
+            #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])).isEmpty)
+            let contents = try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent(".collie/factories").path)
+            #expect(contents.isEmpty)
+            #expect(try await admin(d, p, "fab.check", ["text": .string("name: [")]).error?.code == .invalidArgs)
+        }
+    }
+}

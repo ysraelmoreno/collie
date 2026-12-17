@@ -1,0 +1,79 @@
+import Foundation
+import CollieCore
+import CollieProtocol
+
+extension CommandRouter {
+    /// `fab.*`: list/get for the app and Shepherds (a Shepherd's own project, secrets scrubbed); check/save/remove are the app's.
+    func fabCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
+        let caller = try await principal(r, peer: peer)
+        if let caller {
+            if ["fab.check", "fab.save", "fab.remove"].contains(r.command) {
+                throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
+            }
+            guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
+        }
+        func project() async throws -> URL? {
+            if let caller { return try await projectRoot(of: caller) }
+            return repoRoot(str(r, "cwd"))
+        }
+        func required() async throws -> URL {
+            guard let root = try await project() else {
+                throw ProtocolError(code: .invalidArgs, message: tr("'\(r.command)' pede a pasta do projeto (cwd)", "'\(r.command)' needs the project folder (cwd)"))
+            }
+            return root
+        }
+        var secrets = Set<String>()
+        if caller != nil { secrets = await auth.secrets() }
+        let scrub = secrets
+        func out(_ o: [String: JSONValue]) -> JSONValue { caller == nil ? .object(o) : Self.fabScrubbed(.object(o), scrub) }
+
+        switch r.command {
+        case "fab.list":
+            let found: (flows: [RepoFab], warnings: [String])
+            if let root = try await project() { found = await FabFiles.list(root: root, home: sandboxHomeDir) } else { found = ([], []) }
+            let sorted = found.flows.sorted { ($0.doc.name.lowercased(), $0.id) < ($1.doc.name.lowercased(), $1.id) }
+            let items = JSONValue.array(sorted.map { f in
+                out(["id": .string(f.id), "name": .string(HerdFormat.printable(String(f.doc.name.prefix(200)))),
+                     "continuous": .bool(f.doc.isContinuous), "steps": .number(Double(f.doc.steps.count)), "lanes": .number(Double(f.doc.lanes.count)),
+                     "errors": .number(Double(f.issues.filter { $0.level == .error }.count)),
+                     "warnings": .number(Double(f.issues.filter { $0.level == .warning }.count)), "running": .bool(false)])
+            })
+            guard flag(r, "warnings") else { return items }
+            return .object(["items": items, "warnings": .array(found.warnings.map { .string($0) })])
+        case "fab.get":
+            let id = try need(r, "id")
+            let root = try await required()
+            guard let f = await FabFiles.list(root: root, home: sandboxHomeDir).flows.first(where: { $0.id == id }) else {
+                throw ProtocolError(code: .notFound, message: tr("o projeto não tem o fluxo '\(HerdFormat.printable(String(id.prefix(64))))'", "the project has no flow '\(HerdFormat.printable(String(id.prefix(64))))'"))
+            }
+            var o: [String: JSONValue] = ["id": .string(f.id), "name": .string(HerdFormat.printable(String(f.doc.name.prefix(200)))),
+                                          "doc": try isoJSON(f.doc), "text": .string(f.text), "issues": try isoJSON(f.issues)]
+            if let n = FabValidator.worstCaseTerminals(f.doc) { o["worstCaseTerminals"] = .number(Double(n)) }
+            return out(o)
+        case "fab.check":
+            let doc = try FabYAML.parse(try need(r, "text"))
+            var o: [String: JSONValue] = ["doc": try isoJSON(doc), "issues": try isoJSON(FabValidator.validate(doc))]
+            if let n = FabValidator.worstCaseTerminals(doc) { o["worstCaseTerminals"] = .number(Double(n)) }
+            return .object(o)
+        case "fab.save":
+            let id = try need(r, "id"), text = try need(r, "text")
+            let root = try await required()
+            try await FabFiles.write(id: id, text: text, root: root, replace: flag(r, "replace"))
+            return .object(["id": .string(id), "issues": try isoJSON(FabValidator.validate(try FabYAML.parse(text)))])
+        case "fab.remove":
+            let id = try need(r, "id"), root = try await required()
+            try await FabFiles.remove(id: id, root: root)
+            return .object([:])
+        default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
+        }
+    }
+
+    nonisolated static func fabScrubbed(_ v: JSONValue, _ secrets: Set<String>) -> JSONValue {
+        switch v {
+        case .string(let s): .string(LotBoards.scrub(s, secrets: secrets))
+        case .array(let a): .array(a.map { fabScrubbed($0, secrets) })
+        case .object(let o): .object(o.mapValues { fabScrubbed($0, secrets) })
+        default: v
+        }
+    }
+}

@@ -40,6 +40,21 @@ import Foundation
         #expect(schema["required"] == .array([.string("ids"), .string("folder")]))
     }
 
+    @Test func specsExistemComOsParams() throws {
+        let wanted: [String: (params: [String], required: [String], app: Bool)] = [
+            "fab.list": (["cwd", "warnings"], [], false), "fab.get": (["id", "cwd"], ["id"], false), "fab.check": (["text", "cwd"], ["text"], true),
+            "fab.save": (["id", "text", "cwd", "replace"], ["id", "text", "cwd"], true), "fab.remove": (["id", "cwd"], ["id", "cwd"], true),
+        ]
+        for (name, want) in wanted {
+            let spec = try #require(Commands.spec(name), "\(name)")
+            #expect(spec.params.map(\.name) == want.params, "\(name)")
+            #expect(spec.params.filter(\.required).map(\.name) == want.required, "\(name)")
+            #expect(spec.shepherdOnly == !want.app && spec.exposedToMCP == !want.app, "\(name)")
+        }
+        let r = try ArgvParser.parse(["fab", "get", "feature", "--cwd", "/p"])
+        #expect(r.command == "fab.get" && r.args["id"] == .string("feature") && r.args["cwd"] == .string("/p"))
+    }
+
     @Test func connectRepeatsIntoACommaList() throws {
         let r = try ArgvParser.parse(["summon", "d1", "--preset", "claude", "--connect", "design-1", "--connect", "a,b"])
         #expect(r.args["connect"] == .string("design-1,a,b"))

@@ -63,9 +63,9 @@ private func mcpFailure(_ body: () async throws -> Void) async -> ProtocolError?
     @Test func soChamaFerramentaMapeada() async throws {
         let p = try FabMCPProject(); defer { p.remove() }
         let src = try source(p, MCPMapping(list: "list_issues", claim: "update_issue"))
-        let denied = await failure { _ = try await src.call("delete_issue", ["id": .string("ENG-1")]) }
+        let denied = await mcpFailure { _ = try await src.call("delete_issue", ["id": .string("ENG-1")]) }
         #expect(denied?.code == .invalidArgs)
-        let unknown = await failure { _ = try await src.call("nope", [:]) }
+        let unknown = await mcpFailure { _ = try await src.call("nope", [:]) }
         #expect(unknown?.code == .invalidArgs)
         #expect(p.calls.isEmpty)
         try await src.claim(FabItem(id: "ENG-1"))
@@ -101,21 +101,21 @@ private func mcpFailure(_ body: () async throws -> Void) async -> ProtocolError?
 
     @Test func listaSemFerramentaMapeadaEErro() async throws {
         let p = try FabMCPProject(); defer { p.remove() }
-        let e = await failure { _ = try await source(p, MCPMapping()).list(query: "") }
+        let e = await mcpFailure { _ = try await source(p, MCPMapping()).list(query: "") }
         #expect(e?.code == .invalidArgs && p.calls.isEmpty)
     }
 
     @Test func servidorInexistenteNoMcpJson() async throws {
         let p = try FabMCPProject(); defer { p.remove() }
-        let missing = await failure { _ = try MCPConfig.resolve(server: "nope", project: p.dir) }
+        let missing = await mcpFailure { _ = try MCPConfig.resolve(server: "nope", project: p.dir) }
         #expect(missing?.code == .notFound)
         let empty = URL(fileURLWithPath: "/tmp/collie-mcpsrc-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: empty) }
-        let noFile = await failure { _ = try MCPConfig.resolve(server: "tracker", project: empty) }
+        let noFile = await mcpFailure { _ = try MCPConfig.resolve(server: "tracker", project: empty) }
         #expect(noFile?.code == .notFound)
         try Data("not json".utf8).write(to: empty.appendingPathComponent(".mcp.json"))
-        let garbage = await failure { _ = try MCPConfig.resolve(server: "tracker", project: empty) }
+        let garbage = await mcpFailure { _ = try MCPConfig.resolve(server: "tracker", project: empty) }
         #expect(garbage?.code == .invalidArgs)
     }
 
@@ -125,7 +125,7 @@ private func mcpFailure(_ body: () async throws -> Void) async -> ProtocolError?
                                         ["type": "sse", "command": "x"], ["args": ["x"]]]
         for entry in entries {
             let p = try FabMCPProject(entry: entry); defer { p.remove() }
-            let e = await failure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
+            let e = await mcpFailure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
             #expect(e?.code == .invalidArgs, "\(entry)")
         }
     }
@@ -136,7 +136,7 @@ private func mcpFailure(_ body: () async throws -> Void) async -> ProtocolError?
                                         ["command": "../outside/server.sh"], ["command": "sub/../../outside/server.sh"]]
         for entry in entries {
             let p = try FabMCPProject(entry: entry); defer { p.remove() }
-            let e = await failure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
+            let e = await mcpFailure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
             #expect(e?.code == .invalidArgs, "\(entry)")
         }
     }
@@ -156,27 +156,27 @@ private func mcpFailure(_ body: () async throws -> Void) async -> ProtocolError?
         let link = p.dir.appendingPathComponent(".mcp.json")
         try FileManager.default.removeItem(at: link)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside.dir.appendingPathComponent(".mcp.json"))
-        let e = await failure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
+        let e = await mcpFailure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
         #expect(e?.code == .invalidArgs)
     }
 
     @Test func mcpJsonGrandeDemaisRecusado() async throws {
         let p = try FabMCPProject(); defer { p.remove() }
         try Data(repeating: 32, count: MCPConfig.maxBytes + 1).write(to: p.dir.appendingPathComponent(".mcp.json"))
-        let e = await failure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
+        let e = await mcpFailure { _ = try MCPConfig.resolve(server: "tracker", project: p.dir) }
         #expect(e?.code == .invalidArgs)
     }
 
     @Test func jsonRpcInvalidoViraErro() async throws {
         let junk = try FabMCPProject(mode: "bad-json"); defer { junk.remove() }
-        let notJSON = await failure { _ = try await source(junk).list(query: "") }
+        let notJSON = await mcpFailure { _ = try await source(junk).list(query: "") }
         #expect(notJSON != nil)
         let rpc = try FabMCPProject(mode: "rpc-error"); defer { rpc.remove() }
-        let rpcFailure = await failure { _ = try await source(rpc).list(query: "") }
+        let rpcFailure = await mcpFailure { _ = try await source(rpc).list(query: "") }
         #expect(rpcFailure?.code == .unavailable && rpcFailure?.message.contains("boom") == true, "\(String(describing: rpcFailure))")
         #expect(rpcFailure?.message.contains("\u{1b}") == false && rpcFailure?.message.contains("design engine") == false)
         let tool = try FabMCPProject(mode: "tool-error"); defer { tool.remove() }
-        let toolFailure = await failure { try await source(tool).claim(FabItem(id: "1")) }
+        let toolFailure = await mcpFailure { try await source(tool).claim(FabItem(id: "1")) }
         #expect(toolFailure?.code == .unavailable && toolFailure?.message.contains("denied") == true)
         #expect(toolFailure?.message.contains("\u{1b}") == false)
     }
@@ -189,13 +189,13 @@ private func mcpFailure(_ body: () async throws -> Void) async -> ProtocolError?
 
     @Test func processoMortoNaoTravaOTicker() async throws {
         let onCall = try FabMCPProject(mode: "die-on-call"); defer { onCall.remove() }
-        let first = await failure { _ = try await source(onCall).list(query: "") }
+        let first = await mcpFailure { _ = try await source(onCall).list(query: "") }
         #expect(first?.code == .unavailable, "\(String(describing: first))")
         let atStart = try FabMCPProject(mode: "die-at-start"); defer { atStart.remove() }
-        let second = await failure { _ = try await source(atStart).describe() }
+        let second = await mcpFailure { _ = try await source(atStart).describe() }
         #expect(second?.code == .unavailable, "\(String(describing: second))")
         let missing = try FabMCPProject(entry: ["command": "/nonexistent/collie-fab-server"]); defer { missing.remove() }
-        let third = await failure { _ = try await source(missing).list(query: "") }
+        let third = await mcpFailure { _ = try await source(missing).list(query: "") }
         #expect(third?.code == .unavailable, "\(String(describing: third))")
     }
 

@@ -18,7 +18,8 @@ struct MCPResult: Sendable {
 /// fails `.unavailable` "design engine stopped". The child runs as a `LongProcess` (own group, pidfile, stderr dropped).
 final class MCPStdioClient: Sendable {
     static let replyCap = 16 << 20
-    private static let stopped = ProtocolError(code: .unavailable, message: "design engine stopped")
+    static let maxToolPages = 10
+    private let stopped: ProtocolError
 
     private typealias Reply = Result<JSONValue, ProtocolError>
     private struct State {
@@ -34,20 +35,23 @@ final class MCPStdioClient: Sendable {
 
     var isAlive: Bool { !state.withLock { $0.dead } }
 
-    init(executable: URL, args: [String], env: [String: String], runDir: URL, name: String) async throws(ProtocolError) {
+    init(executable: URL, args: [String], env: [String: String], runDir: URL, name: String,
+         stoppedMessage: String = "design engine stopped", handshakeTimeout: Duration = .seconds(30)) async throws(ProtocolError) {
         let state = state
+        let stopped = ProtocolError(code: .unavailable, message: stoppedMessage)
+        self.stopped = stopped
         proc = try LongProcess(executable: executable, args: args, env: env, runDir: runDir, stdin: true,
                                onData: { Self.received($0, state) },
                                onExit: { _ in
                                    state.withLock { $0.dead = true }
-                                   Self.finish(state, nil, .failure(Self.stopped))
+                                   Self.finish(state, nil, .failure(stopped))
                                })
         do throws(ProtocolError) {
             _ = try await rpc("initialize", .object([
                 "protocolVersion": .string("2025-06-18"), "capabilities": .object([:]),
-                "clientInfo": .object(["name": .string(name), "version": .string("1")])]), timeout: .seconds(30))
+                "clientInfo": .object(["name": .string(name), "version": .string("1")])]), timeout: handshakeTimeout)
             let note = try Self.line(id: nil, "notifications/initialized", nil), proc = proc
-            guard try await UnixSocketClient.offPool({ proc.write(note) }) else { throw Self.stopped }
+            guard try await UnixSocketClient.offPool({ proc.write(note) }) else { throw stopped }
         } catch {
             close()
             throw error
@@ -83,6 +87,23 @@ final class MCPStdioClient: Sendable {
         return out
     }
 
+    func listTools(timeout: Duration) async throws(ProtocolError) -> [JSONValue] {
+        var tools: [JSONValue] = []
+        var cursor: String?
+        for _ in 0..<Self.maxToolPages {
+            var params: [String: JSONValue] = [:]
+            if let cursor { params["cursor"] = .string(cursor) }
+            let reply = try await rpc("tools/list", .object(params), timeout: timeout)
+            guard case .object(let o) = reply, case .array(let page)? = o["tools"] else {
+                throw ProtocolError(code: .internal, message: "design engine: malformed tools/list reply")
+            }
+            tools += page
+            guard case .string(let next)? = o["nextCursor"], !next.isEmpty else { break }
+            cursor = next
+        }
+        return tools
+    }
+
     /// A figcraft command through the `run_command` tool; its text answer decoded as JSON (a string if it is not JSON).
     func command(_ id: String, _ params: [String: JSONValue], timeout: Duration) async throws(ProtocolError) -> JSONValue {
         let text = try await call("run_command", ["command": .string(id), "params": .object(params)], timeout: timeout)
@@ -93,14 +114,14 @@ final class MCPStdioClient: Sendable {
     /// Stops the child (TERM, then KILL); the call in flight and every later one fail `.unavailable`. Never blocks.
     func close() {
         state.withLock { $0.dead = true }
-        Self.finish(state, nil, .failure(Self.stopped))
+        Self.finish(state, nil, .failure(stopped))
         proc.terminate()
     }
 
     private func rpc(_ method: String, _ params: JSONValue, timeout: Duration) async throws(ProtocolError) -> JSONValue {
         await gate.enter()
         defer { gate.leave() }
-        let state = state, proc = proc
+        let state = state, proc = proc, stopped = stopped
         let secs = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
         let reply: Reply = await withCheckedContinuation { c in
             let id: Int? = state.withLock { s in
@@ -108,11 +129,11 @@ final class MCPStdioClient: Sendable {
                 s.nextId += 1; s.pending = (s.nextId, c)
                 return s.nextId
             }
-            guard let id else { c.resume(returning: .failure(Self.stopped)); return }
+            guard let id else { c.resume(returning: .failure(stopped)); return }
             let line: Data
             do throws(ProtocolError) { line = try Self.line(id: id, method, params) } catch { Self.finish(state, id, .failure(error)); return }
             // the pipe may be full while the child is busy: write on a thread of its own, never on the pool
-            Thread { if !proc.write(line) { Self.finish(state, id, .failure(Self.stopped)) } }.start()
+            Thread { if !proc.write(line) { Self.finish(state, id, .failure(stopped)) } }.start()
             DispatchQueue.global().asyncAfter(deadline: .now() + secs) {
                 Self.finish(state, id, .failure(ProtocolError(code: .timeout, message: "design engine: \(method) timed out")))
             }

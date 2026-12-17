@@ -3,10 +3,20 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
+final class FabWall: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+    init(_ date: Date = Date()) { self.date = date }
+    var now: Date { lock.withLock { date } }
+    func set(_ d: Date) { lock.withLock { date = d } }
+}
+
 actor FabFakeHost: FabHost {
     var opened: [String] = [], reopened: [String] = [], closed: [String] = []
     var tasks: [String] = [], given: [String?] = [], checks: [String] = [], cancelled: [String] = []
     var running = 0, most = 0
+    var crews: [FabTeam?] = [], agents: [String] = []
+    nonisolated let wall = FabWall()
     var held: Set<String> = []
     var outcomes: [String: [TaskOutcome]] = [:]
     var checkResults: [String: [CheckOutcome]] = [:]
@@ -43,6 +53,12 @@ actor FabFakeHost: FabHost {
         return BayRef(id: UUID(), name: item.id, path: "/tmp/fab-fake-\(item.id)", starter: nil)
     }
 
+    func runTask(_ step: FabStep, bay: BayRef, spec: String, failure: String?, team: FabTeam?) async -> TaskOutcome {
+        crews.append(team)
+        if case .task(let agent, _, _, _, _, _) = step.kind { agents.append(agent) }
+        return await runTask(step, bay: bay, spec: spec, failure: failure)
+    }
+
     func runTask(_ step: FabStep, bay: BayRef, spec: String, failure: String?) async -> TaskOutcome {
         let key = bay.name + "/" + step.id
         tasks.append(key)
@@ -73,5 +89,5 @@ actor FabFakeHost: FabHost {
 
     func closeBay(_ bay: BayRef) async { closed.append(bay.name) }
 
-    nonisolated func now() -> Date { Date() }
+    nonisolated func now() -> Date { wall.now }
 }

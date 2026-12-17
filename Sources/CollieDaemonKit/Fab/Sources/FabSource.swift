@@ -81,7 +81,14 @@ protocol FabSource: Sendable {
     func list(query: String) async throws -> [FabItem]
     func claim(_ item: FabItem) async throws
     func report(_ item: FabItem, _ event: FabStatusEvent) async throws
+    func report(_ item: FabItem, _ event: FabStatusEvent, word: String?) async throws
     func close(_ item: FabItem, _ result: FabCloseResult) async throws
+}
+
+extension FabSource {
+    func report(_ item: FabItem, _ event: FabStatusEvent, word: String?) async throws {
+        try await report(item, event)
+    }
 }
 
 enum FabLimits {

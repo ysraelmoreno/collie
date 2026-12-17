@@ -22,6 +22,7 @@ struct FabItemState: Codable, Sendable, Equatable {
     var bay: BayRef?
     var item: FabItem?
     var failure: String?
+    var lane: String?
 }
 
 struct FabRunState: Codable, Sendable, Equatable {
@@ -31,6 +32,8 @@ struct FabRunState: Codable, Sendable, Equatable {
     var status: Status
     var items: [FabItemState]
     var daily: [String: Int]
+    var seen: [String: String]?
+    var sourceError: String?
 }
 
 actor FabState {

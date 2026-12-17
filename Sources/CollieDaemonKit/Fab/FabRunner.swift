@@ -8,18 +8,31 @@ actor FabRunner {
 
     let state: FabState
     let host: any FabHost
-    private let clock: any Clock<Duration>
-    private var docs: [String: FabDoc] = [:]
-    private var tasks: [String: [String: Task<Void, Never>]] = [:]
+    let clock: any Clock<Duration>
+    let team: FabTeamLookup
+    var docs: [String: FabDoc] = [:]
+    var tasks: [String: [String: Task<Void, Never>]] = [:]
+    var gates: [String: FabLaneGate] = [:]
+    var words: [String: [FabStatusEvent: FabLaneWord]] = [:]
+    var teams: [String: FabTeam?] = [:]
+    var feeds: [String: FabFeed] = [:]
+    var intakes: [String: FabIntake] = [:]
+    var tickers: [String: Task<Void, Never>] = [:]
+    var starts: [String: [String: Int]] = [:]
 
-    init(state: FabState, host: any FabHost, clock: any Clock<Duration> = ContinuousClock()) {
+    enum Exit: Sendable { case finished, parked }
+
+    init(state: FabState, host: any FabHost, clock: any Clock<Duration> = ContinuousClock(),
+         team: @escaping FabTeamLookup = { _, _ in nil }) {
         self.state = state
         self.host = host
         self.clock = clock
+        self.team = team
     }
 
-    func start(_ flow: String, doc: FabDoc, cwd: String) async {
+    func start(_ flow: String, doc: FabDoc, cwd: String, feed: FabFeed? = nil) async {
         docs[flow] = doc
+        teams = teams.filter { !$0.key.hasPrefix(flow + "\u{0}") }
         let idle = tasks[flow]?.isEmpty ?? true
         await state.update(flow) { r in
             r.cwd = cwd
@@ -27,7 +40,9 @@ actor FabRunner {
             guard idle else { return }
             for i in r.items.indices where r.items[i].phase == .running { r.items[i].phase = .waiting }
         }
+        starts[flow] = await state.get(flow)?.daily ?? [:]
         await schedule(flow)
+        await attach(flow, feed)
     }
 
     func add(_ flow: String, _ item: FabItem) async {
@@ -44,6 +59,8 @@ actor FabRunner {
     func stop(_ flow: String) async {
         let live = tasks[flow] ?? [:]
         tasks[flow] = nil
+        gates[flow] = nil
+        tickers.removeValue(forKey: flow)?.cancel()
         await state.update(flow) { r in
             r.status = .off
             for i in r.items.indices where r.items[i].phase == .running { r.items[i].phase = .waiting }
@@ -53,45 +70,109 @@ actor FabRunner {
 
     func live(_ flow: String) -> Int { tasks[flow]?.count ?? 0 }
 
-    static func wip(_ doc: FabDoc) -> Int {
-        let first = doc.steps.first { s in if case .source = s.kind { false } else { true } }
-        guard let first, let lane = doc.lanes.first(where: { $0.steps.contains(first.id) }) ?? doc.lanes.first else { return Int.max }
-        return Swift.max(1, lane.wip)
+    static func wip(_ doc: FabDoc, lane: String) -> Int {
+        guard let l = doc.lanes.first(where: { $0.id == lane }) else { return Int.max }
+        return Swift.max(1, l.wip)
     }
 
-    private func schedule(_ flow: String) async {
-        guard let doc = docs[flow], let run = await state.get(flow), run.status == .running else { return }
-        let limit = Self.wip(doc)
+    func schedule(_ flow: String) async {
+        guard let doc = docs[flow], let run = await state.get(flow), run.status == .running || run.status == .paused else { return }
+        let open = run.status == .running
+        let machine = FabMachine(doc: doc)
+        let today = Self.day(host.now())
+        let cap = Self.cap(doc)
+        var used = starts[flow] ?? run.daily
+        var gate = gates[flow] ?? FabLaneGate()
         var live = tasks[flow] ?? [:]
-        for item in run.items where item.phase == .waiting && live[item.id] == nil {
-            guard live.count < limit else { break }
-            let id = item.id
-            live[id] = Task { [weak self] in
-                await self?.drive(flow, id)
-                await self?.finished(flow, id)
+        var went = false
+        let items = Dictionary(run.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func may(_ item: FabItemState) -> Bool {
+            guard item.cursor == nil else { return true }
+            guard open else { return false }
+            guard let cap else { return true }
+            return (used[today] ?? 0) < cap
+        }
+        func begin(_ item: FabItemState) {
+            if item.cursor == nil { used[today, default: 0] += 1; went = true }
+            live[item.id] = Task { [weak self] in
+                let exit = await self?.drive(flow, item.id) ?? .finished
+                await self?.ended(flow, item.id, exit)
+            }
+        }
+        for item in run.items where item.phase == .waiting && live[item.id] == nil && !gate.isQueued(item.id) {
+            guard may(item) else { continue }
+            if let lane = FabLanes.entry(doc, machine, item) {
+                guard gate.request(item.id, lane: lane, wip: Self.wip(doc, lane: lane)) else { continue }
+            }
+            begin(item)
+        }
+        for lane in doc.lanes.map(\.id) {
+            gate.promote(lane, wip: Self.wip(doc, lane: lane)) { id in
+                guard let item = items[id], item.phase == .waiting else { return .drop }
+                guard live[id] == nil, may(item) else { return .skip }
+                begin(item)
+                return .take
             }
         }
         tasks[flow] = live
+        gates[flow] = gate
+        guard went else { return }
+        let kept = Self.pruned(used, today: today)
+        starts[flow] = kept
+        await state.update(flow) { $0.daily = kept }
     }
 
-    private func finished(_ flow: String, _ id: String) async {
+    private func ended(_ flow: String, _ id: String, _ exit: Exit) async {
         tasks[flow]?[id] = nil
+        words[flow + "\u{0}" + id] = nil
+        if exit == .finished { gates[flow]?.forget(id) }
         await schedule(flow)
     }
 
-    private func edit(_ flow: String, _ id: String, _ change: @escaping @Sendable (inout FabItemState) -> Void) async {
+    private func hold(_ flow: String, _ id: String, _ lane: String, _ doc: FabDoc) async -> Bool {
+        var gate = gates[flow] ?? FabLaneGate()
+        if gate.holds(id, lane) { return true }
+        let granted = gate.request(id, lane: lane, wip: Self.wip(doc, lane: lane))
+        gates[flow] = gate
+        await edit(flow, id) { $0.lane = lane }
+        await schedule(flow)
+        return granted
+    }
+
+    static func day(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    static func pruned(_ daily: [String: Int], today: String) -> [String: Int] {
+        let keep = Set(daily.keys.sorted().suffix(7)).union([today])
+        return daily.filter { keep.contains($0.key) }
+    }
+
+    static func cap(_ doc: FabDoc) -> Int? {
+        guard var text = doc.budget.daily?.trimmingCharacters(in: .whitespaces).uppercased(), !text.isEmpty else { return nil }
+        var scale = 1.0
+        if let last = text.last, "KMB".contains(last) {
+            scale = last == "K" ? 1e3 : last == "M" ? 1e6 : 1e9
+            text.removeLast()
+        }
+        guard let n = Double(text), n >= 0, n * scale < Double(Int.max) / 2 else { return nil }
+        return Int(n * scale)
+    }
+
+    func edit(_ flow: String, _ id: String, _ change: @escaping @Sendable (inout FabItemState) -> Void) async {
         await state.update(flow) { r in
             guard let i = r.items.firstIndex(where: { $0.id == id }) else { return }
             change(&r.items[i])
         }
     }
 
-    private func log(_ flow: String, _ id: String, _ text: String) async {
+    func log(_ flow: String, _ id: String, _ text: String) async {
         let at = host.now()
         await edit(flow, id) { $0.events.append(FabEvent(at: at, text: text)) }
     }
 
-    private func park(_ flow: String, _ id: String) async {
+    func park(_ flow: String, _ id: String) async {
         await edit(flow, id) { if $0.phase == .running { $0.phase = .waiting } }
     }
 
@@ -100,20 +181,20 @@ actor FabRunner {
         return { .seconds(host.now().timeIntervalSince(start)) }
     }
 
-    private func drive(_ flow: String, _ id: String) async {
-        guard let doc = docs[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id }) else { return }
-        guard !Task.isCancelled else { return }
+    private func drive(_ flow: String, _ id: String) async -> Exit {
+        guard let doc = docs[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id }) else { return .finished }
+        guard !Task.isCancelled else { return .finished }
         let machine = FabMachine(doc: doc)
         await edit(flow, id) { $0.phase = .running }
         let bay: BayRef
         do { bay = try await host.openBay(item: item.item ?? FabItem(id: id), flow: flow, existing: item.bay) } catch {
-            if Task.isCancelled { await park(flow, id); return }
+            if Task.isCancelled { await park(flow, id); return .finished }
             let why = FabIntake.clean(error.message, max: 500)
             await edit(flow, id) { $0.phase = .blocked; $0.note = why }
             await log(flow, id, "bay: " + why)
-            return
+            return .finished
         }
-        if Task.isCancelled { await park(flow, id); return }
+        if Task.isCancelled { await park(flow, id); return .finished }
         await edit(flow, id) { $0.bay = bay; $0.bayId = bay.id }
         var cursor: FabItemCursor
         var queue: [FabEffect]
@@ -122,26 +203,34 @@ actor FabRunner {
             queue = Self.resume(c, doc)
         } else {
             (cursor, queue) = machine.start(item: FabItemInput(id: id))
+            words[flow + "\u{0}" + id] = FabLanes.words(queue, before: nil, after: cursor, doc)
         }
         var failure = item.failure
         await save(flow, id, cursor, doc, failure)
         let elapsed = stopwatch()
+        let spent = cursor.minutes
         while !queue.isEmpty {
             let fx = queue.removeFirst()
-            if Task.isCancelled { await park(flow, id); return }
+            if Task.isCancelled { await park(flow, id); return .finished }
+            if let sid = FabLanes.stepId(fx), let lane = FabLanes.lane(of: sid, doc), !(await hold(flow, id, lane, doc)) {
+                await park(flow, id)
+                return .parked
+            }
             guard let event = await perform(fx, doc, bay, &failure, flow, id) else { continue }
-            if Task.isCancelled { await park(flow, id); return }
+            if Task.isCancelled { await park(flow, id); return .finished }
             var (next, more) = machine.step(cursor, event)
             if doc.budget.minutes != nil, next.phase == .running {
-                let (late, extra) = machine.step(next, .elapsed(Int(elapsed().components.seconds / 60)))
+                let (late, extra) = machine.step(next, .elapsed(spent + Int(elapsed().components.seconds / 60)))
                 next = late
                 more += extra
             }
+            for (e, w) in FabLanes.words(more, before: cursor, after: next, doc) { words[flow + "\u{0}" + id, default: [:]][e] = w }
             cursor = next
             queue += more
             await save(flow, id, cursor, doc, failure)
         }
         await finish(flow, id, cursor, bay)
+        return .finished
     }
 
     private func finish(_ flow: String, _ id: String, _ cursor: FabItemCursor, _ bay: BayRef) async {
@@ -154,6 +243,7 @@ actor FabRunner {
             await host.closeBay(bay)
         case .deferred:
             await edit(flow, id) { $0.phase = .blocked }
+            await close(flow, id, .deferred)
         case .running:
             await edit(flow, id) { $0.phase = .human }
         }
@@ -195,6 +285,37 @@ actor FabRunner {
         }
     }
 
+    func crew(for step: String, _ doc: FabDoc, _ flow: String) async -> FabTeam? {
+        guard let lane = FabLanes.lane(of: step, doc), let herd = doc.lanes.first(where: { $0.id == lane })?.herd, !herd.isEmpty else { return nil }
+        let key = flow + "\u{0}" + herd
+        if let known = teams[key] { return known }
+        let found = await team(herd, await state.get(flow)?.cwd ?? "")
+        teams[key] = .some(found)
+        return found
+    }
+
+    func announce(_ flow: String, _ id: String, _ event: FabStatusEvent) async {
+        await log(flow, id, "status \(event.rawValue)")
+        let word = words[flow + "\u{0}" + id]?[event] ?? FabLaneWord(send: event == .inProgress || event == .needsHuman, word: nil)
+        guard word.send, let feed = feeds[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id })?.item else { return }
+        do { try await feed.source.report(item, event, word: word.word) } catch { await sourceFailed(flow, id, error) }
+    }
+
+    func close(_ flow: String, _ id: String, _ result: FabCloseResult) async {
+        guard let feed = feeds[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id })?.item else { return }
+        do { try await feed.source.close(item, result) } catch { await sourceFailed(flow, id, error) }
+    }
+
+    func sourceFailed(_ flow: String, _ id: String?, _ error: any Error) async {
+        let why = FabIntake.clean(Self.why(error), max: 300)
+        if let id { await log(flow, id, "source: " + why) }
+        await state.update(flow) { $0.sourceError = why }
+    }
+
+    static func why(_ error: any Error) -> String {
+        (error as? ProtocolError)?.message ?? "\(error)"
+    }
+
     private func perform(_ fx: FabEffect, _ doc: FabDoc, _ bay: BayRef, _ failure: inout String?, _ flow: String, _ id: String) async -> FabEventIn? {
         func step(_ sid: String) -> FabStep? { doc.steps.first { $0.id == sid } }
         switch fx {
@@ -203,7 +324,8 @@ actor FabRunner {
                 return .failed(sid, tr("o passo '\(sid)' não é uma tarefa", "step '\(sid)' is not a task"))
             }
             await log(flow, id, "task \(sid)")
-            switch await host.runTask(s, bay: bay, spec: spec, failure: failure) {
+            let squad = await crew(for: sid, doc, flow)
+            switch await host.runTask(squad?.applied(to: s) ?? s, bay: bay, spec: spec, failure: failure, team: squad) {
             case .passed:
                 failure = nil
                 return .passed(sid)
@@ -231,7 +353,7 @@ actor FabRunner {
             await log(flow, id, "human \(sid)")
             return nil
         case .setStatus(let e):
-            await log(flow, id, "status \(e.rawValue)")
+            await announce(flow, id, e)
             return nil
         case .resetWork(let sid):
             await log(flow, id, "reset \(sid)")
@@ -241,6 +363,7 @@ actor FabRunner {
             return nil
         case .finish(let r):
             await log(flow, id, "finish \(r.rawValue)")
+            await close(flow, id, r)
             return nil
         case .defer(let why):
             await edit(flow, id) { $0.note = why }

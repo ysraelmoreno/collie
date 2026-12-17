@@ -160,7 +160,7 @@ private func ended(_ r: FabRunState) -> Bool {
         #expect(FabRunner.resume(c, doc) == [.askHuman("build")])
         c.phase = .done
         #expect(FabRunner.resume(c, doc).isEmpty)
-        #expect(FabRunner.wip(doc) == Int.max)
-        #expect(FabRunner.wip(FabDoc(name: "F", lanes: [FabLane(id: "a", wip: 3, steps: ["plan"])], steps: [work("plan")])) == 3)
+        #expect(FabRunner.wip(doc, lane: "a") == Int.max)
+        #expect(FabRunner.wip(FabDoc(name: "F", lanes: [FabLane(id: "a", wip: 3, steps: ["plan"])], steps: [work("plan")]), lane: "a") == 3)
     }
 }

@@ -382,9 +382,8 @@ struct FabWizardView: View {
             case .human:
                 note(tr("A fábrica espera você aprovar no cartão de Allow. Reprovando, o item vai para o humano.",
                         "The factory waits for you to approve on the Allow card. If you deny, the item goes to a human."))
-            case .land:
-                note(tr("Entrega só se o pré-check da árvore e o factory.land da base passarem.",
-                        "Ships only if the tree precheck and the base's factory.land pass."))
+            case .land(let mode):
+                FabLandModePicker(mode: mode) { model.setLandMode($0, of: id) }
             case .source:
                 EmptyView()
             }

@@ -8,7 +8,7 @@ private func sampleDoc() -> FabDoc {
     FabDoc(name: "Feature",
            lanes: [FabLane(id: "dev", herd: "team", wip: 2, steps: ["a", "b"])],
            steps: [FabStep(id: "a", kind: .task(agent: "x", spec: "s.md", scope: [], check: nil, produces: nil, delegate: nil)),
-                   FabStep(id: "b", needs: ["a"], kind: .land)])
+                   FabStep(id: "b", needs: ["a"], kind: .land(.merge))])
 }
 
 private actor Fake {

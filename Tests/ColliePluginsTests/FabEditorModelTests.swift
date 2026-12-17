@@ -165,4 +165,19 @@ private func renamed(_ name: String) -> (FabDoc) throws -> FabDoc {
         let again = await m.save(replace: true)
         #expect(again && m.error == nil && !m.isDirty)
     }
+
+    @Test func seletorDeEntregaMudaOModoComDesfazer() {
+        let (m, _) = make()
+        let ship = m.doc.steps.first { $0.id == "ship" }
+        #expect(ship.flatMap(FabEditorModel.landMode(of:)) == .merge, "\(String(describing: ship?.kind))")
+        m.setLandMode(.pr, of: "ship")
+        let now = m.doc.steps.first { $0.id == "ship" }?.kind
+        #expect(now == .land(.pr) && m.isDirty && m.canUndo, "\(String(describing: now))")
+        m.undo()
+        let undone = m.doc.steps.first { $0.id == "ship" }?.kind
+        #expect(undone == .land(.merge), "\(String(describing: undone))")
+        m.setLandMode(.pr, of: "decide")
+        #expect(m.error != nil && m.doc.steps.first { $0.id == "decide" }?.kind != .land(.pr), "\(m.error ?? "")")
+        #expect(FabLandMode.merge.label == "Mesclar" && FabLandMode.pr.label == "Abrir PR", "\(FabLandMode.pr.label)")
+    }
 }

@@ -22,6 +22,7 @@ struct CheckOutcome: Sendable, Equatable {
 
 enum LandOutcome: Sendable, Equatable {
     case landed(String)
+    case opened(url: String?, remote: String)
     case redo
     case blocked(String)
 }
@@ -36,7 +37,7 @@ protocol FabHost: Sendable {
     func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict
     func review(_ step: FabStep, persona: String, until: String, round: Int, bay: BayRef) async -> FabVerdict
     func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool
-    func land(bay: BayRef, flow: String) async -> LandOutcome
+    func land(bay: BayRef, flow: String, mode: FabLandMode) async -> LandOutcome
     func liveTerminals(flow: String) async -> Int?
 }
 
@@ -48,7 +49,7 @@ extension FabHost {
         .fail(tr("este host não tem revisor", "this host has no reviewer"))
     }
     func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool { false }
-    func land(bay: BayRef, flow: String) async -> LandOutcome { .blocked(tr("este host não entrega", "this host lands nothing")) }
+    func land(bay: BayRef, flow: String, mode: FabLandMode) async -> LandOutcome { .blocked(tr("este host não entrega", "this host lands nothing")) }
     func liveTerminals(flow: String) async -> Int? { nil }
 }
 
@@ -187,7 +188,12 @@ struct RouterFabHost: FabHost {
         await router.fabAskHuman(flow: flow, step: step, summary: summary, bay: bay)
     }
 
-    func land(bay: BayRef, flow: String) async -> LandOutcome { await router.fabLand(bay, flow: flow) }
+    func land(bay: BayRef, flow: String, mode: FabLandMode) async -> LandOutcome {
+        switch mode {
+        case .merge: await router.fabLand(bay, flow: flow)
+        case .pr: await router.fabOpenPR(bay, flow: flow)
+        }
+    }
 
     func liveTerminals(flow: String) async -> Int? { await router.fabLiveTerminals(flow) }
 }
@@ -442,11 +448,63 @@ extension CommandRouter {
         await dropAppCard(id)
     }
 
-    func fabLand(_ bay: BayRef, flow: String) async -> LandOutcome {
-        guard let status = await fabState.get(flow)?.status, [.running, .paused].contains(status) else {
-            return .blocked(tr("a fábrica '\(FabIntake.clean(FabState.id(of: flow), max: 100))' está sem o Allow do fluxo: nada é entregue",
-                               "factory '\(FabIntake.clean(FabState.id(of: flow), max: 100))' has no flow Allow: nothing lands"))
+    private func fabAllowed(_ flow: String) async -> Bool {
+        guard let status = await fabState.get(flow)?.status else { return false }
+        return [.running, .paused].contains(status)
+    }
+
+    private static func fabNoAllow(_ flow: String) -> LandOutcome {
+        .blocked(tr("a fábrica '\(FabIntake.clean(FabState.id(of: flow), max: 100))' está sem o Allow do fluxo: nada é entregue",
+                    "factory '\(FabIntake.clean(FabState.id(of: flow), max: 100))' has no flow Allow: nothing lands"))
+    }
+
+    func fabPRRemote(_ p: Paddock) async -> String? {
+        let git = fieldGit(p)
+        guard let r = try? await git.laneGit(["remote"], in: git.dir), r.status == 0 else { return nil }
+        let names = r.stdout.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if names.contains("origin") { return "origin" }
+        return names.count == 1 && !names[0].hasPrefix("-") ? names[0] : nil
+    }
+
+    func fabOpenPR(_ bay: BayRef, flow: String) async -> LandOutcome {
+        guard await fabAllowed(flow) else { return Self.fabNoAllow(flow) }
+        let place: (bay: Bay, paddock: Paddock, shepherd: UUID)
+        do { place = try fabBay(bay) } catch { return .blocked(error.message) }
+        func why(_ e: any Error) -> String { FabIntake.clean((e as? ProtocolError)?.message ?? "\(e)", max: 1000) }
+        let readied = place.bay.state == .ativo
+        if readied {
+            do { _ = try await bayLandCommand("bay.ready", place.bay, paddock: place.paddock, by: place.shepherd, owner: false) } catch { return .blocked(why(error)) }
         }
+        guard await fabAllowed(flow) else {
+            await fabUnready(bay.id, readied)
+            return Self.fabNoAllow(flow)
+        }
+        guard let now = ws.bays.first(where: { $0.id == bay.id }) else {
+            return .blocked(tr("a baia '\(bay.name)' não existe mais", "bay '\(bay.name)' is gone"))
+        }
+        let reply: JSONValue
+        do { reply = try await bayPR(now, paddock: place.paddock) } catch {
+            await fabUnready(bay.id, readied)
+            return .blocked(why(error))
+        }
+        guard case .object(let o) = reply, case .string(let remote)? = o["remote"],
+              ws.bays.first(where: { $0.id == bay.id })?.state == .aguardandoPR else {
+            return .blocked(tr("a PR não foi aberta", "the PR was not opened"))
+        }
+        var link: String?
+        if case .string(let u)? = o["url"] { link = u } else if case .string(let page)? = o["remotePage"] { link = page }
+        return .opened(url: link.map { FabIntake.clean($0, max: 2048) }, remote: FabIntake.clean(remote, max: 100))
+    }
+
+    private func fabUnready(_ id: UUID, _ readied: Bool) async {
+        guard readied, let i = ws.bays.firstIndex(where: { $0.id == id }), ws.bays[i].state == .pronto, ws.bays[i].go(.ativo) else { return }
+        let a = ws.bays[i], hub = hub
+        try? await persist()
+        Task { await hub.emit(.bay(a)) }
+    }
+
+    func fabLand(_ bay: BayRef, flow: String) async -> LandOutcome {
+        guard await fabAllowed(flow) else { return Self.fabNoAllow(flow) }
         let place: (bay: Bay, paddock: Paddock, shepherd: UUID)
         do { place = try fabBay(bay) } catch { return .blocked(error.message) }
         switch await BayLandConfig.load(paddock: place.paddock) {

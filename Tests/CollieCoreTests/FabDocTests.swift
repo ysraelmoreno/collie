@@ -22,7 +22,7 @@ import Foundation
                 FabStep(id: "review", needs: ["decide"], kind: .review(persona: "security", rounds: 3, until: "no-major"),
                          onFail: FabFail(goto: "build", max: .unlimited, then: .stop)),
                 FabStep(id: "ok", needs: ["review"], kind: .human),
-                FabStep(id: "ship", needs: ["ok"], kind: .land),
+                FabStep(id: "ship", needs: ["ok"], kind: .land(.merge)),
             ])
     }
 
@@ -54,7 +54,7 @@ import Foundation
     }
 
     @Test func linhaNaoEntraNaIgualdade() {
-        let a = FabStep(id: "x", kind: .land, line: 3)
-        #expect(a == FabStep(id: "x", kind: .land, line: 9))
+        let a = FabStep(id: "x", kind: .land(.merge), line: 3)
+        #expect(a == FabStep(id: "x", kind: .land(.merge), line: 9))
     }
 }

@@ -16,7 +16,7 @@ fim do prompt onde está o item (`item.md`).
 | Arquivo | Fonte | O que mostra |
 |---|---|---|
 | `feature.yaml` | `github` | Fluxo completo: plano, `expand`, delegação, conferência com juiz, revisão em rodadas e entrega. |
-| `github-issues.yaml` | `github` | O menor fluxo útil com issues: corrigir, conferir (comando e juiz), aprovar e entregar. |
+| `github-issues.yaml` | `github` | O menor fluxo útil com issues: corrigir, conferir (comando e juiz), aprovar e entregar abrindo uma PR (`mode: pr`). |
 | `command-script.yaml` | `command` | Qualquer sistema com um script. Use com `scripts/tasks.sh`. |
 | `mcp-server.yaml` | `mcp` | Servidor declarado no `.mcp.json` do projeto, plano e `expand`. Use com `mcp/mcp.json.example`. |
 | `folder-inbox.yaml` | `folder` | Quem não tem sistema nenhum: arquivos `.md` numa pasta. Use com `folder-inbox/`. |

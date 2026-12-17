@@ -14,7 +14,7 @@ enum FabYAML: YAMLReading {
         "decide": ["check", "criterion", "judge"],
         "review": ["review"],
         "human": ["human"],
-        "land": ["land"],
+        "land": ["land", "mode"],
     ]
     private static let known: Set<String> = commonKeys.union(allowed.values.reduce(into: Set<String>()) { $0.formUnion($1) })
 
@@ -194,11 +194,19 @@ enum FabYAML: YAMLReading {
         case "human":
             guard try text(f["human"]!) == "allow" else { throw bad(f["human"]!, tr("esperava human: allow", "expected human: allow")) }
             kind = .human
-        default: kind = .land
+        default: kind = .land(try landMode(f["mode"]))
         }
         var fail: FabFail?
         if let on = f["on"] { fail = try onClause(on) }
         return FabStep(id: id, needs: try list(f, "needs"), kind: kind, onFail: fail, line: at.mark?.line ?? 0)
+    }
+
+    private static func landMode(_ node: Node?) throws(ProtocolError) -> FabLandMode {
+        guard let node, !absent(node) else { return .merge }
+        guard let m = FabLandMode(rawValue: try text(node)) else {
+            throw bad(node, tr("'mode' do land só aceita merge ou pr", "land 'mode' only accepts merge or pr"))
+        }
+        return m
     }
 
     private static func delegate(_ node: Node) throws(ProtocolError) -> FabDelegate? {

@@ -42,7 +42,7 @@ private func place(_ places: [FabGraphLayout.Place], _ id: String) -> FabGraphLa
                          steps: [source, task("plan", ["intake"]), expand,
                                  FabStep(id: "decide", needs: ["build"], kind: .decide(check: "c.sh", criterion: "ok", judge: nil)),
                                  FabStep(id: "review", needs: ["decide"], kind: .review(persona: "security", rounds: 3, until: "no-major")),
-                                 FabStep(id: "ship", needs: ["review"], kind: .land)])
+                                 FabStep(id: "ship", needs: ["review"], kind: .land(.merge))])
         let p = FabGraphLayout.places(doc)
         #expect(["intake", "plan", "build", "decide", "review", "ship"].map { place(p, $0)?.column } == [0, 1, 2, 3, 4, 5])
         #expect(Set(p.compactMap(\.lane)) == ["intake", "dev", "qa"])
@@ -58,7 +58,7 @@ private func place(_ places: [FabGraphLayout.Place], _ id: String) -> FabGraphLa
         let judge = FabStep(id: "d", kind: .decide(check: "c.sh", criterion: "texto", judge: nil))
         let f = FabGraphLayout.face(judge)
         #expect(f.label == "Conferir" && f.tags.map(\.text) == ["check", "juiz"])
-        let land = FabStep(id: "ship", kind: .land)
+        let land = FabStep(id: "ship", kind: .land(.merge))
         let only = FabIssue(level: .warning, step: "ship", message: "ship: land decidido só por juiz (⚖)")
         #expect(FabGraphLayout.face(land).tags.isEmpty)
         #expect(FabGraphLayout.face(land, issues: [only]).tags.map(\.text) == ["só juiz"])

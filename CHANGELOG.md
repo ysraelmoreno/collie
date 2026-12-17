@@ -12,6 +12,7 @@ Names in quotes are labels of the app in Portuguese.
 - **Delegation and `expand`:** `delegate: { workers, agents }` per step and `expand` turns a plan file (with `*` and `?` wildcards) into subtasks, both without a ceiling unless you set one.
 - **Screens and commands:** ⌘K "Fábrica de software…", a graph editor, a 4-screen assistant and the "Execução" panel; `fab.list|get|check|save|remove|start|status|stop|pause|resume|discover` and `item.note|block|ask` (an item's agent, only for its own item).
 - **Allow card for the factory (`fab-run`):** it shows the worst case of terminals and marks in red what has no limit, "só juiz" for a `land` decided by a judge alone and a source with no author filter; it lasts until you stop the factory and has no "Sempre neste cercado".
+- **Factory delivery mode:** a `land` step takes `mode: merge` (the default: the paddock's land with `factory.land` from the base and the tree proof) or `mode: pr` (pushes only the item's bay branch to the paddock's remote and opens a PR to the base; merges nothing). The editor and the assistant have a "Entrega: Mesclar | Abrir PR" picker; the Allow card marks in red each `land` that opens a PR, with the remote's name; the item ends `done` with the note "PR aberta".
 - **Examples:** `Examples/factories/` has one factory per source, with a script for `command`, a `.mcp.json` for `mcp` and sample files for `folder`; a test reads each one and validates it.
 
 ### Security

@@ -346,4 +346,15 @@ private func branching() -> FabDoc {
         await m.saveAndOpen()
         #expect(m.savedId == nil && m.error == "já existe" && !m.saving)
     }
+
+    @Test func assistenteEscolheEntregaPorPR() {
+        let (m, _) = make()
+        #expect(m.landMode(of: "ship") == .merge, "\(String(describing: m.landMode(of: "ship")))")
+        m.setLandMode(.pr, of: "ship")
+        #expect(m.landMode(of: "ship") == .pr && m.error == nil, "\(m.error ?? "")")
+        #expect(m.sentence(of: "ship") == "abre uma PR para a base (sem merge)", "\(m.sentence(of: "ship"))")
+        #expect(m.doc.yaml().contains("mode: pr"), "\(m.doc.yaml())")
+        m.setLandMode(.pr, of: "decide")
+        #expect(m.error != nil, "\(m.error ?? "")")
+    }
 }

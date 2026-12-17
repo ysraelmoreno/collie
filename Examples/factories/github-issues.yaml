@@ -26,3 +26,4 @@ steps:
   ship:
     needs: [approve]
     land: true
+    mode: pr

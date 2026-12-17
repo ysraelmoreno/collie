@@ -1375,7 +1375,7 @@ nenhuma é erro.
 | conferir | `check`, `criterion`, `judge` | `check` é um comando: sai 0 ou não (o critério mais forte). `criterion` é um texto em linguagem natural que um agente **juiz** avalia. Com os dois, o `check` roda primeiro e o juiz só é chamado se ele passar. `judge: quick` usa o juiz barato do Curador no lugar do agente isolado. |
 | revisar | `review: { persona, rounds, until }` | Rodadas de revisão por uma persona (`security`, por exemplo). `rounds` padrão 3; `until` padrão `no-major`. |
 | humano | `human: allow` | Para e pede a sua aprovação (cartão Permitir/Negar). |
-| entregar | `land: true` | Entrega pelo land do cercado. |
+| entregar | `land: true`, `mode` | `mode: merge` (padrão, também quando ausente) entrega pelo land do cercado: regras `factory.land` lidas da base e a prova da árvore. `mode: pr` empurra só a branch da baia do item para o remoto do cercado (`origin`, ou o único remoto; nunca um nome vindo do item) e abre a PR para o branch base do cercado; não mescla nada. Sem `--force`, sem tags e sem rodar hooks do repositório; nenhuma credencial vem do documento. O item termina `done` com a nota "PR aberta" e o endereço da PR no registro do item. Falha no push ou na PR é falha do passo, com o motivo. Outro valor em `mode` é erro com a linha. |
 
 Chaves comuns a todo passo: `needs` (ids dos passos anteriores; passos sem `needs` entre si e com `scope` que não se
 sobrepõe rodam em paralelo) e `on.fail`, para onde ir se o passo não passar: `{ goto, max, then, reset }`. `goto` é um
@@ -1519,6 +1519,8 @@ o filtro de autores. Os avisos aparecem em **vermelho**, e nenhum é cortado qua
 - "sem orçamento", "sem teto diário" (a "sem limite de gasto" da fábrica contínua);
 - "voltas sem limite", "fonte sem filtro de autores";
 - "**land só por juiz**" (o único `criterion` ou `review` liberou a entrega) e "land sem conferência nem humano";
+- "**abre PR no remoto «nome»**" com os passos `land` em `mode: pr`: eles saem da máquina (push da branch da baia e PR no
+  remoto). O nome é o do remoto do cercado; sem remoto definido, o cartão diz isso. O modo `pr` também exige o Allow ativo;
 - "**terminais no pior caso**": a soma, por etapa, de `wip × (1 + workers)`, com `expand` contando `max × (1 + workers)`;
   `sem teto` quando algum limite é `unlimited`.
 

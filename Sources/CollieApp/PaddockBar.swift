@@ -18,7 +18,7 @@ extension PaddockStatus {
 struct PaddockStatusDot: View {
     let status: PaddockStatus?
     var body: some View {
-        Image(systemName: status?.symbol ?? "circle.fill").font(.system(size: 8, weight: .bold))
+        Image(systemName: status?.symbol ?? "circle.fill").collieText(.micro).imageScale(.small)
             .foregroundStyle(status?.color ?? Color.collieMuted).accessibilityHidden(true)
     }
 }
@@ -41,7 +41,7 @@ struct NewPaddockForm: Equatable {
     var canCreate: Bool { slug != nil && folder != nil }
     var worktree: Bool { isGit && isolate }
     /// Why "Cercado fábrica" is disabled (r3): only when a folder was chosen and it isn't git; nil when the box is enabled.
-    var factoryHint: String? { folder != nil && !isGit ? "Precisa de um repositório git." : nil }
+    var factoryHint: String? { folder != nil && !isGit ? tr("Precisa de um repositório git.", "Needs a git repository.") : nil }
     /// `path` or an ancestor below `home` holds a `.git` (as the daemon's ProjectRoot: a dotfiles repo at home doesn't count).
     static func isGit(_ path: String, home: String = NSHomeDirectory()) -> Bool {
         let ceiling = URL(fileURLWithPath: home).resolvingSymlinksInPath().pathComponents
@@ -125,7 +125,7 @@ struct NewPaddockForm: Equatable {
     /// ⌘K: the paddock menu's actions for `f` (Land / Excluir only while nothing runs, as in the menu; no Land for a folder).
     func commands(for f: Paddock) -> [PaletteCommand] {
         [PaletteCommand(id: "paddock.status", title: tr("Status do cercado \(f.name)…", "Paddock status \(f.name)…"), run: { self.choosingStatus = f })]
-            + (busy || f.isFolder ? [] : [PaletteCommand(id: "paddock.land", title: "Land \(f.name)…", run: { self.choosingLand = f })])
+            + (busy || f.isFolder ? [] : [PaletteCommand(id: "paddock.land", title: tr("Aterrissar \(f.name)…", "Land \(f.name)…"), run: { self.choosingLand = f })])
             + (busy ? [] : [PaletteCommand(id: "paddock.delete", title: tr("Excluir cercado \(f.name)…", "Delete paddock \(f.name)…"), run: { self.askDelete(f) })])
     }
 
@@ -210,7 +210,7 @@ struct PaddockMenu: View {
             }
         }
         if !paddock.isFolder {   // a folder paddock has no branch to land
-            Menu("Land") {
+            Menu(tr("Aterrissar", "Land")) {
                 ForEach(LandMode.menuOrder, id: \.self) { m in Button(m.label) { actions.land(paddock, m) } }
             }.disabled(actions.busy)
         }
@@ -252,7 +252,7 @@ private struct PaddockDialogs: ViewModifier {
                                 presenting: actions.choosingStatus) { f in
                 ForEach(PaddockStatus.menuOrder, id: \.self) { s in Button(s.label) { actions.setStatus(f, s) } }
             }
-            .confirmationDialog("Land \(actions.choosingLand?.name ?? "")", isPresented: shown(\.choosingLand),
+            .confirmationDialog(tr("Aterrissar \(actions.choosingLand?.name ?? "")", "Land \(actions.choosingLand?.name ?? "")"), isPresented: shown(\.choosingLand),
                                 presenting: actions.choosingLand) { f in
                 ForEach(LandMode.menuOrder, id: \.self) { m in Button(m.label) { actions.land(f, m) }.disabled(actions.busy) }
             }
@@ -264,36 +264,36 @@ private struct PaddockDialogs: ViewModifier {
 
     private var newSheet: some View {
         let form = actions.newForm ?? NewPaddockForm()
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(tr("Novo cercado", "New paddock")).font(.collieUI(20, .semibold)).foregroundStyle(Color.collieText)
+        return VStack(alignment: .leading, spacing: CollieSpace.l) {
+            Text(tr("Novo cercado", "New paddock")).collieText(.sheetTitle).foregroundStyle(CollieRole.text).accessibilityAddTraits(.isHeader)
             TextField(tr("Nome do cercado", "Paddock name"), text: Binding(get: { actions.newForm?.name ?? "" }, set: { actions.newForm?.name = $0 }))
                 .collieField(mono: true)
             if !form.name.isEmpty {
                 Text(form.slug.map { $0 == form.name ? tr("Nome: \($0)", "Name: \($0)") : tr("Será criado como: \($0)", "Will be created as: \($0)") } ?? tr("Use letras ou números", "Use letters or numbers"))
-                    .font(.collieMono(12)).foregroundStyle(form.slug == nil ? Color.collieDanger : Color.collieMuted)
+                    .collieText(.mono).foregroundStyle(form.slug == nil ? CollieTier.danger.color : CollieRole.muted)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: CollieSpace.m) {
                 Text(tr("Pasta: \(form.folder ?? "nenhuma")", "Folder: \(form.folder ?? "none")"))
-                    .font(.collieMono(12)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.middle)
+                    .collieText(.mono).foregroundStyle(CollieRole.muted).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 Button(tr("Escolher pasta…", "Choose folder…")) { actions.chooseFolder() }.buttonStyle(CollieButtonStyle(.secondary))
             }
             if form.folder != nil {
                 Toggle(tr("Isolar numa branch (worktree)", "Isolate on a branch (worktree)"), isOn: Binding(get: { form.worktree }, set: { actions.newForm?.isolate = $0 }))
                     .disabled(!form.isGit)
-                HStack(spacing: 8) {
+                HStack(spacing: CollieSpace.m) {
                     Toggle(tr("Cercado fábrica", "Factory paddock"), isOn: Binding(get: { form.factory }, set: { actions.newForm?.factory = $0 }))
                         .disabled(!form.isGit)
                     if let hint = form.factoryHint {
-                        Text(hint).font(.collieMono(12)).foregroundStyle(Color.collieMuted)
+                        Text(hint).collieText(.mono).foregroundStyle(CollieRole.muted)
                     }
                 }
                 if !form.isGit {
                     Text(tr("A pasta não é um repositório git: o cercado trabalha nela direto.", "The folder isn't a git repository: the paddock works in it directly."))
-                        .font(.collieMono(12)).foregroundStyle(Color.collieMuted)
+                        .collieText(.mono).foregroundStyle(CollieRole.muted)
                 }
             }
-            HStack(spacing: 10) {
+            HStack(spacing: CollieSpace.ml) {
                 Spacer()
                 Button(tr("Cancelar", "Cancel")) { actions.newForm = nil }.keyboardShortcut(.cancelAction).buttonStyle(CollieButtonStyle(.secondary))
                 Button(tr("Criar", "Create")) { actions.create() }.keyboardShortcut(.defaultAction)
@@ -301,6 +301,6 @@ private struct PaddockDialogs: ViewModifier {
                     .buttonStyle(CollieButtonStyle(.primary))
             }
         }
-        .padding(24).frame(width: 420).background(Color.collieSurface)
+        .padding(24).frame(width: 420).background(CollieRole.surface)
     }
 }

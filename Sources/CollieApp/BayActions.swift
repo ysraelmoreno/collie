@@ -54,6 +54,16 @@ extension ChipKind {
         case .muted: .collieMuted
         }
     }
+
+    var tier: CollieTier {
+        switch self {
+        case .ok: .accent
+        case .info: .info
+        case .warn: .attention
+        case .danger: .danger
+        case .muted: .neutral
+        }
+    }
 }
 
 /// The "Nova baia" sheet's state: a free name, its slug (the daemon's rule, `LaneWorktree.validate(bay:)`), and why
@@ -108,11 +118,11 @@ struct NewBaySheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(tr("Nova baia", "New bay")).font(.collieUI(15, .semibold)).accessibilityAddTraits(.isHeader)
-            Text(NewBayForm.explanation).font(.collieUI(12)).foregroundStyle(Color.collieTextSecondary)
+        VStack(alignment: .leading, spacing: CollieSpace.ml) {
+            Text(tr("Nova baia", "New bay")).collieText(.sheetTitle).accessibilityAddTraits(.isHeader)
+            Text(NewBayForm.explanation).collieText(.small).foregroundStyle(CollieRole.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: CollieSpace.m) {
                 column(tr("Agente comum", "Plain agent"), tr("Mesma worktree do cercado. Coisa rápida.", "The paddock's worktree. Quick things."))
                 column("Field", tr("Worktree curta de um terminal. Trabalho interno.", "One terminal's short worktree. Internal work."))
                 column(tr("Baia", "Bay"), tr("Worktree longa, com laço e landing próprios.", "A long worktree, its own loop and landing."), here: true)
@@ -120,29 +130,30 @@ struct NewBaySheet: View {
             TextField(tr("Nome", "Name"), text: $form.name, prompt: Text(tr("ex.: relatorio-mensal", "e.g. monthly-report")))
                 .textFieldStyle(.roundedBorder).onSubmit(submit)
             if !form.slug.isEmpty {
-                Text("collie/bay/\(form.slug)").font(.collieMono(11)).foregroundStyle(Color.collieMuted).lineLimit(1)
+                Text("collie/bay/\(form.slug)").collieText(.caption).foregroundStyle(CollieRole.muted).lineLimit(1)
             }
             if !form.name.isEmpty, let e = form.error {
-                Text(e).font(.collieUI(12)).foregroundStyle(Color.collieDanger).fixedSize(horizontal: false, vertical: true)
+                Text(e).collieText(.small).foregroundStyle(CollieTier.danger.color).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                if running { ProgressView().controlSize(.small) }
+            HStack(spacing: CollieSpace.m) {
+                if running { ProgressView().collieDensity(.compact) }
                 Spacer()
-                Button(tr("Cancelar", "Cancel"), action: close).keyboardShortcut(.cancelAction)
+                Button(tr("Cancelar", "Cancel"), action: close).keyboardShortcut(.cancelAction).buttonStyle(CollieButtonStyle(.secondary))
                 Button(tr("Criar baia", "Create bay"), action: submit).keyboardShortcut(.defaultAction)
-                    .disabled(!form.canSubmit || running)
+                    .disabled(!form.canSubmit || running).buttonStyle(CollieButtonStyle(.primary))
             }
         }
-        .padding(18).frame(width: 440)
+        .padding(CollieSpace.xxl).frame(width: 440)
     }
 
     private func column(_ title: String, _ text: String, here: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.collieUI(12, .semibold)).foregroundStyle(here ? Color.collieAccent : .collieText)
-            Text(text).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: CollieSpace.xs) {
+            Text(title).fontWeight(.semibold).collieText(.small).foregroundStyle(here ? CollieRole.accent : CollieRole.text)
+            Text(text).collieText(.footnote).foregroundStyle(CollieRole.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(8).frame(maxWidth: .infinity, alignment: .topLeading)
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(here ? Color.collieAccent : .collieBorder))
+        .padding(CollieSpace.m).frame(maxWidth: .infinity, alignment: .topLeading)
+        .overlay(RoundedRectangle(cornerRadius: CollieRadius.row)
+            .strokeBorder(here ? CollieRole.accent : CollieRole.border, lineWidth: CollieStroke.hairline))
     }
 
     private func submit() {
@@ -258,7 +269,7 @@ struct BayMenu: View {
                 }
                 .disabled(!act.enabled(state: bay.state)).help(act.hint(state: bay.state) ?? act.title)
             }
-        } label: { Image(systemName: "ellipsis") }
+        } label: { Image(systemName: CollieIcon.more.symbol) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .help(tr("Menu da baia", "Bay menu")).accessibilityLabel(tr("Menu da baia \(bay.name)", "\(bay.name) bay menu"))
     }

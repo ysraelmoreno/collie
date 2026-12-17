@@ -46,7 +46,7 @@ enum ContextTabs {
     struct TabItem: Equatable, Identifiable {
         var tab: ContextTab
         var title: String
-        /// "2 agentes"; a bay that is not `ativo` says its state instead (as the prototype).
+        /// Empty, or the state of a bay that is not `ativo` and not shown: the agent count lives in the bay bar.
         var meta: String
         /// The dot: something there waits for the user.
         var waiting: Bool
@@ -65,16 +65,13 @@ enum ContextTabs {
     static func tabs(paddock: Paddock?, bays all: [Bay], terminals: [TerminalRecord], selected: ContextTab,
                      waiting: Set<ContextTab> = []) -> [TabItem] {
         let mine = bays(all, of: paddock)
-        guard let p = paddock, !mine.isEmpty else { return [] }
-        let here = terminals.filter { $0.paddockId == p.id }
-        func agents(_ n: Int) -> String { n == 1 ? tr("1 agente", "1 agent") : tr("\(n) agentes", "\(n) agents") }
-        func item(_ t: ContextTab, _ title: String, _ meta: String) -> TabItem {
+        guard !mine.isEmpty else { return [] }
+        func item(_ t: ContextTab, _ title: String, _ meta: String = "") -> TabItem {
             TabItem(tab: t, title: title, meta: meta, waiting: waiting.contains(t), isSelected: t == selected)
         }
-        return [item(.todos, tr("Todos", "All"), tr("\(1 + mine.count) contextos", "\(1 + mine.count) contexts")),
-                item(.base, tr("Cercado · base", "Paddock · base"), agents(here.count { $0.bayId == nil }))]
+        return [item(.todos, tr("Todos", "All")), item(.base, tr("Cercado · base", "Paddock · base"))]
             + mine.map { a in
-                item(.bay(a.id), a.name, a.state == .ativo ? agents(here.count { $0.bayId == a.id }) : a.state.label)
+                item(.bay(a.id), a.name, a.state == .ativo || selected == .bay(a.id) ? "" : a.state.label)
             }
     }
 

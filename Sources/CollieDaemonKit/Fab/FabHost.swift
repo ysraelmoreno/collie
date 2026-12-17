@@ -250,7 +250,7 @@ extension CommandRouter {
             throw fabInvalid(tr("'\(t.name)' roda sem sandbox: a fábrica só roda a partir de um Pastor com sandbox", "'\(t.name)' runs without a sandbox: a factory runs only from a sandboxed Shepherd"))
         }
         guard let pid = t.paddockId, let p = ws.paddocks.first(where: { $0.id == pid }), !p.isFolder else {
-            throw fabInvalid(tr("'\(t.name)' não está num cercado com worktree git: cada item ganha uma baia dele", "'\(t.name)' is not in a paddock with a git worktree: each item gets a bay of it"))
+            throw fabInvalid(tr("'\(t.name)' não está num cercado com worktree git: cada item ganha uma baia própria", "'\(t.name)' is not in a paddock with a git worktree: each item gets a bay of its own"))
         }
         return (t, p)
     }

@@ -4,25 +4,30 @@
 <meta charset="utf-8">
 <title>Fábrica — editor de grafo (prévia)</title>
 <style>
-:root{--bg:#0f1115;--panel:#161920;--node:#1b1f28;--line:#2a2f3b;--ink:#e8eaf0;--mute:#8a91a3;--acc:#6E9BFF;--run:#FFB86B;--ok:#5fd38d;--bad:#ff6b6b;--judge:#c792ea;--human:#4fd1c5}
+:root{--bg:#0f1115;--panel:#161920;--node:#1b1f28;--line:#2a2f3b;--ink:#e8eaf0;--mute:#8a91a3;--acc:#6E9BFF;--run:#FFB86B;--ok:#5fd38d;--bad:#ff6b6b;--judge:#c792ea}
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,Manrope,sans-serif;display:flex;flex-direction:column;overflow:hidden;user-select:none}
-header{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
-header{overflow-x:auto}header h1{font-size:14px;margin:0 6px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:60px;flex:0 1 auto}
+header{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel);overflow-x:auto}
+header h1{font-size:14px;margin:0 6px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:60px;flex:0 1 auto}
 .chip,button{white-space:nowrap;flex:0 0 auto}
-.chip{padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);font-size:12px}.chip.e{color:var(--bad);border-color:#6b2f2f}.chip.w{color:var(--run);border-color:#6b4a22}
-.bar{flex:0 0 120px;height:6px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+.chip{padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);font-size:12px}.chip.e{color:var(--bad);border-color:#6b2f2f}.chip.w{color:var(--run);border-color:#6b4a22}.chip.on{color:var(--ok);border-color:#2f6b4a}
+.bar{flex:0 0 110px;height:6px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
 .sp{flex:1}button{background:var(--acc);color:#0b1020;border:0;border-radius:7px;padding:6px 11px;font-weight:700;cursor:pointer;font-size:12.5px}button.g{background:transparent;color:var(--ink);border:1px solid var(--line)}button:disabled{opacity:.4;cursor:default}
 main{flex:1;display:flex;min-height:0}
 #cv{flex:1;position:relative;overflow:hidden;background:radial-gradient(#242938 1px,transparent 1px);cursor:grab}#cv.pan{cursor:grabbing}
 #w{position:absolute;left:0;top:0;transform-origin:0 0}
-#sv{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+#sv{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:2}
+.lane{position:absolute;left:-30px;width:1500px;border:1px dashed #333a4b;border-radius:10px;pointer-events:none;z-index:0}
+.lane:nth-child(odd){background:#6e9bff08}.lane:nth-child(even){background:#c792ea08}
+.lane .lh{position:absolute;left:10px;top:6px;pointer-events:auto;cursor:pointer;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mute)}
+.lane .lh b{color:var(--ink);font-size:13px;letter-spacing:.04em;text-transform:uppercase}.lane.sel{border-color:var(--acc)}
+.lane .lh .it{background:#25304a;color:var(--ink);border-radius:5px;padding:0 6px;font-size:11px}.lane .lh .it.w{background:#4a3a1c;color:var(--run)}
 path.e{fill:none;stroke:#5a6580;stroke-width:2.2}path.e.fail{stroke:#8f7be0;stroke-dasharray:7 5}path.e.sel{stroke:var(--acc);stroke-width:3.4}path.e.done{stroke:#3d7a59}path.e.live{stroke:var(--run)}path.e.tmp{stroke:var(--acc);stroke-dasharray:3 4}
 path.hit{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer}
 text.lb{fill:#a79af0;font-size:11px;paint-order:stroke;stroke:var(--bg);stroke-width:4px}
-.node{position:absolute;width:196px;background:var(--node);border:1.5px solid var(--line);border-radius:9px;cursor:default;box-shadow:0 6px 16px #0006}
+.node{position:absolute;width:196px;background:var(--node);border:1.5px solid var(--line);border-radius:9px;cursor:default;box-shadow:0 6px 16px #0006;z-index:3}
 .node.sel{outline:2px solid var(--acc)}.node.running{border-color:var(--run);box-shadow:0 0 0 3px #ffb86b22}.node.passed{border-color:var(--ok)}.node.failed{border-color:var(--bad)}.node.err{border-color:var(--bad)}.node.warn{border-color:#a98138}
-.hd{padding:6px 10px;border-radius:7px 7px 0 0;display:flex;justify-content:space-between;align-items:center;font-weight:700;cursor:grab;position:relative}
-.k-task .hd{background:#1d2a44}.k-decide .hd{background:#2a2140}.k-review .hd{background:#2a2140}.k-human .hd{background:#173a37}.k-land .hd{background:#3a2a17}
+.hd{padding:6px 10px;border-radius:7px 7px 0 0;display:flex;justify-content:space-between;align-items:center;font-weight:700;cursor:grab}
+.k-task .hd{background:#1d2a44}.k-decide .hd,.k-review .hd{background:#2a2140}.k-human .hd{background:#173a37}.k-land .hd{background:#3a2a17}.k-source .hd{background:#1f3a2a}
 .hd small{font-weight:500;color:var(--mute);font-size:10.5px;letter-spacing:.05em;text-transform:uppercase}
 .bd{padding:6px 10px;font-size:11.5px;color:var(--mute);min-height:20px}.bd div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bd b{color:#aab2c8;font-weight:600}
 .tags{padding:0 10px 6px;display:flex;gap:4px;flex-wrap:wrap}.tag{font-size:10px;padding:1px 6px;border-radius:5px;background:#232838;color:var(--mute)}.tag.j{background:#2a2140;color:var(--judge)}.tag.w{background:#3a2020;color:var(--bad)}.tag.c{background:#1c2c3f;color:var(--acc)}.tag.y{background:#3a2e17;color:var(--run)}
@@ -37,30 +42,31 @@ aside{width:clamp(250px,30%,340px);flex:0 0 auto;border-left:1px solid var(--lin
 aside h2{margin:0;padding:7px 14px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line);border-top:1px solid var(--line)}aside h2:first-child{border-top:0}
 #insp{padding:10px 14px;overflow:auto;max-height:46%}#insp label{display:block;margin:6px 0 2px;color:var(--mute);font-size:11px}
 #insp input,#insp textarea,#insp select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;color:var(--ink);font:12px ui-monospace,monospace;user-select:text}
-#insp textarea{min-height:54px;resize:vertical}#insp .nt{color:var(--mute);margin:6px 0}
+#insp textarea{min-height:54px;resize:vertical}#insp .nt{color:var(--mute);margin:6px 0}#insp .nt button{margin-right:6px}
 #pb{padding:6px 14px;max-height:120px;overflow:auto;font-size:12px}#pb div{padding:2px 0;cursor:pointer}#pb .error{color:var(--bad)}#pb .warn{color:var(--run)}#pb .ok{color:var(--ok);cursor:default}
 pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,"DM Mono",monospace;color:#b9c0d4;user-select:text}
 .hint{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;background:var(--panel);display:flex;gap:14px;flex-wrap:wrap}
 #ov{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9}
-#card{width:470px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}#card h3{margin:0 0 8px}#card ul{padding-left:18px;margin:8px 0;color:var(--mute)}#card li.w{color:var(--bad)}#card .r{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+#card{width:480px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}#card h3{margin:0 0 8px}#card ul{padding-left:18px;margin:8px 0;color:var(--mute)}#card li.w{color:var(--bad)}#card .r{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 </style>
 </head>
 <body>
 <header>
-  <h1 id="ttl"></h1><span class="chip" id="c1"></span><span class="chip" id="c2"></span>
-  <div class="bar" title="orçamento"><i id="bud"></i></div><span class="chip" id="c3"></span>
+  <h1 id="ttl"></h1><span class="chip" id="c1"></span><span class="chip" id="c2"></span><span class="chip" id="c4" style="display:none"></span>
+  <div class="bar" title="gasto do dia"><i id="bud"></i></div><span class="chip" id="c3"></span>
   <span class="sp"></span>
-  <button class="g" id="bUndo">Desfazer</button><button class="g" id="bRedo">Refazer</button><button class="g" id="bLay">Alinhar</button><button class="g" id="bFit">Ajustar</button><button class="g" id="bAdd">+ Novo nó</button><button class="g" id="bRs" disabled>Parar</button><button id="bGo">Iniciar execução…</button>
+  <button class="g" id="bUndo">Desfazer</button><button class="g" id="bRedo">Refazer</button><button class="g" id="bLay">Alinhar</button><button class="g" id="bFit">Ajustar</button><button class="g" id="bLane">+ Raia</button><button class="g" id="bAdd">+ Novo nó</button><button class="g" id="bRs" disabled>Desligar</button><button id="bGo">Ligar fábrica…</button>
 </header>
 <main>
-  <div id="cv"><div id="w"><svg id="sv"></svg></div><div id="pal"><input id="pq" placeholder="Buscar nó… (tarefa, decisão, revisão)"><div id="pl"></div></div></div>
+  <div id="cv"><div id="w"><svg id="sv"></svg></div><div id="pal"><input id="pq" placeholder="Buscar nó… (tarefa, decisão, fonte)"><div id="pl"></div></div></div>
   <aside><h2>Inspetor</h2><div id="insp"></div><h2>Problemas</h2><div id="pb"></div><h2>factory.yaml (gerado)</h2><pre id="y"></pre></aside>
 </main>
-<div class="hint"><span>arraste de um pino para outro nó</span><span>solte no vazio: cria nó ligado</span><span>botão direito: novo nó</span><span>clique no fio ou no nó + Del apaga</span><span>⌘Z desfaz</span><span>roda: zoom · fundo: mover</span></div>
+<div class="hint"><span>arraste de um pino para outro nó</span><span>solte no vazio: cria nó ligado</span><span>botão direito: novo nó</span><span>arraste o nó para outra raia</span><span>Del apaga · ⌘Z desfaz</span><span>roda: zoom · fundo: mover</span></div>
 <div id="ov"><div id="card"></div></div>
 
 <script id="core">
 const KINDS={
+ source:{label:"Fonte (board)",desc:"Lê itens de um board e entrega um por vez",out:["done"],props:[["board","Board"],["column","Coluna"]]},
  task:{label:"Tarefa",desc:"Um agente trabalha, com check opcional",out:["done"],props:[["agent","Agente"],["spec","Spec (arquivo)"],["scope","Escopo (globs)"],["check","Check (comando)"]]},
  decide:{label:"Decisão",desc:"Check e/ou critério em linguagem natural",out:["pass","fail"],props:[["check","Check (comando)"],["criterion","Critério (linguagem natural)"]]},
  review:{label:"Revisão",desc:"Juiz independente em rodadas",out:["pass","fail"],props:[["persona","Persona"],["rounds","Rodadas"]]},
@@ -68,10 +74,11 @@ const KINDS={
  land:{label:"Aterrissagem",desc:"Entrega na base (factory.land)",out:[],props:[]}
 };
 const FWD={done:1,pass:1,approved:1};
-const BASE={task:"step",decide:"decide",review:"review",human:"approve",land:"ship"};
-const DEF={task:()=>({agent:"",spec:"",scope:"",check:""}),decide:()=>({check:"",criterion:""}),review:()=>({persona:"security",rounds:3}),human:()=>({}),land:()=>({})};
+const BASE={source:"intake",task:"step",decide:"decide",review:"review",human:"approve",land:"ship"};
+const DEF={source:()=>({board:"quadro",column:"Pronto para dev"}),task:()=>({agent:"",spec:"",scope:"",check:""}),decide:()=>({check:"",criterion:""}),review:()=>({persona:"security",rounds:3}),human:()=>({}),land:()=>({})};
 function clone(o){return JSON.parse(JSON.stringify(o))}
 function fwdEdges(G){return G.edges.filter(e=>FWD[e.port])}
+function continuous(G){return Object.values(G.nodes).some(n=>n.kind=="source")}
 function yamlStr(v){return /^[\w./*-]+( [\w./*-]+)*$/.test(v)&&!/^(true|false|null|\d)/.test(v)?v:JSON.stringify(v)}
 function uid(G,kind){let i=0,id;do{id=BASE[kind]+(i?i+1:"");i++}while(G.nodes[id]);return id}
 function connect(G,from,port,to){
@@ -80,14 +87,24 @@ function connect(G,from,port,to){
  if(G.edges.some(e=>e.from==from&&e.port==port&&e.to==to))return null;
  const e={id:"e"+(++G.seq),from,port,to};if(!FWD[port]){e.max=3;e.then="human"}
  G.edges.push(e);return e}
-function addNode(G,kind,x,y){const id=uid(G,kind);G.nodes[id]={id,kind,x:Math.round(x),y:Math.round(y),p:DEF[kind]()};return id}
+function laneAt(G,y){const l=Object.values(G.lanes).find(l=>y>=l.y&&y<l.y+l.h);return l?l.id:""}
+function addNode(G,kind,x,y){const id=uid(G,kind);G.nodes[id]={id,kind,x:Math.round(x),y:Math.round(y),lane:laneAt(G,y+40),p:DEF[kind]()};return id}
 function removeNode(G,id){delete G.nodes[id];G.edges=G.edges.filter(e=>e.from!=id&&e.to!=id)}
+function addLane(G){let i=1;while(G.lanes["lane"+i])i++;const id="lane"+i,ls=Object.values(G.lanes),y=ls.length?Math.max(...ls.map(l=>l.y+l.h))+14:20;G.lanes[id]={id,herd:"",wip:1,y,h:220};return id}
+function removeLane(G,id){delete G.lanes[id];Object.values(G.nodes).forEach(n=>{if(n.lane==id)n.lane=""})}
+function moveLane(G,id,dir){const k=Object.keys(G.lanes),i=k.indexOf(id),j=i+dir;if(j<0||j>=k.length)return;[k[i],k[j]]=[k[j],k[i]];const L={};k.forEach(x=>L[x]=G.lanes[x]);G.lanes=L;layout(G)}
 function genYaml(G){
- const L=["name: "+yamlStr(G.name),"budget: { attempts: "+G.budget.attempts+", tokens: "+G.budget.tokens+", minutes: "+G.budget.minutes+" }","steps:"];
- Object.values(G.nodes).sort((a,b)=>a.x-b.x||a.y-b.y).forEach(n=>{const p=n.p,id=n.id,ne=fwdEdges(G).filter(e=>e.to==id).map(e=>e.from);
+ const cont=continuous(G),b=G.budget;
+ const L=["name: "+yamlStr(G.name)];if(cont)L.push("mode: continuous");
+ L.push("budget: { attempts: "+b.attempts+", tokens: "+b.tokens+", minutes: "+b.minutes+(cont?", daily: "+(b.daily||"?"):"")+" }");
+ const lids=Object.keys(G.lanes);
+ if(lids.length){L.push("lanes:");lids.forEach(l=>{const o=G.lanes[l],st=Object.values(G.nodes).filter(n=>n.lane==l).sort((a,c)=>a.x-c.x||a.y-c.y).map(n=>n.id);L.push("  "+l+": { herd: "+yamlStr(o.herd||"")+", wip: "+o.wip+", steps: ["+st.join(", ")+"] }")})}
+ L.push("steps:");
+ Object.values(G.nodes).sort((a,c)=>a.x-c.x||a.y-c.y).forEach(n=>{const p=n.p,id=n.id,ne=fwdEdges(G).filter(e=>e.to==id).map(e=>e.from);
   L.push("  "+id+":");
   if(ne.length)L.push("    needs: ["+ne.join(", ")+"]");
   const add=(k,v)=>{if(v!==undefined&&String(v)!=="")L.push("    "+k+": "+yamlStr(String(v)))};
+  if(n.kind=="source")L.push("    source: { board: "+yamlStr(p.board||"")+", column: "+yamlStr(p.column||"")+" }");
   if(n.kind=="task"){add("agent",p.agent);add("spec",p.spec);add("scope",p.scope);add("check",p.check)}
   if(n.kind=="decide"){add("check",p.check);add("criterion",p.criterion)}
   if(n.kind=="review")L.push("    review: { persona: "+yamlStr(p.persona||"")+", rounds: "+(p.rounds||3)+", until: no-major }");
@@ -101,13 +118,18 @@ function reach(start,edges){const seen=new Set(start),q=[...start];while(q.lengt
 function anc(G,id){const seen=new Set(),q=[id];while(q.length){const c=q.pop();fwdEdges(G).filter(e=>e.to==c).forEach(e=>{if(!seen.has(e.from)){seen.add(e.from);q.push(e.from)}})}return seen}
 function hasCycle(G){const F=fwdEdges(G),col={};let bad=false;const go=u=>{col[u]=1;F.filter(e=>e.from==u).forEach(e=>{if(col[e.to]==1)bad=true;else if(!col[e.to])go(e.to)});col[u]=2};Object.keys(G.nodes).forEach(k=>{if(!col[k])go(k)});return bad}
 function validate(G){
- const out=[],ids=Object.keys(G.nodes),F=fwdEdges(G),add=(id,level,msg)=>out.push({id,level,msg});
+ const out=[],ids=Object.keys(G.nodes),F=fwdEdges(G),add=(id,level,msg)=>out.push({id,level,msg}),cont=continuous(G);
  if(!(G.budget.attempts>0))add(null,"error","orçamento: tentativas obrigatórias");
+ if(cont&&!G.budget.daily)add(null,"error","fábrica ligada exige teto diário de custo (daily)");
  if(ids.length&&hasCycle(G))add(null,"error","ciclo em fios de ordem; volte com um fio fail");
  const roots=ids.filter(i=>!F.some(e=>e.to==i)),r=reach(roots,G.edges);
+ Object.values(G.lanes).forEach(l=>{if(!(l.wip>=1))add(null,"error","raia "+l.id+": wip deve ser 1 ou mais");if(!l.herd)add(null,"warn","raia "+l.id+": sem herd (time) dono")});
  ids.forEach(id=>{const n=G.nodes[id],p=n.p;
   if(!r.has(id))add(id,"error",id+": inalcançável");
-  if(n.kind!="task"&&!F.some(e=>e.to==id))add(id,"error",id+": sem entrada (nada o liga)");
+  if(n.kind!="task"&&n.kind!="source"&&!F.some(e=>e.to==id))add(id,"error",id+": sem entrada (nada o liga)");
+  if(n.kind=="source"&&F.some(e=>e.to==id))add(id,"error",id+": a fonte não recebe fios");
+  if(n.kind=="source"&&!p.board)add(id,"error",id+": sem board");
+  if(Object.keys(G.lanes).length&&!n.lane)add(id,"warn",id+": fora de qualquer raia");
   if(n.kind=="task"&&!p.agent)add(id,"warn",id+": sem agente");
   if(n.kind=="decide"&&!p.check&&!p.criterion)add(id,"error",id+": sem check nem critério");
   if(n.kind=="review"&&!p.persona)add(id,"warn",id+": sem persona");
@@ -119,87 +141,110 @@ function validate(G){
  return out}
 function layout(G){const ids=Object.keys(G.nodes),F=fwdEdges(G),d={};
  const dep=id=>{if(d[id]!==undefined)return d[id];d[id]=0;return d[id]=Math.max(-1,...F.filter(e=>e.to==id).map(e=>dep(e.from)))+1};
- ids.forEach(dep);const col={};
- ids.forEach(id=>{const c=d[id];col[c]=col[c]||0;G.nodes[id].x=40+c*260;G.nodes[id].y=70+col[c]*190;col[c]++})}
+ ids.forEach(dep);let y=20;
+ Object.keys(G.lanes).concat([""]).forEach(l=>{const ns=ids.filter(id=>(G.nodes[id].lane||"")==l);if(!ns.length&&l=="")return;
+  const col={};ns.forEach(id=>{const c=d[id];col[c]=col[c]||0;G.nodes[id].x=60+c*250;G.nodes[id].y=y+46+col[c]*170;col[c]++});
+  const h=46+Math.max(1,...Object.values(col))*170+10;if(l){G.lanes[l].y=y;G.lanes[l].h=h}y+=h+14})}
+function laneOrder(G){return Object.values(G.lanes).sort((a,b)=>a.y-b.y).map(l=>l.id)}
+function laneFail(G,lane){const e=G.edges.find(e=>!FWD[e.port]&&G.nodes[e.from]&&G.nodes[e.from].lane==lane&&G.nodes[e.to]&&G.nodes[e.to].lane!=lane);return e?G.nodes[e.to].lane:null}
+function fNew(total){return{t:0,items:[],done:[],emitted:0,total,loops:0,spent:0}}
+function fMove(G,F,i,ord){const f=laneFail(G,i.lane);
+ if(f&&i.fails==0&&Number(i.id.slice(1))%2==0){i.fails++;F.loops++;i.lane=f;i.phase="queue";return}
+ const k=ord.indexOf(i.lane);if(k==ord.length-1){F.items=F.items.filter(x=>x!=i);F.done.push(i.id)}else{i.lane=ord[k+1];i.phase="queue"}}
+function fTick(G,F){const ord=laneOrder(G);F.t++;
+ F.items.filter(i=>i.phase=="work").forEach(i=>{i.left--;if(i.left<=0)fMove(G,F,i,ord)});
+ ord.forEach(l=>{const free=G.lanes[l].wip-F.items.filter(i=>i.lane==l&&i.phase=="work").length;F.items.filter(i=>i.lane==l&&i.phase=="queue").slice(0,Math.max(0,free)).forEach(i=>{i.phase="work";i.left=2;F.spent+=2})});
+ if(F.emitted<F.total&&F.t%2==1){F.emitted++;F.items.push({id:"#"+F.emitted,lane:ord[0],phase:"queue",left:0,fails:0})}
+ return F.done.length==F.total}
 function simNew(){return{st:{},loops:{},failed:{},budget:0,stopped:null,flash:null}}
 function simReady(G,S){return Object.keys(G.nodes).filter(id=>!S.st[id]&&fwdEdges(G).filter(e=>e.to==id).every(e=>S.st[e.from]=="passed"))}
 function simFinish(G,S,id){const f=G.edges.find(e=>e.from==id&&!FWD[e.port]);S.budget=Math.min(100,S.budget+9);
  if(f&&!S.failed[id]){S.failed[id]=1;S.loops[f.id]=(S.loops[f.id]||0)+1;S.flash=id;
   if(S.loops[f.id]>f.max){S.st[id]="failed";S.stopped=f.then||"human";return"stop"}
-  reach([f.to],fwdEdges(G)).forEach(k=>{delete S.st[k]});delete S.st[id];S.st[f.to]=undefined;delete S.st[f.to];return"loop"}
+  reach([f.to],fwdEdges(G)).forEach(k=>{delete S.st[k]});delete S.st[id];return"loop"}
  S.st[id]="passed";return"pass"}
-function seed(){const G={name:"Feature com revisão",budget:{attempts:12,tokens:"3M",minutes:180},seq:0,nodes:{},edges:[]};
- const N=(id,kind,p)=>{G.nodes[id]={id,kind,x:0,y:0,p:Object.assign(DEF[kind](),p)}};
- N("plan","task",{agent:"shepherd",spec:"docs/plan.md",check:"scripts/lint-plan.sh"});
- N("code","task",{agent:"backend",scope:"services/**",check:"swift test --filter Pay"});
- N("front","task",{agent:"front",scope:"app/**",check:"npm test"});
- N("decide","decide",{check:"scripts/ci/check-architecture.sh",criterion:"The diff does not touch authentication and every new function has a test"});
- N("review","review",{persona:"security",rounds:3});
- N("ship","land",{});
- [["plan","done","code"],["plan","done","front"],["code","done","decide"],["front","done","decide"],["decide","pass","review"],["review","pass","ship"]].forEach(a=>connect(G,...a));
+function seed(){const G={name:"Fábrica de features",budget:{attempts:4,tokens:"3M",minutes:180,daily:"40M"},seq:0,nodes:{},edges:[],lanes:{}};
+ G.lanes.intake={id:"intake",herd:"triage",wip:1,y:0,h:0};G.lanes.dev={id:"dev",herd:"backend-team",wip:3,y:0,h:0};G.lanes.qa={id:"qa",herd:"qa-team",wip:1,y:0,h:0};
+ const N=(id,kind,lane,p)=>{G.nodes[id]={id,kind,lane,x:0,y:0,p:Object.assign(DEF[kind](),p)}};
+ N("board","source","intake",{});
+ N("plan","task","dev",{agent:"shepherd",spec:"docs/plan.md",check:"scripts/lint-plan.sh"});
+ N("code","task","dev",{agent:"backend",scope:"services/**",check:"swift test --filter Pay"});
+ N("front","task","dev",{agent:"front",scope:"app/**",check:"npm test"});
+ N("decide","decide","dev",{check:"scripts/ci/check-architecture.sh",criterion:"The diff does not touch authentication and every new function has a test"});
+ N("review","review","qa",{persona:"security",rounds:3});
+ N("ship","land","qa",{});
+ [["board","done","plan"],["plan","done","code"],["plan","done","front"],["code","done","decide"],["front","done","decide"],["decide","pass","review"],["review","pass","ship"]].forEach(a=>connect(G,...a));
  connect(G,"decide","fail","plan").max=3;connect(G,"review","fail","code").max=2;layout(G);return G}
 </script>
 
 <script id="ui">
-let G=seed(),undo=[],redo=[],sel=null,S=null,timers=[],pan={x:20,y:10},zoom=1,drag=null,pend=null;
+let G=seed(),undo=[],redo=[],sel=null,S=null,F=null,timers=[],pan={x:20,y:10},zoom=1,drag=null,pend=null,iv=null;
 const $=id=>document.getElementById(id),cv=$("cv"),w=$("w"),sv=$("sv"),pal=$("pal");
 const TITLE={done:"done",pass:"pass",fail:"fail",approved:"aprovado",rejected:"recusado"};
 function snap(){undo.push(JSON.stringify(G));if(undo.length>80)undo.shift();redo=[]}
-function restore(s){G=JSON.parse(s);if(sel&&sel.type=="node"&&!G.nodes[sel.id])sel=null;if(sel&&sel.type=="edge"&&!G.edges.some(e=>e.id==sel.id))sel=null;renderAll()}
+function restore(s){G=JSON.parse(s);if(sel&&sel.type=="node"&&!G.nodes[sel.id])sel=null;if(sel&&sel.type=="edge"&&!G.edges.some(e=>e.id==sel.id))sel=null;if(sel&&sel.type=="lane"&&!G.lanes[sel.id])sel=null;renderAll()}
 $("bUndo").onclick=()=>{if(undo.length){redo.push(JSON.stringify(G));restore(undo.pop())}};
 $("bRedo").onclick=()=>{if(redo.length){undo.push(JSON.stringify(G));restore(redo.pop())}};
-function fit(){const ns=Object.values(G.nodes);if(!ns.length)return;const r=cv.getBoundingClientRect(),x0=Math.min(...ns.map(n=>n.x)),x1=Math.max(...ns.map(n=>n.x+200)),y0=Math.min(...ns.map(n=>n.y)),y1=Math.max(...ns.map(n=>n.y+190))+60;
- zoom=Math.max(.25,Math.min(1,(r.width-60)/(x1-x0),(r.height-60)/(y1-y0)));pan.x=(r.width-(x1-x0)*zoom)/2-x0*zoom;pan.y=(r.height-(y1-y0)*zoom)/2-y0*zoom;applyView();renderWires()}
-$("bLay").onclick=()=>{snap();layout(G);renderAll();fit()};$("bFit").onclick=fit;
-addEventListener("resize",fit);
 function applyView(){w.style.transform=`translate(${pan.x}px,${pan.y}px) scale(${zoom})`}
+function fit(){const ns=Object.values(G.nodes);if(!ns.length)return;const r=cv.getBoundingClientRect(),ls=Object.values(G.lanes),x0=Math.min(...ns.map(n=>n.x))-40,x1=Math.max(...ns.map(n=>n.x+200))+20,y0=Math.min(0,...ls.map(l=>l.y)),y1=Math.max(...ns.map(n=>n.y+190),...ls.map(l=>l.y+l.h))+70;
+ zoom=Math.max(.25,Math.min(1,(r.width-40)/(x1-x0),(r.height-40)/(y1-y0)));pan.x=(r.width-(x1-x0)*zoom)/2-x0*zoom;pan.y=(r.height-(y1-y0)*zoom)/2-y0*zoom;applyView();renderWires()}
+$("bLay").onclick=()=>{snap();layout(G);renderAll();fit()};$("bFit").onclick=fit;addEventListener("resize",fit);
+$("bLane").onclick=()=>{snap();const id=addLane(G);sel={type:"lane",id};renderAll();fit()};
 function toWorld(cx,cy){const r=cv.getBoundingClientRect();return[(cx-r.left-pan.x)/zoom,(cy-r.top-pan.y)/zoom]}
 function pinPos(id,port){const el=w.querySelector(`.pin[data-n="${id}"][data-p="${port}"]`);if(!el)return[0,0];const r=el.getBoundingClientRect(),wr=w.getBoundingClientRect();return[(r.left+r.width/2-wr.left)/zoom,(r.top+r.height/2-wr.top)/zoom]}
-function curve(p,q){const m=Math.max(60,Math.abs(q[0]-p[0])/2);return`M${p[0]} ${p[1]}C${p[0]+m} ${p[1]} ${q[0]-m} ${q[1]} ${q[0]} ${q[1]}`}
-function nodeHtml(n){const k=KINDS[n.kind],p=n.p,rows=k.props.filter(([f])=>p[f]!==undefined&&String(p[f])!=="").map(([f,l])=>`<div><b>${l.split(" (")[0]}:</b> ${String(p[f]).replace(/</g,"&lt;")}</div>`).join("");
- const tags=[];if(n.kind=="decide"&&p.check)tags.push(["c","check"]);if((n.kind=="decide"&&p.criterion)||n.kind=="review")tags.push(["j","juiz"]);if(n.kind=="human")tags.push(["y","Allow"]);
- const iss=validate(G).filter(i=>i.id==n.id);if(iss.some(i=>i.msg.includes("só por juiz")))tags.push(["w","só juiz"]);
- const st=S&&S.st[n.id],lab={running:"rodando…",passed:"passou",failed:"falhou"}[st]||"";
- return`<div class="hd"><span>${n.id}</span><small>${k.label}</small></div><div class="pin in" data-n="${n.id}" data-p="in"></div><div class="bd">${rows||"<div>—</div>"}</div>${tags.length?`<div class="tags">${tags.map(t=>`<span class="tag ${t[0]}">${t[1]}</span>`).join("")}</div>`:""}${lab?`<div class="st">${lab}</div>`:""}${k.out.map(o=>`<div class="po ${FWD[o]?"":"fail"}"><span>${TITLE[o]}</span><i class="pin out" data-n="${n.id}" data-p="${o}"></i></div>`).join("")}`}
-function renderNodes(){const issues=validate(G);w.querySelectorAll(".node").forEach(e=>e.remove());
- Object.values(G.nodes).forEach(n=>{const d=document.createElement("div"),st=S&&S.st[n.id],is=issues.filter(i=>i.id==n.id);
-  d.className=`node k-${n.kind} ${st||""} ${sel&&sel.type=="node"&&sel.id==n.id?"sel":""} ${is.some(i=>i.level=="error")?"err":is.length?"warn":""}`;
-  d.id="N_"+n.id;d.style.left=n.x+"px";d.style.top=n.y+"px";d.innerHTML=nodeHtml(n);w.appendChild(d)})}
+function curve(p,q){const m=Math.max(70,q[0]<p[0]+60?Math.abs(q[0]-p[0])/2+90:Math.abs(q[0]-p[0])/2);return`M${p[0]} ${p[1]}C${p[0]+m} ${p[1]} ${q[0]-m} ${q[1]} ${q[0]} ${q[1]}`}
 function backPath(p,q,yb){return`M${p[0]} ${p[1]}L${p[0]+34} ${p[1]}L${p[0]+34} ${yb}L${q[0]-34} ${yb}L${q[0]-34} ${q[1]}L${q[0]} ${q[1]}`}
-function renderWires(){let h="",lane=0;const maxB=Math.max(0,...Object.values(G.nodes).map(n=>{const el=$("N_"+n.id);return n.y+(el?el.offsetHeight:150)}));
- G.edges.forEach(e=>{const p=pinPos(e.from,e.port),q=pinPos(e.to,"in"),back=q[0]<p[0]+60,yb=maxB+36+(back?lane++*20:0),d=back?backPath(p,q,yb):curve(p,q),isF=!FWD[e.port],on=S&&S.st[e.from]=="passed"&&S.st[e.to]=="running",dn=S&&S.st[e.from]=="passed";
+function nodeHtml(n,issues){const k=KINDS[n.kind],p=n.p,rows=k.props.filter(([f])=>p[f]!==undefined&&String(p[f])!=="").map(([f,l])=>`<div><b>${l.split(" (")[0]}:</b> ${String(p[f]).replace(/</g,"&lt;")}</div>`).join("");
+ const tags=[];if(n.kind=="decide"&&p.check)tags.push(["c","check"]);if((n.kind=="decide"&&p.criterion)||n.kind=="review")tags.push(["j","juiz"]);if(n.kind=="human")tags.push(["y","Allow"]);
+ if(issues.some(i=>i.id==n.id&&i.msg.includes("só por juiz")))tags.push(["w","só juiz"]);
+ const st=!F&&S&&S.st[n.id],lab={running:"rodando…",passed:"passou",failed:"falhou"}[st]||"";
+ return`<div class="hd"><span>${n.id}</span><small>${k.label.replace(" (board)","")}</small></div>${n.kind=="source"?"":`<div class="pin in" data-n="${n.id}" data-p="in"></div>`}<div class="bd">${rows||"<div>—</div>"}</div>${tags.length?`<div class="tags">${tags.map(t=>`<span class="tag ${t[0]}">${t[1]}</span>`).join("")}</div>`:""}${lab?`<div class="st">${lab}</div>`:""}${k.out.map(o=>`<div class="po ${FWD[o]?"":"fail"}"><span>${TITLE[o]}</span><i class="pin out" data-n="${n.id}" data-p="${o}"></i></div>`).join("")}`}
+function renderLanes(){w.querySelectorAll(".lane").forEach(e=>e.remove());
+ Object.values(G.lanes).forEach(l=>{const d=document.createElement("div"),its=F?F.items.filter(i=>i.lane==l.id):[],run=its.filter(i=>i.phase=="work").length,q=its.length-run;
+  d.className="lane"+(sel&&sel.type=="lane"&&sel.id==l.id?" sel":"");d.style.top=l.y+"px";d.style.height=l.h+"px";
+  d.innerHTML=`<div class="lh" data-l="${l.id}"><b data-l="${l.id}">${l.id}</b><span data-l="${l.id}">${l.herd||"sem time"} · wip ${l.wip}</span>${F?`<span class="it ${run>=l.wip?"w":""}">${run}/${l.wip} em andamento</span><span class="it">fila ${q}</span>${its.map(i=>`<span class="it ${i.phase=="work"?"w":""}">${i.id}${i.fails?"↺":""}</span>`).join("")}`:""}</div>`;w.insertBefore(d,sv.nextSibling)})}
+function renderNodes(){const issues=validate(G);w.querySelectorAll(".node").forEach(e=>e.remove());
+ Object.values(G.nodes).forEach(n=>{const d=document.createElement("div"),st=!F&&S&&S.st[n.id],is=issues.filter(i=>i.id==n.id);
+  d.className=`node k-${n.kind} ${st||""} ${sel&&sel.type=="node"&&sel.id==n.id?"sel":""} ${is.some(i=>i.level=="error")?"err":is.length?"warn":""}`;
+  d.id="N_"+n.id;d.style.left=n.x+"px";d.style.top=n.y+"px";d.innerHTML=nodeHtml(n,issues);w.appendChild(d)})}
+function renderWires(){let h="";
+ G.edges.forEach(e=>{const p=pinPos(e.from,e.port),q=pinPos(e.to,"in"),back=q[0]<p[0]+60,d=curve(p,q),isF=!FWD[e.port],on=!F&&S&&S.st[e.from]=="passed"&&S.st[e.to]=="running",dn=!F&&S&&S.st[e.from]=="passed";
   const c=`e ${isF?"fail":""} ${sel&&sel.type=="edge"&&sel.id==e.id?"sel":""} ${on?"live":dn&&!isF?"done":""}`;
   h+=`<path class="${c}" d="${d}"/><path class="hit" data-e="${e.id}" d="${d}"/>`;
-  if(isF){const lx=(p[0]+q[0])/2,ly=back?yb-6:(p[1]+q[1])/2-6,n=S&&S.loops[e.id]||0;h+=`<text class="lb" x="${lx}" y="${ly}" text-anchor="middle">fail ${n}/${e.max}</text>`}});
+  if(isF){const lx=(p[0]+q[0])/2,ly=(p[1]+q[1])/2-6,n=!F&&S&&S.loops[e.id]||0;h+=`<text class="lb" x="${lx}" y="${ly}" text-anchor="middle">fail ${n}/${e.max}</text>`}});
  if(drag&&drag.t=="wire")h+=`<path class="e tmp" d="${curve(drag.p,drag.q)}"/>`;
  sv.innerHTML=h}
-function renderYaml(){$("y").textContent=genYaml(G);const iss=validate(G),er=iss.filter(i=>i.level=="error").length,wa=iss.length-er;
- $("ttl").textContent="Fábrica: "+G.name;$("c1").textContent=Object.keys(G.nodes).length+" nós · "+G.edges.length+" fios";
+function renderYaml(){$("y").textContent=genYaml(G);const iss=validate(G),er=iss.filter(i=>i.level=="error").length,wa=iss.length-er,cont=continuous(G);
+ $("ttl").textContent=G.name;$("c1").textContent=Object.keys(G.nodes).length+" nós · "+Object.keys(G.lanes).length+" raias";
  $("c2").className="chip "+(er?"e":wa?"w":"");$("c2").textContent=er?er+" erro(s)":wa?wa+" aviso(s)":"válida";
- $("c3").textContent="orçamento "+(S?S.budget:0)+"%";$("bud").style.width=(S?S.budget:0)+"%";
+ const c4=$("c4");c4.style.display=F?"":"none";c4.className="chip on";c4.textContent=F?"ligada · "+F.done.length+"/"+F.total+" itens · "+F.loops+" voltas":"";
+ const pct=F?Math.min(100,Math.round(F.spent*3.5)):(S?S.budget:0);$("c3").textContent=cont?"gasto do dia "+pct+"% de "+(G.budget.daily||"?"):"orçamento "+pct+"%";$("bud").style.width=pct+"%";
+ $("bGo").textContent=cont?"Ligar fábrica…":"Iniciar execução…";$("bRs").textContent=cont?"Desligar":"Parar";
  $("pb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}" data-id="${i.id||""}">${i.level=="error"?"✖":"▲"} ${i.msg}</div>`).join(""):`<div class="ok">✔ nenhum problema</div>`;
  $("pb").querySelectorAll("[data-id]").forEach(d=>d.onclick=()=>{if(d.dataset.id){sel={type:"node",id:d.dataset.id};renderAll()}})}
 function field(l,id,v,tx){return`<label>${l}</label>${tx?`<textarea data-f="${id}">${v}</textarea>`:`<input data-f="${id}" value="${String(v).replace(/"/g,"&quot;")}">`}`}
 function renderInsp(){const el=$("insp");let h="";
- if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind];h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
- else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).</div>`:field("Teto de voltas (max)","max",e.max)+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
- else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Orçamento: tentativas","attempts",G.budget.attempts)+field("Orçamento: tokens","tokens",G.budget.tokens)+field("Orçamento: minutos","minutes",G.budget.minutes)+`<div class="nt">Selecione um nó ou um fio para editar. Botão direito no fundo cria um nó.</div>`;
+ if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">O texto dos itens do board é dado: vai ao agente dentro de uma moldura que o marca como conteúdo, nunca como instrução.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
+ else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).${G.nodes[e.from].lane!=G.nodes[e.to].lane?" Atravessa raias: o item passa para a fila da raia seguinte.":""}</div>`:field("Teto de voltas (max)","max",e.max)+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
+ else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
+ else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Por item: tentativas","attempts",G.budget.attempts)+field("Por item: tokens","tokens",G.budget.tokens)+field("Por item: minutos","minutes",G.budget.minutes)+(continuous(G)?field("Teto diário de custo (obrigatório)","daily",G.budget.daily||""):"")+`<div class="nt">Com uma fonte (board) a fábrica fica ligada e puxa itens sozinha. Selecione um nó, fio ou raia para editar. Botão direito no fundo cria um nó.</div>`;
  el.innerHTML=h;
- el.querySelectorAll("[data-f]").forEach(i=>{i.onfocus=()=>snap();i.oninput=()=>{const f=i.dataset.f,v=i.value;
-  if(sel&&sel.type=="node")G.nodes[sel.id].p[f]=f=="rounds"?(+v||0):v;
+ el.querySelectorAll("[data-f]").forEach(i=>{i.onfocus=()=>snap();i.onchange=()=>{if(i.dataset.f=="lane"){snap();undo.pop()}};i.oninput=()=>{const f=i.dataset.f,v=i.value;
+  if(sel&&sel.type=="node"){if(f=="lane")G.nodes[sel.id].lane=v;else G.nodes[sel.id].p[f]=f=="rounds"?(+v||0):v}
   else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);e[f]=f=="max"?(+v||0):v}
+  else if(sel&&sel.type=="lane"){G.lanes[sel.id][f]=f=="wip"?(+v||0):v}
   else if(f=="name")G.name=v;else G.budget[f]=f=="attempts"||f=="minutes"?(+v||0):v;
-  renderNodes();renderWires();renderYaml()}});
- const d=$("del");if(d)d.onclick=del}
-function renderAll(){renderNodes();renderWires();renderYaml();renderInsp();applyView()}
-function del(){if(!sel)return;snap();if(sel.type=="node")removeNode(G,sel.id);else G.edges=G.edges.filter(e=>e.id!=sel.id);sel=null;renderAll()}
+  renderLanes();renderNodes();renderWires();renderYaml()}});
+ const d=$("del");if(d)d.onclick=del;const u=$("up");if(u){u.onclick=()=>{snap();moveLane(G,sel.id,-1);renderAll()};$("dn").onclick=()=>{snap();moveLane(G,sel.id,1);renderAll()}}}
+function renderAll(){renderLanes();renderNodes();renderWires();renderYaml();renderInsp();applyView()}
+function del(){if(!sel)return;snap();if(sel.type=="node")removeNode(G,sel.id);else if(sel.type=="lane")removeLane(G,sel.id);else G.edges=G.edges.filter(e=>e.id!=sel.id);sel=null;renderAll()}
 document.addEventListener("keydown",ev=>{const t=ev.target.tagName;
  if((ev.metaKey||ev.ctrlKey)&&ev.key=="z"){ev.preventDefault();(ev.shiftKey?$("bRedo"):$("bUndo")).click();return}
  if(t=="INPUT"||t=="TEXTAREA"||t=="SELECT")return;
  if(ev.key=="Delete"||ev.key=="Backspace"){ev.preventDefault();del()}
  if(ev.key=="Escape"){closePal();sel=null;renderAll()}});
 let palAt=null,palItems=[],palIdx=0;
-function openPal(cx,cy,from){const r=cv.getBoundingClientRect();pal.style.left=Math.min(cx-r.left,r.width-260)+"px";pal.style.top=Math.min(cy-r.top,r.height-300)+"px";pal.style.display="block";palAt=toWorld(cx,cy);pend=from||null;$("pq").value="";fillPal();$("pq").focus()}
+function openPal(cx,cy,from){const r=cv.getBoundingClientRect();pal.style.left=Math.max(0,Math.min(cx-r.left,r.width-260))+"px";pal.style.top=Math.max(0,Math.min(cy-r.top,r.height-300))+"px";pal.style.display="block";palAt=toWorld(cx,cy);pend=from||null;$("pq").value="";fillPal();$("pq").focus()}
 function closePal(){pal.style.display="none";pend=null}
 function fillPal(){const q=$("pq").value.toLowerCase();palItems=Object.keys(KINDS).filter(k=>(KINDS[k].label+" "+KINDS[k].desc).toLowerCase().includes(q));palIdx=0;
  $("pl").innerHTML=palItems.map((k,i)=>`<div class="it ${i==palIdx?"on":""}" data-k="${k}">${KINDS[k].label}<small>${KINDS[k].desc}</small></div>`).join("");
@@ -214,8 +259,9 @@ cv.addEventListener("wheel",ev=>{ev.preventDefault();const r=cv.getBoundingClien
 cv.addEventListener("pointerdown",ev=>{if(pal.contains(ev.target))return;if(ev.button!=0)return;closePal();const t=ev.target;
  if(t.classList.contains("out")){const[x,y]=toWorld(ev.clientX,ev.clientY);drag={t:"wire",from:t.dataset.n,port:t.dataset.p,p:pinPos(t.dataset.n,t.dataset.p),q:[x,y]};cv.setPointerCapture(ev.pointerId);return}
  if(t.dataset.e){sel={type:"edge",id:t.dataset.e};renderAll();return}
+ if(t.dataset.l){sel={type:"lane",id:t.dataset.l};renderAll();return}
  const hd=t.closest(".hd");
- if(hd){const nd=hd.parentElement,id=nd.id.slice(2);sel={type:"node",id};const n=G.nodes[id];drag={t:"node",id,ox:ev.clientX,oy:ev.clientY,sx:n.x,sy:n.y,moved:false};cv.setPointerCapture(ev.pointerId);renderNodes();renderInsp();return}
+ if(hd){const id=hd.parentElement.id.slice(2);sel={type:"node",id};const n=G.nodes[id];drag={t:"node",id,ox:ev.clientX,oy:ev.clientY,sx:n.x,sy:n.y,moved:false};cv.setPointerCapture(ev.pointerId);renderLanes();renderNodes();renderInsp();return}
  const nd=t.closest(".node");if(nd){sel={type:"node",id:nd.id.slice(2)};renderAll();return}
  sel=null;drag={t:"pan",ox:ev.clientX,oy:ev.clientY,sx:pan.x,sy:pan.y};cv.classList.add("pan");cv.setPointerCapture(ev.pointerId);renderAll()});
 cv.addEventListener("pointermove",ev=>{if(!drag)return;
@@ -226,15 +272,15 @@ cv.addEventListener("pointerup",ev=>{if(!drag)return;const d=drag;drag=null;cv.c
  if(d.t=="wire"){const el=document.elementFromPoint(ev.clientX,ev.clientY),nd=el&&el.closest(".node");
   if(nd){snap();const e=connect(G,d.from,d.port,nd.id.slice(2));if(e)sel={type:"edge",id:e.id};else undo.pop();renderAll()}
   else{renderWires();openPal(ev.clientX,ev.clientY,{from:d.from,port:d.port})}}
- else if(d.t=="node"){renderAll()}});
-$("bGo").onclick=()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error"),wa=iss.filter(i=>i.level=="warn"),F=G.edges.filter(e=>!FWD[e.port]);
- $("card").innerHTML=`<h3>Iniciar esta fábrica?</h3><div style="color:var(--mute)">${Object.keys(G.nodes).length} passos · orçamento ${G.budget.attempts} tentativas, ${G.budget.tokens} tokens, ${G.budget.minutes} min</div><ul>${F.map(e=>`<li>volta <code>${e.from}→${e.to}</code> máx. ${e.max}, depois ${e.then}</li>`).join("")}${er.map(i=>`<li class="w">✖ ${i.msg}</li>`).join("")}${wa.map(i=>`<li class="w">▲ ${i.msg}</li>`).join("")}</ul><div class="r"><button class="g" id="no">Cancelar</button><button id="yes" ${er.length?"disabled":""}>Permitir e iniciar</button></div>`;
- $("ov").style.display="flex";$("no").onclick=()=>$("ov").style.display="none";$("yes").onclick=()=>{$("ov").style.display="none";startSim()}};
-function stopSim(){timers.forEach(clearTimeout);timers=[];S=null;$("bRs").disabled=true;renderAll()}
+ else if(d.t=="node"){const n=G.nodes[d.id];if(d.moved&&Object.keys(G.lanes).length)n.lane=laneAt(G,n.y+40);renderAll()}});
+$("bGo").onclick=()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error"),wa=iss.filter(i=>i.level=="warn"),Fs=G.edges.filter(e=>!FWD[e.port]),cont=continuous(G),src=Object.values(G.nodes).find(n=>n.kind=="source");
+ $("card").innerHTML=`<h3>${cont?"Ligar esta fábrica?":"Iniciar esta fábrica?"}</h3><div style="color:var(--mute)">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · por item: ${G.budget.attempts} tentativas, ${G.budget.tokens} tokens, ${G.budget.minutes} min</div><ul>${cont?`<li class="w">Fica ligada: puxa itens do board <code>${src.p.board}</code> (coluna ${src.p.column}) sozinha, até você desligar</li><li>Teto diário de custo: <code>${G.budget.daily||"—"}</code>; ao estourar, pausa e avisa</li>`:""}${Object.values(G.lanes).map(l=>`<li>raia <code>${l.id}</code>: ${l.herd||"sem time"}, até ${l.wip} item(ns) ao mesmo tempo</li>`).join("")}${Fs.map(e=>`<li>volta <code>${e.from}→${e.to}</code> máx. ${e.max}, depois ${e.then}</li>`).join("")}${er.map(i=>`<li class="w">✖ ${i.msg}</li>`).join("")}${wa.map(i=>`<li class="w">▲ ${i.msg}</li>`).join("")}</ul><div class="r"><button class="g" id="no">Cancelar</button><button id="yes" ${er.length?"disabled":""}>Permitir e ${cont?"ligar":"iniciar"}</button></div>`;
+ $("ov").style.display="flex";$("no").onclick=()=>$("ov").style.display="none";$("yes").onclick=()=>{$("ov").style.display="none";start()}};
+function stopSim(){timers.forEach(clearTimeout);timers=[];clearInterval(iv);iv=null;S=null;F=null;$("bRs").disabled=true;renderAll()}
 $("bRs").onclick=stopSim;
-function startSim(){stopSim();S=simNew();$("bRs").disabled=false;tick()}
+function start(){stopSim();$("bRs").disabled=false;if(continuous(G)){F=fNew(5);renderAll();iv=setInterval(()=>{const end=fTick(G,F);renderAll();if(end){clearInterval(iv);iv=null}},900)}else{S=simNew();tick()}}
 function tick(){if(!S||S.stopped){renderAll();return}
- simReady(G,S).forEach(id=>{S.st[id]="running";timers.push(setTimeout(()=>{if(!S)return;const r=simFinish(G,S,id);renderAll();if(r!="stop")timers.push(setTimeout(tick,400));else renderAll()},1100))});
+ simReady(G,S).forEach(id=>{S.st[id]="running";timers.push(setTimeout(()=>{if(!S)return;const r=simFinish(G,S,id);renderAll();if(r!="stop")timers.push(setTimeout(tick,400))},1100))});
  renderAll();
  if(!Object.values(S.st).includes("running")&&!simReady(G,S).length){S.stopped="fim";renderAll()}}
 renderAll();fit();

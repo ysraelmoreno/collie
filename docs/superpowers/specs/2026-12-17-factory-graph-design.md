@@ -188,6 +188,51 @@ Esboço estático:
 4. **F4:** editor (arrastar fios e nós, desfazer, preservar comentários).
 5. **F5:** passos `human` e `land` ligados ao Allow e ao pré-check de aterrissagem.
 
+### 6. Raias e fábrica ligada (decisão do dono, 2026-12-17)
+
+O dono quer **raias** conectadas (ex.: ler tarefas do board → desenvolvimento → QA) e uma fábrica que **fica ligada**,
+puxando itens do board sozinha. Isso muda o modelo: a unidade deixa de ser "uma execução" e passa a ser **o item**.
+
+- **Nome:** na tela e no YAML, **raia** (`lanes:`). "Faixa" continua sendo o worktree temporário do laço em paralelo;
+  os dois são coisas diferentes e a documentação diz isso.
+- **Raia:** um nome, um **herd dono** (o time que a roda), um **`wip`** (itens ao mesmo tempo) e os passos dentro dela.
+  Na tela é uma banda; arrastar um nó para dentro muda a raia dele. Um fio que atravessa raias move o item para a fila
+  da raia seguinte; um fio `fail` pode devolvê-lo a uma raia anterior (QA → desenvolvimento), com o mesmo teto de voltas.
+- **Nó `source`:** lê itens de um board (Quadro, issues do GitHub ou lista) e entrega um por vez. A presença de uma
+  fonte torna a fábrica **contínua** (`mode: continuous`).
+- **Item:** tem o próprio worktree e branch, o próprio orçamento por item (`attempts`, `tokens`, `minutes`) e o estado
+  "em que raia e em que passo está". Nada se mistura entre itens.
+- **Orquestrador de longa duração:** vive entre execuções, persiste filas e estado (retoma após reinício do daemon), e
+  respeita o `wip` de cada raia. Itens esperando ficam em fila; item que estoura o teto de voltas vai para `then`.
+
+**O que "ligada" exige (travas obrigatórias):**
+
+- **Teto diário de custo** (`budget.daily`): ao estourar, a fábrica **pausa e avisa**; sem ele o documento é recusado.
+- **Só o dono liga e desliga.** O cartão de Allow diz em destaque "fica ligada e puxa itens sozinha" e mostra fonte,
+  raias, `wip`, voltas e o teto diário. Botão "Desligar" sempre visível; desligar encerra os itens em andamento com
+  segurança (nada é descartado sem aviso).
+- **O texto do board é dado:** título e descrição do item entram nos agentes dentro de uma moldura que os marca como
+  conteúdo, nunca como instrução. Quem escreve no board não ganha controle da fábrica.
+- Itens duplicados, edições do item durante a execução e item apagado do board são tratados no orquestrador (o item em
+  andamento segue a versão lida ao entrar).
+
+```yaml
+mode: continuous
+budget: { attempts: 4, tokens: 3M, minutes: 180, daily: 40M }
+lanes:
+  intake: { herd: triage,       wip: 1, steps: [board] }
+  dev:    { herd: backend-team, wip: 3, steps: [plan, code, front, decide] }
+  qa:     { herd: qa-team,      wip: 1, steps: [review, ship] }
+steps:
+  board:  { source: { board: quadro, column: "Pronto para dev" } }
+  plan:   { needs: [board], agent: shepherd, spec: docs/plan.md }
+  review: { needs: [decide], review: { persona: security, rounds: 3, until: no-major },
+            on: { fail: { goto: code, max: 2, then: human } } }
+```
+
+Fatias novas (depois de F3): **F6** raias como agrupamento visual e atribuição de herd (execução ainda única);
+**F7** fonte de board, itens, filas e `wip`, com o orquestrador persistente; **F8** teto diário, pausa e desligar.
+
 ## Decisões minhas (o dono pode mudar)
 
 - Chaves do YAML em inglês, como o resto dos formatos.

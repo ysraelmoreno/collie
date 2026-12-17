@@ -29,7 +29,10 @@ arrastar um fio altera o YAML, editar o YAML move o fio.
 - Desvios por resultado, inclusive **voltar a um passo anterior**, sempre com contador e teto.
 - Um orquestrador que roda o grafo usando as peças que já existem (tarefa, check, gate, faixas, Allow, aterrissagem).
 - Uma tela de grafo: ver o andamento de uma execução e editar o arquivo arrastando nós e fios.
-- Todo grafo termina: tetos por fio de volta, orçamento global, prazo global.
+- **Limites são do usuário** (2026-12-17): teto por fio de volta, orçamento por item (tentativas, tokens, minutos) e
+  teto diário são **opcionais**; vazio = sem limite, e o usuário pode querer um laço que rode até passar. O Collie
+  nunca recusa um grafo por falta de limite: avisa na validação e em destaque no cartão de Allow. A única coisa que
+  continua obrigatória é o que mantém o grafo bem formado (destinos existentes, caminho até o fim).
 
 ## Fora do escopo
 
@@ -145,9 +148,11 @@ Funcionamento: um passo `ready` vira uma **tarefa do laço** (com `spec`, `check
 falha anterior em arquivo na volta); o resultado da tarefa alimenta `on`. Cada visita a um mesmo passo é uma tarefa
 nova (`code#1`, `code#2`). Decisão, revisão e juiz são execuções do juiz/revisor sobre o resultado do passo anterior.
 
-**Garantia de término:** ao carregar, o validador recusa o documento se houver destino inexistente, passo sem caminho
-para o fim, `land` inalcançável, fio de volta sem `max`, ciclo sem `then`, ou `budget` ausente. Em execução, estourar
-`max`, o orçamento ou o prazo leva a `then` (padrão `human`) ou encerra a execução.
+**Término:** ao carregar, o validador recusa o documento se houver destino inexistente, passo sem caminho para o fim,
+`land` inalcançável ou ciclo em `needs`. **Fio de volta sem `max` e `budget` ausente não são recusados**: viram avisos
+("o laço roda até passar", "sem orçamento"), porque o limite é escolha do usuário. Se `max`, o orçamento ou o prazo
+forem definidos, estourar um deles leva a `then` (padrão `human`) ou encerra a execução. Sem limite, só o usuário
+(botão Parar) ou o check/juiz passando encerra o item.
 
 ### 4. A tela
 
@@ -160,7 +165,8 @@ Uma aba "Fábrica" com o grafo e o texto lado a lado. **A tela é um editor, nã
 - Mover nós, mover o fundo, zoom, "Alinhar" (camadas pela ordem dos `needs`), "Ajustar", apagar com Del, desfazer e
   refazer.
 - Inspetor por nó e por fio; o YAML é regenerado a cada mudança; lista de problemas clicável (nó sem entrada,
-  inalcançável, ciclo em `needs`, volta sem teto, decisão sem critério, aterrissagem só por juiz, orçamento ausente).
+  inalcançável, ciclo em `needs`, decisão sem critério; avisos: volta sem teto, aterrissagem só por juiz, orçamento
+  ausente, delegação sem limite).
 - Na versão real o texto também é editável e move o grafo (ida e volta, preservando comentários).
 
 Esboço estático:
@@ -209,9 +215,11 @@ fonte é um **ingest genérico** (seção 7).
 - **Orquestrador de longa duração:** vive entre execuções, persiste filas e estado (retoma após reinício do daemon), e
   respeita o `wip` de cada raia. Itens esperando ficam em fila; item que estoura o teto de voltas vai para `then`.
 
-**O que "ligada" exige (travas obrigatórias):**
+**O que "ligada" exige:**
 
-- **Teto diário de custo** (`budget.daily`): ao estourar, a fábrica **pausa e avisa**; sem ele o documento é recusado.
+- **Teto diário de custo** (`budget.daily`) é **opcional**, escolha do usuário: se definido, ao estourar a fábrica
+  **pausa e avisa**. Sem ele a fábrica gasta até ser desligada; a validação avisa e o cartão de Allow mostra
+  "sem limite de gasto" em vermelho. (Recomendado, não imposto.)
 - **Só o dono liga e desliga.** O cartão de Allow diz em destaque "fica ligada e puxa itens sozinha" e mostra fonte,
   raias, `wip`, voltas e o teto diário. Botão "Desligar" sempre visível; desligar encerra os itens em andamento com
   segurança (nada é descartado sem aviso).
@@ -340,15 +348,17 @@ orquestrador persistente; **F8** teto diário, pausa e desligar; **F9** delegaç
 - Chaves do YAML em inglês, como o resto dos formatos.
 - Volta mantém o trabalho por padrão; `reset: true` reinicia.
 - Em volta, o agente novo recebe o motivo da falha em arquivo, nunca como prompt colado.
-- Teto padrão se faltar: `max: 3` por fio de volta; `budget` é obrigatório.
+- Um fio de volta novo no editor nasce com `max: 3` como sugestão; o usuário pode apagar (sem limite). Não há teto
+  implícito em execução. `budget` é opcional.
+- Tokens por item só valem se o agente reporta uso; quando não reporta, o editor avisa que aquele limite não se aplica.
 - Um Shepherd não aplica nem inicia uma factory por conta própria (só o dono, como `plan apply`).
 
 ## Riscos
 
 - **Juiz pouco confiável:** critério vago dá veredito instável. Mitigação: selo visível, `check` combinável, a execução
   guarda `reason` e `evidence` de cada veredito.
-- **Custo:** voltas e rodadas multiplicam tokens. Mitigação: `max` por fio, orçamento obrigatório e andamento do
-  orçamento sempre visível.
+- **Custo:** voltas e rodadas multiplicam tokens. Mitigação (sem impor): `max` por fio e orçamento disponíveis
+  no editor, avisos em destaque quando ausentes, andamento do gasto sempre visível e botão Parar.
 - **Ida e volta do YAML:** a tela não pode estragar o arquivo do autor. Mitigação: modelo de documento com preservação
   e testes de ida e volta.
 

@@ -120,7 +120,8 @@ function moveLane(G,id,dir){const k=Object.keys(G.lanes),i=k.indexOf(id),j=i+dir
 function genYaml(G){
  const cont=continuous(G),b=G.budget;
  const L=["name: "+yamlStr(G.name)];if(cont)L.push("mode: continuous");
- L.push("budget: { attempts: "+b.attempts+", tokens: "+b.tokens+", minutes: "+b.minutes+(cont?", daily: "+(b.daily||"?"):"")+" }");
+ const bx=[["attempts",b.attempts],["tokens",b.tokens],["minutes",b.minutes],["daily",cont?b.daily:""]].filter(x=>String(x[1]||"").trim()!==""&&x[1]!==0).map(x=>x[0]+": "+x[1]);
+ L.push(bx.length?"budget: { "+bx.join(", ")+" }":"budget: unlimited");
  const lids=Object.keys(G.lanes);
  if(lids.length){L.push("lanes:");lids.forEach(l=>{const o=G.lanes[l],st=Object.values(G.nodes).filter(n=>n.lane==l).sort((a,c)=>a.x-c.x||a.y-c.y).map(n=>n.id),sx=["enter","done","fail"].filter(k=>o[k]).map(k=>k+": "+yamlStr(o[k]));L.push("  "+l+": { herd: "+yamlStr(o.herd||"")+", wip: "+o.wip+", steps: ["+st.join(", ")+"]"+(sx.length?", status: { "+sx.join(", ")+" }":"")+" }")})}
  L.push("steps:");
@@ -137,7 +138,7 @@ function genYaml(G){
   if(n.kind=="human")L.push("    human: allow");
   if(n.kind=="land")L.push("    land: true");
   const f=G.edges.find(e=>e.from==id&&!FWD[e.port]);
-  if(f)L.push("    on:","      fail: { goto: "+f.to+", max: "+f.max+", then: "+(f.then||"human")+" }");
+  if(f)L.push("    on:","      fail: { goto: "+f.to+", max: "+(f.max>=1?f.max:"unlimited")+", then: "+(f.then||"human")+" }");
   else if(KINDS[n.kind].out.length>1)L.push("    on:","      fail: human")});
  return L.join("\n")}
 function reach(start,edges){const seen=new Set(start),q=[...start];while(q.length){const c=q.pop();edges.filter(e=>e.from==c).forEach(e=>{if(!seen.has(e.to)){seen.add(e.to);q.push(e.to)}})}return seen}
@@ -146,8 +147,9 @@ function hasCycle(G){const F=fwdEdges(G),col={};let bad=false;const go=u=>{col[u
 function validate(G){
  const out=[],ids=Object.keys(G.nodes),F=fwdEdges(G),add=(id,level,msg)=>out.push({id,level,msg}),cont=continuous(G);
  if(G.disc)Object.values(G.lanes).forEach(l=>["enter","done","fail"].forEach(k=>{if(l[k]&&!G.disc.statuses.includes(l[k]))add(null,"warn","raia "+l.id+": status \""+l[k]+"\" não existe na fonte ("+k+")")}));
- if(!(G.budget.attempts>0))add(null,"error","orçamento: tentativas obrigatórias");
- if(cont&&!G.budget.daily)add(null,"error","fábrica ligada exige teto diário de custo (daily)");
+ const bb=G.budget,none=k=>String(bb[k]||"").trim()===""||bb[k]===0;
+ if(none("attempts")&&none("tokens")&&none("minutes"))add(null,"warn","sem orçamento por item (tentativas, tokens, minutos): um item pode rodar sem fim");
+ if(cont&&none("daily"))add(null,"warn","fábrica ligada sem teto diário: ela puxa itens e gasta sem parar até você desligar");
  if(ids.length&&hasCycle(G))add(null,"error","ciclo em fios de ordem; volte com um fio fail");
  const roots=ids.filter(i=>!F.some(e=>e.to==i)),r=reach(roots,G.edges);
  Object.values(G.lanes).forEach(l=>{if(!(l.wip>=1))add(null,"error","raia "+l.id+": wip deve ser 1 ou mais");if(!l.herd)add(null,"warn","raia "+l.id+": sem herd (time) dono")});
@@ -168,7 +170,7 @@ function validate(G){
   if(n.kind=="task"&&!p.agent)add(id,"warn",id+": sem agente");
   if(n.kind=="decide"&&!p.check&&!p.criterion)add(id,"error",id+": sem check nem critério");
   if(n.kind=="review"&&!p.persona)add(id,"warn",id+": sem persona");
-  G.edges.filter(e=>e.from==id&&!FWD[e.port]).forEach(e=>{if(!(e.max>=1))add(id,"error",id+": volta sem teto (max)")});
+  G.edges.filter(e=>e.from==id&&!FWD[e.port]).forEach(e=>{if(!(e.max>=1))add(id,"warn",id+": volta sem teto (max): o laço roda até passar")});
   if(n.kind=="land"){const A=[...anc(G,id)].map(a=>G.nodes[a]);
    const strong=A.some(a=>a.kind=="human"||((a.kind=="task"||a.kind=="decide")&&a.p.check));
    const judge=A.some(a=>a.kind=="review"||(a.kind=="decide"&&a.p.criterion));
@@ -195,7 +197,7 @@ function simNew(){return{st:{},loops:{},failed:{},budget:0,stopped:null,flash:nu
 function simReady(G,S){return Object.keys(G.nodes).filter(id=>!S.st[id]&&fwdEdges(G).filter(e=>e.to==id).every(e=>S.st[e.from]=="passed"))}
 function simFinish(G,S,id){const f=G.edges.find(e=>e.from==id&&!FWD[e.port]);S.budget=Math.min(100,S.budget+9);
  if(f&&!S.failed[id]){S.failed[id]=1;S.loops[f.id]=(S.loops[f.id]||0)+1;S.flash=id;
-  if(S.loops[f.id]>f.max){S.st[id]="failed";S.stopped=f.then||"human";return"stop"}
+  if(f.max>=1&&S.loops[f.id]>f.max){S.st[id]="failed";S.stopped=f.then||"human";return"stop"}
   reach([f.to],fwdEdges(G)).forEach(k=>{delete S.st[k]});delete S.st[id];return"loop"}
  S.st[id]="passed";return"pass"}
 function templateGraph(kind){const G={name:"",budget:{attempts:4,tokens:"",minutes:180,daily:""},seq:0,nodes:{},edges:[],lanes:{}};
@@ -259,7 +261,7 @@ function renderWires(){let h="";
  G.edges.forEach(e=>{const p=pinPos(e.from,e.port),q=pinPos(e.to,"in"),back=q[0]<p[0]+60,d=curve(p,q),isF=!FWD[e.port],on=!F&&S&&S.st[e.from]=="passed"&&S.st[e.to]=="running",dn=!F&&S&&S.st[e.from]=="passed";
   const c=`e ${isF?"fail":""} ${sel&&sel.type=="edge"&&sel.id==e.id?"sel":""} ${on?"live":dn&&!isF?"done":""}`;
   h+=`<path class="${c}" d="${d}"/><path class="hit" data-e="${e.id}" d="${d}"/>`;
-  if(isF){const lx=(p[0]+q[0])/2,ly=(p[1]+q[1])/2-6,n=!F&&S&&S.loops[e.id]||0;h+=`<text class="lb" x="${lx}" y="${ly}" text-anchor="middle">fail ${n}/${e.max}</text>`}});
+  if(isF){const lx=(p[0]+q[0])/2,ly=(p[1]+q[1])/2-6,n=!F&&S&&S.loops[e.id]||0;h+=`<text class="lb" x="${lx}" y="${ly}" text-anchor="middle">fail ${n}/${e.max>=1?e.max:"∞"}</text>`}});
  if(drag&&drag.t=="wire")h+=`<path class="e tmp" d="${curve(drag.p,drag.q)}"/>`;
  sv.innerHTML=h}
 function renderYaml(){$("y").textContent=genYaml(G);const iss=validate(G),er=iss.filter(i=>i.level=="error").length,wa=iss.length-er,cont=continuous(G);
@@ -273,9 +275,9 @@ function renderYaml(){$("y").textContent=genYaml(G);const iss=validate(G),er=iss
 function field(l,id,v,tx){return`<label>${l}</label>${tx?`<textarea data-f="${id}">${v}</textarea>`:`<input data-f="${id}" value="${String(v).replace(/"/g,"&quot;")}">`}`}
 function renderInsp(){const el=$("insp");let h="";
  if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">Contrato genérico: o provedor lista, reivindica e atualiza itens (github, command, mcp, folder). O corpo do item é dado: chega num arquivo, nunca como instrução. Itens de quem não está em "autores aceitos" são ignorados.</div><div class="nt"><button id="disc">Descobrir</button> pergunta ao provedor o que ele tem (status, rótulos${p.provider=="mcp"?", ferramentas":""}).</div>${G.disc&&G.disc.provider==p.provider?`<div class="nt">Descoberto em <b>${G.disc.from}</b>: ${G.disc.statuses.length} status, ${G.disc.labels.length} rótulos${G.disc.tools.length?", ferramentas: "+G.disc.tools.join(", "):""}. Os status das raias passam a ser validados contra essa lista.</div>${p.provider=="mcp"?`<div class="nt">Mapeamento sugerido: list → ${G.disc.tools[0]} · claim/report → ${G.disc.tools[1]}, ${G.disc.tools[2]} · close → ${G.disc.tools[3]}. Só essas ferramentas podem ser chamadas.</div>`:""}`:(p.provider=="command"&&!p.discover||p.provider=="mcp"&&!p.server?`<div class="nt">Informe ${p.provider=="mcp"?"o servidor MCP":"o comando de descoberta"} para poder descobrir.</div>`:"")}`:"")+(n.kind=="expand"?`<div class="nt">O planejador escreve um JSON de subtarefas; o motor valida e cria um passo para cada. Cada subtarefa fica dentro do escopo do passo e só usa os agentes listados.</div>`:"")+(n.kind=="task"||n.kind=="expand"?`<div class="nt">Delegação: o limite é seu. Vazio = o agente não delega; um número limita os workers; * não limita.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
- else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).${G.nodes[e.from].lane!=G.nodes[e.to].lane?" Atravessa raias: o item passa para a fila da raia seguinte.":""}</div>`:field("Teto de voltas (max)","max",e.max)+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
+ else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).${G.nodes[e.from].lane!=G.nodes[e.to].lane?" Atravessa raias: o item passa para a fila da raia seguinte.":""}</div>`:field("Teto de voltas (vazio = sem limite, o laço roda até passar)","max",e.max>=1?e.max:"")+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
  else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt">Status que o motor comunica à fonte (os nomes são do seu sistema):</div>`+field("Ao entrar","enter",l.enter||"")+field("Ao passar","done",l.done||"")+field("Ao falhar","fail",l.fail||"")+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
- else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Por item: tentativas","attempts",G.budget.attempts)+field("Por item: tokens","tokens",G.budget.tokens)+field("Por item: minutos","minutes",G.budget.minutes)+(continuous(G)?field("Teto diário de custo (obrigatório)","daily",G.budget.daily||""):"")+`<div class="nt">Com uma fonte (board) a fábrica fica ligada e puxa itens sozinha. Selecione um nó, fio ou raia para editar. Botão direito no fundo cria um nó.</div>`;
+ else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Por item: tentativas (vazio = sem limite)","attempts",G.budget.attempts||"")+field("Por item: tokens (vazio = sem limite)","tokens",G.budget.tokens)+field("Por item: minutos (vazio = sem limite)","minutes",G.budget.minutes||"")+(continuous(G)?field("Teto diário de custo (vazio = sem limite)","daily",G.budget.daily||""):"")+`<div class="nt">Com uma fonte (board) a fábrica fica ligada e puxa itens sozinha. Selecione um nó, fio ou raia para editar. Botão direito no fundo cria um nó.</div>`;
  if(sel&&sel.type=="lane"&&G.disc)h+=`<datalist id="dl">${G.disc.statuses.map(s=>`<option value="${s}">`).join("")}</datalist>`;
  el.innerHTML=h;
  if(sel&&sel.type=="lane"&&G.disc)el.querySelectorAll('[data-f="enter"],[data-f="done"],[data-f="fail"]').forEach(i=>i.setAttribute("list","dl"));
@@ -325,7 +327,7 @@ cv.addEventListener("pointerup",ev=>{if(!drag)return;const d=drag;drag=null;cv.c
   else{renderWires();openPal(ev.clientX,ev.clientY,{from:d.from,port:d.port})}}
  else if(d.t=="node"){const n=G.nodes[d.id];if(d.moved&&Object.keys(G.lanes).length)n.lane=laneAt(G,n.y+40);renderAll()}});
 $("bGo").onclick=()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error"),wa=iss.filter(i=>i.level=="warn"),Fs=G.edges.filter(e=>!FWD[e.port]),cont=continuous(G),src=Object.values(G.nodes).find(n=>n.kind=="source");
- $("card").innerHTML=`<h3>${cont?"Ligar esta fábrica?":"Iniciar esta fábrica?"}</h3><div style="color:var(--mute)">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · por item: ${G.budget.attempts} tentativas, ${G.budget.tokens} tokens, ${G.budget.minutes} min</div><ul>${cont?`<li class="w">Fica ligada: puxa itens de <code>${src.p.provider}</code> (${src.p.query||"sem filtro"}) sozinha, até você desligar</li><li>Teto diário de custo: <code>${G.budget.daily||"—"}</code>; ao estourar, pausa e avisa</li>`:""}<li class="${maxTerminals(G)==Infinity?"w":""}">Terminais ao mesmo tempo, no pior caso: <b>${maxTerminals(G)==Infinity?"sem teto (delegação ou subtarefas sem limite)":maxTerminals(G)}</b></li>${Object.values(G.lanes).map(l=>`<li>raia <code>${l.id}</code>: ${l.herd||"sem time"}, até ${l.wip} item(ns) ao mesmo tempo</li>`).join("")}${Fs.map(e=>`<li>volta <code>${e.from}→${e.to}</code> máx. ${e.max}, depois ${e.then}</li>`).join("")}${er.map(i=>`<li class="w">✖ ${i.msg}</li>`).join("")}${wa.map(i=>`<li class="w">▲ ${i.msg}</li>`).join("")}</ul><div class="r"><button class="g" id="no">Cancelar</button><button id="yes" ${er.length?"disabled":""}>Permitir e ${cont?"ligar":"iniciar"}</button></div>`;
+ $("card").innerHTML=`<h3>${cont?"Ligar esta fábrica?":"Iniciar esta fábrica?"}</h3><div style="color:var(--mute)">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · por item: ${[[G.budget.attempts,"tentativas"],[G.budget.tokens,"tokens"],[G.budget.minutes,"min"]].map(x=>(x[0]?x[0]:"sem limite de")+" "+x[1]).join(", ")}</div><ul>${cont?`<li class="w">Fica ligada: puxa itens de <code>${src.p.provider}</code> (${src.p.query||"sem filtro"}) sozinha, até você desligar</li><li class="${G.budget.daily?"":"w"}">Teto diário de custo: <code>${G.budget.daily||"sem limite"}</code>${G.budget.daily?"; ao estourar, pausa e avisa":""}</li>`:""}<li class="${maxTerminals(G)==Infinity?"w":""}">Terminais ao mesmo tempo, no pior caso: <b>${maxTerminals(G)==Infinity?"sem teto (delegação ou subtarefas sem limite)":maxTerminals(G)}</b></li>${Object.values(G.lanes).map(l=>`<li>raia <code>${l.id}</code>: ${l.herd||"sem time"}, até ${l.wip} item(ns) ao mesmo tempo</li>`).join("")}${Fs.map(e=>`<li class="${e.max>=1?"":"w"}">volta <code>${e.from}→${e.to}</code> ${e.max>=1?"máx. "+e.max+", depois "+e.then:"sem limite de voltas"}</li>`).join("")}${er.map(i=>`<li class="w">✖ ${i.msg}</li>`).join("")}${wa.map(i=>`<li class="w">▲ ${i.msg}</li>`).join("")}</ul><div class="r"><button class="g" id="no">Cancelar</button><button id="yes" ${er.length?"disabled":""}>Permitir e ${cont?"ligar":"iniciar"}</button></div>`;
  $("ov").style.display="flex";$("no").onclick=()=>$("ov").style.display="none";$("yes").onclick=()=>{$("ov").style.display="none";start()}};
 function stopSim(){timers.forEach(clearTimeout);timers=[];clearInterval(iv);iv=null;S=null;F=null;$("bRs").disabled=true;renderAll()}
 $("bRs").onclick=stopSim;
@@ -386,11 +388,11 @@ const WS=[
   r:()=>Object.values(G.lanes).map(l=>`<div class="row"><div><b>${l.id}</b></div><div>${inp("lane:"+l.id+":enter","Ao entrar",l.enter)}</div><div>${inp("lane:"+l.id+":done","Ao passar",l.done)}</div><div>${inp("lane:"+l.id+":fail","Ao falhar",l.fail)}</div></div>`).join("")
    +(G.disc?`<datalist id="dlw">${G.disc.statuses.map(s=>`<option value="${s}">`).join("")}</datalist><div class="nt">Status da origem: ${G.disc.statuses.join(", ")}. Um nome que não existe vira aviso.</div>`:`<div class="nt w">Sem descoberta, os nomes não são validados.</div>`)
    +`<div class="nt">O agente só tem <code>collie item note | block | ask</code>: comentar, mandar ao humano ou perguntar. Nenhum deles encerra o item.</div>`},
- {t:"Limites e custo",h:"O orçamento por item, o teto diário da fábrica ligada e o que acontece nas voltas.",
+ {t:"Limites e custo",h:"Tudo aqui é opcional. Vazio = sem limite: o laço pode rodar até passar, e a fábrica ligada gasta até você desligar.",
   ex:()=>{Object.assign(G.budget,{attempts:4,tokens:"3M",minutes:180,daily:"40M"});G.edges.filter(e=>!FWD[e.port]).forEach((e,i)=>{e.max=3-i;e.then="human"})},
-  r:()=>`<div class="row"><div>${inp("budget:attempts","Tentativas por item",G.budget.attempts)}</div><div>${inp("budget:tokens","Tokens por item",G.budget.tokens)}</div><div>${inp("budget:minutes","Minutos por item",G.budget.minutes)}</div><div>${inp("budget:daily","Teto diário (obrigatório)",G.budget.daily,"ex.: 40M")}</div></div>`
-   +G.edges.filter(e=>!FWD[e.port]).map(e=>`<div class="row"><div><b>volta ${e.from} → ${e.to}</b>fio fail</div><div>${inp("edge:"+e.id+":max","Teto de voltas",e.max)}</div><div><label>Depois do teto</label><select data-p="edge:${e.id}:then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select></div></div>`).join("")
-   +`<div class="nt">Ao estourar o teto diário a fábrica pausa e avisa. Só você a liga e desliga.</div>`},
+  r:()=>`<div class="row"><div>${inp("budget:attempts","Tentativas por item",G.budget.attempts||"","sem limite")}</div><div>${inp("budget:tokens","Tokens por item",G.budget.tokens,"sem limite")}</div><div>${inp("budget:minutes","Minutos por item",G.budget.minutes||"","sem limite")}</div><div>${inp("budget:daily","Teto diário de custo",G.budget.daily,"sem limite (ex.: 40M)")}</div></div>`
+   +G.edges.filter(e=>!FWD[e.port]).map(e=>`<div class="row"><div><b>volta ${e.from} → ${e.to}</b>fio fail</div><div>${inp("edge:"+e.id+":max","Teto de voltas (vazio = sem limite)",e.max>=1?e.max:"")}</div><div><label>Depois do teto</label><select data-p="edge:${e.id}:then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select></div></div>`).join("")
+   +`<div class="nt">Se você definir um teto diário, ao estourar a fábrica pausa e avisa. Sem teto ela segue até você desligar; o cartão de Allow mostra isso em destaque. Só você a liga e desliga.</div>`},
  {t:"Revisar e ligar",h:"Confira o resultado. Você pode abri-lo no editor ou ligar a fábrica.",
   ex:()=>{},
   r:()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error").length;return`<div class="nt">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · terminais no pior caso: <b>${maxTerminals(G)==Infinity?"sem teto":maxTerminals(G)}</b> · teto diário: <b>${G.budget.daily||"—"}</b></div>`

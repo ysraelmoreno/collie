@@ -1,0 +1,34 @@
+name: Feature com revisão
+mode: continuous
+budget: { attempts: 4, tokens: 3M, minutes: 180, daily: 40M }
+lanes:
+  intake: { herd: triage, wip: 1, steps: [intake], status: { enter: claimed } }
+  dev: { herd: backend-team, wip: 3, steps: [plan, build, decide], status: { enter: in-progress, done: in-review, fail: rework } }
+  qa: { herd: qa-team, wip: 1, steps: [review, ship], status: { enter: in-review, done: done, fail: rework } }
+steps:
+  intake:
+    source: { provider: github, query: "label:ready-for-dev", accept: { authors: [maintainer-a, maintainer-b] } }
+  plan:
+    needs: [intake]
+    agent: shepherd
+    spec: docs/plan-prompt.md
+    produces: plan.json
+    delegate: { workers: 3, agents: [sonnet] }
+  build:
+    needs: [plan]
+    expand: { from: plan.json, agent: backend, max: 6 }
+    delegate: { workers: 2, agents: [sonnet, haiku] }
+  decide:
+    needs: [build]
+    check: scripts/ci/check-architecture.sh
+    criterion: "The diff does not touch authentication and every new function has a test"
+    on:
+      fail: { goto: plan, max: 3, then: human }
+  review:
+    needs: [decide]
+    review: { persona: security, rounds: 3, until: no-major }
+    on:
+      fail: { goto: build, max: 2, then: human }
+  ship:
+    needs: [review]
+    land: true

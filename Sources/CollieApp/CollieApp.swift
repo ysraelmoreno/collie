@@ -278,8 +278,10 @@ struct ContentView: View {
         case newBay(Paddock)
         /// ob-4: the first-use AI onboarding (OnboardingFlow.presentation).
         case onboarding
+        case fabs
         var id: String {
             switch self {
+            case .fabs: "fabs"
             case .onboarding: "onboarding"
             case .newBay(let p): "new bay \(p.id)"
             case .tour: "tour"
@@ -456,6 +458,7 @@ struct ContentView: View {
                 case .herds: { s.openHerds(nil) }
                 case .lots: { sheet = .lots }
                 case .factory: { if let p = factoryPaddock { sheet = .factory(p) } }
+                case .fabs: { sheet = .fabs }
                 case .memory: { showPanel("memory") }
                 case .loops: { s.onOpenLoops(.history) }
                 case .work: s.openWork
@@ -584,6 +587,7 @@ struct ContentView: View {
                 HerdsSheet(model: herds, client: client, canvas: canvas, anchor: p ?? canvas.toCanvas(CGPoint(x: 40, y: 40)), initial: s)
             case .saveHerd:
                 HerdsSheet(model: herds, client: client, canvas: canvas, anchor: canvas.toCanvas(CGPoint(x: 40, y: 40)), fromCanvas: true)
+            case .fabs: FabSheet(client: client, canvas: canvas)
             case .onboarding: OnboardingSheet(client: client) { open in sheet = open ? .newTerminal(nil) : nil }
             }
         }

@@ -65,10 +65,10 @@ enum AccessCopy {
     }
     static func resumeNote(_ t: TerminalRecord?) -> String {
         t?.resumesConversation == true
-            ? tr("Liberar reinicia o terminal e retoma a conversa anterior, se houver (claude --continue).",
-                 "Granting restarts the terminal and resumes the previous conversation, if any (claude --continue).")
-            : tr("Liberar reinicia o terminal sem retomar a conversa (a retomada do Codex/Cursor não foi confirmada).",
-                 "Granting restarts the terminal without resuming the conversation (resuming in Codex/Cursor wasn't confirmed).")
+            ? tr("Permitir reinicia o terminal e retoma a conversa anterior, se houver (claude --continue).",
+                 "Allowing restarts the terminal and resumes the previous conversation, if any (claude --continue).")
+            : tr("Permitir reinicia o terminal sem retomar a conversa (a retomada do Codex/Cursor não foi confirmada).",
+                 "Allowing restarts the terminal without resuming the conversation (resuming in Codex/Cursor wasn't confirmed).")
     }
     /// R24: only this terminal restarts; the lot's other running members get it at their next start.
     static var lotNote: String {
@@ -90,6 +90,86 @@ enum AccessCopy {
     static func grantLine(_ g: SandboxGrant) -> String {
         (g.access == .write ? tr("ler e escrever", "read and write") : tr("ler", "read")) + " · " + g.createdAt.formatted(date: .abbreviated, time: .shortened)
             + (g.by.map { tr(" · liberado do \($0.deviceName) (\(RemoteCopy.via($0.via)))", " · granted from \($0.deviceName) (\(RemoteCopy.via($0.via)))") } ?? "")   // from a paired phone
+    }
+}
+
+enum AllowScope: String, CaseIterable, Hashable {
+    case path, folder, once, session, always, rule, manifest, leash
+
+    var wide: Bool {
+        switch self {
+        case .folder, .session, .always, .rule, .manifest: true
+        case .path, .once, .leash: false
+        }
+    }
+
+    func title(alone: Bool) -> String {
+        switch self {
+        case .path: tr("Permitir este caminho", "Allow this path")
+        case .folder: tr("Permitir a pasta", "Allow the folder")
+        case .once: alone ? AllowCopy.allow : tr("Permitir só esta vez", "Allow once")
+        case .session: tr("Permitir nesta sessão", "Allow this session")
+        case .always: tr("Permitir sempre neste cercado", "Always allow in this paddock")
+        case .rule: tr("Permitir a regra", "Allow the rule")
+        case .manifest, .leash: AllowCopy.allow
+        }
+    }
+
+    func line(app: String) -> String? {
+        switch self {
+        case .path, .once, .leash: nil
+        case .folder: tr("“Permitir a pasta” vale para tudo dentro da pasta, não só para este caminho.",
+                         "“Allow the folder” covers everything in the folder, not only this path.")
+        case .session: AccessCopy.sessionHelp(app) + "."
+        case .always: AccessCopy.loopAlwaysHelp
+        case .rule: tr("Permitir liga a regra no alcance acima. Sem resposta no prazo vale Negar, e a regra nunca liga.",
+                       "Allowing turns the rule on for the scope above. No answer in time counts as Deny, and the rule never turns on.")
+        case .manifest: tr("Permitir fixa este manifesto (SHA-256) neste cercado; se ele mudar, o Collie pergunta de novo.",
+                           "Allowing pins this manifest (SHA-256) in this paddock; if it changes, Collie asks again.")
+        }
+    }
+}
+
+enum AllowCopy {
+    static var allow: String { CollieIcon.allow.label }
+    static var deny: String { CollieIcon.deny.label }
+    static let times = CollieNoun(pt: "vez", "vezes", none: "nenhuma vez", en: "time", "times", none: "never")
+    static let sandbox: [AllowScope] = [.path, .folder]
+    static let leash: [AllowScope] = [.leash]
+
+    static func grants(_ card: AppCard) -> [AllowScope] {
+        AppCardView.extraActions(card).map { $0 == .always ? AllowScope.always : .session }
+            + [card.kind == .approve ? AllowScope.manifest : card.app == "network" ? .rule : .once]
+    }
+
+    static func titles(_ scopes: [AllowScope]) -> [String] { scopes.map { $0.title(alone: scopes.count == 1) } }
+
+    static func reach(lot: Bool) -> String {
+        lot ? AccessCopy.lotNote : tr("Vale só para este terminal.", "Applies to this terminal only.")
+    }
+
+    static func sandboxTitle(_ op: String) -> String { tr("Acesso para \(AccessCopy.verb(op))", "Access to \(AccessCopy.verb(op))") }
+
+    static func isFab(_ card: AppCard) -> Bool { card.kind == .confirm && (card.app == "fab-run" || card.app == "fab-discover") }
+
+    static func fabLines(_ card: AppCard) -> (warnings: [String], lines: [String]) {
+        let all = (card.call ?? "").split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let warn = AppCardView.fabWarning
+        return (all.filter { $0.hasPrefix(warn) }.map { AccessCopy.shown(String($0.dropFirst(warn.count))) },
+                all.filter { !$0.hasPrefix(warn) }.map(AccessCopy.shown))
+    }
+
+    static func tier(_ card: AppCard) -> CollieTier {
+        if card.kind == .confirm, card.app == "network" { return .info }
+        return isFab(card) && !fabLines(card).warnings.isEmpty ? .danger : .attention
+    }
+
+    static func title(_ card: AppCard) -> String {
+        if card.kind == .approve { return tr("App \(AccessCopy.shown(card.name))", "App \(AccessCopy.shown(card.name))") }
+        if card.app == "network" { return tr("Responder no lugar do servidor?", "Answer in place of the server?") }
+        if card.app == "fab-run", card.kind == .confirm { return tr("Ligar a fábrica de software?", "Turn on the software factory?") }
+        if card.app == "fab-discover", card.kind == .confirm { return tr("Rodar a descoberta da fonte?", "Run the source discovery?") }
+        return AccessCopy.shown(card.name)
     }
 }
 
@@ -223,11 +303,11 @@ struct RequestLayout<Q: View, A: View>: View {
                 if let error { Text(verbatim: error).lineLimit(1).help(error) } else { question().lineLimit(1) }
                 Spacer(minLength: 0)
                 if more > 0 {
-                    Text(verbatim: "+\(more)").font(.collieMono(11))
-                        .help(tr("Mais \(more) pedido(s) depois deste", "\(more) more request(s) after this one"))
+                    Text(verbatim: "+\(more)").collieText(.caption)
+                        .help(tr("Mais \(CollieNoun.request.number(more)) depois deste", "\(more) more \(CollieNoun.request.word(more)) after this one"))
                 }
             }
-            HStack(spacing: 6) { Spacer(minLength: 0); actions() }.controlSize(.small)
+            HStack(spacing: CollieSpace.s) { Spacer(minLength: 0); actions() }.collieDensity(.compact)
         }
         .font(.collieUI(12, .medium))
         .foregroundStyle(pending ? Color.collieText : Color.collieTextSecondary)
@@ -238,7 +318,7 @@ struct RequestLayout<Q: View, A: View>: View {
     }
 }
 
-/// "Quer ler `path`": **Liberar** / **Liberar a pasta** / **Negar**; ⓘ opens the full card (lot, folder, grants).
+/// "Quer ler `path`": **Permitir este caminho** / **Permitir a pasta** / **Negar**; ⓘ opens the full card (lot, folder, grants).
 struct AccessRequestRow: View {
     let card: SandboxDenial
     let client: DaemonClient
@@ -248,20 +328,21 @@ struct AccessRequestRow: View {
 
     var body: some View {
         let t = client.terminals.first { $0.id == card.terminal }
-        let path = Text(verbatim: AccessCopy.shown(card.path)).font(.collieMono(11))
+        let path = Text(verbatim: AccessCopy.shown(card.path)).font(CollieTextStyle.caption.font)
         RequestLayout(more: more, error: error) {
-            HStack(spacing: 4) {
+            HStack(spacing: CollieSpace.xs) {
                 trTxt(Text("Quer \(Text(AccessCopy.verb(card.op)).bold()) \(path)"), Text("Wants to \(Text(AccessCopy.verb(card.op)).bold()) \(path)"))
                     .truncationMode(.middle)
                     .help(card.reason.map { tr("Motivo do agente: ", "Agent's reason: ") + AccessCopy.shown($0) } ?? AccessCopy.shown(card.path))
-                Button { AccessPopoverState.shared.open.insert(card.terminal) } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.plain).help(tr("Ver o cartão inteiro", "View the whole card")).accessibilityLabel(tr("Detalhes", "Details"))
+                Button { AccessPopoverState.shared.open.insert(card.terminal) } label: { Image(systemName: CollieIcon.info.symbol) }
+                    .buttonStyle(.plain).help(tr("Ver o cartão inteiro", "View the whole card")).accessibilityLabel(CollieIcon.info.label)
             }
         } actions: {
-            Button(tr("Negar", "Deny")) { deny() }.buttonStyle(CollieButtonStyle(.quiet))
-            Button(tr("Liberar a pasta", "Grant the folder")) { grant(folder: true) }.buttonStyle(CollieButtonStyle(.secondary))
+            CollieButton(AllowCopy.deny, icon: .deny, kind: .quiet) { deny() }
+            CollieButton(AllowScope.folder.title(alone: false), icon: .allow, kind: .secondary) { grant(folder: true) }
                 .disabled(card.folderRefusal != nil).help(card.folderRefusal ?? AccessCopy.shown(card.folder))
-            Button(tr("Liberar", "Grant")) { grant(folder: false) }.buttonStyle(CollieButtonStyle(.primary)).help(AccessCopy.resumeNote(t))
+            CollieButton(AllowScope.path.title(alone: false), icon: .allow, kind: .primary) { grant(folder: false) }
+                .help(AccessCopy.resumeNote(t))
         }
         .disabled(busy)
     }
@@ -276,7 +357,7 @@ struct AccessRequestRow: View {
     }
 }
 
-/// A Shepherd's leash request (`collie leash request`): **Conectar** leashes, **Recusar** declines.
+/// A Shepherd's leash request (`collie leash request`): **Permitir** leashes, **Negar** declines.
 struct LeashRequestRow: View {
     let req: LeashRequest
     let client: DaemonClient
@@ -291,8 +372,9 @@ struct LeashRequestRow: View {
                   Text("Wants to connect to \(Text(verbatim: to).bold())\(req.reason.map { Text(verbatim: " — " + AccessCopy.shown($0)) } ?? Text(""))"))
                 .truncationMode(.tail).help(req.reason.map(AccessCopy.shown) ?? "")
         } actions: {
-            Button(tr("Recusar", "Decline")) { answer(false) }.buttonStyle(CollieButtonStyle(.quiet))
-            Button(tr("Conectar", "Connect")) { answer(true) }.buttonStyle(CollieButtonStyle(.primary))
+            CollieButton(AllowCopy.deny, icon: .deny, kind: .quiet) { answer(false) }
+            CollieButton(AllowScope.leash.title(alone: true), icon: .allow, kind: .primary) { answer(true) }
+                .help(tr("Conecta a guia a \(AccessCopy.shown(to))", "Connects the leash to \(AccessCopy.shown(to))"))
         }
         .disabled(busy)
     }
@@ -306,8 +388,8 @@ struct LeashRequestRow: View {
     }
 }
 
-/// An app card the terminal raised: a `confirm` call answers in the strip (**Permitir** / **Nesta sessão** / **Negar**);
-/// an approval shows what it would run first (**Ver e aprovar…** opens the whole card).
+/// An app card the terminal raised: a `confirm` call answers in the strip (**Permitir só esta vez** / **Permitir nesta sessão** / **Negar**);
+/// an approval shows what it would run first (**Ver e permitir…** opens the whole card).
 struct AppRequestRow: View {
     let card: AppCard
     let client: DaemonClient
@@ -322,18 +404,17 @@ struct AppRequestRow: View {
         RequestLayout(more: more, error: error) {
             question.truncationMode(.middle)
         } actions: {
-            Button(tr("Negar", "Deny")) { answer(false) }.buttonStyle(CollieButtonStyle(.quiet))
+            CollieButton(AllowCopy.deny, icon: .deny, kind: .quiet) { answer(false) }
             if Self.inline(card) {
-                if card.app == "work-loop" {
-                    Button(tr("Sempre neste cercado", "Always in this paddock")) { answer(true, always: true) }.buttonStyle(CollieButtonStyle(.quiet))
-                        .help(AccessCopy.loopAlwaysHelp)
-                } else if card.app != "network" {
-                    Button(tr("Nesta sessão", "This session")) { answer(true, session: true) }.buttonStyle(CollieButtonStyle(.quiet))
-                        .help(AccessCopy.sessionHelp(card.name))
+                let grants = AllowCopy.grants(card)
+                ForEach(grants, id: \.self) { scope in
+                    CollieButton(scope.title(alone: grants.count == 1), icon: .allow, kind: scope == grants.last ? .primary : .quiet) {
+                        answer(true, session: scope == .session, always: scope == .always)
+                    }
+                    .help(scope.line(app: card.name) ?? "")
                 }
-                Button(tr("Permitir", "Allow")) { answer(true) }.buttonStyle(CollieButtonStyle(.primary))
             } else {
-                Button(tr("Ver e aprovar…", "Review and approve…")) { details = true }.buttonStyle(CollieButtonStyle(.primary))
+                Button(tr("Ver e permitir…", "Review and allow…")) { details = true }.buttonStyle(CollieButtonStyle(.primary))
                     .popover(isPresented: $details, arrowEdge: .bottom) { AppCardView(card: card, client: client) }
             }
         }
@@ -341,16 +422,16 @@ struct AppRequestRow: View {
     }
 
     @ViewBuilder private var question: some View {
-        let call = Text(verbatim: AccessCopy.shown(card.call ?? "")).font(.collieMono(11))
+        let call = Text(verbatim: AccessCopy.shown(card.call ?? "")).font(CollieTextStyle.caption.font)
         if card.kind == .confirm, card.app == "network" {   // NetworkCommands.cardText: request \n response
-            let request = Text(verbatim: AccessCopy.shown((card.call ?? "").split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "")).font(.collieMono(11))
+            let request = Text(verbatim: AccessCopy.shown((card.call ?? "").split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "")).font(CollieTextStyle.caption.font)
             trTxt(Text("Responder no lugar do servidor? \(request)"), Text("Answer in place of the server? \(request)"))
                 .help(AccessCopy.shown(card.call ?? ""))
         } else if card.kind == .confirm {
             trTxt(Text("\(Text(verbatim: card.name).bold()) quer: \(call)"), Text("\(Text(verbatim: card.name).bold()) wants: \(call)"))
                 .help(AccessCopy.shown(card.call ?? ""))
         } else {
-            trTxt(Text("Aprovar o app \(Text(verbatim: card.name).bold())?"), Text("Approve the app \(Text(verbatim: card.name).bold())?"))
+            trTxt(Text("Permitir o app \(Text(verbatim: card.name).bold())?"), Text("Allow the app \(Text(verbatim: card.name).bold())?"))
         }
     }
 
@@ -375,8 +456,7 @@ struct AccessPopover: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if client.detection == false, client.detectionReason == SandboxDetection.notAdmin {   // neutral: a fact of the account
-                    Text(AccessCopy.detection(reason: SandboxDetection.notAdmin).help).font(.collieUI(11)).foregroundStyle(Color.collieMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    AllowNote(text: AccessCopy.detection(reason: SandboxDetection.notAdmin).help, muted: true)
                 }
                 ForEach(cards, id: \.cardId) { AccessCard(card: $0, client: client).id($0.cardId) }
                 if !mine.isEmpty {
@@ -392,7 +472,8 @@ struct AccessPopover: View {
     }
 }
 
-/// One card: "Agente *X* tentou **ler** `path`", **Liberar este caminho** / **Liberar a pasta** / **Negar**, "para o lote".
+/// One card: "Acesso para **ler**", the path, folder and reason as key/value rows, the reach (this terminal or the lot),
+/// **Permitir este caminho** / **Permitir a pasta** / **Negar**.
 struct AccessCard: View {
     let card: SandboxDenial
     let client: DaemonClient
@@ -403,36 +484,38 @@ struct AccessCard: View {
     var body: some View {
         let t = client.terminals.first { $0.id == card.terminal }
         let lot = client.lot(of: card.terminal)
-        VStack(alignment: .leading, spacing: 6) {
-            trTxt(Text("Agente \(Text(verbatim: t?.name ?? "?").italic()) tentou \(Text(AccessCopy.verb(card.op)).bold()) \(Text(verbatim: AccessCopy.shown(card.path)).font(.collieMono(11)))"),
-                  Text("Agent \(Text(verbatim: t?.name ?? "?").italic()) tried to \(Text(AccessCopy.verb(card.op)).bold()) \(Text(verbatim: AccessCopy.shown(card.path)).font(.collieMono(11)))"))
-                .font(.collieUI(12)).foregroundStyle(Color.collieText).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            if card.count > 1 { Text(tr("\(card.count) vezes nesta pasta", "\(card.count) times in this folder")).font(.collieUI(11)).foregroundStyle(Color.collieMuted) }
-            if let r = card.reason { trTxt(Text("Motivo do agente: \(Text(verbatim: AccessCopy.shown(r)))"), Text("Agent's reason: \(Text(verbatim: AccessCopy.shown(r)))")).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary) }
-            if let why = card.refusal {
-                Text(why).font(.collieUI(11)).foregroundStyle(Color.collieDanger).fixedSize(horizontal: false, vertical: true)
-                Button(tr("Negar", "Deny")) { deny() }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small).disabled(busy)
-            } else {
-                HStack(spacing: 6) {
-                    Button(tr("Liberar este caminho", "Grant this path")) { grant(folder: false) }.buttonStyle(CollieButtonStyle(.primary))
-                    Button(tr("Liberar a pasta", "Grant the folder")) { grant(folder: true) }.buttonStyle(CollieButtonStyle(.secondary))
-                        .disabled(card.folderRefusal != nil).help(card.folderRefusal ?? card.folder)
-                    Button(tr("Negar", "Deny")) { deny() }.buttonStyle(CollieButtonStyle(.quiet))
-                }
-                .controlSize(.small).disabled(busy)
-                // R27: the folder a click opens is on the card, not only in a tooltip
-                trTxt(Text("A pasta: \(Text(verbatim: AccessCopy.shown(card.folder)).font(.collieMono(11)))\(card.folderRefusal.map { " — \($0)" } ?? "")"),
-                      Text("The folder: \(Text(verbatim: AccessCopy.shown(card.folder)).font(.collieMono(11)))\(card.folderRefusal.map { " — \($0)" } ?? "")"))
-                    .font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary).fixedSize(horizontal: false, vertical: true)
-                Toggle(tr("para o lote", "for the lot"), isOn: $forLot).toggleStyle(.checkbox).controlSize(.small).disabled(lot == nil)
-                    .help(lot == nil ? tr("Este terminal não está em um lote", "This terminal isn't in a lot") : AccessCopy.lotNote)
-                if forLot { Text(AccessCopy.lotNote).font(.collieUI(11)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true) }
-                Text(AccessCopy.resumeNote(t)).font(.collieUI(11)).foregroundStyle(Color.collieMuted)
+        AllowCard(tier: card.refusal == nil ? .attention : .danger, title: AllowCopy.sandboxTitle(card.op),
+                  by: requestedBy(t?.name ?? "?"),
+                  badge: card.count > 1 ? CollieChip(AllowCopy.times.number(card.count), tier: .attention,
+                                                     help: tr("\(card.count) vezes nesta pasta", "\(card.count) times in this folder")) : nil) {
+            CollieKeyValueRow(tr("caminho", "path"), AccessCopy.shown(card.path))
+            if card.refusal == nil {   // R27: the folder a click opens is on the card, not only in a tooltip
+                CollieKeyValueRow(tr("pasta", "folder"), AccessCopy.shown(card.folder) + (card.folderRefusal.map { " — " + $0 } ?? ""))
             }
-            if let error { Text(error).font(.collieUI(11)).foregroundStyle(Color.collieDanger).lineLimit(3) }
+            if let r = card.reason { CollieKeyValueRow(tr("motivo", "reason"), AccessCopy.shown(r)) }
+            if let why = card.refusal {
+                CollieBanner(.danger, why)
+            } else {
+                Toggle(tr("para o lote", "for the lot"), isOn: $forLot).toggleStyle(.checkbox).collieDensity(.compact).disabled(lot == nil)
+                    .help(lot == nil ? tr("Este terminal não está em um lote", "This terminal isn't in a lot") : "")
+                AllowNote(text: AllowCopy.reach(lot: forLot))
+                if card.folderRefusal == nil, let line = AllowScope.folder.line(app: "") { AllowNote(text: line) }
+                if t != nil { AllowNote(text: AccessCopy.resumeNote(t), muted: true) }
+            }
+            if let error { Text(error).collieText(.footnote).foregroundStyle(CollieTier.danger.color).lineLimit(3) }
+        } actions: {
+            HStack(spacing: CollieSpace.s) {
+                if card.refusal != nil {
+                    CollieButton(AllowCopy.deny, icon: .deny, kind: .quiet) { deny() }
+                } else {
+                    CollieButton(AllowScope.path.title(alone: false), icon: .allow, kind: .primary) { grant(folder: false) }
+                    CollieButton(AllowScope.folder.title(alone: false), icon: .allow, kind: .secondary) { grant(folder: true) }
+                        .disabled(card.folderRefusal != nil).help(card.folderRefusal ?? AccessCopy.shown(card.folder))
+                    CollieButton(AllowCopy.deny, icon: .deny, kind: .quiet) { deny() }
+                }
+            }
+            .disabled(busy)
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.collieSidebar, in: .rect(cornerRadius: 10))
     }
 
     private func grant(folder: Bool) {
@@ -445,6 +528,47 @@ struct AccessCard: View {
     }
 }
 
+fileprivate func requestedBy(_ name: String, onlyYou: Bool = false) -> Text {
+    onlyYou ? trTxt(Text("pedido por \(Text(verbatim: name).italic()); um agente nunca permite"), Text("requested by \(Text(verbatim: name).italic()); an agent never allows"))
+            : trTxt(Text("pedido por \(Text(verbatim: name).italic())"), Text("requested by \(Text(verbatim: name).italic())"))
+}
+
+struct AllowNote: View {
+    let text: String
+    var muted = false
+
+    var body: some View {
+        Text(text).collieText(.footnote).foregroundStyle(muted ? CollieRole.muted : CollieRole.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct AllowCard<Content: View, Actions: View>: View {
+    let tier: CollieTier
+    let title: String
+    var by: Text?
+    var badge: CollieChip?
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        CollieCard(tier: tier) {
+            VStack(alignment: .leading, spacing: CollieSpace.s) {
+                HStack(alignment: .firstTextBaseline, spacing: CollieSpace.s) {
+                    Image(systemName: tier.symbol).foregroundStyle(tier.color).accessibilityHidden(true)
+                    Text(title).collieText(.itemTitle).foregroundStyle(CollieRole.text).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    badge
+                }
+                if let by { by.collieText(.footnote).foregroundStyle(CollieRole.textSecondary) }
+                content()
+                actions().collieDensity(.compact)
+            }
+        }
+    }
+}
+
 /// A grant with **Revogar** (the running terminals it reached restart without it).
 struct GrantRow: View {
     let grant: SandboxGrant
@@ -454,13 +578,13 @@ struct GrantRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(verbatim: AccessCopy.shown(grant.path)).font(.collieMono(11)).foregroundStyle(Color.collieText).lineLimit(2).truncationMode(.middle)
+                Text(verbatim: AccessCopy.shown(grant.path)).collieText(.caption).foregroundStyle(CollieRole.text).lineLimit(2).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Button(tr("Revogar", "Revoke")) { Task { do { try await client.revoke(grant) } catch { self.error = "\(error)" } } }
-                    .buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small)
+                    .buttonStyle(CollieButtonStyle(.quiet)).collieDensity(.compact)
             }
             Text(AccessCopy.grantLine(grant)).font(.collieUI(10)).foregroundStyle(Color.collieMuted)
-            if let error { Text(error).font(.collieUI(11)).foregroundStyle(Color.collieDanger).lineLimit(2) }
+            if let error { Text(error).collieText(.footnote).foregroundStyle(CollieTier.danger.color).lineLimit(2) }
         }
     }
 }
@@ -474,10 +598,10 @@ struct LotGrantsList: View {
         let gs = client.grants.filter { $0.scope == .lot && $0.owner == lot.id }
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text(AccessCopy.lotNote).font(.collieUI(11)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
+                AllowNote(text: AccessCopy.lotNote, muted: true)
                 if gs.isEmpty {
                     Text(tr("Nada liberado para o lote. Um cartão de acesso com \"para o lote\" marcado aparece aqui.", "Nothing granted to the lot. An access card with \"for the lot\" checked shows up here."))
-                        .font(.collieUI(12)).foregroundStyle(Color.collieMuted)
+                        .collieText(.small).foregroundStyle(CollieRole.muted)
                 }
                 ForEach(gs) { GrantRow(grant: $0, client: client) }
             }
@@ -491,7 +615,7 @@ extension SandboxDenial {
     var cardId: String { op + "|" + folder }
 }
 
-/// Apps do cercado waiting for the user, over the canvas: an approval (**Aprovar** pins the manifest in that paddock) or
+/// Apps do cercado waiting for the user, over the canvas: an approval (**Permitir** pins the manifest in that paddock) or
 /// one call of a `confirm` command (**Permitir** / **Negar**). Spec 2026-11-08-paddock-apps-design.md.
 /// Only the cards no node on this canvas shows: one raised by a terminal of this paddock is in that node's strip.
 struct AppCardsView: View {
@@ -518,9 +642,9 @@ struct AppCardView: View {
     @State private var error: String?
 
     enum Extra: Equatable { case always, session }
-    static let fabWarning = "⚠ "
+    nonisolated static let fabWarning = "⚠ "
 
-    static func extraActions(_ card: AppCard) -> [Extra] {
+    nonisolated static func extraActions(_ card: AppCard) -> [Extra] {
         if card.app == "work-loop" { return [.always] }
         if card.app.hasPrefix("fab-") { return [] }
         return card.kind == .confirm && card.app != "network" ? [.session] : []
@@ -528,83 +652,59 @@ struct AppCardView: View {
 
     var body: some View {
         let by = card.by.flatMap { id in client.terminals.first { $0.id == id }?.name }
-        VStack(alignment: .leading, spacing: 6) {
-            if card.kind == .confirm, card.app == "network" {   // a terminal's map rule (NetworkCommands.cardText: request \n response)
-                let parts = (card.call ?? "").split(separator: "\n", maxSplits: 1).map(String.init)
-                Text(tr("Responder no lugar do servidor?", "Answer in place of the server?")).font(.collieUI(13, .semibold))
-                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
-                    ForEach(Array(zip(["Terminal", tr("Requisição", "Request"), tr("Resposta", "Response"), tr("Alcance", "Scope")],
-                                      [by ?? "?", parts.first ?? "", parts.count > 1 ? parts[1] : "", card.scope ?? tr("todo emulador capturado", "every captured emulator")]).enumerated()), id: \.offset) { _, row in
-                        GridRow {
-                            Text(row.0).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary)
-                            Text(verbatim: AccessCopy.shown(row.1)).font(.collieMono(12))
-                        }
-                    }
-                }
-                Text(tr("Sem resposta no prazo vale Negar, e a regra nunca liga.", "No answer in time counts as Deny, and the rule never turns on.")).font(.collieUI(11)).foregroundStyle(Color.collieMuted)
-            } else if card.kind == .confirm, card.app == "fab-run" || card.app == "fab-discover" {
-                Text(card.app == "fab-run" ? tr("Ligar a fábrica de software?", "Turn on the software factory?")
-                                           : tr("Rodar a descoberta da fonte?", "Run the source discovery?")).font(.collieUI(13, .semibold))
-                ForEach(Array((card.call ?? "").split(separator: "\n", omittingEmptySubsequences: true).enumerated()), id: \.offset) { _, line in
-                    let warn = line.hasPrefix(AppCardView.fabWarning)
-                    Text(verbatim: AccessCopy.shown(String(line)))
-                        .font(warn ? .collieUI(12, .semibold) : .collieUI(12))
-                        .foregroundStyle(warn ? Color.collieDanger : Color.collieText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let by { trTxt(Text("Pedido por \(Text(verbatim: by).italic())"), Text("Requested by \(Text(verbatim: by).italic())")).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary) }
-            } else if card.kind == .confirm {
-                trTxt(Text("\(Text(verbatim: card.name).bold()) quer: \(Text(verbatim: AccessCopy.shown(card.call ?? "")).font(.collieMono(12)))"),
-                      Text("\(Text(verbatim: card.name).bold()) wants: \(Text(verbatim: AccessCopy.shown(card.call ?? "")).font(.collieMono(12)))"))
-                    .font(.collieUI(13)).fixedSize(horizontal: false, vertical: true)
-                if let by { trTxt(Text("Pedido por \(Text(verbatim: by).italic())"), Text("Requested by \(Text(verbatim: by).italic())")).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary) }
-            } else {
-                trTxt(Text("App \(Text(verbatim: card.name).bold()) no cercado \(Text(verbatim: card.paddockName).bold())"),
-                      Text("App \(Text(verbatim: card.name).bold()) in paddock \(Text(verbatim: card.paddockName).bold())"))
-                    .font(.collieUI(13)).fixedSize(horizontal: false, vertical: true)
-                if let by { trTxt(Text("Pedido por \(Text(verbatim: by).italic()); um agente nunca aprova"), Text("Requested by \(Text(verbatim: by).italic()); an agent never approves")).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary) }
-                if let base = card.base { trTxt(Text("Serviço: \(Text(verbatim: base).font(.collieMono(11)))"), Text("Service: \(Text(verbatim: base).font(.collieMono(11)))")).font(.collieUI(12)) }
-                if let start = card.start {   // slice 5: the daemon runs it in the app's folder, under the paddock's sandbox
-                    trTxt(Text("Vai rodar: \(Text(verbatim: AccessCopy.shown(start)).font(.collieMono(11)))"), Text("Will run: \(Text(verbatim: AccessCopy.shown(start)).font(.collieMono(11)))")).font(.collieUI(12))
-                }
-                if let cwd = card.cwd {   // service.cwd: the folder it runs in, relative to the paddock
-                    trTxt(Text("Pasta: \(Text(verbatim: AccessCopy.shown(cwd)).font(.collieMono(11)))"), Text("Folder: \(Text(verbatim: AccessCopy.shown(cwd)).font(.collieMono(11)))")).font(.collieUI(12))
-                }
-                if !card.commands.isEmpty {
-                    trTxt(Text("Comandos para os agentes: \(Text(verbatim: card.commands.joined(separator: ", ")).font(.collieMono(11)))"),
-                          Text("Commands for the agents: \(Text(verbatim: card.commands.joined(separator: ", ")).font(.collieMono(11)))"))
-                        .font(.collieUI(12)).fixedSize(horizontal: false, vertical: true)
-                }
-                if !card.events.isEmpty {
-                    trTxt(Text("Eventos: \(Text(verbatim: card.events.joined(separator: ", ")).font(.collieMono(11)))"), Text("Events: \(Text(verbatim: card.events.joined(separator: ", ")).font(.collieMono(11)))")).font(.collieUI(12))
-                    if let notify = card.notify {   // consult mode: recorded only, the agent reads them when it wants
-                        Text(notify ? tr("Cada evento avisa o agente", "Each event notifies the agent") : tr("Eventos só ficam registrados; o agente não é avisado", "Events are only recorded; the agent isn't notified"))
-                            .font(.collieUI(12)).foregroundStyle(Color.collieTextSecondary)
-                    }
-                }
-                Text(tr("Aprovar fixa este manifesto (SHA-256); se ele mudar, o Collie pergunta de novo.", "Approving pins this manifest (SHA-256); if it changes, Collie asks again."))
-                    .font(.collieUI(11)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
-            }
-            if let error { Text(error).font(.collieUI(11)).foregroundStyle(Color.collieDanger) }
-            HStack {
+        let grants = AllowCopy.grants(card)
+        AllowCard(tier: AllowCopy.tier(card), title: AllowCopy.title(card), by: by.map { requestedBy($0, onlyYou: card.kind == .approve) }) {
+            details
+            ForEach(grants.compactMap { $0.line(app: card.name) }, id: \.self) { AllowNote(text: $0) }
+            if let error { Text(error).collieText(.footnote).foregroundStyle(CollieTier.danger.color) }
+        } actions: {
+            HStack(spacing: CollieSpace.s) {
                 Spacer(minLength: 0)
-                Button(tr("Negar", "Deny")) { answer(false) }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small).disabled(busy)
-                let extras = AppCardView.extraActions(card)
-                if extras.contains(.always) {   // a loop has no per-session permit: its lasting answer is the paddock's trust
-                    Button(tr("Sempre neste cercado", "Always in this paddock")) { answer(true, always: true) }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small).disabled(busy)
-                        .help(AccessCopy.loopAlwaysHelp)
-                } else if extras.contains(.session) {
-                    Button(tr("Permitir nesta sessão", "Allow this session")) { answer(true, session: true) }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small).disabled(busy)
-                        .help(AccessCopy.sessionHelp(card.name))
+                CollieButton(AllowCopy.deny, icon: .deny, kind: .quiet) { answer(false) }
+                ForEach(grants, id: \.self) { scope in
+                    CollieButton(scope.title(alone: grants.count == 1), icon: .allow, kind: scope == grants.last ? .primary : .quiet) {
+                        answer(true, session: scope == .session, always: scope == .always)
+                    }
                 }
-                Button(card.kind == .confirm ? tr("Permitir", "Allow") : tr("Aprovar", "Approve")) { answer(true) }.buttonStyle(CollieButtonStyle(.primary)).controlSize(.small).disabled(busy)
+            }
+            .disabled(busy)
+        }
+        .frame(width: 380, alignment: .leading)
+    }
+
+    @ViewBuilder private var details: some View {
+        if card.kind == .confirm, card.app == "network" {   // a terminal's map rule (NetworkCommands.cardText: request \n response)
+            let parts = (card.call ?? "").split(separator: "\n", maxSplits: 1).map(String.init)
+            CollieKeyValueRow(tr("requisição", "request"), AccessCopy.shown(parts.first ?? ""))
+            CollieKeyValueRow(tr("resposta", "response"), AccessCopy.shown(parts.count > 1 ? parts[1] : ""))
+            CollieKeyValueRow(tr("alcance", "scope"), AccessCopy.shown(card.scope ?? tr("todo emulador capturado", "every captured emulator")))
+        } else if AllowCopy.isFab(card) {
+            let fab = AllowCopy.fabLines(card)
+            if let first = fab.warnings.first {
+                CollieBanner(.danger, first, message: fab.warnings.count > 1 ? fab.warnings.dropFirst().joined(separator: "\n") : nil)
+            }
+            ForEach(Array(fab.lines.enumerated()), id: \.offset) { _, line in
+                Text(line).collieText(.small).foregroundStyle(CollieRole.text).fixedSize(horizontal: false, vertical: true)
+            }
+        } else if card.kind == .confirm {
+            CollieKeyValueRow(tr("pede", "asks"), AccessCopy.shown(card.call ?? ""))
+        } else {
+            CollieKeyValueRow(tr("cercado", "paddock"), AccessCopy.shown(card.paddockName))
+            if let base = card.base { CollieKeyValueRow(tr("serviço", "service"), AccessCopy.shown(base)) }
+            if let start = card.start {   // slice 5: the daemon runs it in the app's folder, under the paddock's sandbox
+                CollieKeyValueRow(tr("vai rodar", "will run"), AccessCopy.shown(start))
+            }
+            if let cwd = card.cwd {   // service.cwd: the folder it runs in, relative to the paddock
+                CollieKeyValueRow(tr("pasta", "folder"), AccessCopy.shown(cwd))
+            }
+            if !card.commands.isEmpty { CollieKeyValueRow(tr("comandos", "commands"), AccessCopy.shown(card.commands.joined(separator: ", "))) }
+            if !card.events.isEmpty {
+                CollieKeyValueRow(tr("eventos", "events"), AccessCopy.shown(card.events.joined(separator: ", ")))
+                if let notify = card.notify {   // consult mode: recorded only, the agent reads them when it wants
+                    AllowNote(text: notify ? tr("Cada evento avisa o agente", "Each event notifies the agent") : tr("Eventos só ficam registrados; o agente não é avisado", "Events are only recorded; the agent isn't notified"))
+                }
             }
         }
-        .foregroundStyle(Color.collieText)
-        .padding(12)
-        .frame(width: 380, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.collieSurface))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.collieAttention, lineWidth: 1))
     }
 
     private func answer(_ allow: Bool, session: Bool = false, always: Bool = false) {

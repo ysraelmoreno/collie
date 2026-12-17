@@ -19,7 +19,9 @@ struct FabSheet: View {
 
     init(client: DaemonClient, canvas: CanvasState) {
         self.client = client; self.canvas = canvas
-        _model = StateObject(wrappedValue: FabModel(call: { cmd, args throws(ProtocolError) in try await client.adminCall(cmd, args) }))
+        _model = StateObject(wrappedValue: FabModel(call: { cmd, args throws(ProtocolError) in
+            try await client.adminCall(cmd, args, timeout: cmd == "paddock.create" ? 300 : nil)
+        }))
     }
 
     private var paddockPath: String? { client.paddocks.first { $0.id == client.currentPaddock }?.path }
@@ -75,9 +77,11 @@ struct FabSheet: View {
 
     private func refreshPlaces() {
         let current = client.paddocks.first { $0.id == client.currentPaddock }
-        model.setPlaces(FabPlace.options(paddocks: client.paddocks, terminals: client.terminals, projectRoot: current?.repoRoot ?? cwd),
+        model.setPlaces(FabPlace.options(paddocks: client.paddocks, terminals: client.terminals, projectRoot: projectRoot),
                         current: current?.name)
     }
+
+    private var projectRoot: String { client.paddocks.first { $0.id == client.currentPaddock }?.repoRoot ?? cwd }
 
     private func startEditing(_ d: FabDetail) {
         let client = self.client
@@ -155,7 +159,7 @@ struct FabSheet: View {
                     Text(verbatim: tr("\(d.doc.steps.count) passos · \(d.doc.lanes.count) etapas", "\(d.doc.steps.count) steps · \(d.doc.lanes.count) lanes"))
                         .font(.collieMono(12)).foregroundStyle(Color.collieMuted)
                 }
-                FabRunView(model: model, detail: d, cwd: cwd)
+                FabRunView(model: model, detail: d, cwd: cwd, repo: projectRoot)
                 FabGraphView(doc: d.doc, issues: d.issues).frame(maxWidth: .infinity, maxHeight: .infinity)
                 terminals(d)
                 issueList(d.issues)

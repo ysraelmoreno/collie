@@ -110,6 +110,10 @@ public extension FabDetail {
     @Published public private(set) var places: [FabPlace] = []
     @Published public private(set) var needsPlace = false
 
+    @Published public private(set) var creating = false
+    @Published public private(set) var createError: String?
+
+    private var made: [FabPlace] = []
     private var choices: [String: String] = [:]
     private var currentPlace: String?
     private let call: PanelHostContext.Call
@@ -156,7 +160,50 @@ public extension FabDetail {
 
     public func clearRun() { run = nil; runError = nil; needsPlace = false }
 
-    public func setPlaces(_ options: [FabPlace], current: String?) { places = options; currentPlace = current }
+    public func setPlaces(_ options: [FabPlace], current: String?) {
+        made.removeAll { m in options.contains { $0.paddock == m.paddock } }
+        places = options + made
+        currentPlace = current
+    }
+
+    public static func defaultPlaceName(for flow: String) -> String { PaddockName.slug("fabrica-" + flow) ?? "fabrica" }
+
+    @discardableResult
+    public func createPlace(for flow: String, name typed: String, repo: String) async -> Bool {
+        guard !creating else { return false }
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let slug = PaddockName.slug(name), slug == name else {
+            createError = tr("Nome de cercado inválido: use só letras minúsculas, números e hífen (ex.: \(Self.defaultPlaceName(for: flow))).",
+                             "Invalid paddock name: use only lowercase letters, numbers and hyphens (e.g. \(Self.defaultPlaceName(for: flow))).")
+            return false
+        }
+        creating = true
+        createError = nil
+        defer { creating = false }
+        let reply: JSONValue
+        do { reply = try await call("paddock.create", ["name": .string(name), "repo": .string(repo)]) } catch {
+            createError = error.message
+            return false
+        }
+        let who = String(("pastor-" + name).prefix(40))
+        var spawn: [String: JSONValue] = ["name": .string(who), "preset": .string("claude"), "shepherd": .bool(true),
+                                          "sandbox": .string("sandboxed"), "paddock": .string(name)]
+        if case .object(let o) = reply, case .string(let path)? = o["path"] { spawn["cwd"] = .string(path) }
+        do { _ = try await call("admin.spawn", spawn) } catch {
+            createError = tr("O cercado '\(name)' foi criado, mas o Pastor não abriu: \(error.message)",
+                             "Paddock '\(name)' was created, but the Shepherd did not open: \(error.message)")
+            return false
+        }
+        let place = FabPlace(paddock: name, shepherd: who)
+        if !places.contains(where: { $0.paddock == name }) {
+            made.append(place)
+            places.append(place)
+        }
+        choices[flow] = name
+        return true
+    }
+
+    public func clearCreateError() { createError = nil }
 
     public func place(for flow: String) -> FabPlace? {
         for name in [choices[flow], currentPlace] {

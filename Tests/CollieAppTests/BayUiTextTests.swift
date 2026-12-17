@@ -144,7 +144,7 @@ private func both<T>(_ f: () -> T) -> (pt: T, en: T) {
         ("sidebar.header", "Sidebar.swift", "Baias", "Bays"),
         ("sidebar.new", "Sidebar.swift", "Nova baia…", "New bay…"),
         ("sidebar.emptyTip", "Sidebar.swift", "Uma baia é para outro contexto de trabalho (uma feature, um bug).", "A bay is for another work context (a feature, a bug)."),
-        ("board.empty", "TodosBoards.swift", "Nenhum agente nesta baia. “＋ Novo agente” coloca o agente aqui quando esta baia está selecionada.", "No agent in this bay. “＋ New agent” puts the agent here when this bay is selected."),
+        ("board.empty", "TodosBoards.swift", "Nenhum agente nesta baia", "No agents in this bay"),
         ("prefs.title", "AutoPinPreferences.swift", "Baias que aterrissam sozinhas", "Bays that land on their own"),
         ("prefs.noRule", "AutoPinPreferences.swift", "Sem regra auto no collie-work.json: toda baia pede você.", "No auto rule in collie-work.json: every bay asks you."),
         ("prefs.noAllow", "AutoPinPreferences.swift", ", sem allowPaths: toda baia pede você", ", no allowPaths: every bay asks you"),
@@ -205,8 +205,8 @@ private func both<T>(_ f: () -> T) -> (pt: T, en: T) {
 
     @Test func emptyBoardOfABay() {
         let t = both { TodosBoards.emptyBay }
-        #expect(t.pt.hasPrefix("Nenhum agente nesta baia.") && t.pt.contains("quando esta baia está selecionada"))
-        #expect(t.en.hasPrefix("No agent in this bay."))
+        #expect(t.pt == "Nenhum agente nesta baia")
+        #expect(t.en == "No agents in this bay")
     }
 
     @Test func preferencesAutoPinLine() {

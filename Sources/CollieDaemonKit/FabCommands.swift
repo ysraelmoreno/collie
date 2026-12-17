@@ -7,7 +7,7 @@ extension CommandRouter {
     func fabCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)
         if let caller {
-            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.start", "fab.stop"].contains(r.command) {
+            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.start", "fab.stop", "fab.pause", "fab.resume"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
@@ -105,9 +105,73 @@ extension CommandRouter {
             return out(fields)
         case "fab.stop":
             return try await fabStop(try need(r, "id"))
+        case "fab.pause":
+            let id = try need(r, "id")
+            guard await fabEngine().pause(id) else {
+                throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está rodando", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not running"))
+            }
+            return .object(["state": .string(FabRunState.Status.paused.rawValue)])
+        case "fab.resume":
+            let id = try need(r, "id")
+            guard await fabEngine().resume(flow: id) else {
+                throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está pausada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not paused"))
+            }
+            return .object(["state": .string(FabRunState.Status.running.rawValue)])
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
         }
     }
+
+    func fabItemOf(_ t: TerminalRecord) async -> (flow: String, item: String, bay: BayRef?)? {
+        guard let bay = t.bayId else { return nil }
+        for run in await fabState.all() where run.status != .off {
+            for i in run.items where (i.bay?.id == bay || i.bayId == bay) && ![.done, .failed].contains(i.phase) {
+                return (run.flow, i.id, i.bay)
+            }
+        }
+        return nil
+    }
+
+    func fabItemCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
+        let caller = try await principal(r, peer: peer)
+        guard let caller, let mine = await fabItemOf(caller) else {
+            throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do agente de um item da fábrica, para o próprio item",
+                                                                 "'\(r.command)' is only for a factory item's agent, on its own item"))
+        }
+        let engine = fabEngine()
+        let shown = FabIntake.clean(mine.item, max: 100)
+        switch r.command {
+        case "item.note":
+            let text = try need(r, "text")
+            await engine.note(mine.flow, mine.item, text)
+            return .object(["item": .string(shown)])
+        case "item.block":
+            let reason = try need(r, "reason")
+            await engine.block(mine.flow, mine.item, reason)
+            return .object(["item": .string(shown), "phase": .string(FabItemState.Phase.blocked.rawValue)])
+        case "item.ask":
+            let asked = try need(r, "question")
+            let question = FabIntake.clean(asked, max: 1000)
+            guard let ref = mine.bay, let a = ws.bays.first(where: { $0.id == ref.id }), let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else {
+                throw ProtocolError(code: .notFound, message: tr("a baia do item não existe mais", "the item's bay is gone"))
+            }
+            let head = tr("Fábrica '\(FabIntake.clean(mine.flow, max: 100))', item '\(shown)' pergunta",
+                          "Factory '\(FabIntake.clean(mine.flow, max: 100))', item '\(shown)' asks")
+            let card = AppCard(kind: .confirm, paddock: p.id, paddockName: p.name, app: Self.fabAskApp, name: FabIntake.clean(mine.flow, max: 100), base: nil,
+                               call: head + ": " + question, command: nil, by: caller.id)
+            await engine.note(mine.flow, mine.item, "ask: " + question)
+            let flow = mine.flow, item = mine.item
+            Task { [weak self] in
+                guard let self else { return }
+                let yes = await self.confirmCard(card, wait: Self.fabHumanWait)
+                await engine.note(flow, item, yes ? "ask answered: allow" : "ask answered: deny")
+            }
+            return .object(["item": .string(shown), "card": .string(card.id.uuidString.lowercased())])
+        default:
+            throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
+        }
+    }
+
+    static let fabAskApp = "fab-ask"
 
     nonisolated static func fabScrubbed(_ v: JSONValue, _ secrets: Set<String>) -> JSONValue {
         switch v {

@@ -11,6 +11,13 @@ private func card(_ app: String, kind: AppCard.Kind = .confirm) -> AppCard {
     #expect(AppCardView.extraActions(card("fab-run")).isEmpty)
 }
 
+@MainActor @Test func cartoesDaFabricaNaoTemSessao() {
+    for app in ["fab-human", "fab-ask", "fab-run"] {
+        let extras = AppCardView.extraActions(card(app))
+        #expect(extras.isEmpty, "\(app): \(extras)")
+    }
+}
+
 @MainActor @Test func outrosCartoesMantemSuasAcoes() {
     #expect(AppCardView.extraActions(card("work-loop")) == [.always])
     #expect(AppCardView.extraActions(card("restart")) == [.session])

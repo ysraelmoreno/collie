@@ -16,9 +16,11 @@ extension CommandRouter {
     private func fabStarterShepherd(root: URL, named: String?) async throws -> TerminalRecord {
         var found: TerminalRecord?
         for t in ws.terminals where t.isShepherd && t.bayId == nil && t.paddockId != nil {
-            if let named {
-                guard t.name == named else { continue }
-            } else if try await projectRoot(of: t).path != root.path {
+            if let named, t.name != named { continue }
+            guard try await projectRoot(of: t).path == root.path else {
+                guard named == nil else {
+                    throw ProtocolError(code: .invalidArgs, message: tr("'\(t.name)' não é Pastor deste projeto", "'\(t.name)' is not a Shepherd of this project"))
+                }
                 continue
             }
             found = t
@@ -36,8 +38,12 @@ extension CommandRouter {
         guard errors.isEmpty else {
             throw ProtocolError(code: .invalidArgs, message: tr("o fluxo '\(id)' tem \(errors.count) erro(s); corrija antes de ligar", "flow '\(id)' has \(errors.count) error(s); fix them before turning it on"))
         }
-        let current = await fabState.get(id)?.status
-        guard fabCards[id] == nil, current != .running else {
+        let key = await fabKey(id, root: root)
+        let current = await fabState.get(key)?.status
+        guard fabCards[key] == nil, current == nil || current == .off || current == .awaitingAllow else {
+            if current == .paused {
+                throw ProtocolError(code: .conflict, message: tr("a fábrica '\(id)' está pausada: retome ou pare antes de ligar de novo", "factory '\(id)' is paused: resume or stop it before turning it on again"))
+            }
             throw ProtocolError(code: .conflict, message: tr("a fábrica '\(id)' já está ligada ou esperando o Allow", "factory '\(id)' is already on or waiting for Allow"))
         }
         let starter = try await fabStarterShepherd(root: root, named: shepherd)
@@ -46,9 +52,9 @@ extension CommandRouter {
         }
         let card = AppCard(kind: .confirm, paddock: pid, paddockName: paddock.name, app: "fab-run",
                            name: tr("Fábrica de software", "Software factory"), base: nil, call: FabAllowText.summary(f.doc), by: nil)
-        fabCards[id] = card.id
+        fabCards[key] = card.id
         let cwd = root.path, doc = f.doc, source = f.text, sid = starter.id
-        await fabState.update(id) { r in
+        await fabState.update(key) { r in
             r.cwd = cwd
             r.status = .awaitingAllow
         }
@@ -56,17 +62,17 @@ extension CommandRouter {
         Task { [weak self] in
             guard let self else { return }
             let allowed = await self.confirmCard(card, wait: wait)
-            let withdrawn = await self.takeFabCard(id)
+            let withdrawn = await self.takeFabCard(key)
             guard allowed, !withdrawn else {
-                if !withdrawn { await self.fabState.update(id) { if $0.status == .awaitingAllow { $0.status = .off } } }
+                if !withdrawn { await self.fabState.update(key) { if $0.status == .awaitingAllow { $0.status = .off } } }
                 return
             }
             let now = await FabFiles.list(root: root, home: self.sandboxHomeDir).flows.first(where: { $0.id == id })
             guard now?.text == source else {
-                await self.fabState.update(id) { if $0.status == .awaitingAllow { $0.status = .off } }
+                await self.fabState.update(key) { if $0.status == .awaitingAllow { $0.status = .off } }
                 return
             }
-            await self.startFab(id, doc: doc, cwd: cwd, starter: sid)
+            await self.startFab(key, doc: doc, cwd: cwd, starter: sid)
         }
         return .object(["id": .string(id), "state": .string("awaiting approval"), "card": .string(card.id.uuidString.lowercased())])
     }
@@ -78,18 +84,19 @@ extension CommandRouter {
         await fabEngine().start(flow, doc: doc, cwd: cwd)
     }
 
-    func fabStop(_ id: String) async throws -> JSONValue {
-        let card = fabCards.removeValue(forKey: id)
+    func fabStop(_ key: String) async throws -> JSONValue {
+        let id = FabState.id(of: key)
+        let card = fabCards.removeValue(forKey: key)
         if let card {
             appWaiters.removeValue(forKey: card)?.resume(returning: false)
             await dropAppCard(card)
         }
-        let status = await fabState.get(id)?.status
+        let status = await fabState.get(key)?.status
         guard card != nil || (status != nil && status != .off) else {
             throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está ligada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not on"))
         }
-        await fabEngine().stop(id)
-        fabStarters.removeValue(forKey: id)
+        await fabEngine().stop(key)
+        fabStarters.removeValue(forKey: key)
         return .object(["state": .string(card != nil ? "cancelled" : "stopped")])
     }
 }

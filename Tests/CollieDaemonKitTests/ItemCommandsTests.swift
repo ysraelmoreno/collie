@@ -64,7 +64,47 @@ private func askCard(_ d: Daemon) async -> AppCard? {
     return nil
 }
 
+private func askGone(_ d: Daemon) async {
+    let asks = await d.router.asks
+    let pulses = asks.changed.changes()
+    if await !d.router.appCards.contains(where: { $0.app == CommandRouter.fabAskApp }) { return }
+    for await _ in pulses {
+        if await !d.router.appCards.contains(where: { $0.app == CommandRouter.fabAskApp }) { return }
+    }
+}
+
 @Suite(.serialized, .daemonPt) struct ItemCommandsTests {
+    @Test func stopRetiraCartaoDaPergunta() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { rig.cleanup() }
+            let r = try await asTerminal(p, rig.worker, "item.ask", ["question": .string("posso apagar a tabela?")])
+            #expect(r.ok, "\(r)")
+            let card = await askCard(d)
+            #expect(card != nil, "\(r)")
+            let stop = try await admin(d, p, "fab.stop", ["id": .string("f")])
+            #expect(stop.ok, "\(stop)")
+            await askGone(d)
+            let left = await d.router.appCards.filter { $0.app == CommandRouter.fabAskApp }
+            #expect(left.isEmpty, "\(left)")
+            let now = await item(d, "i1")
+            #expect(now?.events.contains { $0.text.hasPrefix("note: ask answered") } == false, "\(String(describing: now))")
+        }
+    }
+
+    @Test func itemQueTerminaRetiraCartaoDaPergunta() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { rig.cleanup() }
+            let r = try await asTerminal(p, rig.worker, "item.ask", ["question": .string("sigo?")])
+            #expect(r.ok, "\(r)")
+            #expect(await askCard(d) != nil, "\(r)")
+            let b = try await asTerminal(p, rig.worker, "item.block", ["reason": .string("sem acesso")])
+            #expect(b.ok, "\(b)")
+            await askGone(d)
+            let left = await d.router.appCards.filter { $0.app == CommandRouter.fabAskApp }
+            #expect(left.isEmpty, "\(left)")
+        }
+    }
+
     @Test func itemNoteSoDoPropriaItem() async throws {
         try await withDaemon { d, p in
             let rig = try await Rig.make(d, p); defer { rig.cleanup() }

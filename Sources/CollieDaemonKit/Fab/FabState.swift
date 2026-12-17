@@ -35,10 +35,14 @@ struct FabRunState: Codable, Sendable, Equatable {
     var daily: [String: Int]
     var seen: [String: String]?
     var sourceError: String?
+    var closed: [String]?
 }
 
 actor FabState {
     static let maxEvents = 500
+    static let maxFinished = 200
+    static let maxClosed = 5000
+    static let separator = "\u{0}"
     let dir: URL
     private let now: @Sendable () -> Date
     private var runs: [String: FabRunState] = [:]
@@ -68,14 +72,53 @@ actor FabState {
         runs = [:]
     }
 
+    static func key(_ cwd: String, _ flow: String) -> String { cwd.isEmpty ? flow : cwd + separator + flow }
+
+    static func id(of key: String) -> String {
+        guard let r = key.range(of: separator, options: .backwards) else { return key }
+        return String(key[r.upperBound...])
+    }
+
     func get(_ flow: String) -> FabRunState? { runs[flow] }
     func all() -> [FabRunState] { runs.values.sorted { $0.flow < $1.flow } }
+    func entries() -> [(key: String, run: FabRunState)] { runs.keys.sorted().compactMap { k in runs[k].map { (key: k, run: $0) } } }
+    func keys(of flow: String) -> [String] { runs.keys.filter { Self.id(of: $0) == flow }.sorted() }
+
+    func adopt(cwd: String, flow: String) -> String {
+        let key = Self.key(cwd, flow)
+        guard key != flow, runs[key] == nil, let legacy = runs[flow], legacy.cwd == cwd, ![.running, .paused].contains(legacy.status) else { return key }
+        runs[key] = legacy
+        runs[flow] = nil
+        persist()
+        for k in [key, flow] {
+            versions[k, default: 0] += 1
+            waiters.removeValue(forKey: k)?.values.forEach { $0.resume() }
+        }
+        return key
+    }
+
+    static func trim(_ run: inout FabRunState) {
+        let finished = run.items.indices.filter { [.done, .failed].contains(run.items[$0].phase) }
+        guard finished.count > maxFinished else { return }
+        let gone = Set(finished.prefix(finished.count - maxFinished))
+        var closed = run.closed ?? []
+        closed += gone.sorted().map { run.items[$0].id }
+        run.items = run.items.enumerated().filter { !gone.contains($0.offset) }.map(\.element)
+        if closed.count > maxClosed {
+            let dropped = closed.prefix(closed.count - maxClosed)
+            closed.removeFirst(dropped.count)
+            let still = Set(closed).union(run.items.map(\.id))
+            for id in dropped where !still.contains(id) { run.seen?[id] = nil }
+        }
+        run.closed = closed
+    }
     func version(_ flow: String) -> Int { versions[flow] ?? 0 }
 
     func update(_ flow: String, _ change: (inout FabRunState) -> Void) {
         var run = runs[flow] ?? FabRunState(flow: flow, cwd: "", status: .off, items: [], daily: [:])
         change(&run)
-        run.flow = flow
+        run.flow = Self.id(of: flow)
+        Self.trim(&run)
         for i in run.items.indices where run.items[i].events.count > Self.maxEvents {
             run.items[i].events.removeFirst(run.items[i].events.count - Self.maxEvents)
         }
@@ -95,8 +138,7 @@ actor FabState {
     func reconcile() {
         for flow in runs.keys.sorted() {
             guard var run = runs[flow] else { continue }
-            let wasRunning = run.status == .running
-            if wasRunning { run.status = .awaitingAllow }
+            if [.running, .paused].contains(run.status) { run.status = .awaitingAllow }
             for i in run.items.indices where run.items[i].phase == .running {
                 run.items[i].phase = .waiting
                 run.items[i].events.append(FabEvent(at: now(), text: "restart"))

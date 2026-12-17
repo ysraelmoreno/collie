@@ -90,7 +90,84 @@ import CollieProtocol
         #expect(got.status == .awaitingAllow)
         #expect(got.items.map(\.phase) == [.waiting, .passed, .human])
         #expect(got.items[0].step == "plan")
-        #expect(try #require(await b.get("paused")).status == .paused)
+        let paused = try #require(await b.get("paused"))
+        #expect(paused.status == .awaitingAllow, "\(paused.status)")
+    }
+
+    @Test func mesmoIdEmDoisProjetosNaoColide() async throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let at = epoch
+        let s = FabState(dir: dir, now: { at })
+        await s.load()
+        let a = FabState.key("/a", "feature"), b = FabState.key("/b", "feature")
+        #expect(a != b && FabState.id(of: a) == "feature" && FabState.id(of: "feature") == "feature")
+        await s.update(a) { $0.cwd = "/a"; $0.status = .running; $0.items = [item("1", phase: .running)] }
+        await s.update(b) { $0.cwd = "/b"; $0.status = .awaitingAllow }
+        let ra = try #require(await s.get(a)), rb = try #require(await s.get(b))
+        #expect(ra.cwd == "/a" && ra.status == .running && ra.items.count == 1, "\(ra)")
+        #expect(rb.cwd == "/b" && rb.status == .awaitingAllow && rb.items.isEmpty, "\(rb)")
+        #expect(ra.flow == "feature" && rb.flow == "feature")
+        let keys = await s.keys(of: "feature")
+        #expect(keys == [a, b].sorted(), "\(keys)")
+        let again = FabState(dir: dir, now: { at })
+        await again.load()
+        let reread = await again.get(a)
+        #expect(reread?.cwd == "/a", "\(String(describing: reread))")
+    }
+
+    @Test func estadoAntigoAdotadoPeloProjetoCerto() async throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let at = epoch
+        let s = FabState(dir: dir, now: { at })
+        await s.load()
+        await s.update("feature") { $0 = FabRunState(flow: "feature", cwd: "/a", status: .awaitingAllow, items: [item("1")], daily: [:]) }
+        #expect(await s.adopt(cwd: "/b", flow: "feature") == FabState.key("/b", "feature"))
+        #expect(await s.get("feature") != nil)
+        let key = await s.adopt(cwd: "/a", flow: "feature")
+        #expect(key == FabState.key("/a", "feature"))
+        #expect(await s.get("feature") == nil)
+        let moved = await s.get(key)
+        #expect(moved?.items.map(\.id) == ["1"] && moved?.cwd == "/a", "\(String(describing: moved))")
+        await s.update("live") { $0 = FabRunState(flow: "live", cwd: "/a", status: .running, items: [], daily: [:]) }
+        #expect(await s.adopt(cwd: "/a", flow: "live") == FabState.key("/a", "live"))
+        #expect(await s.get("live") != nil)
+    }
+
+    @Test func itensTerminadosSaoPodados() async throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let at = epoch
+        let s = FabState(dir: dir, now: { at })
+        await s.load()
+        let extra = 50
+        await s.update("feature") { r in
+            r = run(items: [item("vivo")])
+            for n in 0..<(FabState.maxFinished + extra) { r.items.append(item("d\(n)", phase: n % 2 == 0 ? .done : .failed)) }
+            r.seen = ["d0": "v1", "vivo": "v1"]
+        }
+        let got = try #require(await s.get("feature"))
+        let finished = got.items.filter { [.done, .failed].contains($0.phase) }
+        #expect(finished.count == FabState.maxFinished, "\(finished.count)")
+        #expect(got.items.first?.id == "vivo")
+        #expect(finished.first?.id == "d\(extra)" && finished.last?.id == "d\(FabState.maxFinished + extra - 1)")
+        #expect(got.closed == (0..<extra).map { "d\($0)" }, "\(String(describing: got.closed))")
+        #expect(got.seen == ["d0": "v1", "vivo": "v1"], "\(String(describing: got.seen))")
+    }
+
+    @Test func listaDeFechadosTemTetoESoltaOSeen() async throws {
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let at = epoch
+        let s = FabState(dir: dir, now: { at })
+        await s.load()
+        await s.update("feature") { r in
+            r = run(items: [])
+            r.closed = (0..<FabState.maxClosed).map { "old\($0)" }
+            r.seen = ["old0": "v", "old1": "v"]
+            for n in 0...FabState.maxFinished { r.items.append(item("d\(n)", phase: .done)) }
+        }
+        let got = try #require(await s.get("feature"))
+        #expect(got.closed?.count == FabState.maxClosed, "\(String(describing: got.closed?.count))")
+        #expect(got.closed?.first == "old1" && got.closed?.last == "d0", "\(String(describing: got.closed?.suffix(2)))")
+        #expect(got.seen == ["old1": "v"], "\(String(describing: got.seen))")
     }
 
     @Test func reconcileKeepsBayAndWork() async throws {

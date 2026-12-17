@@ -139,8 +139,81 @@ private func ended(_ r: FabRunState) -> Bool {
         let s = await r.settled("f") { $0.items.first?.phase == .waiting }
         #expect(s.status == .off)
         #expect(await r.host.cancelled == ["i1/plan"])
-        #expect(await r.host.closed.isEmpty)
+        let closed = await r.host.closed
+        #expect(closed == ["i1"], "\(closed)")
+        #expect(s.items[0].bay != nil)
         #expect(await r.runner.live("f") == 0)
+    }
+
+    @Test func stopFechaBaiaDeItemBloqueadoEGuardaNoLog() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan")])
+        await r.host.hold(["plan"])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        await r.host.started.wait(for: 1)
+        await r.runner.block("f", "i1", "sem acesso")
+        await r.host.cancels.wait(for: 1)
+        let blocked = await r.settled("f") { $0.items.first?.phase == .blocked }
+        #expect(blocked.items[0].bay != nil)
+        let before = await r.host.closed
+        #expect(before.isEmpty, "\(before)")
+        await r.runner.stop("f")
+        let after = await r.host.closed
+        #expect(after == ["i1"], "\(after)")
+        let s = try #require(await r.state.get("f"))
+        #expect(s.items[0].phase == .blocked && s.items[0].bay != nil, "\(s.items[0])")
+        #expect(s.items[0].events.contains { $0.text == "stop: bay i1 kept" }, "\(s.items[0].events.map(\.text))")
+    }
+
+    @Test func stopEStartRapidoNaoApagaOHandleNovo() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan")])
+        await r.host.holdDeaf(1)
+        await r.host.hold(["plan"])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        await r.host.started.wait(for: 1)
+        await r.runner.stop("f")
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.host.started.wait(for: 2)
+        await r.host.releaseDeaf()
+        await r.host.cancels.wait(for: 1)
+        _ = await r.settled("f") { $0.items.first?.phase == .waiting }
+        let live = await r.runner.live("f")
+        #expect(live == 1, "\(live)")
+        await r.host.releaseAll()
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .done, "\(s.items[0].phase)")
+        let tasks = await r.host.tasks
+        #expect(tasks == ["i1/plan", "i1/plan"], "\(tasks)")
+        #expect(await r.host.cancelled == ["i1/plan"])
+    }
+
+    @Test func mesmoFluxoEmDoisProjetosRodaSeparado() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let a = FabState.key("/a", "f"), b = FabState.key("/b", "f")
+        await r.runner.start(a, doc: FabDoc(name: "A", steps: [work("plan")]), cwd: "/a")
+        await r.runner.start(b, doc: FabDoc(name: "B", steps: [work("build")]), cwd: "/b")
+        await r.runner.add(a, FabItem(id: "i1"))
+        await r.runner.add(b, FabItem(id: "i1"))
+        let sa = await r.settled(a, ended), sb = await r.settled(b, ended)
+        #expect(sa.cwd == "/a" && sb.cwd == "/b", "\(sa.cwd) \(sb.cwd)")
+        #expect(sa.items.map(\.phase) == [.done] && sb.items.map(\.phase) == [.done])
+        #expect(sa.items[0].flow == "f" && sa.flow == "f" && sb.flow == "f")
+        let tasks = await r.host.tasks
+        #expect(tasks.sorted() == ["i1/build", "i1/plan"], "\(tasks)")
+        let da = await r.runner.doc(a), db = await r.runner.doc(b)
+        #expect(da?.name == "A" && db?.name == "B", "\(String(describing: da?.name)) \(String(describing: db?.name))")
+    }
+
+    @Test func itemJaArquivadoNaoVolta() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        await r.runner.start("f", doc: FabDoc(name: "F", steps: [work("plan")]), cwd: "/p")
+        await r.state.update("f") { $0.closed = ["velho"] }
+        await r.runner.add("f", FabItem(id: "velho"))
+        let s = try #require(await r.state.get("f"))
+        #expect(s.items.isEmpty, "\(s.items.map(\.id))")
     }
 
     @Test func restartRetomaDoPassoSemDuplicarBaia() async throws {

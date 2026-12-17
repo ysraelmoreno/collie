@@ -23,6 +23,7 @@ struct FabItemState: Codable, Sendable, Equatable {
     var item: FabItem?
     var failure: String?
     var lane: String?
+    var expanded: [String: [FabStep]]?
 }
 
 struct FabRunState: Codable, Sendable, Equatable {

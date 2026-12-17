@@ -574,6 +574,9 @@ actor CommandRouter {
             if req.command.hasPrefix("herd.") {   // admin or Shepherd; app-only ones checked in herdCommand
                 return Response(id: req.id, ok: true, result: try await herdCommand(req, peer: peer))
             }
+            if req.command.hasPrefix("fab.") {   // admin or Shepherd; app-only ones checked in fabCommand
+                return Response(id: req.id, ok: true, result: try await fabCommand(req, peer: peer))
+            }
             if req.command.hasPrefix("plugin."), req.command != "plugin.hook" {   // install/uninstall/enable/disable: admin only; list/specs: terminals too
                 return Response(id: req.id, ok: true, result: try await pluginAdminCommand(req, peer: peer))
             }

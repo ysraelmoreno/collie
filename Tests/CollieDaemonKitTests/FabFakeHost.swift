@@ -89,6 +89,10 @@ actor FabFakeHost: FabHost {
 
     func closeBay(_ bay: BayRef) async { closed.append(bay.name) }
 
+    var terminals: Int?
+    func counting(_ n: Int?) { terminals = n }
+    func liveTerminals(flow: String) async -> Int? { terminals }
+
     nonisolated func now() -> Date { wall.now }
     var verdicts: [String: [FabVerdict]] = [:]
     var judged: [String] = []

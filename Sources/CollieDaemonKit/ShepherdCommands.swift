@@ -6,7 +6,11 @@ import CollieProtocol
 /// `ConnectionGraph.reachable(from: shepherd)`; no admin power is involved.
 extension CommandRouter {
     func shepherd(_ r: Request, from tid: UUID) async throws -> JSONValue {
-        guard let me = ws.terminals.first(where: { $0.id == tid }), me.isShepherd else {
+        var fab: FabWorkerGrant?
+        if let t = ws.terminals.first(where: { $0.id == tid }), !t.isShepherd, r.command == "summon" || r.command == "dismiss" {
+            fab = await fabWorkerGrant(t)
+        }
+        guard let me = ws.terminals.first(where: { $0.id == tid }), me.isShepherd || fab != nil else {
             throw ProtocolError(code: .notShepherd, message: "'\(r.command)' is Shepherd-only"
                 + (r.command == "summon" ? tr("; peça a quem te convocou (collie ask <nome> --no-wait) ou ao usuário para te marcar como Pastor no app", "; ask whoever summoned you (collie ask <name> --no-wait) or the user to mark you as a Shepherd in the app") : ""))
         }
@@ -20,11 +24,14 @@ extension CommandRouter {
             return p
         }
         switch r.command {
-        case "summon": return try await summon(r, by: me)
+        case "summon": return try await summon(r, by: me, fab: fab)
         case "field.list", "field.land", "field.drop": return try await fieldCommand(r, by: me)
         case "bay.new", "bay.list", "bay.get", "bay.drop", "bay.ready", "bay.land", "bay.cancel": return try await bayCommand(r, by: me)
         case "dismiss":
             let t = try peer("target")
+            if fab != nil, t.summonedBy != me.id {
+                throw ProtocolError(code: .invalidArgs, message: tr("um agente de fábrica só encerra os operários dele ('\(t.name)' não é)", "a factory agent dismisses only its own workers ('\(t.name)' is not one)"))
+            }
             // a sub-Shepherd only by the one that summoned it; its own summoned go first (the app's Shepherd never)
             guard !t.isShepherd || t.summonedBy == me.id else { throw ProtocolError(code: .invalidArgs, message: "cannot dismiss Shepherd '\(t.name)'") }
             // the asks it still owed fail with the reason (`detach`); the reply names them, so the caller can ask the replacement
@@ -114,12 +121,22 @@ extension CommandRouter {
     /// with its `bayId`, as `summon --bay` puts one (claimed the same: never into a bay being dropped).
     /// `reviewerBayId` (lf-1, the loop's own; no request carries it): a bay loop's reviewer stands in that bay's context
     /// (`bayId`) and nothing else: still born in `scratch`, never in the bay's worktree, so the bay is not claimed.
-    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil, loopBay: Bay? = nil, reviewerBayId: UUID? = nil) async throws -> JSONValue {
+    func summon(_ r: Request, by me: TerminalRecord, lane: URL? = nil, scratch: URL? = nil, loopBay: Bay? = nil, reviewerBayId: UUID? = nil,
+                fab: FabWorkerGrant? = nil) async throws -> JSONValue {
         let name = try need(r, "name")
         try refuseFree(r)
         try refuseFreeSummoner(me)
         let sub = me.summonedBy != nil   // a sub-Shepherd: summoned, not marked by the app
-        if sub {
+        if let fab {
+            for k in ["paddock", "cwd", "bay", "field", "shepherd", "connect"] where r.args[k] != nil && r.args[k] != .bool(false) {
+                throw ProtocolError(code: .invalidArgs, message: tr("um operário da fábrica nasce na baia do item: sem --\(k)", "a factory worker is born in the item's bay: no --\(k)"))
+            }
+            let live = ws.terminals.filter { $0.summonedBy == me.id }.count
+            if case .count(let n) = fab.delegate.workers, live >= n {
+                throw ProtocolError(code: .invalidArgs, message: tr("o passo '\(fab.step)' permite até \(n) operários ('\(me.name)' tem \(live)): encerre um antes",
+                                                                    "step '\(fab.step)' allows at most \(n) workers ('\(me.name)' has \(live)): dismiss one first"))
+            }
+        } else if sub {
             guard str(r, "paddock") == nil else {
                 throw ProtocolError(code: .notShepherd, message: "a sub-Shepherd stays in its summoner's paddock: no --paddock")
             }
@@ -137,6 +154,10 @@ extension CommandRouter {
         let preset = try str(r, "preset").map { try Preset.parse($0) } ?? me.preset
         let command = str(r, "command") ?? (str(r, "preset") == nil ? me.command : nil)
         let model = str(r, "model")
+        if let fab, !Self.fabAgentAllowed(fab.delegate.agents, preset: preset, model: model) {
+            let list = fab.delegate.agents.map { FabIntake.clean($0, max: 60) }.joined(separator: ", ")
+            throw ProtocolError(code: .invalidArgs, message: tr("o passo '\(fab.step)' só delega aos agentes: \(list)", "step '\(fab.step)' delegates only to the agents: \(list)"))
+        }
         if let model {
             try ClaudeModel.validate(model)
             let probe = TerminalRecord(id: UUID(), name: name, preset: preset, command: command, cwd: "/", isShepherd: false)
@@ -161,6 +182,9 @@ extension CommandRouter {
         let bayPick = try (loopBay ?? home).map { a throws(ProtocolError) in try loopBayPick(a, by: me) }
             ?? (lane == nil && scratch == nil ? try bayWanted(r, by: me, asShepherd: asShepherd) : nil)
         defer { if let a = bayPick?.bay { Self.unmark(&baySummoning, a.id) } }   // x4: marked by `bayWanted`
+        if fab != nil, bayPick?.bay.id != me.bayId {
+            throw ProtocolError(code: .unavailable, message: tr("a baia do item não está disponível para um operário", "the item's bay is not available for a worker"))
+        }
         let fieldPick = lane == nil && scratch == nil && bayPick == nil ? try await fieldWanted(r, name: name, by: me, preset: preset, asShepherd: asShepherd) : nil
         let id = UUID()
         var fieldLane: Lane?

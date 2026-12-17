@@ -90,7 +90,7 @@ struct CanvasChrome<Banners: View>: View {
     static var lightsInset: CGFloat { 28 }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: CollieSpace.m) {
             HStack(alignment: .top) { ContextTabBar(ctx: ctx); Spacer(minLength: 0); CanvasBar(ctx: ctx) }
             if let a = ctx.bay { BayBarView(ctx: ctx, actions: a) }
             banners
@@ -98,7 +98,7 @@ struct CanvasChrome<Banners: View>: View {
         }
         // w2-7: here, not on the bar (empty without bays or in fullscreen): the bay actions' one alert
         .alert(ctx.bay?.message ?? "", isPresented: Binding(get: { ctx.bay?.alertShown ?? false }, set: { ctx.bay?.alertShown = $0 })) {}
-        .padding(.horizontal, 12).padding(.bottom, 12)
+        .padding(.horizontal, CollieSpace.l).padding(.bottom, CollieSpace.l)
         .padding(.top, Self.lightsInset)
     }
 }
@@ -110,34 +110,25 @@ struct CanvasBar: View {
     static let minimapKey = "canvas.minimap"
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: CollieSpace.m) {
             CommandField(ctx: ctx).frame(minWidth: 160, idealWidth: 240, maxWidth: 280)
             // in fullscreen zoom and fit say nothing about what is on screen
             if ctx.canvas.fullscreen == nil {
                 let pct = Int((ctx.canvas.zoom * 100).rounded())
-                HStack(spacing: 2) {
-                    icon("minus", tr("Afastar", "Zoom out")) { ctx.zoom(1 / 1.2) }
-                    Text("\(pct)%").font(.collieMono(12)).monospacedDigit().foregroundStyle(Color.collieTextSecondary)
+                HStack(spacing: CollieSpace.xxs) {
+                    CollieIconButton(.zoomOut, help: tr("Afastar", "Zoom out")) { ctx.zoom(1 / 1.2) }
+                    Text("\(pct)%").collieText(.mono).monospacedDigit().foregroundStyle(CollieRole.textSecondary)
                         .frame(minWidth: 40).accessibilityLabel("Zoom").accessibilityValue("\(pct)%")
-                    icon("plus", tr("Aproximar", "Zoom in")) { ctx.zoom(1.2) }
+                    CollieIconButton(.zoomIn, help: tr("Aproximar", "Zoom in")) { ctx.zoom(1.2) }
                 }
-                Button(tr("Ajustar", "Fit"), action: ctx.fit).buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small)
-                    .help(tr("Ajustar à tela", "Fit to screen"))
-                Toggle(isOn: $minimap) { Image(systemName: "map") }
-                    .toggleStyle(.button).buttonStyle(.plain).foregroundStyle(minimap ? Color.collieText : .collieMuted)
-                    .frame(width: 24, height: 24)
-                    .help(tr("Minimapa", "Minimap")).accessibilityLabel(tr("Minimapa", "Minimap"))
+                CollieIconButton(symbol: "viewfinder", label: tr("Ajustar", "Fit"), help: tr("Ajustar à tela", "Fit to screen"), action: ctx.fit)
+                CollieIconButton(.map, help: tr("Minimapa", "Minimap"), kind: minimap ? .secondary : .quiet) { minimap.toggle() }
+                    .accessibilityAddTraits(minimap ? [.isToggle, .isSelected] : [.isToggle])
+                    .accessibilityValue(minimap ? tr("ligado", "on") : tr("desligado", "off"))
             }
         }
-        .padding(.leading, 6).padding(.trailing, 10).frame(height: 40).floating()
-    }
-
-    private func icon(_ name: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.collieTextSecondary)
-                .frame(width: 22, height: 24).contentShape(.rect)
-        }
-        .buttonStyle(.plain).help(label).accessibilityLabel(label)
+        .collieDensity(.compact)
+        .padding(.leading, CollieSpace.s).padding(.trailing, CollieSpace.ml).frame(height: 40).floating()
     }
 }
 
@@ -156,48 +147,47 @@ struct ContextTabBar: View {
                                              terminals: client.terminals.filter { $0.paddockId == p?.id }, badges: client.badges, pending: pending)
         let items = ContextTabs.tabs(paddock: p, bays: client.bays, terminals: client.terminals, selected: selected, waiting: waiting)
         if let p, !items.isEmpty, ctx.canvas.fullscreen == nil {
-            HStack(spacing: 4) {
+            HStack(spacing: CollieSpace.xxs) {
                 ForEach(items) { item in
-                    Button { ctx.tabs.pick(item.tab, paddock: p.id) } label: { tab(item) }.buttonStyle(.plain)
+                    Button { ctx.tabs.pick(item.tab, paddock: p.id) } label: { tab(item) }
+                        .collieRowButton(selected: item.isSelected, padded: false).fixedSize()
                         .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
                 }
-                Button { newBayIn = p } label: {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.collieTextSecondary)
-                        .frame(width: 28, height: 28).contentShape(.rect)
-                }
-                .buttonStyle(.plain).help(tr("Nova baia…", "New bay…")).accessibilityLabel(tr("Nova baia…", "New bay…"))
+                CollieIconButton(.new, label: tr("Nova baia…", "New bay…"), help: tr("Nova baia…", "New bay…")) { newBayIn = p }
             }
+            .collieDensity(.compact)
             .padding(3).floating()
             .sheet(item: $newBayIn) { p in if let a = ctx.bay { NewBaySheet(actions: a, paddock: p) { newBayIn = nil } } }
         }
     }
 
     private func tab(_ item: ContextTabs.TabItem) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: CollieSpace.s) {
             switch item.tab {
-            case .todos: Image(systemName: "map").font(.system(size: 11)).foregroundStyle(Color.collieMuted)
-            case .bay: Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(Color.collieMuted)
-            case .base: EmptyView()
+            case .todos: Image(systemName: CollieIcon.map.symbol).collieText(.footnote).foregroundStyle(CollieRole.muted)
+            case .bay: Image(systemName: "square.stack.3d.up").collieText(.footnote).foregroundStyle(CollieRole.muted)
+            case .base: Image(systemName: "arrow.triangle.branch").collieText(.footnote).foregroundStyle(CollieRole.muted)
             }
-            Text(item.title).font(.collieUI(12, item.isSelected ? .semibold : .regular))
-                .foregroundStyle(item.isSelected ? Color.collieText : .collieTextSecondary).lineLimit(1)
+            Text(item.title).fontWeight(item.isSelected ? .semibold : .regular).collieText(.small)
+                .foregroundStyle(item.isSelected ? CollieRole.text : CollieRole.textSecondary).lineLimit(1)
             if item.waiting {
-                Circle().fill(Color.collieAttention).frame(width: 7, height: 7).help(tr("espera você", "waiting for you"))
+                Circle().fill(CollieTier.attention.color).frame(width: 7, height: 7).help(tr("espera você", "waiting for you"))
             }
-            Text(item.meta).font(.collieUI(11)).foregroundStyle(Color.collieMuted).lineLimit(1)
+            if !item.meta.isEmpty { Text(item.meta).collieText(.footnote).foregroundStyle(CollieRole.muted).lineLimit(1) }
         }
-        .padding(.horizontal, 10).frame(height: 28)
-        .background(item.isSelected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))
+        .padding(.horizontal, CollieSpace.m).frame(height: 28)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.title), \(item.meta)\(item.waiting ? ", " + tr("espera você", "waiting for you") : "")")
+        .accessibilityLabel([item.title, item.meta, item.waiting ? tr("espera você", "waiting for you") : ""]
+            .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
 private extension View {
     func floating() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
-        return background(shape.fill(Color.collieSurface.opacity(0.92))).overlay(shape.strokeBorder(Color.collieBorder, lineWidth: 1))
+        let shape = RoundedRectangle(cornerRadius: CollieRadius.card)
+        return background(shape.fill(CollieRole.surface.opacity(0.92)))
+            .overlay(shape.strokeBorder(CollieRole.border, lineWidth: CollieStroke.hairline))
     }
 }
 
@@ -207,16 +197,16 @@ private struct CommandField: View {
 
     var body: some View {
         Button(action: ctx.openPalette) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+            HStack(spacing: CollieSpace.m) {
+                Image(systemName: CollieIcon.search.symbol)
                 Text(tr("Chamar, abrir painel, ir para cercado…", "Summon, open panel, go to paddock…")).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 4)
-                Text("⌘K").font(.collieMono(11))
+                Spacer(minLength: CollieSpace.xs)
+                Text("⌘K").collieText(.caption)
             }
-            .font(.collieUI(13)).foregroundStyle(Color.collieMuted)
-            .padding(.horizontal, 10).frame(height: 28)
-            .background(Color.collieSunken, in: .rect(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.collieBorder, lineWidth: 1))
+            .collieText(.body).foregroundStyle(CollieRole.muted)
+            .padding(.horizontal, CollieSpace.ml).frame(height: 28)
+            .background(CollieRole.sunken, in: .rect(cornerRadius: CollieRadius.row))
+            .overlay(RoundedRectangle(cornerRadius: CollieRadius.row).strokeBorder(CollieRole.border, lineWidth: CollieStroke.hairline))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -229,9 +219,8 @@ struct HostNotice: View {
 
     var body: some View {
         if client.hostStatus == .replaced {
-            HStack(spacing: 6) {
-                Text(tr("Outra janela do Collie está hospedando os painéis", "Another Collie window is hosting the panels")).foregroundStyle(Color.collieAttention)
-                Button(tr("Retomar", "Take over")) { client.resumeHost() }
+            CollieBanner(.attention, tr("Outra janela do Collie está hospedando os painéis", "Another Collie window is hosting the panels")) {
+                Button(tr("Retomar", "Take over")) { client.resumeHost() }.buttonStyle(CollieButtonStyle(.secondary)).collieDensity(.compact)
             }
         }
     }
@@ -252,17 +241,17 @@ struct LotsSection: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(tr("Lotes", "Lots")).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: CollieSpace.xs) {
+            Text(tr("Lotes", "Lots")).collieText(.bodyStrong).foregroundStyle(CollieRole.text).accessibilityAddTraits(.isHeader)
             ForEach(client.lots) { l in
                 let names = LotSummary.memberNames(l, terminals: client.terminals)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(l.name).font(.collieUI(13, .medium)).foregroundStyle(Color.collieText).lineLimit(1)
-                    if !l.goal.isEmpty { Text(l.goal).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary).lineLimit(2) }
+                VStack(alignment: .leading, spacing: CollieSpace.xxs) {
+                    Text(l.name).collieText(.bodyStrong).foregroundStyle(CollieRole.text).lineLimit(1)
+                    if !l.goal.isEmpty { Text(l.goal).collieText(.footnote).foregroundStyle(CollieRole.textSecondary).lineLimit(2) }
                     Text(names.isEmpty ? tr("sem terminais", "no terminals") : names.joined(separator: ", "))
-                        .font(.collieMono(10)).foregroundStyle(Color.collieMuted).lineLimit(2)
+                        .collieText(.micro).foregroundStyle(CollieRole.muted).lineLimit(2)
                 }
-                .padding(.horizontal, 8).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                .padding(.horizontal, CollieSpace.m).padding(.vertical, CollieSpace.xs).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                 .help(LotSummary.help(l, names: names))
                 .onTapGesture { opened = l }
                 .contextMenu {
@@ -270,8 +259,9 @@ struct LotsSection: View {
                     Button(tr("Apagar lote…", "Delete lot…")) { deleting = l }.disabled(!client.isEmpty(l))
                 }
             }
-            Button(tr("Novo lote…", "New lot…")) { newName = ""; newGoal = ""; creating = true }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small)
-            if let error { Text(error).font(.collieUI(11)).foregroundStyle(Color.collieDanger).lineLimit(3) }
+            CollieButton(tr("Novo lote…", "New lot…"), icon: .new, kind: .quiet) { newName = ""; newGoal = ""; creating = true }
+                .collieDensity(.compact)
+            if let error { CollieBanner(.danger, error) }
         }
         .sheet(item: $opened) { l in LotView(client: client, lot: l) { opened = nil } }
         .confirmationDialog(tr("Apagar o lote \(deleting?.name ?? "")?", "Delete lot \(deleting?.name ?? "")?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
@@ -305,38 +295,42 @@ private struct LotView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(lot.name).font(.collieUI(15, .medium)).foregroundStyle(Color.collieText).lineLimit(1)
+        VStack(alignment: .leading, spacing: CollieSpace.m) {
+            HStack(spacing: CollieSpace.xs) {
+                Text(lot.name).collieText(.sheetTitle).foregroundStyle(CollieRole.text).lineLimit(1)
                 Spacer()
-                Button(tr("Atualizar", "Refresh")) { Task { await load() } }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small)
-                Button(tr("Fechar", "Close"), action: close).keyboardShortcut(.cancelAction).controlSize(.small)
+                CollieIconButton(.retry, label: tr("Atualizar", "Refresh"), help: tr("Atualizar", "Refresh")) { Task { await load() } }
+                CollieIconButton(.close, help: tr("Fechar (esc)", "Close (esc)"), action: close).keyboardShortcut(.cancelAction)
             }
+            .collieDensity(.compact)
             TabView {
                 board.tabItem { Text(tr("Quadro", "Board")) }
                 LotGrantsList(lot: lot, client: client).tabItem { Text(tr("Liberados", "Granted")) }
             }
         }
-        .padding(12).frame(minWidth: 480, minHeight: 360)
+        .padding(CollieSpace.l).frame(minWidth: 480, minHeight: 360)
         .task { await load() }
     }
 
     private var board: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                if let error { Text(error).font(.collieUI(11)).foregroundStyle(Color.collieDanger) }
+            LazyVStack(alignment: .leading, spacing: CollieSpace.m) {
+                if let error { CollieBanner(.danger, error) }
                 if posts.isEmpty && error == nil {
-                    Text(tr("Nenhum recado ainda. Os agentes do lote postam com collie lot post.", "No messages yet. The lot's agents post with collie lot post.")).font(.collieUI(12)).foregroundStyle(Color.collieMuted)
+                    CollieEmptyState(symbol: "bubble.left.and.bubble.right", tr("Nenhum recado ainda", "No messages yet"),
+                                     message: tr("Entregas, perguntas e respostas dos agentes do lote aparecem aqui.",
+                                                 "Handoffs, questions and answers from the lot's agents show up here."))
+                        .help(tr("Os agentes do lote postam com collie lot post.", "The lot's agents post with collie lot post."))
                 }
                 ForEach(posts) { p in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(LotSummary.postHeader(p)).font(.collieMono(10)).foregroundStyle(Color.collieMuted).lineLimit(1)
-                        Text(verbatim: p.text).font(.collieUI(12)).foregroundStyle(Color.collieText).textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: CollieSpace.xxs) {
+                        Text(LotSummary.postHeader(p)).collieText(.micro).foregroundStyle(CollieRole.muted).lineLimit(1)
+                        Text(verbatim: p.text).collieText(.small).foregroundStyle(CollieRole.text).textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(4)
+            .padding(CollieSpace.xs)
         }
     }
 
@@ -363,7 +357,7 @@ enum LotSummary {
         return [kind, who, p.ref.map { "ref \($0)" }, p.at.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · ")
     }
     static func help(_ l: Lot, names: [String]) -> String {
-        [l.name, l.goal.isEmpty ? nil : l.goal, names.isEmpty ? tr("sem terminais", "no terminals") : tr("\(names.count) terminal\(names.count == 1 ? "" : "is")", "\(names.count) terminal\(names.count == 1 ? "" : "s")")]
+        [l.name, l.goal.isEmpty ? nil : l.goal, names.isEmpty ? tr("sem terminais", "no terminals") : CollieNoun.terminal.number(names.count)]
             .compactMap { $0 }.joined(separator: " · ")
     }
 }

@@ -90,12 +90,12 @@ steps:
     check: scripts/ci/check-architecture.sh
     criterion: "The diff does not touch authentication and every new function has a test"
     on:
-      pass: review
       fail: { goto: plan, max: 3, then: human }
   review:
     needs: [decide]
     review: { persona: security, rounds: 3, until: no-major }
-    on: { pass: ship, fail: { goto: code, max: 2, then: human } }
+    on:
+      fail: { goto: code, max: 2, then: human }
   ship:
     needs: [review]
     land: true
@@ -106,8 +106,8 @@ Campos de cada passo:
 - **Tipo do nó** (um só por passo): `agent`+`spec` (tarefa), `check`/`criterion` (decisão), `review`, `human`, `land`.
   Um passo de tarefa pode ter `check` próprio, como no `work task add`.
 - `needs`: ordem. Passos sem `needs` entre si e com `scope` que não se sobrepõe rodam em paralelo (regra atual).
-- `on`: destino por resultado. `pass`/`fail` levam a um passo ou a `{ goto, max, then }`. `then` ∈ `human` |
-  `defer` | `stop`.
+- `on.fail`: para onde ir se o passo falhar, `{ goto, max, then }`. `then` ∈ `human` | `defer` | `stop`. O caminho de
+  "passou" é implícito: é o `needs` dos passos seguintes. Sem `on.fail`, falhar chama o humano.
 - `reset: true` no `goto` devolve o worktree ao estado do início da execução; o padrão é manter o trabalho.
 
 ### 2. Critérios
@@ -151,7 +151,19 @@ para o fim, `land` inalcançável, fio de volta sem `max`, ciclo sem `then`, ou 
 
 ### 4. A tela
 
-Uma aba "Fábrica" com o grafo e o texto lado a lado.
+Uma aba "Fábrica" com o grafo e o texto lado a lado. **A tela é um editor, não só um visualizador** (pedido do dono em
+2026-12-17); a prévia interativa `2026-12-17-factory-graph-preview.html` mostra a interação:
+
+- Paleta de nós (botão direito no fundo, ou soltar um fio no vazio, que já cria o nó ligado) com busca.
+- Arrastar de um pino de saída (`done`/`pass`/`fail`) até outro nó cria o fio; o fio `fail` é único por nó, tracejado
+  e roteado por baixo do grafo, com `n/max` e teto editável no inspetor.
+- Mover nós, mover o fundo, zoom, "Alinhar" (camadas pela ordem dos `needs`), "Ajustar", apagar com Del, desfazer e
+  refazer.
+- Inspetor por nó e por fio; o YAML é regenerado a cada mudança; lista de problemas clicável (nó sem entrada,
+  inalcançável, ciclo em `needs`, volta sem teto, decisão sem critério, aterrissagem só por juiz, orçamento ausente).
+- Na versão real o texto também é editável e move o grafo (ida e volta, preservando comentários).
+
+Esboço estático:
 
 ```
 ┌ Fábrica: Feature com revisão ──────── 4/6 passos · 2 voltas · 38% do orçamento ┐

@@ -2,12 +2,12 @@ import Testing
 import Foundation
 @testable import CollieCore
 
-private func failure(_ body: () throws(FabEditError) -> FabDoc) -> FabEditError? {
-    do throws(FabEditError) {
+private func failure(_ body: () throws -> FabDoc) -> FabEditError? {
+    do {
         _ = try body()
         return nil
     } catch {
-        return error
+        return error as? FabEditError
     }
 }
 

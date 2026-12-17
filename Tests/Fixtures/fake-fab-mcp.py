@@ -46,7 +46,8 @@ for raw in sys.stdin:
     except ValueError:
         continue
     method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
-    log(method)
+    if method != "tools/call":
+        log(method)
     if method == "initialize":
         log("env FAB_SECRET=" + os.environ.get("FAB_SECRET", "") + " GH_TOKEN=" + os.environ.get("GH_TOKEN", ""))
         send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},

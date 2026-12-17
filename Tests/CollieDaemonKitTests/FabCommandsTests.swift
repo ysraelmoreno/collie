@@ -64,8 +64,10 @@ private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: Str
         let dir = try project(["um.yaml": flow("Um")])
         defer { try? FileManager.default.removeItem(at: dir) }
         try await withDaemon { d, p in
-            #expect(try await admin(d, p, "fab.get", ["id": .string("nao"), "cwd": .string(dir.path)]).error?.code == .notFound)
-            #expect(try await admin(d, p, "fab.get", ["id": .string("um")]).error?.code == .invalidArgs)
+            let r67 = try await admin(d, p, "fab.get", ["id": .string("nao"), "cwd": .string(dir.path)])
+            #expect(r67.error?.code == .notFound)
+            let r68 = try await admin(d, p, "fab.get", ["id": .string("um")])
+            #expect(r68.error?.code == .invalidArgs)
         }
     }
 
@@ -75,7 +77,8 @@ private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: Str
         try await withDaemon { d, p in
             let worker = try await spawn(d, p, cwd: dir, shepherd: false)
             for cmd in ["fab.list", "fab.get"] {
-                #expect(try await asTerminal(p, worker, cmd, ["id": .string("um")]).error?.code == .notShepherd, "\(cmd)")
+                let r78 = try await asTerminal(p, worker, cmd, ["id": .string("um")])
+                #expect(r78.error?.code == .notShepherd, "\(cmd)")
             }
         }
     }
@@ -87,8 +90,10 @@ private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: Str
             let shepherd = try await spawn(d, p, cwd: dir, shepherd: true)
             #expect(ids(try await asTerminal(p, shepherd, "fab.list")) == ["um"])
             #expect(ids(try await asTerminal(p, shepherd, "fab.list", ["cwd": .string(other.path)])) == ["um"])
-            #expect(try await asTerminal(p, shepherd, "fab.get", ["id": .string("fora"), "cwd": .string(other.path)]).error?.code == .notFound)
-            #expect(try await asTerminal(p, shepherd, "fab.get", ["id": .string("um"), "cwd": .string(other.path)]).ok)
+            let r90 = try await asTerminal(p, shepherd, "fab.get", ["id": .string("fora"), "cwd": .string(other.path)])
+            #expect(r90.error?.code == .notFound)
+            let r91 = try await asTerminal(p, shepherd, "fab.get", ["id": .string("um"), "cwd": .string(other.path)])
+            #expect(r91.ok)
         }
     }
 
@@ -113,18 +118,24 @@ private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: Str
             let shepherd = try await spawn(d, p, cwd: dir, shepherd: true)
             let args: [String: JSONValue] = ["id": .string("novo"), "text": .string(flow("Novo")), "cwd": .string(dir.path)]
             for cmd in ["fab.save", "fab.remove", "fab.check"] {
-                #expect(try await asTerminal(p, shepherd, cmd, args).error?.code == .unauthorized, "\(cmd)")
+                let r116 = try await asTerminal(p, shepherd, cmd, args)
+                #expect(r116.error?.code == .unauthorized, "\(cmd)")
             }
             #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])).isEmpty)
             let saved = try await admin(d, p, "fab.save", args)
             #expect(saved.ok && obj(saved)["id"] == .string("novo"), "\(saved)")
             #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])) == ["novo"])
-            #expect(try await admin(d, p, "fab.save", args).error?.code == .conflict)
-            #expect(try await admin(d, p, "fab.save", args.merging(["replace": .bool(true)]) { a, _ in a }).ok)
-            #expect(try await admin(d, p, "fab.remove", ["id": .string("novo"), "cwd": .string(dir.path)]).ok)
+            let r122 = try await admin(d, p, "fab.save", args)
+            #expect(r122.error?.code == .conflict)
+            let r123 = try await admin(d, p, "fab.save", args.merging(["replace": .bool(true)]) { a, _ in a })
+            #expect(r123.ok)
+            let r124 = try await admin(d, p, "fab.remove", ["id": .string("novo"), "cwd": .string(dir.path)])
+            #expect(r124.ok)
             #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])).isEmpty)
-            #expect(try await admin(d, p, "fab.remove", ["id": .string("novo"), "cwd": .string(dir.path)]).error?.code == .notFound)
-            #expect(try await admin(d, p, "fab.save", ["id": .string("../x"), "text": .string(flow("X")), "cwd": .string(dir.path)]).error?.code == .invalidArgs)
+            let r126 = try await admin(d, p, "fab.remove", ["id": .string("novo"), "cwd": .string(dir.path)])
+            #expect(r126.error?.code == .notFound)
+            let r127 = try await admin(d, p, "fab.save", ["id": .string("../x"), "text": .string(flow("X")), "cwd": .string(dir.path)])
+            #expect(r127.error?.code == .invalidArgs)
         }
     }
 
@@ -138,7 +149,8 @@ private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: Str
             #expect(ids(try await admin(d, p, "fab.list", ["cwd": .string(dir.path)])).isEmpty)
             let contents = try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent(".collie/factories").path)
             #expect(contents.isEmpty)
-            #expect(try await admin(d, p, "fab.check", ["text": .string("name: [")]).error?.code == .invalidArgs)
+            let r141 = try await admin(d, p, "fab.check", ["text": .string("name: [")])
+            #expect(r141.error?.code == .invalidArgs)
         }
     }
 }

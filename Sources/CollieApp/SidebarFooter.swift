@@ -53,8 +53,8 @@ enum NeedsYou {
     }
 }
 
-/// The sidebar's foot: disconnection warning (only while it lasts), "Precisa de você (n)" (only with n > 0),
-/// "Uso n%" and "Preferências ⌘,". Collapsed: icons with their numbers.
+/// The sidebar's foot: disconnection warning (only while it lasts), "Precisa de você" with its count (only with n > 0),
+/// "Uso" with n% and "Preferências ⌘,". Collapsed: icons with their numbers.
 struct SidebarFooter: View {
     let ctx: ShellContext
     let collapsed: Bool
@@ -64,24 +64,24 @@ struct SidebarFooter: View {
         let client = ctx.client
         let items = NeedsYou.items(accessCards: client.accessCards, leashRequests: client.leashRequests,
                                    appCards: client.appCards, terminals: client.terminals, bays: client.bays)
-        VStack(alignment: collapsed ? .center : .leading, spacing: 2) {
+        VStack(alignment: collapsed ? .center : .leading, spacing: CollieSpace.xxs) {
             if case .disconnected(let reason) = client.state { disconnected(reason) }
             if !items.isEmpty { needs(items) }
             usage
             preferences
         }
         .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
-        .padding(.top, 6)
-        .overlay(alignment: .top) { Rectangle().fill(Color.collieBorder).frame(height: 1) }
+        .padding(.top, CollieSpace.s)
+        .overlay(alignment: .top) { Rectangle().fill(CollieRole.border).frame(height: CollieStroke.hairline) }
     }
 
     private func disconnected(_ reason: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "bolt.horizontal.circle").font(.system(size: 12))
-            if !collapsed { Text(tr("Desconectado", "Disconnected")).font(.collieUI(12, .medium)).lineLimit(1) }
+        HStack(spacing: CollieSpace.s) {
+            Image(systemName: CollieTier.danger.symbol).collieText(.small).accessibilityHidden(true)
+            if !collapsed { Text(tr("Desconectado", "Disconnected")).collieText(.small).lineLimit(1) }
         }
-        .foregroundStyle(Color.collieDanger)
-        .padding(.horizontal, collapsed ? 0 : 8).padding(.vertical, 4)
+        .foregroundStyle(CollieTier.danger.color)
+        .padding(.horizontal, collapsed ? 0 : CollieSpace.m).padding(.vertical, CollieSpace.xs)
         .help(tr("Sem contato com o daemon: \(reason). Tentando de novo.", "No contact with the daemon: \(reason). Trying again."))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(tr("Desconectado: \(reason)", "Disconnected: \(reason)"))
@@ -89,12 +89,13 @@ struct SidebarFooter: View {
 
     private func needs(_ items: [NeedsYou.Item]) -> some View {
         row(help: tr("Pedidos esperando você", "Requests waiting for you"), action: { needsOpen.toggle() }) {
-            Circle().fill(Color.collieAttention).frame(width: 7, height: 7)
-            if collapsed {
-                Text(verbatim: "\(items.count)").font(.collieMono(11, .medium)).monospacedDigit()
-            } else {
-                Text(tr("Precisa de você (\(items.count))", "Needs you (\(items.count))")).font(.collieUI(12, .medium))
+            Image(systemName: CollieTier.attention.symbol).collieText(.small).foregroundStyle(CollieTier.attention.color)
+                .accessibilityHidden(true)
+            if !collapsed {
+                Text(tr("Precisa de você", "Needs you")).collieText(.small).foregroundStyle(CollieRole.text).lineLimit(1)
+                Spacer(minLength: 0)
             }
+            CollieChip("\(items.count)", tier: .attention, help: CollieNoun.request.number(items.count))
         }
         .accessibilityLabel(tr("Precisa de você: \(items.count)", "Needs you: \(items.count)"))
         .popover(isPresented: $needsOpen, arrowEdge: .trailing) {
@@ -105,11 +106,13 @@ struct SidebarFooter: View {
     private var usage: some View {
         let text = NeedsYou.topUsage(ctx.usage.reports).map { "\(Int($0.rounded()))%" }
         return row(help: tr("Uso dos agentes", "Agent usage"), action: { ctx.usageOpen.wrappedValue.toggle() }) {
-            Image(systemName: "gauge.with.dots.needle.33percent").font(.system(size: 12))
+            Image(systemName: "gauge.with.dots.needle.33percent").collieText(.small).accessibilityHidden(true)
             if collapsed {
-                if let text { Text(verbatim: text).font(.collieMono(10)).monospacedDigit() }
+                if let text { Text(verbatim: text).collieText(.micro).monospacedDigit() }
             } else {
-                Text(text.map { tr("Uso \($0)", "Usage \($0)") } ?? tr("Uso", "Usage")).font(.collieUI(12)).monospacedDigit()
+                Text(tr("Uso", "Usage")).collieText(.small).lineLimit(1)
+                Spacer(minLength: 0)
+                if let text { Text(verbatim: text).collieText(.mono).monospacedDigit() }
             }
         }
         .accessibilityValue(text ?? tr("sem dados", "no data"))
@@ -117,8 +120,8 @@ struct SidebarFooter: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(tr("Quanto da cota do plano os agentes já gastaram na janela atual; o número da lateral é o maior.",
                         "How much of the plan's quota the agents have spent in the current window; the sidebar shows the highest."))
-                    .font(.collieUI(11)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
-                    .padding([.horizontal, .top], 14)
+                    .collieText(.footnote).foregroundStyle(CollieRole.muted).fixedSize(horizontal: false, vertical: true)
+                    .padding([.horizontal, .top], CollieSpace.l)
                 UsagePopover(client: ctx.client, feed: ctx.usage)
             }
             .frame(width: 280)
@@ -127,11 +130,11 @@ struct SidebarFooter: View {
 
     private var preferences: some View {
         row(help: tr("Preferências (⌘,)", "Preferences (⌘,)"), action: ctx.openPreferences) {
-            Image(systemName: "gearshape").font(.system(size: 12))
+            Image(systemName: CollieIcon.settings.symbol).collieText(.small).accessibilityHidden(true)
             if !collapsed {
-                Text(tr("Preferências", "Preferences")).font(.collieUI(12))
+                Text(tr("Preferências", "Preferences")).collieText(.small).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(verbatim: "⌘,").font(.collieMono(11)).foregroundStyle(Color.collieMuted)
+                Text(verbatim: "⌘,").collieText(.caption).foregroundStyle(CollieRole.muted)
             }
         }
     }
@@ -139,13 +142,12 @@ struct SidebarFooter: View {
     /// One foot row: icon + words (collapsed: icon + number), the whole row clickable.
     private func row<L: View>(help: String, action: @escaping () -> Void, @ViewBuilder label: () -> L) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) { label() }
-                .foregroundStyle(Color.collieTextSecondary)
+            HStack(spacing: CollieSpace.s) { label() }
+                .foregroundStyle(CollieRole.textSecondary)
                 .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
-                .padding(.horizontal, collapsed ? 0 : 8).padding(.vertical, 4)
-                .contentShape(.rect)
+                .padding(.horizontal, collapsed ? 0 : CollieSpace.m).padding(.vertical, CollieSpace.xs)
         }
-        .buttonStyle(.plain)
+        .collieRowButton(padded: false)
         .help(help).accessibilityLabel(help)
     }
 }
@@ -158,30 +160,30 @@ private struct NeedsYouList: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: CollieSpace.l) {
                 ForEach(items) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    VStack(alignment: .leading, spacing: CollieSpace.s) {
+                        HStack(alignment: .firstTextBaseline, spacing: CollieSpace.s) {
                             Group {
                                 if let agent = item.agent { Text("\(Text(verbatim: agent).bold()) \(item.phrase)") }
                                 else { Text(verbatim: item.phrase) }
                             }
-                            .font(.collieUI(12)).foregroundStyle(Color.collieText).lineLimit(2)
-                            if let c = item.context { Text(c).font(.collieUI(11)).foregroundStyle(Color.collieMuted).lineLimit(1) }
-                            Spacer(minLength: 4)
+                            .collieText(.small).foregroundStyle(CollieRole.text).lineLimit(2)
+                            if let c = item.context { Text(c).collieText(.footnote).foregroundStyle(CollieRole.muted).lineLimit(1) }
+                            Spacer(minLength: CollieSpace.xs)
                             if let t = item.terminal {
                                 Button(tr("Ver no canvas", "Show on canvas")) { reveal(t) }
-                                    .buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small)
+                                    .buttonStyle(CollieButtonStyle(.quiet)).collieDensity(.compact)
                             }
                         }
                         row(item.request)
                             .frame(height: AccessStrip.height)
-                            .clipShape(.rect(cornerRadius: 8))
+                            .clipShape(.rect(cornerRadius: CollieRadius.row))
                             .id(item.id)
                     }
                 }
             }
-            .padding(12)
+            .padding(CollieSpace.l)
         }
         .frame(width: 420).frame(maxHeight: 520)
     }

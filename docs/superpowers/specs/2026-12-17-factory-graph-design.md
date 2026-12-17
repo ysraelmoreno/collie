@@ -340,6 +340,13 @@ Delegar é o núcleo do Collie, e na fábrica **quem fixa os limites é o usuár
 - **Nó `expand`:** lê `plan.json` (formato fixo: `[{ id, title, spec, scope, needs?, agent? }]`), **valida** e o motor
   cria um passo de tarefa por subtarefa, no mesmo herd da raia, respeitando `needs` entre elas e rodando em paralelo as
   independentes. Depois que todas passam, o fluxo segue para o passo seguinte do grafo.
+- **Curingas:** `from` (no `expand`) e `produces` (na tarefa) aceitam curinga (`*` e `?`, sem `**`), por exemplo
+  `plan-*.json`, para vários planejadores ou vários arquivos de plano. O motor lê todos os arquivos que combinam,
+  **dentro da pasta da tarefa**, em ordem alfabética, valida cada um e junta as subtarefas; os `id` precisam ser únicos
+  entre os arquivos (repetido = falha). Nenhum arquivo combinando = o `expand` falha e segue o `on.fail`. O caminho é
+  sempre relativo: começar com `/` ou conter `..` é erro de validação, e o curinga nunca sai da pasta da tarefa. A
+  validação avisa quando nenhuma ação anterior escreve um arquivo que combine com o `from`. O `max` de subtarefas vale
+  para o total, somando os arquivos.
 - **Invariantes (não são tetos de quantidade):** a subtarefa só pode ser tarefa (nunca `land`, `human` nem fio de volta),
   seu `scope` precisa caber no `scope` do passo, e seu agente precisa estar em `agents`. Fora do formato, o `expand`
   falha e segue o `on.fail`. `max` é um limite que **o usuário** escolhe (vazio = sem limite, com aviso na validação).

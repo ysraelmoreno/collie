@@ -389,7 +389,7 @@ struct LeashRequestRow: View {
 }
 
 /// An app card the terminal raised: a `confirm` call answers in the strip (**Permitir só esta vez** / **Permitir nesta sessão** / **Negar**);
-/// an approval shows what it would run first (**Ver e permitir…** opens the whole card).
+/// an approval shows what it would run first (**Revisar…** opens the whole card).
 struct AppRequestRow: View {
     let card: AppCard
     let client: DaemonClient
@@ -414,7 +414,7 @@ struct AppRequestRow: View {
                     .help(scope.line(app: card.name) ?? "")
                 }
             } else {
-                Button(tr("Ver e permitir…", "Review and allow…")) { details = true }.buttonStyle(CollieButtonStyle(.primary))
+                Button(tr("Revisar…", "Review…")) { details = true }.buttonStyle(CollieButtonStyle(.primary))
                     .popover(isPresented: $details, arrowEdge: .bottom) { AppCardView(card: card, client: client) }
             }
         }

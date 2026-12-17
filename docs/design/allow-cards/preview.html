@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Allow cards on the canvas — today vs proposal</title>
+<style>
+:root{--bg:#10142a;--panel:#161b36;--surf:#1c2243;--line:#2c3563;--ink:#e9ecf8;--mute:#8e96b8;--acc:#7ee8c1;--warn:#ffb86b;--bad:#ff7a8a;--ok:#7ee8c1;--blue:#8aa6ff}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,"Space Grotesk",system-ui,sans-serif}
+mono,.m{font-family:"DM Mono",ui-monospace,Menlo,monospace}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:15px;margin:0}header .sp{flex:1}
+.tabs{display:flex;gap:6px}.tabs button{background:transparent;color:var(--mute);border:1px solid var(--line);border-radius:8px;padding:5px 12px;font:inherit;cursor:pointer}
+.tabs button.on{background:var(--acc);color:#07241b;border-color:var(--acc);font-weight:700}
+main{position:relative;height:calc(100% - 49px);overflow:hidden;background:radial-gradient(#232a55 1px,transparent 1px) 0 0/22px 22px}
+.view{position:absolute;inset:0;display:none}.view.on{display:block}
+.term{position:absolute;width:430px;height:250px;background:#0b0e1f;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0008;overflow:hidden}
+.term .tb{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px}
+.term .tb b{font-weight:600}.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.term .tb .q{margin-left:auto;background:var(--warn);color:#2a1700;border-radius:99px;padding:0 8px;font-weight:700;font-size:11px}
+.term pre{margin:0;padding:10px 12px;font:12px/1.55 "DM Mono",ui-monospace,Menlo,monospace;color:#b9c0e0;white-space:pre-wrap}
+.term pre i{color:var(--mute);font-style:normal}.term pre u{color:var(--acc);text-decoration:none}.term pre s{color:var(--warn);text-decoration:none}
+.tag{position:absolute;font-size:11px;color:var(--mute);letter-spacing:.04em;text-transform:uppercase}
+/* TODAY */
+.old{position:absolute;width:380px;padding:12px;background:var(--surf);border:1px solid var(--warn);border-radius:10px;font-size:13px}
+.old .l{margin:3px 0;font-size:12px}.old .l.w{color:var(--bad);font-weight:600}
+.old h4{margin:0 0 6px;font-size:13px}.old .by{font-size:11px;color:var(--mute);margin-top:6px}
+.old .row{display:flex;justify-content:flex-end;gap:6px;margin-top:10px}
+.btn{white-space:nowrap;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:7px;padding:4px 10px;font:12px inherit;cursor:default}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#07241b;font-weight:700}.btn.d{color:var(--bad);border-color:#5a2a38}
+/* PROPOSAL */
+.card{position:absolute;width:400px;background:var(--surf);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px #000a;overflow:hidden}
+.card.risk-1{border-color:#3b4aa0}.card.risk-2{border-color:var(--warn)}.card.risk-3{border-color:var(--bad)}
+.card .hd{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#20285280;border-bottom:1px solid var(--line)}
+.ic{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:13px;background:#27315f}
+.card.risk-2 .ic{background:#4a3a1c}.card.risk-3 .ic{background:#4a2330}
+.hd .t{font-weight:700;flex:1}.chip{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;border:1px solid var(--line);color:var(--mute);border-radius:99px;padding:1px 8px}
+.chip.r2{color:var(--warn);border-color:#6b5222}.chip.r3{color:var(--bad);border-color:#6b2a37}
+.card .from{padding:6px 12px;font-size:11.5px;color:var(--mute);border-bottom:1px solid #232a52;display:flex;gap:6px;align-items:center}
+.from b{color:var(--ink);font-weight:600}.from .at{margin-left:auto}
+.warns{padding:8px 12px;background:#3a1a2466;border-bottom:1px solid #5a2a38}.warns div{color:#ffb3bd;font-weight:600;font-size:12px;margin:2px 0}
+.warns div:before{content:"▲ ";}
+.body{padding:10px 12px}.kv{display:grid;grid-template-columns:104px 1fr;gap:3px 10px;font-size:12px}.kv span:nth-child(odd){color:var(--mute)}
+.kv .m{font-size:11.5px;color:#cfd5f0;overflow-wrap:anywhere}
+.stat{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:12px}.sd{width:9px;height:9px;border-radius:50%}.sd.ok{background:var(--ok)}.sd.warn{background:var(--warn)}.sd.bad{background:var(--bad)}
+.prog{height:6px;background:#2a3262;border-radius:4px;overflow:hidden;margin:4px 0 2px}.prog i{display:block;height:100%;background:var(--blue)}
+.more{padding:0 12px 8px;color:var(--blue);font-size:11.5px}
+.ft{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;padding:9px 12px;border-top:1px solid #232a52;background:#181e3d}
+.ft .cd{flex:1 1 100%;font-size:11px;color:var(--mute);margin:0 0 2px}.ft .cd b{color:var(--warn)}
+kbd{font:10.5px "DM Mono",monospace;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--mute);margin-left:5px}
+.log{position:absolute;left:12px;right:12px;bottom:10px;font:11px "DM Mono",monospace;color:var(--mute)}
+.log s{text-decoration:none;color:var(--ok)}.log em{font-style:normal;color:var(--bad)}
+.note{position:absolute;max-width:330px;font-size:12px;color:var(--mute);border-left:2px solid var(--line);padding-left:10px}
+.note b{color:var(--ink)}
+.pin{position:absolute;width:20px;height:20px;border-radius:50%;background:var(--acc);color:#07241b;font-weight:800;font-size:11px;display:grid;place-items:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>Allow, permission and request cards</h1>
+  <span class="m" style="color:var(--mute);font-size:12px">canvas · terminal + card</span>
+  <span class="sp"></span>
+  <div class="tabs"><button class="on" data-v="today">Today</button><button data-v="prop">Proposal</button><button data-v="more">More cards</button></div>
+</header>
+<main>
+
+<!-- TODAY -->
+<section class="view on" id="today">
+  <div class="term" style="left:40px;top:60px"><div class="tb"><i class="dot"></i><b>Shepherd</b><span style="color:var(--mute)">claude · paddock feat-x</span></div>
+<pre><i>$</i> collie fab start feature
+<u>request sent</u>
+<i>waiting for the owner…</i>
+<i>(the card is in a strip at the top of the window,
+ not next to this terminal)</i></pre></div>
+  <div class="old" style="left:520px;top:60px">
+    <h4>Turn on the software factory?</h4>
+    <div class="l">Runs in paddock «feat-x» with Shepherd «lead».</div>
+    <div class="l">Worst case: 9 terminals at once.</div>
+    <div class="l w">⚠ running without a daily cap (budget.daily)</div>
+    <div class="l w">⚠ intake: no accept.authors</div>
+    <div class="l w">⚠ command «sh» «fake/tasks.sh» list</div>
+    <div class="by">Requested by <i>lead</i></div>
+    <div class="row"><span class="btn">Deny</span><span class="btn p">Allow</span></div>
+  </div>
+  <div class="old" style="left:520px;top:350px;border-color:var(--line)">
+    <h4>Answer in place of the server?</h4>
+    <div class="l"><span style="color:var(--mute)">Terminal</span> &nbsp; api-tests</div>
+    <div class="l"><span style="color:var(--mute)">Request</span> &nbsp; <span class="m">GET /v1/items</span></div>
+    <div class="l"><span style="color:var(--mute)">Scope</span> &nbsp; every captured emulator</div>
+    <div class="row"><span class="btn">Deny</span><span class="btn">Allow this session</span><span class="btn p">Allow</span></div>
+  </div>
+  <div class="note" style="left:40px;top:340px"><b>What hurts today</b><br>
+  • Each kind of card is drawn by hand with its own layout and its own set of buttons.<br>
+  • The card is far from the terminal that asked.<br>
+  • Red warnings are plain text lines among normal ones.<br>
+  • Nothing says how long it waits, what a missing answer means, or what happened afterwards.<br>
+  • It does not look like the cards agents generate, so the app has two visual languages for "a card".</div>
+</section>
+
+<!-- PROPOSAL -->
+<section class="view" id="prop">
+  <div class="term" style="left:40px;top:60px"><div class="tb"><i class="dot"></i><b>Shepherd</b><span style="color:var(--mute)">claude · paddock feat-x</span><span class="q">1</span></div>
+<pre><i>$</i> collie fab start feature
+<u>request created</u> <i>· waiting for the owner</i>
+<s>⏸ blocked on: Allow · software factory</s>
+<i>the card is anchored to this terminal →</i>
+
+<i>12:04</i> <u>allowed</u> <i>by owner · 21 s</i>   <i>(after the answer)</i></pre>
+    <div class="log">12:01 <s>allowed</s> land via PR<br>12:03 <em>denied</em> network rule</div></div>
+
+  <div class="card risk-2" style="left:500px;top:48px">
+    <div class="hd"><span class="ic">⚙</span><span class="t">Turn on the software factory</span><span class="chip r2">needs care</span></div>
+    <div class="from">asked by <b>Shepherd «lead»</b> · terminal <b>feat-x</b><span class="at">12:04</span></div>
+    <div class="warns"><div>No daily cap: it pulls items until you stop it</div><div>intake: no accept.authors, anyone who writes feeds it</div></div>
+    <div class="body">
+      <div class="kv"><span>Runs in</span><span class="m">paddock feat-x · Shepherd lead</span>
+        <span>Worst case</span><span>9 terminals at the same time</span>
+        <span>Source</span><span class="m">sh fake/tasks.sh list</span>
+        <span>Land</span><span>merge into feat-x</span></div>
+      <div class="stat"><i class="sd warn"></i>3 lanes without a team</div>
+      <div class="prog"><i style="width:56%"></i></div><div style="font-size:11px;color:var(--mute)">5 of 9 reserved terminals are not limited by the flow</div>
+    </div>
+    <div class="more">▸ Show the full manifest (sha256 7c1e…)</div>
+    <div class="ft"><span class="cd">no answer in <b>9:41</b> counts as Deny</span><span class="btn d">Deny<kbd>esc</kbd></span><span class="btn p">Allow<kbd>⌘↩</kbd></span></div>
+  </div>
+
+  <div class="note" style="left:40px;top:340px"><b>What changes</b><br>
+  <b>1.</b> One anatomy for every card: header (what, risk), origin line (who, from where), warnings pinned on top, body, footer.<br>
+  <b>2.</b> The body is built from the same closed node set as agent cards (text, key/value, status, list, progress). One renderer, one look.<br>
+  <b>3.</b> The card floats next to the terminal that asked; the terminal shows a queue badge and a "blocked on" line.<br>
+  <b>4.</b> Risk is visible: border, icon and chip change by tier; red warnings are never truncated.<br>
+  <b>5.</b> The footer always says what silence means, with a countdown and keyboard keys.<br>
+  <b>6.</b> After the answer the card folds into one log line (audit), instead of vanishing.</div>
+</section>
+
+<!-- MORE CARDS -->
+<section class="view" id="more">
+  <div class="card risk-3" style="left:30px;top:30px">
+    <div class="hd"><span class="ic">⤴</span><span class="t">Open a pull request</span><span class="chip r3">leaves this machine</span></div>
+    <div class="from">asked by <b>factory · step ship</b> · item <b>T-17</b><span class="at">12:11</span></div>
+    <div class="warns"><div>Pushes branch collie/bay/t-17 to remote origin</div></div>
+    <div class="body"><div class="kv"><span>Remote</span><span class="m">origin (github.com/owner/repo)</span><span>Base</span><span class="m">main</span><span>Checks</span><span>precheck green · judge passed</span></div></div>
+    <div class="ft"><span class="cd">no answer in <b>4:58</b> counts as Deny</span><span class="btn d">Deny<kbd>esc</kbd></span><span class="btn p">Open PR<kbd>⌘↩</kbd></span></div>
+  </div>
+
+  <div class="card risk-1" style="left:470px;top:30px">
+    <div class="hd"><span class="ic">⇄</span><span class="t">Answer in place of the server</span><span class="chip">session rule</span></div>
+    <div class="from">asked by <b>api-tests</b> · terminal <b>api-tests</b><span class="at">12:09</span></div>
+    <div class="body"><div class="kv"><span>Request</span><span class="m">GET /v1/items</span><span>Response</span><span class="m">200 {"items":[…]}</span><span>Scope</span><span>every captured emulator</span></div></div>
+    <div class="ft"><span class="cd">silence = Deny, the rule never turns on</span><span class="btn d">Deny</span><span class="btn">Allow this session</span><span class="btn p">Allow</span></div>
+  </div>
+
+  <div class="card risk-2" style="left:30px;top:330px">
+    <div class="hd"><span class="ic">↻</span><span class="t">Start a loop</span><span class="chip r2">runs unattended</span></div>
+    <div class="from">asked by <b>Shepherd «lead»</b><span class="at">12:12</span></div>
+    <div class="warns"><div>No attempt limit: --max not set</div></div>
+    <div class="body"><div class="kv"><span>Tasks</span><span>4 · each with its own check</span><span>Gate</span><span class="m">scripts/ci/lint.sh</span></div>
+      <div class="stat"><i class="sd ok"></i>every check fails before its task</div></div>
+    <div class="ft"><span class="cd">no answer in <b>9:12</b> counts as Deny</span><span class="btn d">Deny</span><span class="btn">Always in this paddock</span><span class="btn p">Allow</span></div>
+  </div>
+
+  <div class="card risk-1" style="left:470px;top:330px">
+    <div class="hd"><span class="ic">▣</span><span class="t">Approve app «preview»</span><span class="chip">manifest pinned</span></div>
+    <div class="from">asked by <b>Shepherd «lead»</b> · paddock <b>feat-x</b><span class="at">12:13</span></div>
+    <div class="body"><div class="kv"><span>Will run</span><span class="m">npm run dev</span><span>Folder</span><span class="m">web/</span><span>Events</span><span class="m">ready, error</span></div>
+      <div class="stat"><i class="sd warn"></i>approving pins this manifest; a change asks again</div></div>
+    <div class="ft"><span class="cd">an agent never approves</span><span class="btn d">Deny</span><span class="btn p">Approve</span></div>
+  </div>
+</section>
+</main>
+<script>
+document.querySelectorAll('.tabs button').forEach(function(b){b.onclick=function(){
+  document.querySelectorAll('.tabs button').forEach(function(x){x.classList.toggle('on',x===b)});
+  document.querySelectorAll('.view').forEach(function(v){v.classList.toggle('on',v.id===(b.dataset.v==='today'?'today':b.dataset.v==='prop'?'prop':'more'))});
+}});
+if(location.hash){var t=document.querySelector('.tabs button[data-v="'+location.hash.slice(1)+'"]');if(t)t.click()}
+</script>
+</body>
+</html>

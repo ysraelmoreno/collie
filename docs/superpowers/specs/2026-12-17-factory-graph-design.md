@@ -190,16 +190,20 @@ Esboço estático:
 
 ### 6. Raias e fábrica ligada (decisão do dono, 2026-12-17)
 
-O dono quer **raias** conectadas (ex.: ler tarefas do board → desenvolvimento → QA) e uma fábrica que **fica ligada**,
-puxando itens do board sozinha. Isso muda o modelo: a unidade deixa de ser "uma execução" e passa a ser **o item**.
+O dono quer **raias** conectadas (ex.: ler tarefas de um sistema de tarefas → desenvolvimento → QA) e uma fábrica que
+**fica ligada**, puxando itens sozinha. Isso muda o modelo: a unidade deixa de ser "uma execução" e passa a ser **o item**.
+
+**A fábrica é uma funcionalidade entregue aos usuários do Collie** (2026-12-17), não um fluxo interno do projeto. Nada
+nela depende de peças que o produto não entrega: o Quadro de exemplo do repositório **não** é parte do contrato, e a
+fonte é um **ingest genérico** (seção 7).
 
 - **Nome:** na tela e no YAML, **raia** (`lanes:`). "Faixa" continua sendo o worktree temporário do laço em paralelo;
   os dois são coisas diferentes e a documentação diz isso.
 - **Raia:** um nome, um **herd dono** (o time que a roda), um **`wip`** (itens ao mesmo tempo) e os passos dentro dela.
   Na tela é uma banda; arrastar um nó para dentro muda a raia dele. Um fio que atravessa raias move o item para a fila
   da raia seguinte; um fio `fail` pode devolvê-lo a uma raia anterior (QA → desenvolvimento), com o mesmo teto de voltas.
-- **Nó `source`:** lê itens de um board (Quadro, issues do GitHub ou lista) e entrega um por vez. A presença de uma
-  fonte torna a fábrica **contínua** (`mode: continuous`).
+- **Nó `source`:** lê itens de um sistema de tarefas, por um provedor (seção 7), e entrega um por vez. A presença de
+  uma fonte torna a fábrica **contínua** (`mode: continuous`).
 - **Item:** tem o próprio worktree e branch, o próprio orçamento por item (`attempts`, `tokens`, `minutes`) e o estado
   "em que raia e em que passo está". Nada se mistura entre itens.
 - **Orquestrador de longa duração:** vive entre execuções, persiste filas e estado (retoma após reinício do daemon), e
@@ -211,27 +215,103 @@ puxando itens do board sozinha. Isso muda o modelo: a unidade deixa de ser "uma 
 - **Só o dono liga e desliga.** O cartão de Allow diz em destaque "fica ligada e puxa itens sozinha" e mostra fonte,
   raias, `wip`, voltas e o teto diário. Botão "Desligar" sempre visível; desligar encerra os itens em andamento com
   segurança (nada é descartado sem aviso).
-- **O texto do board é dado:** título e descrição do item entram nos agentes dentro de uma moldura que os marca como
-  conteúdo, nunca como instrução. Quem escreve no board não ganha controle da fábrica.
-- Itens duplicados, edições do item durante a execução e item apagado do board são tratados no orquestrador (o item em
-  andamento segue a versão lida ao entrar).
+- **O texto do item é dado:** título e descrição entram nos agentes como **arquivo** (`item.md`) numa moldura que os
+  marca como conteúdo, nunca como instrução. Quem escreve na fonte não ganha controle da fábrica.
+- Itens duplicados, edições do item durante a execução e item apagado na fonte são tratados no orquestrador (o item em
+  andamento segue a versão lida ao entrar; `on-edit: ignore | note | restart`, padrão `note`).
 
 ```yaml
 mode: continuous
 budget: { attempts: 4, tokens: 3M, minutes: 180, daily: 40M }
 lanes:
-  intake: { herd: triage,       wip: 1, steps: [board] }
-  dev:    { herd: backend-team, wip: 3, steps: [plan, code, front, decide] }
-  qa:     { herd: qa-team,      wip: 1, steps: [review, ship] }
+  intake: { herd: triage,       wip: 1, steps: [intake], status: { enter: claimed } }
+  dev:    { herd: backend-team, wip: 3, steps: [plan, build, decide],
+            status: { enter: in-progress, done: in-review, fail: rework } }
+  qa:     { herd: qa-team,      wip: 1, steps: [review, ship], status: { enter: in-review, done: done, fail: rework } }
 steps:
-  board:  { source: { board: quadro, column: "Pronto para dev" } }
-  plan:   { needs: [board], agent: shepherd, spec: docs/plan.md }
+  intake: { source: { provider: github, query: "label:ready-for-dev", accept: { authors: [maintainer-a, maintainer-b] } } }
+  plan:   { needs: [intake], agent: shepherd, spec: docs/plan-prompt.md, produces: plan.json,
+            delegate: { workers: 3, agents: [sonnet] } }
+  build:  { needs: [plan], expand: { from: plan.json, agent: backend, max: 6 },
+            delegate: { workers: 2, agents: [sonnet, haiku] } }
   review: { needs: [decide], review: { persona: security, rounds: 3, until: no-major },
-            on: { fail: { goto: code, max: 2, then: human } } }
+            on: { fail: { goto: build, max: 2, then: human } } }
 ```
 
-Fatias novas (depois de F3): **F6** raias como agrupamento visual e atribuição de herd (execução ainda única);
-**F7** fonte de board, itens, filas e `wip`, com o orquestrador persistente; **F8** teto diário, pausa e desligar.
+### 7. Ingestão genérica de tarefas (a fonte e o retorno de status)
+
+A fonte é um **contrato**, não uma integração fixa. Um provedor implementa quatro operações:
+
+| Operação | O que faz |
+|---|---|
+| `list(query)` | devolve itens novos ou atualizados que casam com o filtro |
+| `claim(item)` | reivindica o item (evita rodar duas vezes) |
+| `report(item, evento)` | comunica o andamento (status, comentário, evidência) |
+| `close(item, resultado)` | encerra o item na origem |
+
+**Item normalizado** (versionado): `id` (do provedor), `title`, `body`, `labels[]`, `url`, `author`, `version`,
+`fields{}`. O motor só conhece esse formato; nunca o do sistema de origem.
+
+**Provedores previstos:**
+
+- `github`: issues e Projects, por `gh` ou token; é o primeiro a ser entregue.
+- `command`: o usuário informa comandos (`list`, `claim`, `report`, `close`) que falam JSON; serve **qualquer**
+  sistema que tenha um CLI ou script. É a porta universal e a base para os demais.
+- `mcp`: usa as ferramentas de um servidor MCP configurado (Linear, Jira, Notion…), com mapeamento declarado.
+- `folder`: arquivos `.md` numa pasta do repo, para quem não tem sistema nenhum.
+- O Quadro do repositório pode ser um exemplo de `command`; não é dependência.
+
+Um provedor pode ser **só de leitura** (sem `report`/`close`): nesse caso o motor guarda o próprio estado e o painel
+mostra o andamento, sem escrever na origem.
+
+**Status comunicado pelo motor, não pelo agente.** O motor emite eventos neutros: `claimed`, `entered(raia)`,
+`step.passed`, `step.failed`, `lane.passed`, `lane.failed`, `blocked`, `done`, `failed`. Cada raia traduz isso em
+palavras do sistema de origem com `status: { enter, done, fail }` (um rótulo no GitHub, uma coluna, um campo), e o
+provedor aplica. "Resolvido" só existe quando o check ou o juiz do grafo passou; o agente dizer "terminei" não vale.
+O agente tem um canal restrito ao próprio item, `collie item note | block | ask`: deixa comentário, manda o item ao
+humano ou pergunta; nenhum deles encerra o item nem dispensa um check.
+
+**Segurança da ingestão (genérica, vale para todo provedor):**
+
+- `accept` é avaliado **pelo motor** sobre o item normalizado (`authors`, `labels`): quem não está na lista é ignorado.
+  Um provedor que não informa o autor exige `accept: { unverified: true }`, que aparece em vermelho no cartão de Allow.
+- Tamanho máximo do corpo e dos campos; dados do provedor nunca viram instrução.
+- Os comandos do provedor `command` rodam no sandbox e são listados no cartão de Allow.
+- Credenciais ficam nas configurações do Collie, nunca no YAML.
+
+### 8. Delegação (o limite é do usuário)
+
+Delegar é o núcleo do Collie, e na fábrica **quem fixa os limites é o usuário**, no editor; o Collie não impõe teto.
+
+- **Por passo:** `delegate: { workers: N | unlimited, agents: [...] }` no inspetor de uma tarefa ou de um `expand`.
+  Vazio = o agente não delega. `agents` restringe presets/modelos que os workers podem usar (vazio = quaisquer).
+- **Terminais:** por padrão, efêmeros por passo (agente novo do herd da raia, descartado no fim, como o laço faz hoje);
+  um herd com Pastor fixo por raia também é possível, e a delegação passa por ele.
+- **O que o Collie garante mesmo sem teto de quantidade:** os workers ficam dentro do `scope` do passo, só usam os
+  `agents` permitidos, rodam no sandbox, e o gasto deles conta no orçamento do item e no teto diário.
+- **Visibilidade, não trava:** o cartão de Allow mostra a conta do pior caso (soma, por raia, de
+  `wip × (1 + workers)`, e o máximo de subtarefas do `expand`) e marca em vermelho "sem teto" quando há `unlimited`.
+- Um `max-terminals` global é **opcional**, escolhido pelo usuário (recomendado quando a máquina é a única fonte de
+  capacidade, para não repetir a carga de várias compilações frias ao mesmo tempo).
+- Esta delegação é a da fábrica, concedida pelo Allow do dono ao ligar; ela não passa pelos limites fixos de
+  `summon --shepherd` (profundidade 2, 6 terminais), que continuam valendo para o uso manual.
+
+### 9. Planejamento dinâmico (`expand`)
+
+- **Plano como artefato por item:** um passo `produces: plan.json` lê `item.md` e escreve o plano dentro do worktree do
+  item; os passos seguintes o leem. A spec do passo é o **modelo do prompt do planejador**, não o plano.
+- **Nó `expand`:** lê `plan.json` (formato fixo: `[{ id, title, spec, scope, needs?, agent? }]`), **valida** e o motor
+  cria um passo de tarefa por subtarefa, no mesmo herd da raia, respeitando `needs` entre elas e rodando em paralelo as
+  independentes. Depois que todas passam, o fluxo segue para o passo seguinte do grafo.
+- **Invariantes (não são tetos de quantidade):** a subtarefa só pode ser tarefa (nunca `land`, `human` nem fio de volta),
+  seu `scope` precisa caber no `scope` do passo, e seu agente precisa estar em `agents`. Fora do formato, o `expand`
+  falha e segue o `on.fail`. `max` é um limite que **o usuário** escolhe (vazio = sem limite, com aviso na validação).
+- Voltar a um `expand` (por exemplo, falha na revisão) refaz o plano ou reaproveita o anterior, conforme `reset`.
+
+Fatias novas (depois de F3): **F6** raias como agrupamento visual e herd dono (execução ainda única); **F7** contrato de
+ingestão com os provedores `command` e `github`, itens, filas, `wip` e eventos de status, sobre o orquestrador
+persistente; **F8** teto diário, pausa e desligar; **F9** delegação configurável por passo e `expand`; **F10** provedores
+`mcp` e `folder`.
 
 ## Decisões minhas (o dono pode mudar)
 

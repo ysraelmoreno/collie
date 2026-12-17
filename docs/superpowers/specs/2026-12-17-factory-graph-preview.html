@@ -27,7 +27,7 @@ text.lb{fill:#a79af0;font-size:11px;paint-order:stroke;stroke:var(--bg);stroke-w
 .node{position:absolute;width:196px;background:var(--node);border:1.5px solid var(--line);border-radius:9px;cursor:default;box-shadow:0 6px 16px #0006;z-index:3}
 .node.sel{outline:2px solid var(--acc)}.node.running{border-color:var(--run);box-shadow:0 0 0 3px #ffb86b22}.node.passed{border-color:var(--ok)}.node.failed{border-color:var(--bad)}.node.err{border-color:var(--bad)}.node.warn{border-color:#a98138}
 .hd{padding:6px 10px;border-radius:7px 7px 0 0;display:flex;justify-content:space-between;align-items:center;font-weight:700;cursor:grab}
-.k-task .hd{background:#1d2a44}.k-decide .hd,.k-review .hd{background:#2a2140}.k-human .hd{background:#173a37}.k-land .hd{background:#3a2a17}.k-source .hd{background:#1f3a2a}
+.k-task .hd{background:#1d2a44}.k-expand .hd{background:#1d3444}.k-decide .hd,.k-review .hd{background:#2a2140}.k-human .hd{background:#173a37}.k-land .hd{background:#3a2a17}.k-source .hd{background:#1f3a2a}
 .hd small{font-weight:500;color:var(--mute);font-size:10.5px;letter-spacing:.05em;text-transform:uppercase}
 .bd{padding:6px 10px;font-size:11.5px;color:var(--mute);min-height:20px}.bd div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bd b{color:#aab2c8;font-weight:600}
 .tags{padding:0 10px 6px;display:flex;gap:4px;flex-wrap:wrap}.tag{font-size:10px;padding:1px 6px;border-radius:5px;background:#232838;color:var(--mute)}.tag.j{background:#2a2140;color:var(--judge)}.tag.w{background:#3a2020;color:var(--bad)}.tag.c{background:#1c2c3f;color:var(--acc)}.tag.y{background:#3a2e17;color:var(--run)}
@@ -58,7 +58,7 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
   <button class="g" id="bUndo">Desfazer</button><button class="g" id="bRedo">Refazer</button><button class="g" id="bLay">Alinhar</button><button class="g" id="bFit">Ajustar</button><button class="g" id="bLane">+ Raia</button><button class="g" id="bAdd">+ Novo nó</button><button class="g" id="bRs" disabled>Desligar</button><button id="bGo">Ligar fábrica…</button>
 </header>
 <main>
-  <div id="cv"><div id="w"><svg id="sv"></svg></div><div id="pal"><input id="pq" placeholder="Buscar nó… (tarefa, decisão, fonte)"><div id="pl"></div></div></div>
+  <div id="cv"><div id="w"><svg id="sv"></svg></div><div id="pal"><input id="pq" placeholder="Buscar nó… (tarefa, expandir, decisão)"><div id="pl"></div></div></div>
   <aside><h2>Inspetor</h2><div id="insp"></div><h2>Problemas</h2><div id="pb"></div><h2>factory.yaml (gerado)</h2><pre id="y"></pre></aside>
 </main>
 <div class="hint"><span>arraste de um pino para outro nó</span><span>solte no vazio: cria nó ligado</span><span>botão direito: novo nó</span><span>arraste o nó para outra raia</span><span>Del apaga · ⌘Z desfaz</span><span>roda: zoom · fundo: mover</span></div>
@@ -66,16 +66,17 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
 
 <script id="core">
 const KINDS={
- source:{label:"Fonte (board)",desc:"Lê itens de um board e entrega um por vez",out:["done"],props:[["board","Board"],["column","Coluna"]]},
- task:{label:"Tarefa",desc:"Um agente trabalha, com check opcional",out:["done"],props:[["agent","Agente"],["spec","Spec (arquivo)"],["scope","Escopo (globs)"],["check","Check (comando)"]]},
+ source:{label:"Fonte (ingest)",desc:"Lê itens de qualquer sistema de tarefas e entrega um por vez",out:["done"],props:[["provider","Provedor (github, command, mcp, folder)"],["query","Filtro do provedor"],["authors","Autores aceitos (vírgula)"]]},
+ task:{label:"Tarefa",desc:"Um agente trabalha, com check opcional; pode delegar",out:["done"],props:[["agent","Agente"],["spec","Spec (arquivo)"],["scope","Escopo (globs)"],["check","Check (comando)"],["produces","Produz (arquivo)"],["delegate","Delegação: workers (vazio = nenhum, * = sem limite)"],["agents","Agentes dos workers (vírgula)"]]},
+ expand:{label:"Expandir",desc:"O planejador gera subtarefas; o motor cria um passo para cada",out:["done"],props:[["from","Plano (arquivo JSON)"],["agent","Agente das subtarefas"],["max","Máx. subtarefas (vazio = sem limite)"],["delegate","Workers por subtarefa (vazio = nenhum, * = sem limite)"],["agents","Agentes dos workers (vírgula)"]]},
  decide:{label:"Decisão",desc:"Check e/ou critério em linguagem natural",out:["pass","fail"],props:[["check","Check (comando)"],["criterion","Critério (linguagem natural)"]]},
  review:{label:"Revisão",desc:"Juiz independente em rodadas",out:["pass","fail"],props:[["persona","Persona"],["rounds","Rodadas"]]},
  human:{label:"Aprovação humana",desc:"Espera o Allow do dono",out:["approved","rejected"],props:[]},
  land:{label:"Aterrissagem",desc:"Entrega na base (factory.land)",out:[],props:[]}
 };
 const FWD={done:1,pass:1,approved:1};
-const BASE={source:"intake",task:"step",decide:"decide",review:"review",human:"approve",land:"ship"};
-const DEF={source:()=>({board:"quadro",column:"Pronto para dev"}),task:()=>({agent:"",spec:"",scope:"",check:""}),decide:()=>({check:"",criterion:""}),review:()=>({persona:"security",rounds:3}),human:()=>({}),land:()=>({})};
+const BASE={source:"intake",task:"step",expand:"expand",decide:"decide",review:"review",human:"approve",land:"ship"};
+const DEF={source:()=>({provider:"github",query:"",authors:""}),task:()=>({agent:"",spec:"",scope:"",check:"",produces:"",delegate:"",agents:""}),expand:()=>({from:"plan.json",agent:"",max:"",delegate:"",agents:""}),decide:()=>({check:"",criterion:""}),review:()=>({persona:"security",rounds:3}),human:()=>({}),land:()=>({})};
 function clone(o){return JSON.parse(JSON.stringify(o))}
 function fwdEdges(G){return G.edges.filter(e=>FWD[e.port])}
 function continuous(G){return Object.values(G.nodes).some(n=>n.kind=="source")}
@@ -90,7 +91,9 @@ function connect(G,from,port,to){
 function laneAt(G,y){const l=Object.values(G.lanes).find(l=>y>=l.y&&y<l.y+l.h);return l?l.id:""}
 function addNode(G,kind,x,y){const id=uid(G,kind);G.nodes[id]={id,kind,x:Math.round(x),y:Math.round(y),lane:laneAt(G,y+40),p:DEF[kind]()};return id}
 function removeNode(G,id){delete G.nodes[id];G.edges=G.edges.filter(e=>e.from!=id&&e.to!=id)}
-function addLane(G){let i=1;while(G.lanes["lane"+i])i++;const id="lane"+i,ls=Object.values(G.lanes),y=ls.length?Math.max(...ls.map(l=>l.y+l.h))+14:20;G.lanes[id]={id,herd:"",wip:1,y,h:220};return id}
+function addLane(G){let i=1;while(G.lanes["lane"+i])i++;const id="lane"+i,ls=Object.values(G.lanes),y=ls.length?Math.max(...ls.map(l=>l.y+l.h))+14:20;G.lanes[id]={id,herd:"",wip:1,enter:"",done:"",fail:"",y,h:220};return id}
+function workers(v){const s=String(v===undefined?"":v).trim();return s==""?0:s=="*"?Infinity:Number(s)}
+function maxTerminals(G){let t=0;Object.values(G.lanes).forEach(l=>{let m=0;Object.values(G.nodes).filter(n=>n.lane==l.id).forEach(n=>{if(n.kind=="task")m=Math.max(m,workers(n.p.delegate));if(n.kind=="expand"){const c=String(n.p.max||"").trim()==""?Infinity:Number(n.p.max);m=Math.max(m,c*(1+workers(n.p.delegate)))}});t+=l.wip*(1+m)});return t}
 function removeLane(G,id){delete G.lanes[id];Object.values(G.nodes).forEach(n=>{if(n.lane==id)n.lane=""})}
 function moveLane(G,id,dir){const k=Object.keys(G.lanes),i=k.indexOf(id),j=i+dir;if(j<0||j>=k.length)return;[k[i],k[j]]=[k[j],k[i]];const L={};k.forEach(x=>L[x]=G.lanes[x]);G.lanes=L;layout(G)}
 function genYaml(G){
@@ -98,14 +101,16 @@ function genYaml(G){
  const L=["name: "+yamlStr(G.name)];if(cont)L.push("mode: continuous");
  L.push("budget: { attempts: "+b.attempts+", tokens: "+b.tokens+", minutes: "+b.minutes+(cont?", daily: "+(b.daily||"?"):"")+" }");
  const lids=Object.keys(G.lanes);
- if(lids.length){L.push("lanes:");lids.forEach(l=>{const o=G.lanes[l],st=Object.values(G.nodes).filter(n=>n.lane==l).sort((a,c)=>a.x-c.x||a.y-c.y).map(n=>n.id);L.push("  "+l+": { herd: "+yamlStr(o.herd||"")+", wip: "+o.wip+", steps: ["+st.join(", ")+"] }")})}
+ if(lids.length){L.push("lanes:");lids.forEach(l=>{const o=G.lanes[l],st=Object.values(G.nodes).filter(n=>n.lane==l).sort((a,c)=>a.x-c.x||a.y-c.y).map(n=>n.id),sx=["enter","done","fail"].filter(k=>o[k]).map(k=>k+": "+yamlStr(o[k]));L.push("  "+l+": { herd: "+yamlStr(o.herd||"")+", wip: "+o.wip+", steps: ["+st.join(", ")+"]"+(sx.length?", status: { "+sx.join(", ")+" }":"")+" }")})}
  L.push("steps:");
  Object.values(G.nodes).sort((a,c)=>a.x-c.x||a.y-c.y).forEach(n=>{const p=n.p,id=n.id,ne=fwdEdges(G).filter(e=>e.to==id).map(e=>e.from);
   L.push("  "+id+":");
   if(ne.length)L.push("    needs: ["+ne.join(", ")+"]");
   const add=(k,v)=>{if(v!==undefined&&String(v)!=="")L.push("    "+k+": "+yamlStr(String(v)))};
-  if(n.kind=="source")L.push("    source: { board: "+yamlStr(p.board||"")+", column: "+yamlStr(p.column||"")+" }");
-  if(n.kind=="task"){add("agent",p.agent);add("spec",p.spec);add("scope",p.scope);add("check",p.check)}
+  const dlg=()=>{if(String(p.delegate===undefined?"":p.delegate).trim()!=="")L.push("    delegate: { workers: "+(String(p.delegate).trim()=="*"?"unlimited":p.delegate)+(p.agents?", agents: ["+p.agents.split(",").map(s=>s.trim()).filter(Boolean).join(", ")+"]":"")+" }")};
+  if(n.kind=="source"){const a=(p.authors||"").split(",").map(s=>s.trim()).filter(Boolean);L.push("    source: { provider: "+yamlStr(p.provider||"")+", query: "+yamlStr(p.query||"")+", accept: { authors: ["+a.join(", ")+"] } }")}
+  if(n.kind=="task"){add("agent",p.agent);add("spec",p.spec);add("scope",p.scope);add("check",p.check);add("produces",p.produces);dlg()}
+  if(n.kind=="expand"){L.push("    expand: { from: "+yamlStr(p.from||"")+", agent: "+yamlStr(p.agent||"")+", max: "+(String(p.max||"").trim()?p.max:"unlimited")+" }");dlg()}
   if(n.kind=="decide"){add("check",p.check);add("criterion",p.criterion)}
   if(n.kind=="review")L.push("    review: { persona: "+yamlStr(p.persona||"")+", rounds: "+(p.rounds||3)+", until: no-major }");
   if(n.kind=="human")L.push("    human: allow");
@@ -128,7 +133,12 @@ function validate(G){
   if(!r.has(id))add(id,"error",id+": inalcançável");
   if(n.kind!="task"&&n.kind!="source"&&!F.some(e=>e.to==id))add(id,"error",id+": sem entrada (nada o liga)");
   if(n.kind=="source"&&F.some(e=>e.to==id))add(id,"error",id+": a fonte não recebe fios");
-  if(n.kind=="source"&&!p.board)add(id,"error",id+": sem board");
+  if(n.kind=="source"&&!p.provider)add(id,"error",id+": sem provedor");
+  if(n.kind=="source"&&!(p.authors||"").trim())add(id,"warn",id+": sem autores aceitos (qualquer um que escreva na fonte alimenta a fábrica)");
+  if(n.kind=="expand"&&!p.from)add(id,"error",id+": sem arquivo de plano");
+  if((n.kind=="task"||n.kind=="expand")&&Number.isNaN(workers(p.delegate)))add(id,"error",id+": delegação inválida (número, vazio ou *)");
+  if((n.kind=="task"||n.kind=="expand")&&workers(p.delegate)==Infinity)add(id,"warn",id+": delegação sem limite");
+  if(n.kind=="expand"&&!(String(p.max||"").trim()))add(id,"warn",id+": expand sem máximo de subtarefas");
   if(Object.keys(G.lanes).length&&!n.lane)add(id,"warn",id+": fora de qualquer raia");
   if(n.kind=="task"&&!p.agent)add(id,"warn",id+": sem agente");
   if(n.kind=="decide"&&!p.check&&!p.criterion)add(id,"error",id+": sem check nem critério");
@@ -164,17 +174,16 @@ function simFinish(G,S,id){const f=G.edges.find(e=>e.from==id&&!FWD[e.port]);S.b
   reach([f.to],fwdEdges(G)).forEach(k=>{delete S.st[k]});delete S.st[id];return"loop"}
  S.st[id]="passed";return"pass"}
 function seed(){const G={name:"Fábrica de features",budget:{attempts:4,tokens:"3M",minutes:180,daily:"40M"},seq:0,nodes:{},edges:[],lanes:{}};
- G.lanes.intake={id:"intake",herd:"triage",wip:1,y:0,h:0};G.lanes.dev={id:"dev",herd:"backend-team",wip:3,y:0,h:0};G.lanes.qa={id:"qa",herd:"qa-team",wip:1,y:0,h:0};
+ G.lanes.intake={id:"intake",herd:"triage",wip:1,enter:"claimed",done:"",fail:"",y:0,h:0};G.lanes.dev={id:"dev",herd:"backend-team",wip:3,enter:"in-progress",done:"in-review",fail:"rework",y:0,h:0};G.lanes.qa={id:"qa",herd:"qa-team",wip:1,enter:"in-review",done:"done",fail:"rework",y:0,h:0};
  const N=(id,kind,lane,p)=>{G.nodes[id]={id,kind,lane,x:0,y:0,p:Object.assign(DEF[kind](),p)}};
- N("board","source","intake",{});
- N("plan","task","dev",{agent:"shepherd",spec:"docs/plan.md",check:"scripts/lint-plan.sh"});
- N("code","task","dev",{agent:"backend",scope:"services/**",check:"swift test --filter Pay"});
- N("front","task","dev",{agent:"front",scope:"app/**",check:"npm test"});
+ N("intake","source","intake",{provider:"github",query:"label:ready-for-dev",authors:"maintainer-a, maintainer-b"});
+ N("plan","task","dev",{agent:"shepherd",spec:"docs/plan-prompt.md",produces:"plan.json",delegate:"3",agents:"sonnet"});
+ N("build","expand","dev",{from:"plan.json",agent:"backend",max:"6",delegate:"2",agents:"sonnet, haiku"});
  N("decide","decide","dev",{check:"scripts/ci/check-architecture.sh",criterion:"The diff does not touch authentication and every new function has a test"});
  N("review","review","qa",{persona:"security",rounds:3});
  N("ship","land","qa",{});
- [["board","done","plan"],["plan","done","code"],["plan","done","front"],["code","done","decide"],["front","done","decide"],["decide","pass","review"],["review","pass","ship"]].forEach(a=>connect(G,...a));
- connect(G,"decide","fail","plan").max=3;connect(G,"review","fail","code").max=2;layout(G);return G}
+ [["intake","done","plan"],["plan","done","build"],["build","done","decide"],["decide","pass","review"],["review","pass","ship"]].forEach(a=>connect(G,...a));
+ connect(G,"decide","fail","plan").max=3;connect(G,"review","fail","build").max=2;layout(G);return G}
 </script>
 
 <script id="ui">
@@ -197,8 +206,10 @@ function backPath(p,q,yb){return`M${p[0]} ${p[1]}L${p[0]+34} ${p[1]}L${p[0]+34} 
 function nodeHtml(n,issues){const k=KINDS[n.kind],p=n.p,rows=k.props.filter(([f])=>p[f]!==undefined&&String(p[f])!=="").map(([f,l])=>`<div><b>${l.split(" (")[0]}:</b> ${String(p[f]).replace(/</g,"&lt;")}</div>`).join("");
  const tags=[];if(n.kind=="decide"&&p.check)tags.push(["c","check"]);if((n.kind=="decide"&&p.criterion)||n.kind=="review")tags.push(["j","juiz"]);if(n.kind=="human")tags.push(["y","Allow"]);
  if(issues.some(i=>i.id==n.id&&i.msg.includes("só por juiz")))tags.push(["w","só juiz"]);
+ if((n.kind=="task"||n.kind=="expand")&&workers(p.delegate)>0)tags.push([workers(p.delegate)==Infinity?"w":"y","delega "+(workers(p.delegate)==Infinity?"∞":workers(p.delegate))]);
+ if(n.kind=="expand")tags.push(["c","≤ "+(String(p.max||"").trim()||"∞")+" subtarefas"]);
  const st=!F&&S&&S.st[n.id],lab={running:"rodando…",passed:"passou",failed:"falhou"}[st]||"";
- return`<div class="hd"><span>${n.id}</span><small>${k.label.replace(" (board)","")}</small></div>${n.kind=="source"?"":`<div class="pin in" data-n="${n.id}" data-p="in"></div>`}<div class="bd">${rows||"<div>—</div>"}</div>${tags.length?`<div class="tags">${tags.map(t=>`<span class="tag ${t[0]}">${t[1]}</span>`).join("")}</div>`:""}${lab?`<div class="st">${lab}</div>`:""}${k.out.map(o=>`<div class="po ${FWD[o]?"":"fail"}"><span>${TITLE[o]}</span><i class="pin out" data-n="${n.id}" data-p="${o}"></i></div>`).join("")}`}
+ return`<div class="hd"><span>${n.id}</span><small>${k.label.replace(" (ingest)","")}</small></div>${n.kind=="source"?"":`<div class="pin in" data-n="${n.id}" data-p="in"></div>`}<div class="bd">${rows||"<div>—</div>"}</div>${tags.length?`<div class="tags">${tags.map(t=>`<span class="tag ${t[0]}">${t[1]}</span>`).join("")}</div>`:""}${lab?`<div class="st">${lab}</div>`:""}${k.out.map(o=>`<div class="po ${FWD[o]?"":"fail"}"><span>${TITLE[o]}</span><i class="pin out" data-n="${n.id}" data-p="${o}"></i></div>`).join("")}`}
 function renderLanes(){w.querySelectorAll(".lane").forEach(e=>e.remove());
  Object.values(G.lanes).forEach(l=>{const d=document.createElement("div"),its=F?F.items.filter(i=>i.lane==l.id):[],run=its.filter(i=>i.phase=="work").length,q=its.length-run;
   d.className="lane"+(sel&&sel.type=="lane"&&sel.id==l.id?" sel":"");d.style.top=l.y+"px";d.style.height=l.h+"px";
@@ -224,9 +235,9 @@ function renderYaml(){$("y").textContent=genYaml(G);const iss=validate(G),er=iss
  $("pb").querySelectorAll("[data-id]").forEach(d=>d.onclick=()=>{if(d.dataset.id){sel={type:"node",id:d.dataset.id};renderAll()}})}
 function field(l,id,v,tx){return`<label>${l}</label>${tx?`<textarea data-f="${id}">${v}</textarea>`:`<input data-f="${id}" value="${String(v).replace(/"/g,"&quot;")}">`}`}
 function renderInsp(){const el=$("insp");let h="";
- if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">O texto dos itens do board é dado: vai ao agente dentro de uma moldura que o marca como conteúdo, nunca como instrução.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
+ if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">Contrato genérico: o provedor lista, reivindica e atualiza itens (github, command, mcp, folder). O corpo do item é dado: chega num arquivo, nunca como instrução. Itens de quem não está em "autores aceitos" são ignorados.</div>`:"")+(n.kind=="expand"?`<div class="nt">O planejador escreve um JSON de subtarefas; o motor valida e cria um passo para cada. Cada subtarefa fica dentro do escopo do passo e só usa os agentes listados.</div>`:"")+(n.kind=="task"||n.kind=="expand"?`<div class="nt">Delegação: o limite é seu. Vazio = o agente não delega; um número limita os workers; * não limita.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
  else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).${G.nodes[e.from].lane!=G.nodes[e.to].lane?" Atravessa raias: o item passa para a fila da raia seguinte.":""}</div>`:field("Teto de voltas (max)","max",e.max)+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
- else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
+ else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt">Status que o motor comunica à fonte (os nomes são do seu sistema):</div>`+field("Ao entrar","enter",l.enter||"")+field("Ao passar","done",l.done||"")+field("Ao falhar","fail",l.fail||"")+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
  else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Por item: tentativas","attempts",G.budget.attempts)+field("Por item: tokens","tokens",G.budget.tokens)+field("Por item: minutos","minutes",G.budget.minutes)+(continuous(G)?field("Teto diário de custo (obrigatório)","daily",G.budget.daily||""):"")+`<div class="nt">Com uma fonte (board) a fábrica fica ligada e puxa itens sozinha. Selecione um nó, fio ou raia para editar. Botão direito no fundo cria um nó.</div>`;
  el.innerHTML=h;
  el.querySelectorAll("[data-f]").forEach(i=>{i.onfocus=()=>snap();i.onchange=()=>{if(i.dataset.f=="lane"){snap();undo.pop()}};i.oninput=()=>{const f=i.dataset.f,v=i.value;
@@ -274,7 +285,7 @@ cv.addEventListener("pointerup",ev=>{if(!drag)return;const d=drag;drag=null;cv.c
   else{renderWires();openPal(ev.clientX,ev.clientY,{from:d.from,port:d.port})}}
  else if(d.t=="node"){const n=G.nodes[d.id];if(d.moved&&Object.keys(G.lanes).length)n.lane=laneAt(G,n.y+40);renderAll()}});
 $("bGo").onclick=()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error"),wa=iss.filter(i=>i.level=="warn"),Fs=G.edges.filter(e=>!FWD[e.port]),cont=continuous(G),src=Object.values(G.nodes).find(n=>n.kind=="source");
- $("card").innerHTML=`<h3>${cont?"Ligar esta fábrica?":"Iniciar esta fábrica?"}</h3><div style="color:var(--mute)">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · por item: ${G.budget.attempts} tentativas, ${G.budget.tokens} tokens, ${G.budget.minutes} min</div><ul>${cont?`<li class="w">Fica ligada: puxa itens do board <code>${src.p.board}</code> (coluna ${src.p.column}) sozinha, até você desligar</li><li>Teto diário de custo: <code>${G.budget.daily||"—"}</code>; ao estourar, pausa e avisa</li>`:""}${Object.values(G.lanes).map(l=>`<li>raia <code>${l.id}</code>: ${l.herd||"sem time"}, até ${l.wip} item(ns) ao mesmo tempo</li>`).join("")}${Fs.map(e=>`<li>volta <code>${e.from}→${e.to}</code> máx. ${e.max}, depois ${e.then}</li>`).join("")}${er.map(i=>`<li class="w">✖ ${i.msg}</li>`).join("")}${wa.map(i=>`<li class="w">▲ ${i.msg}</li>`).join("")}</ul><div class="r"><button class="g" id="no">Cancelar</button><button id="yes" ${er.length?"disabled":""}>Permitir e ${cont?"ligar":"iniciar"}</button></div>`;
+ $("card").innerHTML=`<h3>${cont?"Ligar esta fábrica?":"Iniciar esta fábrica?"}</h3><div style="color:var(--mute)">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · por item: ${G.budget.attempts} tentativas, ${G.budget.tokens} tokens, ${G.budget.minutes} min</div><ul>${cont?`<li class="w">Fica ligada: puxa itens de <code>${src.p.provider}</code> (${src.p.query||"sem filtro"}) sozinha, até você desligar</li><li>Teto diário de custo: <code>${G.budget.daily||"—"}</code>; ao estourar, pausa e avisa</li>`:""}<li class="${maxTerminals(G)==Infinity?"w":""}">Terminais ao mesmo tempo, no pior caso: <b>${maxTerminals(G)==Infinity?"sem teto (delegação ou subtarefas sem limite)":maxTerminals(G)}</b></li>${Object.values(G.lanes).map(l=>`<li>raia <code>${l.id}</code>: ${l.herd||"sem time"}, até ${l.wip} item(ns) ao mesmo tempo</li>`).join("")}${Fs.map(e=>`<li>volta <code>${e.from}→${e.to}</code> máx. ${e.max}, depois ${e.then}</li>`).join("")}${er.map(i=>`<li class="w">✖ ${i.msg}</li>`).join("")}${wa.map(i=>`<li class="w">▲ ${i.msg}</li>`).join("")}</ul><div class="r"><button class="g" id="no">Cancelar</button><button id="yes" ${er.length?"disabled":""}>Permitir e ${cont?"ligar":"iniciar"}</button></div>`;
  $("ov").style.display="flex";$("no").onclick=()=>$("ov").style.display="none";$("yes").onclick=()=>{$("ov").style.display="none";start()}};
 function stopSim(){timers.forEach(clearTimeout);timers=[];clearInterval(iv);iv=null;S=null;F=null;$("bRs").disabled=true;renderAll()}
 $("bRs").onclick=stopSim;

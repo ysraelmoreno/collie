@@ -520,7 +520,7 @@ struct AppCardView: View {
 
     static func extraActions(_ card: AppCard) -> [Extra] {
         if card.app == "work-loop" { return [.always] }
-        if card.app == "fab-run" { return [] }
+        if card.app.hasPrefix("fab-") { return [] }
         return card.kind == .confirm && card.app != "network" ? [.session] : []
     }
 

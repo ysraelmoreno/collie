@@ -27,21 +27,37 @@ private func asTerminal(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: J
 private let flowText = "name: Entrega\nsteps:\n  a:\n    agent: claude\n    spec: plan.md\n    check: 'true'\n"
 
 private struct Rig {
-    let repo: URL, starter: Term, pastor: Term
-    static func make(_ d: Daemon, _ p: Paths) async throws -> Rig {
+    let repo: URL, starter: Term, pastor: Term, name: String
+    static func make(_ d: Daemon, _ p: Paths, tag: String = "") async throws -> Rig {
         let repo = try await makeRepo()
         let folder = repo.appendingPathComponent(".collie/factories")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(flowText.utf8).write(to: folder.appendingPathComponent("entrega.yaml"))
-        let m = try await spawn(d, p, "M", cwd: repo, shepherd: true)
-        let c = try await asTerminal(p, m, "paddock.create", ["name": .string("feat")])
+        let m = try await spawn(d, p, "M\(tag)", cwd: repo, shepherd: true)
+        let c = try await asTerminal(p, m, "paddock.create", ["name": .string("feat\(tag)")])
         #expect(c.ok, "\(c)")
-        let s = try await spawn(d, p, "S", cwd: repo, shepherd: true, paddock: "feat")
-        return Rig(repo: repo, starter: s, pastor: m)
+        let s = try await spawn(d, p, "S\(tag)", cwd: repo, shepherd: true, paddock: "feat\(tag)")
+        return Rig(repo: repo, starter: s, pastor: m, name: "S\(tag)")
     }
-    func start(_ d: Daemon, _ p: Paths, id: String = "entrega") async throws -> Response {
-        try await admin(d, p, "fab.start", ["id": .string(id), "cwd": .string(repo.path), "shepherd": .string("S")])
+    func start(_ d: Daemon, _ p: Paths, id: String = "entrega", shepherd: String? = nil) async throws -> Response {
+        try await admin(d, p, "fab.start", ["id": .string(id), "cwd": .string(repo.path), "shepherd": .string(shepherd ?? name)])
     }
+    func key(_ d: Daemon, id: String = "entrega") async throws -> String {
+        let root = try #require(await d.router.repoRoot(repo.path))
+        return await d.router.fabKey(id, root: root)
+    }
+    func call(_ d: Daemon, _ p: Paths, _ cmd: String, id: String = "entrega") async throws -> Response {
+        try await admin(d, p, cmd, ["id": .string(id), "cwd": .string(repo.path)])
+    }
+}
+
+private func running(_ r: Response) -> [String: Bool] {
+    guard case .array(let a)? = r.result else { return [:] }
+    var out: [String: Bool] = [:]
+    for case .object(let o) in a {
+        if case .string(let id)? = o["id"], case .bool(let on)? = o["running"] { out[id] = on }
+    }
+    return out
 }
 
 private func card(_ d: Daemon) async -> AppCard? {
@@ -108,10 +124,11 @@ private func status(_ r: Response) -> String? {
             let c = try #require(await card(d))
             let a = try await answer(d, p, c, allow: false)
             #expect(a.ok, "\(a)")
-            await reaches(d, "entrega") { $0?.status == .off }
+            let key = try await rig.key(d)
+            await reaches(d, key) { $0?.status == .off }
             let runner = await d.router.fabRunner
             #expect(runner == nil)
-            let starter = await d.router.fabStarter("entrega")
+            let starter = await d.router.fabStarter(key)
             #expect(starter == nil)
         }
     }
@@ -123,16 +140,21 @@ private func status(_ r: Response) -> String? {
             let c = try #require(await card(d))
             let a = try await answer(d, p, c, allow: true)
             #expect(a.ok, "\(a)")
-            await reaches(d, "entrega") { $0?.status == .running }
-            let starter = await d.router.fabStarter("entrega")
+            let key = try await rig.key(d)
+            await reaches(d, key) { $0?.status == .running }
+            let starter = await d.router.fabStarter(key)
             #expect(starter == rig.starter.id)
             let s = try await admin(d, p, "fab.status", ["id": .string("entrega"), "cwd": .string(rig.repo.path)])
             #expect(status(s) == "running", "\(s)")
+            let on = try await admin(d, p, "fab.list", ["cwd": .string(rig.repo.path)])
+            #expect(running(on) == ["entrega": true], "\(on)")
             let stop = try await admin(d, p, "fab.stop", ["id": .string("entrega")])
             #expect(stop.ok, "\(stop)")
-            await reaches(d, "entrega") { $0?.status == .off }
-            let after = await d.router.fabStarter("entrega")
+            await reaches(d, key) { $0?.status == .off }
+            let after = await d.router.fabStarter(key)
             #expect(after == nil)
+            let off = try await admin(d, p, "fab.list", ["cwd": .string(rig.repo.path)])
+            #expect(running(off) == ["entrega": false], "\(off)")
         }
     }
 
@@ -161,10 +183,11 @@ private func status(_ r: Response) -> String? {
             let stop = try await admin(d, p, "fab.stop", ["id": .string("entrega")])
             #expect(stop.ok, "\(stop)")
             await gone(d)
-            await reaches(d, "entrega") { $0?.status == .off }
+            let key = try await rig.key(d)
+            await reaches(d, key) { $0?.status == .off }
             let runner = await d.router.fabRunner
             #expect(runner != nil)
-            let starter = await d.router.fabStarter("entrega")
+            let starter = await d.router.fabStarter(key)
             #expect(starter == nil)
             let nothing = try await admin(d, p, "fab.stop", ["id": .string("entrega")])
             #expect(nothing.error?.code == .invalidArgs)
@@ -190,7 +213,8 @@ private func status(_ r: Response) -> String? {
     @Test func reinicioPedeAllowDeNovo() async throws {
         try await withDaemon { d, p in
             let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
-            await d.router.fabState.update("entrega") { $0.cwd = rig.repo.path; $0.status = .running }
+            let root = try #require(await d.router.repoRoot(rig.repo.path)).path
+            await d.router.fabState.update("entrega") { $0.cwd = root; $0.status = .running }
             await d.router.fabState.reconcile()
             let restarted = await d.router.fabState.get("entrega")
             #expect(restarted?.status == .awaitingAllow)
@@ -198,10 +222,86 @@ private func status(_ r: Response) -> String? {
             #expect(runner == nil)
             let r = try await rig.start(d, p)
             #expect(r.ok, "\(r)")
+            let key = try await rig.key(d)
+            let legacy = await d.router.fabState.get("entrega")
+            #expect(legacy == nil && key != "entrega", "\(String(describing: legacy))")
             let c = try #require(await card(d))
             let a = try await answer(d, p, c, allow: true)
             #expect(a.ok, "\(a)")
-            await reaches(d, "entrega") { $0?.status == .running }
+            await reaches(d, key) { $0?.status == .running }
+        }
+    }
+
+    @Test func doisProjetosComOMesmoFluxoNaoColidem() async throws {
+        try await withDaemon { d, p in
+            let a = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: a.repo) }
+            let b = try await Rig.make(d, p, tag: "2"); defer { try? FileManager.default.removeItem(at: b.repo) }
+            let ka = try await a.key(d), kb = try await b.key(d)
+            #expect(ka != kb)
+            let ra = try await a.start(d, p)
+            #expect(ra.ok, "\(ra)")
+            let ca = try #require(await card(d))
+            let oka = try await answer(d, p, ca, allow: true)
+            #expect(oka.ok, "\(oka)")
+            await reaches(d, ka) { $0?.status == .running }
+            await gone(d)
+            let rb = try await b.start(d, p)
+            #expect(rb.ok, "\(rb)")
+            let runA = await d.router.fabState.get(ka)
+            #expect(runA?.status == .running && runA?.cwd == ka.components(separatedBy: FabState.separator).first, "\(String(describing: runA))")
+            let sa = try await a.call(d, p, "fab.status"), sb = try await b.call(d, p, "fab.status")
+            #expect(status(sa) == "running" && status(sb) == "awaitingAllow", "\(sa) \(sb)")
+            let ambiguous = try await admin(d, p, "fab.stop", ["id": .string("entrega")])
+            #expect(ambiguous.error?.code == .invalidArgs, "\(ambiguous)")
+            let cb = try #require(await card(d))
+            let nob = try await answer(d, p, cb, allow: false)
+            #expect(nob.ok, "\(nob)")
+            await reaches(d, kb) { $0?.status == .off }
+            let still = await d.router.fabState.get(ka)
+            #expect(still?.status == .running && still?.cwd == runA?.cwd, "\(String(describing: still))")
+            let starter = await d.router.fabStarter(ka)
+            #expect(starter == a.starter.id)
+            let stopB = try await b.call(d, p, "fab.stop")
+            #expect(stopB.error?.code == .invalidArgs, "\(stopB)")
+            let stopA = try await a.call(d, p, "fab.stop")
+            #expect(stopA.ok, "\(stopA)")
+            await reaches(d, ka) { $0?.status == .off }
+        }
+    }
+
+    @Test func pausadaNaoReligaSemParar() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            _ = try await rig.start(d, p)
+            let c = try #require(await card(d))
+            let ok = try await answer(d, p, c, allow: true)
+            #expect(ok.ok, "\(ok)")
+            let key = try await rig.key(d)
+            await reaches(d, key) { $0?.status == .running }
+            await gone(d)
+            let paused = try await rig.call(d, p, "fab.pause")
+            #expect(paused.ok, "\(paused)")
+            let again = try await rig.start(d, p)
+            #expect(again.error?.code == .conflict, "\(again)")
+            #expect(again.error?.message.contains(tr("pausada", "paused")) == true, "\(again)")
+            let st = await d.router.fabState.get(key)
+            #expect(st?.status == .paused, "\(String(describing: st))")
+            let cards = await d.router.appCards.filter { $0.app == "fab-run" }
+            #expect(cards.isEmpty, "\(cards)")
+        }
+    }
+
+    @Test func pastorNomeadoDeOutroProjetoERecusado() async throws {
+        try await withDaemon { d, p in
+            let a = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: a.repo) }
+            let b = try await Rig.make(d, p, tag: "2"); defer { try? FileManager.default.removeItem(at: b.repo) }
+            let r = try await a.start(d, p, shepherd: b.name)
+            #expect(r.error?.code == .invalidArgs, "\(r)")
+            let cards = await d.router.appCards.filter { $0.app == "fab-run" }
+            #expect(cards.isEmpty, "\(cards)")
+            let ka = try await a.key(d)
+            let st = await d.router.fabState.get(ka)
+            #expect(st == nil || st?.status == .off, "\(String(describing: st))")
         }
     }
 

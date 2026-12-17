@@ -340,6 +340,7 @@ extension FabRunner {
         guard let now = await current(flow, id), ![.done, .failed].contains(now.phase) else { return }
         await edit(flow, id) { $0.phase = .blocked; $0.note = why }
         await log(flow, id, "blocked: " + why)
+        dropAsks(flow, item: id)
         tasks[flow]?[id]?.cancel()
     }
 }

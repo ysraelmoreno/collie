@@ -124,7 +124,7 @@ struct RouterFabHost: FabHost {
         let who: UUID?
         if let starter { who = starter } else { who = await router.fabStarter(flow) }
         guard let who else {
-            throw ProtocolError(code: .notShepherd, message: tr("a fábrica '\(flow)' não tem Pastor-iniciador", "factory '\(flow)' has no starter Shepherd"))
+            throw ProtocolError(code: .notShepherd, message: tr("a fábrica '\(FabState.id(of: flow))' não tem Pastor-iniciador", "factory '\(FabState.id(of: flow))' has no starter Shepherd"))
         }
         let bay = try await router.fabOpenBay(starter: who, item: item.id, flow: flow, existing: existing)
         let dir = URL(fileURLWithPath: bay.path)
@@ -256,7 +256,7 @@ extension CommandRouter {
             let s = try await fabBayShepherd(a, paddock: p, existing: existing.starter)
             return BayRef(id: a.id, name: a.name, path: a.path, starter: s)
         }
-        let name = Self.fabBayName(flow: flow, item: item)
+        let name = Self.fabBayName(flow: FabState.id(of: flow), item: item)
         if ws.bays.first(where: { $0.paddockId == p.id && $0.name == name }) == nil {
             do { _ = try await bayCommand(Request(id: "fab", command: "bay.new", args: ["name": .string(name)]), paddock: p, by: starter) } catch {
                 throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)")
@@ -427,7 +427,7 @@ extension CommandRouter {
 
     func fabAskHuman(flow: String, step: String, summary: String, bay: BayRef) async -> Bool {
         guard let a = ws.bays.first(where: { $0.id == bay.id }), let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else { return false }
-        let card = Self.fabHumanCard(flow: flow, step: step, summary: summary, bay: a.name, paddock: p)
+        let card = Self.fabHumanCard(flow: FabState.id(of: flow), step: step, summary: summary, bay: a.name, paddock: p)
         let id = card.id
         return await withTaskCancellationHandler {
             if Task.isCancelled { return false }
@@ -444,8 +444,8 @@ extension CommandRouter {
 
     func fabLand(_ bay: BayRef, flow: String) async -> LandOutcome {
         guard let status = await fabState.get(flow)?.status, [.running, .paused].contains(status) else {
-            return .blocked(tr("a fábrica '\(FabIntake.clean(flow, max: 100))' está sem o Allow do fluxo: nada é entregue",
-                               "factory '\(FabIntake.clean(flow, max: 100))' has no flow Allow: nothing lands"))
+            return .blocked(tr("a fábrica '\(FabIntake.clean(FabState.id(of: flow), max: 100))' está sem o Allow do fluxo: nada é entregue",
+                               "factory '\(FabIntake.clean(FabState.id(of: flow), max: 100))' has no flow Allow: nothing lands"))
         }
         let place: (bay: Bay, paddock: Paddock, shepherd: UUID)
         do { place = try fabBay(bay) } catch { return .blocked(error.message) }
@@ -497,8 +497,8 @@ extension CommandRouter {
 
     func fabWorkerGrant(_ me: TerminalRecord) async -> FabWorkerGrant? {
         guard !me.isShepherd, let bay = me.bayId, let boss = me.summonedBy, !loopReviewers.contains(me.id), let runner = fabRunner else { return nil }
-        for run in await fabState.all() where run.status == .running || run.status == .paused {
-            guard let doc = await runner.doc(run.flow) else { continue }
+        for (key, run) in await fabState.entries() where run.status == .running || run.status == .paused {
+            guard let doc = await runner.doc(key) else { continue }
             for item in run.items where item.phase == .running && item.bayId == bay && item.bay?.starter == boss {
                 guard let cursor = item.cursor else { continue }
                 for s in doc.steps where cursor.stage[s.id] == .run {

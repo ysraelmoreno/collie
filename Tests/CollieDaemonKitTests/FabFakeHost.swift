@@ -23,8 +23,16 @@ actor FabFakeHost: FabHost {
     nonisolated let started = Arrivals()
     nonisolated let cancels = Arrivals()
     private var parked: [UUID: CheckedContinuation<Void, Never>] = [:]
+    var stubborn = 0
+    private var stuck: [CheckedContinuation<Void, Never>] = []
 
     func hold(_ steps: Set<String>) { held = steps }
+    func holdDeaf(_ n: Int) { stubborn = n }
+    func releaseDeaf() {
+        let s = stuck
+        stuck = []
+        for c in s { c.resume() }
+    }
     func script(_ step: String, _ o: [TaskOutcome]) { outcomes[step] = o }
     func checking(_ cmd: String, _ o: [CheckOutcome]) { checkResults[cmd] = o }
     func releaseAll() {
@@ -65,8 +73,12 @@ actor FabFakeHost: FabHost {
         given.append(failure)
         running += 1
         most = Swift.max(most, running)
+        let deaf = stubborn > 0
+        if deaf { stubborn -= 1 }
         await started.hit()
-        if held.contains(step.id) { await park() }
+        if deaf {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in stuck.append(c) }
+        } else if held.contains(step.id) { await park() }
         running -= 1
         if Task.isCancelled {
             cancelled.append(key)

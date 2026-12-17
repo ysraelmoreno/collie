@@ -22,6 +22,15 @@ extension CommandRouter {
             }
             return root
         }
+        func target(_ id: String) async throws -> String {
+            if let root = try await project() { return await fabKey(id, root: root) }
+            let found = Set(await fabState.keys(of: id) + fabCards.keys.filter { FabState.id(of: $0) == id })
+            guard found.count <= 1 else {
+                throw ProtocolError(code: .invalidArgs, message: tr("há fábricas '\(HerdFormat.printable(String(id.prefix(64))))' em mais de um projeto: informe cwd",
+                                                                    "there are factories '\(HerdFormat.printable(String(id.prefix(64))))' in more than one project: pass cwd"))
+            }
+            return found.first ?? id
+        }
         var secrets = Set<String>()
         if caller != nil { secrets = await auth.secrets() }
         let scrub = secrets
@@ -30,13 +39,20 @@ extension CommandRouter {
         switch r.command {
         case "fab.list":
             let found: (flows: [RepoFab], warnings: [String])
-            if let root = try await project() { found = await FabFiles.list(root: root, home: sandboxHomeDir) } else { found = ([], []) }
+            let root = try await project()
+            if let root { found = await FabFiles.list(root: root, home: sandboxHomeDir) } else { found = ([], []) }
             let sorted = found.flows.sorted { ($0.doc.name.lowercased(), $0.id) < ($1.doc.name.lowercased(), $1.id) }
+            var on = Set<String>()
+            for f in sorted {
+                guard let root, let status = await fabState.get(await fabKey(f.id, root: root))?.status, [.running, .paused].contains(status) else { continue }
+                on.insert(f.id)
+            }
+            let running = on
             let items = JSONValue.array(sorted.map { f in
                 out(["id": .string(f.id), "name": .string(HerdFormat.printable(String(f.doc.name.prefix(200)))),
                      "continuous": .bool(f.doc.isContinuous), "steps": .number(Double(f.doc.steps.count)), "lanes": .number(Double(f.doc.lanes.count)),
                      "errors": .number(Double(f.issues.filter { $0.level == .error }.count)),
-                     "warnings": .number(Double(f.issues.filter { $0.level == .warning }.count)), "running": .bool(false)])
+                     "warnings": .number(Double(f.issues.filter { $0.level == .warning }.count)), "running": .bool(running.contains(f.id))])
             })
             guard flag(r, "warnings") else { return items }
             return .object(["items": items, "warnings": .array(found.warnings.map { .string($0) })])
@@ -95,25 +111,28 @@ extension CommandRouter {
             return try await fabStart(f, root: root, shepherd: str(r, "shepherd"))
         case "fab.status":
             let id = try need(r, "id")
-            var mine: String?
-            if caller != nil { mine = try await required().path }
-            guard let run = await fabState.get(id), mine == nil || run.cwd == mine else {
+            if caller != nil { _ = try await required() }
+            let key = try await target(id)
+            guard let run = await fabState.get(key) else {
                 throw ProtocolError(code: .notFound, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está ligada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not on"))
             }
-            let status = Self.fabStatusJSON(run, pending: fabCards[id] != nil)
+            let status = Self.fabStatusJSON(run, pending: fabCards[key] != nil)
             guard case .object(let fields) = status else { return status }
             return out(fields)
         case "fab.stop":
-            return try await fabStop(try need(r, "id"))
+            let key = try await target(try need(r, "id"))
+            return try await fabStop(key)
         case "fab.pause":
             let id = try need(r, "id")
-            guard await fabEngine().pause(id) else {
+            let key = try await target(id)
+            guard await fabEngine().pause(key) else {
                 throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está rodando", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not running"))
             }
             return .object(["state": .string(FabRunState.Status.paused.rawValue)])
         case "fab.resume":
             let id = try need(r, "id")
-            guard await fabEngine().resume(flow: id) else {
+            let key = try await target(id)
+            guard await fabEngine().resume(flow: key) else {
                 throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está pausada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not paused"))
             }
             return .object(["state": .string(FabRunState.Status.running.rawValue)])
@@ -121,11 +140,13 @@ extension CommandRouter {
         }
     }
 
+    func fabKey(_ id: String, root: URL) async -> String { await fabState.adopt(cwd: root.path, flow: id) }
+
     func fabItemOf(_ t: TerminalRecord) async -> (flow: String, item: String, bay: BayRef?)? {
         guard let bay = t.bayId else { return nil }
-        for run in await fabState.all() where run.status != .off {
+        for (key, run) in await fabState.entries() where run.status != .off {
             for i in run.items where (i.bay?.id == bay || i.bayId == bay) && ![.done, .failed].contains(i.phase) {
-                return (run.flow, i.id, i.bay)
+                return (key, i.id, i.bay)
             }
         }
         return nil
@@ -154,17 +175,25 @@ extension CommandRouter {
             guard let ref = mine.bay, let a = ws.bays.first(where: { $0.id == ref.id }), let p = ws.paddocks.first(where: { $0.id == a.paddockId }) else {
                 throw ProtocolError(code: .notFound, message: tr("a baia do item não existe mais", "the item's bay is gone"))
             }
-            let head = tr("Fábrica '\(FabIntake.clean(mine.flow, max: 100))', item '\(shown)' pergunta",
-                          "Factory '\(FabIntake.clean(mine.flow, max: 100))', item '\(shown)' asks")
-            let card = AppCard(kind: .confirm, paddock: p.id, paddockName: p.name, app: Self.fabAskApp, name: FabIntake.clean(mine.flow, max: 100), base: nil,
+            let name = FabIntake.clean(FabState.id(of: mine.flow), max: 100)
+            let head = tr("Fábrica '\(name)', item '\(shown)' pergunta", "Factory '\(name)', item '\(shown)' asks")
+            let card = AppCard(kind: .confirm, paddock: p.id, paddockName: p.name, app: Self.fabAskApp, name: name, base: nil,
                                call: head + ": " + question, command: nil, by: caller.id)
             await engine.note(mine.flow, mine.item, "ask: " + question)
-            let flow = mine.flow, item = mine.item
-            Task { [weak self] in
+            let flow = mine.flow, item = mine.item, cardId = card.id, token = UUID()
+            let asking = Task { [weak self] in
                 guard let self else { return }
-                let yes = await self.confirmCard(card, wait: Self.fabHumanWait)
+                let yes: Bool = await withTaskCancellationHandler {
+                    if Task.isCancelled { return false }
+                    return await self.confirmCard(card, wait: Self.fabHumanWait)
+                } onCancel: {
+                    Task { await self.fabDropHuman(cardId) }
+                }
+                await engine.asked(flow, token)
+                guard !Task.isCancelled else { return }
                 await engine.note(flow, item, yes ? "ask answered: allow" : "ask answered: deny")
             }
+            await engine.asking(flow, item, token, asking)
             return .object(["item": .string(shown), "card": .string(card.id.uuidString.lowercased())])
         default:
             throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")

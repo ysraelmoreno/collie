@@ -205,11 +205,13 @@ fonte é um **ingest genérico** (seção 7).
 
 - **Nome:** na tela e no YAML, **raia** (`lanes:`). "Faixa" continua sendo o worktree temporário do laço em paralelo;
   os dois são coisas diferentes e a documentação diz isso.
-- **Criar herd no editor:** o campo de herd da raia lista os herds do repositório e tem o botão **"+ Criar herd"**
-  (no inspetor da raia e no assistente). O formulário pede nome, terminais (agente e função), regras e contexto, mostra o
-  arquivo que será gravado e, ao confirmar, salva em `<projeto>/.collie/herds/<nome>.yaml` (o mesmo formato de rebanho
-  que já existe, vale também fora da fábrica) e já o usa na raia. Herd inexistente na raia vira aviso. O formulário da
-  prévia usa um esboço do formato; o real segue o `HerdDoc` atual. Como todo rebanho do repositório, só o app o aplica.
+- **Criar herd no editor, reaproveitando o que existe:** o campo de herd da raia lista os rebanhos disponíveis (salvos
+  e do repositório) e tem o botão **"+ Criar herd"** (no inspetor da raia e no assistente). Ele **abre a folha "Editar
+  rebanho" que já existe** (`HerdEditorView`, a mesma de Rebanhos: nome, descrição, terminais, painéis, contexto e o
+  arquivo lado a lado), sem formulário novo. Ao salvar, a folha fecha pelo `onClose(saved:)` que ela já tem, a lista é
+  relida e a raia passa a usar o herd salvo (guardado onde o `HerdStore` já guarda). A fábrica só precisa de dois
+  pontos de contato: abrir a folha (novo ou editando um existente) e receber o id salvo. Herd inexistente na raia
+  vira aviso. Na prévia a folha é só simulada (nome + "simular salvar").
 - **Raia:** um nome, um **herd dono** (o time que a roda), um **`wip`** (itens ao mesmo tempo) e os passos dentro dela.
   Na tela é uma banda; arrastar um nó para dentro muda a raia dele. Um fio que atravessa raias move o item para a fila
   da raia seguinte; um fio `fail` pode devolvê-lo a uma raia anterior (QA → desenvolvimento), com o mesmo teto de voltas.

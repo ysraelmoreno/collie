@@ -120,9 +120,7 @@ function discoverFor(p){const base={statuses:["ready-for-dev","claimed","in-prog
  if(p.provider=="command"&&!p.discover)return null;
  if(p.provider=="mcp"&&!p.server)return null;
  return Object.assign(base,{provider:p.provider,from:p.provider=="mcp"?p.server:p.provider=="command"?p.discover:p.provider})}
-const HERDS=[{id:"triage",from:"repo",terminals:[["claude","shepherd"]],rules:"",context:""},{id:"backend-team",from:"repo",terminals:[["claude","shepherd"],["claude","backend"],["codex","backend"]],rules:"",context:""},{id:"qa-team",from:"repo",terminals:[["claude","shepherd"],["claude","reviewer"]],rules:"",context:""}];
-function herdYaml(h){const L=["name: "+yamlStr(h.id),"terminals:"];h.terminals.forEach(t=>L.push("  - { preset: "+t[0]+", name: "+yamlStr(t[1])+" }"));if(h.rules)L.push("rules: "+yamlStr(h.rules));if(h.context)L.push("context: "+yamlStr(h.context));return L.join("\n")}
-function parseTerminals(s){return String(s||"").split("\n").map(x=>x.trim()).filter(Boolean).map(x=>{const p=x.split(/[\s:]+/);return[p[0],p[1]||p[0]]})}
+const HERDS=[{id:"triage",from:"repo"},{id:"backend-team",from:"repo"},{id:"qa-team",from:"repo"}];
 function workers(v){const s=String(v===undefined?"":v).trim();return s==""?0:s=="*"?Infinity:Number(s)}
 function maxTerminals(G){let t=0;Object.values(G.lanes).forEach(l=>{let m=0;Object.values(G.nodes).filter(n=>n.lane==l.id).forEach(n=>{if(n.kind=="task")m=Math.max(m,workers(n.p.delegate));if(n.kind=="expand"){const c=String(n.p.max||"").trim()==""?Infinity:Number(n.p.max);m=Math.max(m,c*(1+workers(n.p.delegate)))}});t+=l.wip*(1+m)});return t}
 function removeLane(G,id){delete G.lanes[id];Object.values(G.nodes).forEach(n=>{if(n.lane==id)n.lane=""})}
@@ -411,20 +409,16 @@ const WS=[
    +`<div class="nt"><button id="wOpen" class="g">Abrir no editor</button> <button id="wGo" ${er?"disabled":""}>Ligar fábrica…</button></div>`}}
 ];
 function openHerdForm(laneId,done){
- const lane=G.lanes[laneId],d={id:"",terminals:"claude shepherd\nclaude worker",rules:"",context:""};
- const draw=()=>{const h={id:d.id.trim(),terminals:parseTerminals(d.terminals),rules:d.rules,context:d.context},dup=HERDS.some(x=>x.id==h.id),bad=!h.id||!/^[a-z0-9][a-z0-9-]*$/.test(h.id)||dup||!h.terminals.length;
-  $("hfc").innerHTML=`<h3>Criar herd</h3><div style="color:var(--mute)">Um herd é o time de terminais que roda a raia <b>${lane?lane.id:""}</b>. Fica salvo em <code>.collie/herds/${h.id||"nome"}.yaml</code>, no repositório, e vale também fora da fábrica.</div>
-  <label>Nome (minúsculas, números e hífen)</label><input id="hfn" value="${esc(d.id)}" placeholder="ex.: payments-team">
-  <label>Terminais (um por linha: agente e função)</label><textarea id="hft" rows="4">${esc(d.terminals)}</textarea>
-  <label>Regras do time (opcional)</label><textarea id="hfr" rows="2" placeholder="ex.: nunca tocar em migrations sem pedir">${esc(d.rules)}</textarea>
-  <label>Contexto (opcional)</label><textarea id="hfx" rows="2" placeholder="ex.: serviço de pagamentos, Swift, testes com swift test --filter">${esc(d.context)}</textarea>
-  <label>Resultado</label><pre>${esc(herdYaml(h))}</pre>
-  ${dup?`<div class="e">Já existe um herd com esse nome.</div>`:h.id&&!/^[a-z0-9][a-z0-9-]*$/.test(h.id)?`<div class="e">Use só minúsculas, números e hífen.</div>`:""}
-  <div class="r"><button class="g" id="hfx0">Cancelar</button><button id="hfok" ${bad?"disabled":""}>Criar e usar na raia</button></div>`;
-  const bind=(i,k)=>{const el=$(i);el.oninput=()=>{d[k]=el.value;const p=el.selectionStart;draw();const n=$(i);n.focus();n.setSelectionRange(p,p)}};
-  bind("hfn","id");bind("hft","terminals");bind("hfr","rules");bind("hfx","context");
+ const lane=G.lanes[laneId];let nm="";
+ const draw=()=>{const id=nm.trim(),dup=HERDS.some(x=>x.id==id),bad=!id||dup;
+  $("hfc").innerHTML=`<h3>Editar rebanho</h3><div style="color:var(--mute)">No Collie, este botão abre a folha <b>Editar rebanho</b> que já existe em Rebanhos (nome, descrição, terminais, painéis, contexto e o arquivo lado a lado), sem outro formulário. Ao salvar, ela fecha e a raia <b>${lane?lane.id:""}</b> passa a usar o herd salvo.</div>
+  <div class="nt" style="margin-top:10px">Aqui a folha é só simulada: digite o nome que você daria ao rebanho e simule o salvar.</div>
+  <label>Nome do rebanho (simulado)</label><input id="hfn" value="${esc(nm)}" placeholder="ex.: payments-team">
+  ${dup?`<div class="e">Já existe um herd com esse nome.</div>`:""}
+  <div class="r"><button class="g" id="hfx0">Fechar sem salvar</button><button id="hfok" ${bad?"disabled":""}>Simular salvar e usar na raia</button></div>`;
+  const el=$("hfn");el.oninput=()=>{nm=el.value;const p=el.selectionStart;draw();const n=$("hfn");n.focus();n.setSelectionRange(p,p)};
   $("hfx0").onclick=()=>{$("hf").style.display="none"};
-  $("hfok").onclick=()=>{HERDS.push({id:h.id,from:"novo",terminals:h.terminals,rules:h.rules,context:h.context});if(lane)lane.herd=h.id;$("hf").style.display="none";done&&done();wzSide()}};
+  $("hfok").onclick=()=>{HERDS.push({id,from:"novo"});if(lane)lane.herd=id;$("hf").style.display="none";done&&done();wzSide()}};
  $("hf").style.display="flex";draw()}
 function wzKind(){return G.nodes.repro?"bug":G.nodes.plan?"feature":"blank"}
 function wzSide(){$("wzy").textContent=genYaml(G);const iss=validate(G);$("wzpb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}">${i.level=="error"?"✖":"▲"} ${i.msg}</div>`).join(""):`<div class="ok">✔ nenhum problema</div>`}

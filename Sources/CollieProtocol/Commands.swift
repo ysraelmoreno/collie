@@ -652,6 +652,13 @@ public enum Commands {
         CommandSpec(name: "fab.remove", summary: "Set a flow aside in .collie/factories/.removed (app only)",
                     params: [ParamSpec("id", .string, positional: true, required: true), ParamSpec("cwd", .string, required: true, help: "Project folder")],
                     timeoutSeconds: 30, exposedToMCP: false),
+        CommandSpec(name: "fab.discover", summary: "What a task source offers, by a flow's source step or by provider (app only); returns {fields, tools, suggested, statuses, labels, capabilities}",
+                    params: [ParamSpec("id", .string, help: "Flow id: its source step is asked"),
+                             ParamSpec("provider", .string, help: "github, command, mcp or folder (without id)"),
+                             ParamSpec("server", .string, help: "mcp: the server in the project's .mcp.json"),
+                             ParamSpec("discover", .string, help: "command: the discover command, split on spaces, no shell"),
+                             ParamSpec("cwd", .string, required: true, help: "Project folder")],
+                    timeoutSeconds: 60, exposedToMCP: false),
         // Lots: terminals grouped by effort (memory/board scope). Never reach: a Shepherd groups only itself and what it
         // reaches; any terminal may leave its own lot. Admin or terminal token; rules in LotCommands.
         CommandSpec(name: "lot.create", summary: "Create a lot (a group of terminals working on one effort)",

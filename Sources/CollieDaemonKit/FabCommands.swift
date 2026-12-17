@@ -7,7 +7,7 @@ extension CommandRouter {
     func fabCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)
         if let caller {
-            if ["fab.check", "fab.save", "fab.remove"].contains(r.command) {
+            if ["fab.check", "fab.save", "fab.remove", "fab.discover"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
@@ -64,6 +64,28 @@ extension CommandRouter {
             let id = try need(r, "id"), root = try await required()
             try await FabFiles.remove(id: id, root: root)
             return .object([:])
+        case "fab.discover":
+            let root = try await required()
+            var provider = str(r, "provider"), server = str(r, "server"), discover = str(r, "discover")
+            if let id = str(r, "id") {
+                guard let f = await FabFiles.list(root: root, home: sandboxHomeDir).flows.first(where: { $0.id == id }) else {
+                    throw ProtocolError(code: .notFound, message: tr("o projeto não tem o fluxo '\(HerdFormat.printable(String(id.prefix(64))))'", "the project has no flow '\(HerdFormat.printable(String(id.prefix(64))))'"))
+                }
+                var found: (String, String?, String?)?
+                for s in f.doc.steps where found == nil {
+                    if case .source(let p, let sv, let d, _, _, _) = s.kind { found = (p, sv, d) }
+                }
+                guard let found else {
+                    throw ProtocolError(code: .invalidArgs, message: tr("o fluxo '\(f.id)' não tem passo source", "flow '\(f.id)' has no source step"))
+                }
+                provider = found.0; server = found.1; discover = found.2
+            }
+            guard let provider, !provider.isEmpty else {
+                throw ProtocolError(code: .invalidArgs, message: tr("'fab.discover' pede id ou provider", "'fab.discover' needs id or provider"))
+            }
+            let result = try await FabDiscover.run(provider: provider, server: server, discover: discover.map(FabDiscover.argv),
+                                                   project: root, runDir: config.paths.runDir, env: await loopUserEnv())
+            return try isoJSON(result)
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
         }
     }

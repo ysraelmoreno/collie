@@ -44,6 +44,7 @@ import Foundation
         let wanted: [String: (params: [String], required: [String], app: Bool)] = [
             "fab.list": (["cwd", "warnings"], [], false), "fab.get": (["id", "cwd"], ["id"], false), "fab.check": (["text", "cwd"], ["text"], true),
             "fab.save": (["id", "text", "cwd", "replace"], ["id", "text", "cwd"], true), "fab.remove": (["id", "cwd"], ["id", "cwd"], true),
+            "fab.discover": (["id", "provider", "server", "discover", "cwd"], ["cwd"], true),
         ]
         for (name, want) in wanted {
             let spec = try #require(Commands.spec(name), "\(name)")

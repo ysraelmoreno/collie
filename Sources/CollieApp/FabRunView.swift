@@ -24,6 +24,9 @@ struct FabRunView: View {
                 Spacer()
                 controls
             }
+            Text(tr("O fluxo é do projeto; os itens rodam em baias do cercado escolhido.", "The flow belongs to the project; the items run in bays of the chosen paddock."))
+                .font(.collieUI(12)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
+            if mode == .off { place }
             if mode == .awaitingAllow {
                 Text(tr("Aprove o cartão fab-run no app para a fábrica começar.", "Approve the fab-run card in the app so the factory can start."))
                     .font(.collieUI(12)).foregroundStyle(Color.collieAttention)
@@ -31,6 +34,11 @@ struct FabRunView: View {
             if let e = model.run?.sourceError, !e.isEmpty {
                 Text(verbatim: tr("Erro da fonte: ", "Source error: ") + FabText.shown(e)).font(.collieMono(11)).foregroundStyle(Color.collieDanger)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            if model.needsPlace {
+                Text(tr("Não há um Pastor deste projeto num cercado. Abra um Pastor num cercado do projeto e ligue de novo.",
+                        "There is no Shepherd of this project in a paddock. Open a Shepherd in a project paddock and turn it on again."))
+                    .font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
             }
             if let e = model.runError {
                 Text(verbatim: FabText.shown(e)).font(.collieMono(11)).foregroundStyle(Color.collieDanger)
@@ -40,6 +48,21 @@ struct FabRunView: View {
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.collieBorder, lineWidth: 1))
+    }
+
+    @ViewBuilder private var place: some View {
+        if model.places.isEmpty {
+            Text(tr("A fábrica roda num cercado com um Pastor do projeto.", "The factory runs in a paddock with a Shepherd of the project."))
+                .font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Picker(tr("Roda em:", "Runs in:"), selection: Binding(get: { model.place(for: detail.id)?.paddock ?? "" },
+                                                                 set: { model.choose($0, for: detail.id) })) {
+                ForEach(model.places) { p in
+                    Text(verbatim: FabText.shown(p.paddock, max: 40) + " · " + FabText.shown(p.shepherd, max: 40)).tag(p.paddock)
+                }
+            }
+            .font(.collieUI(12)).fixedSize()
+        }
     }
 
     @ViewBuilder private var controls: some View {

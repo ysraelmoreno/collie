@@ -62,12 +62,21 @@ struct FabSheet: View {
         .task(id: selected) { model.clearRun(); await refreshRun() }
         .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in Task { await refreshRun() } }
         .onChange(of: client.currentPaddock) { Task { selected = nil; await start() } }
+        .onChange(of: client.paddocks) { refreshPlaces() }
+        .onChange(of: client.terminals) { refreshPlaces() }
     }
 
     private func start() async {
         cwd = paddockPath ?? HerdsSheet.defaultCwd(client: client, canvas: canvas)
+        refreshPlaces()
         await model.reload(cwd: cwd)
         if selected == nil, let first = model.items.first { await pick(first.id) }
+    }
+
+    private func refreshPlaces() {
+        let current = client.paddocks.first { $0.id == client.currentPaddock }
+        model.setPlaces(FabPlace.options(paddocks: client.paddocks, terminals: client.terminals, projectRoot: current?.repoRoot ?? cwd),
+                        current: current?.name)
     }
 
     private func startEditing(_ d: FabDetail) {

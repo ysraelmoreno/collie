@@ -56,7 +56,7 @@ extension CommandRouter {
         let built = try await fabFeed(f.doc, cwd: root)
         let card = AppCard(kind: .confirm, paddock: pid, paddockName: paddock.name, app: "fab-run",
                            name: tr("Fábrica de software", "Software factory"), base: nil,
-                           call: FabAllowText.summary(f.doc, commands: built?.shown ?? []), by: nil)
+                           call: FabAllowText.summary(f.doc, commands: built?.shown ?? [], place: (paddock.name, starter.name)), by: nil)
         fabCards[key] = card.id
         let cwd = root.path, doc = f.doc, source = f.text, sid = starter.id
         await fabState.update(key) { r in
@@ -168,8 +168,13 @@ enum FabAllowText {
         return lines + [tr("… e mais \(groups.count - 3) comando(s) fora do sandbox", "… and \(groups.count - 3) more command(s) outside the sandbox")]
     }
 
-    static func summary(_ doc: FabDoc, commands: [FabShownCommand] = []) -> String {
-        var info: [String] = [tr("Ligar a fábrica ", "Turn on the factory ") + q(doc.name, 80) + tr(": \(doc.steps.count) passos.", ": \(doc.steps.count) steps.")]
+    static func summary(_ doc: FabDoc, commands: [FabShownCommand] = [], place: (paddock: String, shepherd: String)? = nil) -> String {
+        var info: [String] = []
+        if let place {
+            info.append(tr("Roda no cercado \(q(place.paddock, 40)) com o Pastor \(q(place.shepherd, 40)).",
+                           "Runs in paddock \(q(place.paddock, 40)) with Shepherd \(q(place.shepherd, 40))."))
+        }
+        info.append(tr("Ligar a fábrica ", "Turn on the factory ") + q(doc.name, 80) + tr(": \(doc.steps.count) passos.", ": \(doc.steps.count) steps."))
         var red: [String] = []
         var noLimit: [String] = [], noAuthors: [String] = [], judgeOnly: [String] = [], noCheck: [String] = []
         let byId = Dictionary(doc.steps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

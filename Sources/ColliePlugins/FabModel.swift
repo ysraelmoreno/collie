@@ -107,7 +107,11 @@ public extension FabDetail {
     @Published public private(set) var run: FabRunStatus?
     @Published public private(set) var runBusy = false
     @Published public private(set) var runError: String?
+    @Published public private(set) var places: [FabPlace] = []
+    @Published public private(set) var needsPlace = false
 
+    private var choices: [String: String] = [:]
+    private var currentPlace: String?
     private let call: PanelHostContext.Call
     private var listed: String?
     private var opening: String?
@@ -150,21 +154,39 @@ public extension FabDetail {
         do { run = try decode(FabRunStatus.self, v); runError = nil } catch { runError = tr("estado inválido", "invalid status") }
     }
 
-    public func clearRun() { run = nil; runError = nil }
+    public func clearRun() { run = nil; runError = nil; needsPlace = false }
 
-    public func startRun(_ id: String, cwd: String) async { await act("fab.start", id, cwd) }
+    public func setPlaces(_ options: [FabPlace], current: String?) { places = options; currentPlace = current }
+
+    public func place(for flow: String) -> FabPlace? {
+        for name in [choices[flow], currentPlace] {
+            if let name, let p = places.first(where: { $0.paddock == name }) { return p }
+        }
+        return places.first
+    }
+
+    public func choose(_ paddock: String, for flow: String) { choices[flow] = paddock }
+
+    public func startRun(_ id: String, cwd: String) async {
+        let extra: [String: JSONValue] = place(for: id).map { ["shepherd": .string($0.shepherd)] } ?? [:]
+        await act("fab.start", id, cwd, extra)
+    }
     public func pauseRun(_ id: String, cwd: String) async { await act("fab.pause", id, cwd) }
     public func resumeRun(_ id: String, cwd: String) async { await act("fab.resume", id, cwd) }
     public func stopRun(_ id: String, cwd: String) async { await act("fab.stop", id, cwd) }
 
-    private func act(_ command: String, _ id: String, _ cwd: String) async {
+    private func act(_ command: String, _ id: String, _ cwd: String, _ extra: [String: JSONValue] = [:]) async {
         guard !runBusy else { return }
         runBusy = true
         defer { runBusy = false }
         do {
-            _ = try await call(command, ["id": .string(id), "cwd": .string(cwd)])
+            _ = try await call(command, ["id": .string(id), "cwd": .string(cwd)].merging(extra) { a, _ in a })
             runError = nil
-        } catch { runError = error.message }
+            needsPlace = false
+        } catch {
+            runError = error.message
+            needsPlace = command == "fab.start" && error.code == .notShepherd
+        }
         await refreshRun(id, cwd: cwd)
     }
 }

@@ -49,7 +49,16 @@ pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,
 #ov{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9}
 #card{width:480px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}#card h3{margin:0 0 8px}#card ul{padding-left:18px;margin:8px 0;color:var(--mute)}#card li.w{color:var(--bad)}#card .r{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 #hf{position:fixed;inset:0;background:#000a;z-index:12;display:none;align-items:center;justify-content:center}
-#hfc{width:min(760px,94vw);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
+#hfc{width:min(1040px,96vw);max-height:94vh;overflow:auto;background:#161b33;border:1px solid var(--line);border-radius:14px;padding:0}
+#hfc .hh{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}#hfc .hb{display:flex;gap:8px}
+#hfc .hg{display:flex;min-height:430px}#hfc .hs{width:200px;padding:14px;border-right:1px solid var(--line);flex:0 0 auto}#hfc .hc{flex:1;padding:14px 16px;min-width:0}
+.ht{padding:6px 9px;margin:6px 0;border:1px solid var(--line);border-radius:8px;cursor:pointer;background:#10142a}.ht.on{border-color:#7ee2b8;background:#1d2342}.ht b{display:block;font-size:12.5px}.ht small{color:var(--mute);font-size:11px}
+#hfc .hmap{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;background:#0d1124;border:1px solid var(--line);border-radius:10px;padding:16px;min-height:70px}#hfc .hmap .ht{min-width:130px;margin:0}
+#hfc .hf2{display:flex;gap:14px;margin-top:12px}#hfc .hfld{flex:1;min-width:0}#hfc .hfile{flex:1;min-width:0}#hfc .hr2{display:flex;gap:10px}#hfc .hr2>div{flex:1}
+#hfc .hfile pre{min-height:300px;margin:0}#hfc .ck{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:12.5px}#hfc .ck input{width:auto}
+#hfc .hft{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-top:1px solid var(--line)}#hfc .hft .e{margin:0 0 0 10px}
+#hfc button.ok{background:#7ee2b8;color:#08241a;border-color:#7ee2b8;font-weight:600}#hfc button:disabled{opacity:.5}
+#hfc select{background:#10142a;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 6px;font-size:12.5px}
 #hfc h3{margin:0 0 4px}#hfc label{display:block;margin:10px 0 3px;color:var(--mute);font-size:11.5px}
 #hfc input,#hfc textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;color:var(--ink);font:12.5px ui-monospace,monospace;user-select:text}
 #hfc pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:11.5px;white-space:pre-wrap}
@@ -409,16 +418,31 @@ const WS=[
    +`<div class="nt"><button id="wOpen" class="g">Abrir no editor</button> <button id="wGo" ${er?"disabled":""}>Ligar fábrica…</button></div>`}}
 ];
 function openHerdForm(laneId,done){
- const lane=G.lanes[laneId];let nm="";
- const draw=()=>{const id=nm.trim(),dup=HERDS.some(x=>x.id==id),bad=!id||dup;
-  $("hfc").innerHTML=`<h3>Editar rebanho</h3><div style="color:var(--mute)">No Collie, este botão abre a folha <b>Editar rebanho</b> que já existe em Rebanhos (nome, descrição, terminais, painéis, contexto e o arquivo lado a lado), sem outro formulário. Ao salvar, ela fecha e a raia <b>${lane?lane.id:""}</b> passa a usar o herd salvo.</div>
-  <div class="nt" style="margin-top:10px">Aqui a folha é só simulada: digite o nome que você daria ao rebanho e simule o salvar.</div>
-  <label>Nome do rebanho (simulado)</label><input id="hfn" value="${esc(nm)}" placeholder="ex.: payments-team">
-  ${dup?`<div class="e">Já existe um herd com esse nome.</div>`:""}
-  <div class="r"><button class="g" id="hfx0">Fechar sem salvar</button><button id="hfok" ${bad?"disabled":""}>Simular salvar e usar na raia</button></div>`;
-  const el=$("hfn");el.oninput=()=>{nm=el.value;const p=el.selectionStart;draw();const n=$("hfn");n.focus();n.setSelectionRange(p,p)};
-  $("hfx0").onclick=()=>{$("hf").style.display="none"};
-  $("hfok").onclick=()=>{HERDS.push({id,from:"novo"});if(lane)lane.herd=id;$("hf").style.display="none";done&&done();wzSide()}};
+ const lane=G.lanes[laneId],slug=s=>s.trim().toLowerCase().replace(/\s+/g,"-").replace(/[^a-z0-9-]/g,"");
+ const d={name:"Meu rebanho",sel:0,terms:[{key:"terminal-1",agent:"claude",shepherd:false,rules:"",context:"",prompt:""}]};
+ const q=s=>'"'+String(s).replace(/\\/g,"\\\\").replace(/"/g,'\\"')+'"';
+ const yml=()=>{const L=["name: "+q(d.name),"terminals:"];d.terms.forEach(t=>{L.push("  "+t.key+":","    agent: "+t.agent);if(t.shepherd)L.push("    shepherd: true");if(t.rules)L.push("    rules: "+q(t.rules));if(t.context)L.push("    context: "+q(t.context));if(t.prompt)L.push("    prompt: "+q(t.prompt))});L.push("leashes: []");return L.join("\n")};
+ const card=(t,i,p)=>'<div class="ht '+(i==d.sel?"on":"")+'" data-i="'+i+'"><b>'+esc(t.key)+'</b><small>'+t.agent+(p&&t.shepherd?" · Pastor":"")+'</small></div>';
+ const side=()=>{$("hfl").innerHTML=d.terms.map((t,i)=>card(t,i,false)).join("");$("hfm").innerHTML=d.terms.map((t,i)=>card(t,i,true)).join("");
+  $("hfy").textContent=yml();const id=slug(d.name),dup=HERDS.some(x=>x.id==id),keys=d.terms.some(t=>!/^[a-z0-9][a-z0-9-]*$/.test(t.key))||new Set(d.terms.map(t=>t.key)).size<d.terms.length,bad=!id||dup||keys;
+  $("hfok").disabled=bad;$("hfe").textContent=dup?"Já existe um rebanho com esse nome.":!id?"Dê um nome ao rebanho.":keys?"Nomes de terminal: a-z, 0-9 e hífen, sem repetir.":"";
+  [$("hfl"),$("hfm")].forEach(c=>c.querySelectorAll("[data-i]").forEach(e=>e.onclick=()=>{d.sel=+e.dataset.i;draw()}))};
+ const draw=()=>{const t=d.terms[d.sel];
+  $("hfc").innerHTML='<div class="hh"><div><b style="font-size:17px">Rebanhos</b> <span style="color:var(--mute)">times prontos para este projeto</span></div><div class="hb"><button class="g" disabled>Novo rebanho</button><button class="g" disabled>Colar YAML/JSON</button><button class="g" disabled>Abrir arquivo…</button></div></div>'
+  +'<div class="hg"><div class="hs"><label>Rebanho</label><input id="hfn" value="'+esc(d.name)+'"><label style="margin-top:14px;letter-spacing:.1em;font-size:10.5px">TERMINAIS</label><div id="hfl"></div><button class="g" id="hfa">+ Terminal</button></div>'
+  +'<div class="hc"><div id="hfm" class="hmap"></div><div class="hf2"><div class="hfld"><div class="hr2"><div><label>Nome</label><input id="hk" value="'+esc(t.key)+'"></div><div><label>Agente</label><select id="ha">'+["shell","claude","codex","cursor","custom"].map(x=>'<option '+(x==t.agent?"selected":"")+'>'+x+'</option>').join("")+'</select></div></div>'
+  +'<label class="ck"><input type="checkbox" id="hp" '+(t.shepherd?"checked":"")+'> É Pastor (delega aos terminais ligados a ele)</label>'
+  +'<label>Guias</label><div style="color:var(--mute)">'+(d.terms.length>1?(t.shepherd?"o Pastor delega aos outros terminais":"ligue um Pastor a este terminal"):"adicione outro terminal")+'</div>'
+  +'<label>Regras</label><textarea id="hr" rows="3" placeholder="Como age. Texto ou { file: caminho.md }">'+esc(t.rules)+'</textarea><label>Contexto</label><textarea id="hx" rows="2" placeholder="No que se trabalha">'+esc(t.context)+'</textarea><label>Prompt inicial (opcional)</label><input id="hq" value="'+esc(t.prompt)+'"></div>'
+  +'<div class="hfile"><label>Arquivo (edite aqui também)</label><pre id="hfy"></pre></div></div></div></div>'
+  +'<div class="hft"><span>Começar de: <select disabled><option>vazio</option></select> <span id="hfe" class="e"></span></span><span><button class="g" id="hfc0">Cancelar</button> <button class="g" disabled>Exportar…</button> <button id="hfok" class="ok">Salvar rebanho</button></span></div>';
+  const bind=(i,fn)=>{$(i).oninput=()=>{fn($(i));side()}};
+  bind("hfn",e=>{d.name=e.value});bind("hk",e=>{t.key=e.value.trim()});bind("hr",e=>{t.rules=e.value});bind("hx",e=>{t.context=e.value});bind("hq",e=>{t.prompt=e.value});
+  $("ha").onchange=e=>{t.agent=e.target.value;side()};$("hp").onchange=e=>{t.shepherd=e.target.checked;draw()};
+  $("hfa").onclick=()=>{let n=d.terms.length+1;while(d.terms.some(x=>x.key=="terminal-"+n))n++;d.terms.push({key:"terminal-"+n,agent:"claude",shepherd:false,rules:"",context:"",prompt:""});d.sel=d.terms.length-1;draw()};
+  $("hfc0").onclick=()=>{$("hf").style.display="none"};
+  $("hfok").onclick=()=>{const id=slug(d.name);HERDS.push({id,from:"novo"});if(lane)lane.herd=id;$("hf").style.display="none";done&&done();wzSide()};
+  side()};
  $("hf").style.display="flex";draw()}
 function wzKind(){return G.nodes.repro?"bug":G.nodes.plan?"feature":"blank"}
 function wzSide(){$("wzy").textContent=genYaml(G);const iss=validate(G);$("wzpb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}">${i.level=="error"?"✖":"▲"} ${i.msg}</div>`).join(""):`<div class="ok">✔ nenhum problema</div>`}

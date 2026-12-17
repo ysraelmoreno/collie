@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Fábrica — editor de grafo (prévia)</title>
+<style>
+:root{--bg:#0f1115;--panel:#161920;--node:#1b1f28;--line:#2a2f3b;--ink:#e8eaf0;--mute:#8a91a3;--acc:#6E9BFF;--run:#FFB86B;--ok:#5fd38d;--bad:#ff6b6b;--judge:#c792ea}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,Manrope,sans-serif;display:flex;flex-direction:column;overflow:hidden;user-select:none}
+header{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel);overflow-x:auto}
+header h1{font-size:14px;margin:0 6px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:60px;flex:0 1 auto}
+.chip,button{white-space:nowrap;flex:0 0 auto}
+.chip{padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);font-size:12px}.chip.e{color:var(--bad);border-color:#6b2f2f}.chip.w{color:var(--run);border-color:#6b4a22}.chip.on{color:var(--ok);border-color:#2f6b4a}
+.bar{flex:0 0 110px;height:6px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+.sp{flex:1}button{background:var(--acc);color:#0b1020;border:0;border-radius:7px;padding:6px 11px;font-weight:700;cursor:pointer;font-size:12.5px}button.g{background:transparent;color:var(--ink);border:1px solid var(--line)}button:disabled{opacity:.4;cursor:default}
+main{flex:1;display:flex;min-height:0}
+#cv{flex:1;position:relative;overflow:hidden;background:radial-gradient(#242938 1px,transparent 1px);cursor:grab}#cv.pan{cursor:grabbing}
+#w{position:absolute;left:0;top:0;transform-origin:0 0}
+#sv{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:2}
+.lane{position:absolute;left:-30px;width:1500px;border:1px dashed #333a4b;border-radius:10px;pointer-events:none;z-index:0}
+.lane:nth-child(odd){background:#6e9bff08}.lane:nth-child(even){background:#c792ea08}
+.lane .lh{position:absolute;left:10px;top:6px;pointer-events:auto;cursor:pointer;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mute)}
+.lane .lh b{color:var(--ink);font-size:13px;letter-spacing:.04em;text-transform:uppercase}.lane.sel{border-color:var(--acc)}
+.lane .lh .it{background:#25304a;color:var(--ink);border-radius:5px;padding:0 6px;font-size:11px}.lane .lh .it.w{background:#4a3a1c;color:var(--run)}
+path.e{fill:none;stroke:#5a6580;stroke-width:2.2}path.e.fail{stroke:#8f7be0;stroke-dasharray:7 5}path.e.sel{stroke:var(--acc);stroke-width:3.4}path.e.done{stroke:#3d7a59}path.e.live{stroke:var(--run)}path.e.tmp{stroke:var(--acc);stroke-dasharray:3 4}
+path.hit{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer}
+text.lb{fill:#a79af0;font-size:11px;paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.node{position:absolute;width:196px;background:var(--node);border:1.5px solid var(--line);border-radius:9px;cursor:default;box-shadow:0 6px 16px #0006;z-index:3}
+.node.sel{outline:2px solid var(--acc)}.node.running{border-color:var(--run);box-shadow:0 0 0 3px #ffb86b22}.node.passed{border-color:var(--ok)}.node.failed{border-color:var(--bad)}.node.err{border-color:var(--bad)}.node.warn{border-color:#a98138}
+.hd{padding:6px 10px;border-radius:7px 7px 0 0;display:flex;justify-content:space-between;align-items:center;font-weight:700;cursor:grab}
+.k-task .hd{background:#1d2a44}.k-expand .hd{background:#1d3444}.k-decide .hd,.k-review .hd{background:#2a2140}.k-human .hd{background:#173a37}.k-land .hd{background:#3a2a17}.k-source .hd{background:#1f3a2a}
+.hd small{font-weight:500;color:var(--mute);font-size:10.5px;letter-spacing:.05em;text-transform:uppercase}
+.bd{padding:6px 10px;font-size:11.5px;color:var(--mute);min-height:20px}.bd div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bd b{color:#aab2c8;font-weight:600}
+.tags{padding:0 10px 6px;display:flex;gap:4px;flex-wrap:wrap}.tag{font-size:10px;padding:1px 6px;border-radius:5px;background:#232838;color:var(--mute)}.tag.j{background:#2a2140;color:var(--judge)}.tag.w{background:#3a2020;color:var(--bad)}.tag.c{background:#1c2c3f;color:var(--acc)}.tag.y{background:#3a2e17;color:var(--run)}
+.st{padding:0 10px 6px;font-size:11.5px}.running .st{color:var(--run)}.passed .st{color:var(--ok)}.failed .st{color:var(--bad)}
+.po{display:flex;justify-content:flex-end;align-items:center;padding:3px 0 3px 10px;font-size:11px;color:var(--mute);position:relative;border-top:1px solid #20242f}
+.po span{padding-right:14px}.pin{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--panel);border:2.5px solid #7d89a8;cursor:crosshair}.pin:hover{background:var(--acc)}
+.pin.in{left:-7px;top:11px}.pin.out{right:-7px}.po.fail .pin{border-color:#8f7be0}.po:not(.fail) .pin{border-color:var(--ok)}
+#pal{position:absolute;display:none;width:250px;background:var(--panel);border:1px solid #3a4258;border-radius:10px;box-shadow:0 12px 30px #000a;z-index:5;padding:8px}
+#pal input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;color:var(--ink);margin-bottom:6px;user-select:text}
+#pal .it{padding:6px 8px;border-radius:6px;cursor:pointer}.it small{display:block;color:var(--mute);font-size:11px}.it.on,.it:hover{background:#25304a}
+aside{width:clamp(250px,30%,340px);flex:0 0 auto;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+aside h2{margin:0;padding:7px 14px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line);border-top:1px solid var(--line)}aside h2:first-child{border-top:0}
+#insp{padding:10px 14px;overflow:auto;max-height:46%}#insp label{display:block;margin:6px 0 2px;color:var(--mute);font-size:11px}
+#insp input,#insp textarea,#insp select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;color:var(--ink);font:12px ui-monospace,monospace;user-select:text}
+#insp textarea{min-height:54px;resize:vertical}#insp .nt{color:var(--mute);margin:6px 0}#insp .nt button{margin-right:6px}
+#pb{padding:6px 14px;max-height:120px;overflow:auto;font-size:12px}#pb div{padding:2px 0;cursor:pointer}#pb .error{color:var(--bad)}#pb .warn{color:var(--run)}#pb .ok{color:var(--ok);cursor:default}
+pre{margin:0;padding:8px 14px;overflow:auto;flex:1;font:11.5px/1.5 ui-monospace,"DM Mono",monospace;color:#b9c0d4;user-select:text}
+.hint{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;background:var(--panel);display:flex;gap:14px;flex-wrap:wrap}
+#ov{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9}
+#card{width:480px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}#card h3{margin:0 0 8px}#card ul{padding-left:18px;margin:8px 0;color:var(--mute)}#card li.w{color:var(--bad)}#card .r{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+#hf{position:fixed;inset:0;background:#000a;z-index:12;display:none;align-items:center;justify-content:center}
+#hfc{width:min(1040px,96vw);max-height:94vh;overflow:auto;background:#161b33;border:1px solid var(--line);border-radius:14px;padding:0}
+#hfc .hh{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}#hfc .hb{display:flex;gap:8px}
+#hfc .hg{display:flex;min-height:430px}#hfc .hs{width:200px;padding:14px;border-right:1px solid var(--line);flex:0 0 auto}#hfc .hc{flex:1;padding:14px 16px;min-width:0}
+.ht{padding:6px 9px;margin:6px 0;border:1px solid var(--line);border-radius:8px;cursor:pointer;background:#10142a}.ht.on{border-color:#7ee2b8;background:#1d2342}.ht b{display:block;font-size:12.5px}.ht small{color:var(--mute);font-size:11px}
+#hfc .hmap{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;background:#0d1124;border:1px solid var(--line);border-radius:10px;padding:16px;min-height:70px}#hfc .hmap .ht{min-width:130px;margin:0}
+#hfc .hf2{display:flex;gap:14px;margin-top:12px}#hfc .hfld{flex:1;min-width:0}#hfc .hfile{flex:1;min-width:0}#hfc .hr2{display:flex;gap:10px}#hfc .hr2>div{flex:1}
+#hfc .hfile pre{min-height:300px;margin:0}#hfc .ck{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:12.5px}#hfc .ck input{width:auto}
+#hfc .hft{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-top:1px solid var(--line)}#hfc .hft .e{margin:0 0 0 10px}
+#hfc button.ok{background:#7ee2b8;color:#08241a;border-color:#7ee2b8;font-weight:600}#hfc button:disabled{opacity:.5}
+#hfc select{background:#10142a;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 6px;font-size:12.5px}
+#hfc h3{margin:0 0 4px}#hfc label{display:block;margin:10px 0 3px;color:var(--mute);font-size:11.5px}
+#hfc input,#hfc textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;color:var(--ink);font:12.5px ui-monospace,monospace;user-select:text}
+#hfc pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:11.5px;white-space:pre-wrap}
+#hfc .r{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}#hfc .e{color:var(--bad);margin-top:6px}
+#wz{position:fixed;inset:0;background:var(--bg);z-index:8;display:none}
+#wzr{width:210px;border-right:1px solid var(--line);background:var(--panel);padding:14px 0;overflow:auto;flex:0 0 auto}
+#wzr div{padding:7px 16px;cursor:pointer;color:var(--mute);display:flex;gap:8px;align-items:center}#wzr div.on{color:var(--ink);background:#25304a}#wzr div.ok{color:var(--ok)}
+#wzr i{font-style:normal;width:18px;height:18px;border-radius:50%;border:1.5px solid currentColor;font-size:11px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+#wzm{flex:1;display:flex;flex-direction:column;min-width:0}#wzh{padding:16px 26px 6px}#wzh h1{margin:0 0 4px;font-size:18px}#wzh p{margin:0;color:var(--mute)}
+.ban{margin:10px 26px 0;padding:6px 10px;border-radius:7px;background:#1c2c3f;color:var(--acc);font-size:12px}
+#wzb{flex:1;overflow:auto;padding:10px 26px}#wzb label{display:block;margin:10px 0 3px;color:var(--mute);font-size:11.5px}
+#wzb input,#wzb select,#wzb textarea{width:100%;max-width:520px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 8px;color:var(--ink);font:12.5px ui-monospace,monospace;user-select:text}
+#wzb .cards{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}#wzb .cd{width:210px;padding:10px;border:1.5px solid var(--line);border-radius:10px;cursor:pointer;background:var(--panel)}#wzb .cd.on{border-color:var(--acc);background:#1c2437}#wzb .cd small{display:block;color:var(--mute);margin-top:3px}
+#wzb .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;padding:8px 10px;margin:8px 0;border:1px solid var(--line);border-radius:9px;background:var(--panel);max-width:760px}#wzb .row>div{flex:1 1 150px}#wzb .row b{display:block;margin-bottom:2px}
+#wzb .nt{color:var(--mute);margin:8px 0;max-width:640px}#wzb .nt.w{color:var(--run)}#wzb .nt.e{color:var(--bad)}
+#wzf{display:flex;justify-content:space-between;padding:12px 26px;border-top:1px solid var(--line);background:var(--panel)}#wzf span{display:flex;gap:8px}
+#wzp{width:340px;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0;flex:0 0 auto}
+#wzp h2{margin:0;padding:7px 14px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+#wzp{overflow:auto}#wzd{padding:6px 14px}#wzd summary{cursor:pointer;color:var(--mute);font-size:12px;padding:4px 0}#wzd pre{font-size:11px;white-space:pre-wrap}
+#wzfl{padding:8px 14px;font-size:12px}#wzfl .src{padding:6px 9px;border:1px solid #2c6b4e;border-radius:8px;background:#14281f;color:#9be6c3}
+#wzfl .ar{text-align:center;color:var(--mute);line-height:1}#wzfl .st{border:1px solid var(--line);border-radius:9px;padding:6px 8px;background:#12182c}#wzfl .st small{display:block;color:var(--mute);margin-bottom:4px}
+#wzfl .fa{padding:3px 6px;margin:3px 0;border-radius:6px;background:#1d2a44;display:flex;justify-content:space-between;gap:6px}#wzfl .fa em{color:#c9a8ff;font-style:normal}
+#wzfl .fa.k-decide,#wzfl .fa.k-review{background:#2a2147}#wzfl .fa.k-expand{background:#1d3444}#wzfl .fa.k-human{background:#3a2b17}#wzfl .fa.k-land{background:#3a2b17}
+#wzb .rec{display:flex;gap:10px;flex-wrap:wrap}#wzb .big{max-width:900px}
+#wzb .sc{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:12px 14px;margin:12px 0;max-width:900px}
+#wzb .sh{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}#wzb .sh>div{flex:1 1 170px}#wzb .sh .nar{flex:0 0 140px}
+#wzb .hp{color:var(--mute);font-size:11.5px;margin:6px 0 8px}
+#wzb .ac{border:1px solid var(--line);border-radius:9px;margin:7px 0;background:#10142a}#wzb .ac.op{border-color:var(--acc)}
+#wzb .ah{display:flex;gap:8px;align-items:center;padding:7px 10px;cursor:pointer}#wzb .ah span{flex:1;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wzb .ah .tl{display:flex;gap:4px;flex:0 0 auto}#wzb .ah .tl button{padding:1px 7px}
+#wzb .ak{padding:0 12px 10px;border-top:1px solid var(--line)}#wzb .r2{display:flex;gap:10px}#wzb .r2>div{flex:1}
+#wzb i.k{font-style:normal;font-size:10.5px;padding:1px 7px;border-radius:9px;background:#1d2a44;color:#9ec1ff;flex:0 0 auto}
+#wzb i.k-decide,#wzb i.k-review{background:#2a2147;color:#c9a8ff}#wzb i.k-expand{background:#1d3444;color:#8fd6ff}#wzb i.k-human,#wzb i.k-land{background:#3a2b17;color:#ffcf8a}
+#wzb .bg{background:#2a2147;color:#c9a8ff;border-radius:9px;padding:1px 7px;font-size:10.5px;flex:0 0 auto}
+#wzb details{margin:8px 0}#wzb summary{cursor:pointer;color:var(--mute);font-size:12px}
+#wzb .ent{display:inline-block;padding:5px 11px;border-radius:9px;border:1px solid #2c6b4e;background:#14281f;color:#9be6c3;margin-top:6px}
+#wzb .err{color:var(--bad);margin:6px 0}
+#wzb .sum li{margin:5px 0}
+#wzpb{padding:6px 14px;max-height:150px;overflow:auto;font-size:12px}#wzpb .error{color:var(--bad)}#wzpb .warn{color:var(--run)}#wzpb .ok{color:var(--ok)}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="ttl"></h1><span class="chip" id="c1"></span><span class="chip" id="c2"></span><span class="chip" id="c4" style="display:none"></span>
+  <div class="bar" title="gasto do dia"><i id="bud"></i></div><span class="chip" id="c3"></span>
+  <span class="sp"></span>
+  <button class="g" id="bWz">Assistente</button><button class="g" id="bUndo">Desfazer</button><button class="g" id="bRedo">Refazer</button><button class="g" id="bLay">Alinhar</button><button class="g" id="bFit">Ajustar</button><button class="g" id="bLane">+ Raia</button><button class="g" id="bAdd">+ Novo nó</button><button class="g" id="bRs" disabled>Desligar</button><button id="bGo">Ligar fábrica…</button>
+</header>
+<main>
+  <div id="cv"><div id="w"><svg id="sv"></svg></div><div id="pal"><input id="pq" placeholder="Buscar nó… (tarefa, expandir, decisão)"><div id="pl"></div></div></div>
+  <aside><h2>Inspetor</h2><div id="insp"></div><h2>Problemas</h2><div id="pb"></div><h2>factory.yaml (gerado)</h2><pre id="y"></pre></aside>
+</main>
+<div class="hint"><span>arraste de um pino para outro nó</span><span>solte no vazio: cria nó ligado</span><span>botão direito: novo nó</span><span>arraste o nó para outra raia</span><span>Del apaga · ⌘Z desfaz</span><span>roda: zoom · fundo: mover</span></div>
+<div id="ov"><div id="card"></div></div>
+<div id="hf"><div id="hfc"></div></div>
+<div id="wz"><div id="wzr"></div><div id="wzm"><div id="wzh"></div><div id="wzb"></div><div id="wzf"></div></div><div id="wzp"><h2>Seu fluxo</h2><div id="wzfl"></div><h2>Avisos</h2><div id="wzpb"></div><details id="wzd"><summary>Ver o arquivo (factory.yaml)</summary><pre id="wzy"></pre></details></div></div>
+
+<script id="core">
+const KINDS={
+ source:{label:"Fonte (ingest)",desc:"Lê itens de qualquer sistema de tarefas e entrega um por vez",out:["done"],props:[["provider","Provedor (github, command, mcp, folder)"],["server","Servidor MCP (se mcp)"],["discover","Comando de descoberta (se command)"],["query","Filtro do provedor"],["authors","Autores aceitos (vírgula)"]]},
+ task:{label:"Tarefa",desc:"Um agente trabalha, com check opcional; pode delegar",out:["done"],props:[["agent","Agente"],["spec","Spec (arquivo)"],["scope","Escopo (globs)"],["check","Check (comando)"],["produces","Produz (arquivo; aceita curinga, ex.: plan-*.json)"],["delegate","Delegação: workers (vazio = nenhum, * = sem limite)"],["agents","Agentes dos workers (vírgula)"]]},
+ expand:{label:"Expandir",desc:"O planejador gera subtarefas; o motor cria um passo para cada",out:["done"],props:[["from","Plano(s) JSON; aceita curinga, ex.: plan-*.json"],["agent","Agente das subtarefas"],["max","Máx. subtarefas (vazio = sem limite)"],["delegate","Workers por subtarefa (vazio = nenhum, * = sem limite)"],["agents","Agentes dos workers (vírgula)"]]},
+ decide:{label:"Decisão",desc:"Check e/ou critério em linguagem natural",out:["pass","fail"],props:[["check","Check (comando)"],["criterion","Critério (linguagem natural)"]]},
+ review:{label:"Revisão",desc:"Juiz independente em rodadas",out:["pass","fail"],props:[["persona","Persona"],["rounds","Rodadas"]]},
+ human:{label:"Aprovação humana",desc:"Espera o Allow do dono",out:["approved","rejected"],props:[]},
+ land:{label:"Aterrissagem",desc:"Entrega na base (factory.land)",out:[],props:[]}
+};
+const FWD={done:1,pass:1,approved:1};
+const BASE={source:"intake",task:"step",expand:"expand",decide:"decide",review:"review",human:"approve",land:"ship"};
+const DEF={source:()=>({provider:"github",server:"",discover:"",query:"",authors:""}),task:()=>({agent:"",spec:"",scope:"",check:"",produces:"",delegate:"",agents:""}),expand:()=>({from:"plan.json",agent:"",max:"",delegate:"",agents:""}),decide:()=>({check:"",criterion:""}),review:()=>({persona:"security",rounds:3}),human:()=>({}),land:()=>({})};
+function clone(o){return JSON.parse(JSON.stringify(o))}
+function fwdEdges(G){return G.edges.filter(e=>FWD[e.port])}
+function continuous(G){return Object.values(G.nodes).some(n=>n.kind=="source")}
+function yamlStr(v){return /^[\w./*-]+( [\w./*-]+)*$/.test(v)&&!/^(true|false|null|\d)/.test(v)?v:JSON.stringify(v)}
+function uid(G,kind){let i=0,id;do{id=BASE[kind]+(i?i+1:"");i++}while(G.nodes[id]);return id}
+function connect(G,from,port,to){
+ if(from==to||!G.nodes[from]||!G.nodes[to])return null;
+ if(!FWD[port])G.edges=G.edges.filter(e=>!(e.from==from&&e.port==port));
+ if(G.edges.some(e=>e.from==from&&e.port==port&&e.to==to))return null;
+ const e={id:"e"+(++G.seq),from,port,to};if(!FWD[port]){e.max=3;e.then="human"}
+ G.edges.push(e);return e}
+function laneAt(G,y){const l=Object.values(G.lanes).find(l=>y>=l.y&&y<l.y+l.h);return l?l.id:""}
+function addNode(G,kind,x,y){const id=uid(G,kind);G.nodes[id]={id,kind,x:Math.round(x),y:Math.round(y),lane:laneAt(G,y+40),p:DEF[kind]()};return id}
+function removeNode(G,id){delete G.nodes[id];G.edges=G.edges.filter(e=>e.from!=id&&e.to!=id)}
+function addLane(G){let i=1;while(G.lanes["lane"+i])i++;const id="lane"+i,ls=Object.values(G.lanes),y=ls.length?Math.max(...ls.map(l=>l.y+l.h))+14:20;G.lanes[id]={id,herd:"",wip:1,enter:"",done:"",fail:"",y,h:220};return id}
+function discoverFor(p){const base={statuses:["ready-for-dev","claimed","in-progress","in-review","rework","done"],labels:["bug","feature","security","backend","frontend"],tools:[]};
+ if(p.provider=="mcp")base.tools=["list_issues","update_issue","create_comment","close_issue"];
+ if(p.provider=="command"&&!p.discover)return null;
+ if(p.provider=="mcp"&&!p.server)return null;
+ return Object.assign(base,{provider:p.provider,from:p.provider=="mcp"?p.server:p.provider=="command"?p.discover:p.provider})}
+const HERDS=[{id:"triage",from:"repo"},{id:"backend-team",from:"repo"},{id:"qa-team",from:"repo"}];
+function workers(v){const s=String(v===undefined?"":v).trim();return s==""?0:s=="*"?Infinity:Number(s)}
+function maxTerminals(G){let t=0;Object.values(G.lanes).forEach(l=>{let m=0;Object.values(G.nodes).filter(n=>n.lane==l.id).forEach(n=>{if(n.kind=="task")m=Math.max(m,workers(n.p.delegate));if(n.kind=="expand"){const c=String(n.p.max||"").trim()==""?Infinity:Number(n.p.max);m=Math.max(m,c*(1+workers(n.p.delegate)))}});t+=l.wip*(1+m)});return t}
+function removeLane(G,id){delete G.lanes[id];Object.values(G.nodes).forEach(n=>{if(n.lane==id)n.lane=""})}
+function moveLane(G,id,dir){const k=Object.keys(G.lanes),i=k.indexOf(id),j=i+dir;if(j<0||j>=k.length)return;[k[i],k[j]]=[k[j],k[i]];const L={};k.forEach(x=>L[x]=G.lanes[x]);G.lanes=L;layout(G)}
+function genYaml(G){
+ const cont=continuous(G),b=G.budget;
+ const L=["name: "+yamlStr(G.name)];if(cont)L.push("mode: continuous");
+ const bx=[["attempts",b.attempts],["tokens",b.tokens],["minutes",b.minutes],["daily",cont?b.daily:""]].filter(x=>String(x[1]||"").trim()!==""&&x[1]!==0).map(x=>x[0]+": "+x[1]);
+ L.push(bx.length?"budget: { "+bx.join(", ")+" }":"budget: unlimited");
+ const lids=Object.keys(G.lanes);
+ if(lids.length){L.push("lanes:");lids.forEach(l=>{const o=G.lanes[l],st=Object.values(G.nodes).filter(n=>n.lane==l).sort((a,c)=>a.x-c.x||a.y-c.y).map(n=>n.id),sx=["enter","done","fail"].filter(k=>o[k]).map(k=>k+": "+yamlStr(o[k]));L.push("  "+l+": { herd: "+yamlStr(o.herd||"")+", wip: "+o.wip+", steps: ["+st.join(", ")+"]"+(sx.length?", status: { "+sx.join(", ")+" }":"")+" }")})}
+ L.push("steps:");
+ Object.values(G.nodes).sort((a,c)=>a.x-c.x||a.y-c.y).forEach(n=>{const p=n.p,id=n.id,ne=fwdEdges(G).filter(e=>e.to==id).map(e=>e.from);
+  L.push("  "+id+":");
+  if(ne.length)L.push("    needs: ["+ne.join(", ")+"]");
+  const add=(k,v)=>{if(v!==undefined&&String(v)!=="")L.push("    "+k+": "+yamlStr(String(v)))};
+  const dlg=()=>{if(String(p.delegate===undefined?"":p.delegate).trim()!=="")L.push("    delegate: { workers: "+(String(p.delegate).trim()=="*"?"unlimited":p.delegate)+(p.agents?", agents: ["+p.agents.split(",").map(s=>s.trim()).filter(Boolean).join(", ")+"]":"")+" }")};
+  if(n.kind=="source"){const a=(p.authors||"").split(",").map(s=>s.trim()).filter(Boolean);L.push("    source: { provider: "+yamlStr(p.provider||"")+(p.server?", server: "+yamlStr(p.server):"")+(p.discover?", discover: "+yamlStr(p.discover):"")+", query: "+yamlStr(p.query||"")+", accept: { authors: ["+a.join(", ")+"] } }")}
+  if(n.kind=="task"){add("agent",p.agent);add("spec",p.spec);add("scope",p.scope);add("check",p.check);add("produces",p.produces);dlg()}
+  if(n.kind=="expand"){L.push("    expand: { from: "+yamlStr(p.from||"")+", agent: "+yamlStr(p.agent||"")+", max: "+(String(p.max||"").trim()?p.max:"unlimited")+" }");dlg()}
+  if(n.kind=="decide"){add("check",p.check);add("criterion",p.criterion)}
+  if(n.kind=="review")L.push("    review: { persona: "+yamlStr(p.persona||"")+", rounds: "+(p.rounds||3)+", until: no-major }");
+  if(n.kind=="human")L.push("    human: allow");
+  if(n.kind=="land")L.push("    land: true");
+  const f=G.edges.find(e=>e.from==id&&!FWD[e.port]);
+  if(f)L.push("    on:","      fail: { goto: "+f.to+", max: "+(f.max>=1?f.max:"unlimited")+", then: "+(f.then||"human")+" }");
+  else if(KINDS[n.kind].out.length>1)L.push("    on:","      fail: human")});
+ return L.join("\n")}
+function reach(start,edges){const seen=new Set(start),q=[...start];while(q.length){const c=q.pop();edges.filter(e=>e.from==c).forEach(e=>{if(!seen.has(e.to)){seen.add(e.to);q.push(e.to)}})}return seen}
+function anc(G,id){const seen=new Set(),q=[id];while(q.length){const c=q.pop();fwdEdges(G).filter(e=>e.to==c).forEach(e=>{if(!seen.has(e.from)){seen.add(e.from);q.push(e.from)}})}return seen}
+function hasCycle(G){const F=fwdEdges(G),col={};let bad=false;const go=u=>{col[u]=1;F.filter(e=>e.from==u).forEach(e=>{if(col[e.to]==1)bad=true;else if(!col[e.to])go(e.to)});col[u]=2};Object.keys(G.nodes).forEach(k=>{if(!col[k])go(k)});return bad}
+function validate(G){
+ const out=[],ids=Object.keys(G.nodes),F=fwdEdges(G),add=(id,level,msg)=>out.push({id,level,msg}),cont=continuous(G);
+ if(G.disc)Object.values(G.lanes).forEach(l=>["enter","done","fail"].forEach(k=>{if(l[k]&&!G.disc.statuses.includes(l[k]))add(null,"warn","etapa "+l.id+": status \""+l[k]+"\" não existe na fonte ("+k+")")}));
+ const bb=G.budget,none=k=>String(bb[k]||"").trim()===""||bb[k]===0;
+ if(none("attempts")&&none("tokens")&&none("minutes"))add(null,"warn","sem orçamento por item (tentativas, tokens, minutos): um item pode rodar sem fim");
+ if(cont&&none("daily"))add(null,"warn","fábrica ligada sem teto diário: ela puxa itens e gasta sem parar até você desligar");
+ if(ids.length&&hasCycle(G))add(null,"error","ciclo em fios de ordem; volte com um fio fail");
+ const roots=ids.filter(i=>!F.some(e=>e.to==i)),r=reach(roots,G.edges);
+ Object.values(G.lanes).forEach(l=>{if(!(l.wip>=1))add(null,"error","etapa "+l.id+": tarefas ao mesmo tempo deve ser 1 ou mais");if(!l.herd)add(null,"warn","etapa "+l.id+": sem time (herd) dono");else if(!HERDS.some(h=>h.id==l.herd))add(null,"warn","etapa "+l.id+": o time \""+l.herd+"\" não existe (crie com \"+ Criar time\")")});
+ ids.forEach(id=>{const n=G.nodes[id],p=n.p;
+  if(!r.has(id))add(id,"error",id+": inalcançável");
+  if(n.kind!="task"&&n.kind!="source"&&!F.some(e=>e.to==id))add(id,"error",id+": sem entrada (nada o liga)");
+  if(n.kind=="source"&&F.some(e=>e.to==id))add(id,"error",id+": a fonte não recebe fios");
+  if(n.kind=="source"&&!p.provider)add(id,"error",id+": sem provedor");
+  if(n.kind=="source"&&p.provider=="mcp"&&!p.server)add(id,"error",id+": provedor mcp sem servidor");
+  if(n.kind=="source"&&p.provider=="command"&&!p.discover)add(id,"warn",id+": provedor command sem comando de descoberta (status e filtros ficam sem validação)");
+  if(n.kind=="source"&&G.disc&&G.disc.provider!=p.provider)add(id,"warn",id+": a descoberta é de outro provedor; descubra de novo");
+  if(n.kind=="source"&&!(p.authors||"").trim())add(id,"warn",id+": sem autores aceitos (qualquer um que escreva na fonte alimenta a fábrica)");
+  if(n.kind=="expand"&&!p.from)add(id,"error",id+": sem arquivo de plano");
+  if(n.kind=="expand"&&p.from&&(/^\//.test(p.from)||/(^|\/)\.\.(\/|$)/.test(p.from)))add(id,"error",id+": o plano precisa ficar dentro da pasta da tarefa (sem / no início nem ..)");
+  if(n.kind=="expand"&&p.from&&!/^\//.test(p.from)){const gm=g=>new RegExp("^"+g.replace(/[.+^${}()|[\]\\]/g,"\\$&").replace(/\*/g,"[^/]*").replace(/\?/g,"[^/]")+"$"),pr=anc(G,id);const ok=[...pr].some(a=>{const q=String(G.nodes[a].p.produces||"").trim();return q&&(gm(p.from).test(q)||gm(q).test(p.from))});if(!ok)add(id,"warn",id+": nenhuma ação anterior escreve um arquivo que combine com \""+p.from+"\"")}
+  if((n.kind=="task"||n.kind=="expand")&&Number.isNaN(workers(p.delegate)))add(id,"error",id+": delegação inválida (número, vazio ou *)");
+  if((n.kind=="task"||n.kind=="expand")&&workers(p.delegate)==Infinity)add(id,"warn",id+": delegação sem limite");
+  if(n.kind=="expand"&&!(String(p.max||"").trim()))add(id,"warn",id+": expand sem máximo de subtarefas");
+  if(Object.keys(G.lanes).length&&!n.lane)add(id,"warn",id+": fora de qualquer etapa");
+  if(n.kind=="task"&&!p.agent)add(id,"warn",id+": sem agente");
+  if(n.kind=="decide"&&!p.check&&!p.criterion)add(id,"error",id+": sem check nem critério");
+  if(n.kind=="review"&&!p.persona)add(id,"warn",id+": sem persona");
+  G.edges.filter(e=>e.from==id&&!FWD[e.port]).forEach(e=>{if(!(e.max>=1))add(id,"warn",id+": volta sem teto (max): o laço roda até passar")});
+  if(n.kind=="land"){const A=[...anc(G,id)].map(a=>G.nodes[a]);
+   const strong=A.some(a=>a.kind=="human"||((a.kind=="task"||a.kind=="decide")&&a.p.check));
+   const judge=A.some(a=>a.kind=="review"||(a.kind=="decide"&&a.p.criterion));
+   if(!strong)add(id,"warn",id+(judge?": aterrissagem decidida só por juiz":": aterrissagem sem nenhum critério antes"))}});
+ return out}
+function layout(G){const ids=Object.keys(G.nodes),F=fwdEdges(G),d={};
+ const dep=id=>{if(d[id]!==undefined)return d[id];d[id]=0;return d[id]=Math.max(-1,...F.filter(e=>e.to==id).map(e=>dep(e.from)))+1};
+ ids.forEach(dep);let y=20;
+ Object.keys(G.lanes).concat([""]).forEach(l=>{const ns=ids.filter(id=>(G.nodes[id].lane||"")==l);if(!ns.length&&l=="")return;
+  const col={};ns.forEach(id=>{const c=d[id];col[c]=col[c]||0;G.nodes[id].x=60+c*250;G.nodes[id].y=y+46+col[c]*170;col[c]++});
+  const h=46+Math.max(1,...Object.values(col))*170+10;if(l){G.lanes[l].y=y;G.lanes[l].h=h}y+=h+14})}
+function laneOrder(G){return Object.values(G.lanes).sort((a,b)=>a.y-b.y).map(l=>l.id)}
+function laneFail(G,lane){const e=G.edges.find(e=>!FWD[e.port]&&G.nodes[e.from]&&G.nodes[e.from].lane==lane&&G.nodes[e.to]&&G.nodes[e.to].lane!=lane);return e?G.nodes[e.to].lane:null}
+function fNew(total){return{t:0,items:[],done:[],emitted:0,total,loops:0,spent:0}}
+function fMove(G,F,i,ord){const f=laneFail(G,i.lane);
+ if(f&&i.fails==0&&Number(i.id.slice(1))%2==0){i.fails++;F.loops++;i.lane=f;i.phase="queue";return}
+ const k=ord.indexOf(i.lane);if(k==ord.length-1){F.items=F.items.filter(x=>x!=i);F.done.push(i.id)}else{i.lane=ord[k+1];i.phase="queue"}}
+function fTick(G,F){const ord=laneOrder(G);F.t++;
+ F.items.filter(i=>i.phase=="work").forEach(i=>{i.left--;if(i.left<=0)fMove(G,F,i,ord)});
+ ord.forEach(l=>{const free=G.lanes[l].wip-F.items.filter(i=>i.lane==l&&i.phase=="work").length;F.items.filter(i=>i.lane==l&&i.phase=="queue").slice(0,Math.max(0,free)).forEach(i=>{i.phase="work";i.left=2;F.spent+=2})});
+ if(F.emitted<F.total&&F.t%2==1){F.emitted++;F.items.push({id:"#"+F.emitted,lane:ord[0],phase:"queue",left:0,fails:0})}
+ return F.done.length==F.total}
+function simNew(){return{st:{},loops:{},failed:{},budget:0,stopped:null,flash:null}}
+function simReady(G,S){return Object.keys(G.nodes).filter(id=>!S.st[id]&&fwdEdges(G).filter(e=>e.to==id).every(e=>S.st[e.from]=="passed"))}
+function simFinish(G,S,id){const f=G.edges.find(e=>e.from==id&&!FWD[e.port]);S.budget=Math.min(100,S.budget+9);
+ if(f&&!S.failed[id]){S.failed[id]=1;S.loops[f.id]=(S.loops[f.id]||0)+1;S.flash=id;
+  if(f.max>=1&&S.loops[f.id]>f.max){S.st[id]="failed";S.stopped=f.then||"human";return"stop"}
+  reach([f.to],fwdEdges(G)).forEach(k=>{delete S.st[k]});delete S.st[id];return"loop"}
+ S.st[id]="passed";return"pass"}
+function chainOf(G){const F=fwdEdges(G),ids=Object.keys(G.nodes);if(!ids.length)return[];
+ const roots=ids.filter(i=>!F.some(e=>e.to==i));if(roots.length!=1)return null;
+ const o=[],seen=new Set();let c=roots[0];
+ while(c){if(seen.has(c))return null;seen.add(c);o.push(c);const out=F.filter(e=>e.from==c);if(out.length>1)return null;c=out[0]?out[0].to:null}
+ return o.length==ids.length?o:null}
+function rewire(G,order){const fails=G.edges.filter(e=>!FWD[e.port]&&G.nodes[e.from]&&G.nodes[e.to]);
+ G.edges=[];order.forEach((id,i)=>{if(i){const a=G.nodes[order[i-1]],p=KINDS[a.kind].out[0];if(p)connect(G,a.id,p,id)}});
+ fails.forEach(e=>{if(order.indexOf(e.to)>=0&&order.indexOf(e.to)<order.indexOf(e.from)){const n=connect(G,e.from,e.port,e.to);if(n){n.max=e.max;n.then=e.then}}});
+ const lst=G.nodes[order[order.length-1]];if(lst&&lst.kind=="land"&&order.length>1)lst.lane=G.nodes[order[order.length-2]].lane}
+const NAMEOK=/^[a-z0-9][a-z0-9_-]*$/;
+function renameNode(G,a,b){if(!NAMEOK.test(b||"")||G.nodes[b]||!G.nodes[a])return false;const n=G.nodes[a];delete G.nodes[a];n.id=b;G.nodes[b]=n;G.edges.forEach(e=>{if(e.from==a)e.from=b;if(e.to==a)e.to=b});return true}
+function renameLane(G,a,b){if(!NAMEOK.test(b||"")||G.lanes[b]||!G.lanes[a])return false;const L={};Object.keys(G.lanes).forEach(k=>{if(k==a){G.lanes[a].id=b;L[b]=G.lanes[a]}else L[k]=G.lanes[k]});G.lanes=L;Object.values(G.nodes).forEach(n=>{if(n.lane==a)n.lane=b});return true}
+function addAction(G,lane,kind,afterId){const o=chainOf(G);if(!o||!G.lanes[lane])return null;
+ const lk=Object.keys(G.lanes),li=lk.indexOf(lane);let at=0;
+ if(afterId&&o.indexOf(afterId)>=0)at=o.indexOf(afterId)+1;else o.forEach((i,k)=>{if(lk.indexOf(G.nodes[i].lane)<=li)at=k+1});
+ if(kind!="land"&&at>0&&G.nodes[o[at-1]].kind=="land"&&!afterId)at--;
+ const id=uid(G,kind);G.nodes[id]={id,kind,x:0,y:0,lane,p:DEF[kind]()};o.splice(at,0,id);rewire(G,o);layout(G);return id}
+function removeAction(G,id){const n=G.nodes[id];if(!n||n.kind=="source")return false;const o=chainOf(G);removeNode(G,id);if(o)rewire(G,o.filter(i=>i!=id));layout(G);return true}
+function moveAction(G,id,dir){const o=chainOf(G);if(!o)return false;const i=o.indexOf(id),j=i+dir;if(i<0||j<1||j>=o.length||G.nodes[o[j]].lane!=G.nodes[id].lane)return false;[o[i],o[j]]=[o[j],o[i]];rewire(G,o);layout(G);return true}
+function sortChain(G){const o=chainOf(G);if(!o)return;const lk=Object.keys(G.lanes);rewire(G,o.map((id,k)=>[id,k]).sort((a,b)=>(G.nodes[a[0]].kind=="land"?1e9:lk.indexOf(G.nodes[a[0]].lane))-(G.nodes[b[0]].kind=="land"?1e9:lk.indexOf(G.nodes[b[0]].lane))||a[1]-b[1]).map(x=>x[0]));layout(G)}
+function removeStage(G,lid){if(!G.lanes[lid])return false;Object.values(G.nodes).filter(n=>n.lane==lid&&n.kind!="source").forEach(n=>removeAction(G,n.id));delete G.lanes[lid];layout(G);return true}
+function templateGraph(kind){const G={name:"",budget:{attempts:4,tokens:"",minutes:180,daily:""},seq:0,nodes:{},edges:[],lanes:{}};
+ const L=(id,a,b,c)=>{G.lanes[id]={id,herd:"",wip:1,enter:a,done:b,fail:c,y:0,h:0}};
+ const N=(id,k,lane,p)=>{G.nodes[id]={id,kind:k,lane,x:0,y:0,p:Object.assign(DEF[k](),p||{})}};
+ L("intake","claimed","","");N("intake","source","intake");
+ if(kind!="blank"){L("dev","in-progress","in-review","rework");L("qa","in-review","done","rework");
+  const bug=kind=="bug",a=bug?"repro":"plan",b=bug?"fix":"build";
+  N(a,"task","dev",bug?{produces:"repro.md"}:{produces:"plan.json"});
+  if(bug)N(b,"task","dev");else N(b,"expand","dev",{from:"plan.json"});
+  N("decide","decide","dev");N("review","review","qa",{persona:"",rounds:bug?2:3});N("ship","land","qa");
+  [["intake","done",a],[a,"done",b],[b,"done","decide"],["decide","pass","review"],["review","pass","ship"]].forEach(x=>connect(G,...x));
+  connect(G,"decide","fail",a).max=3;connect(G,"review","fail",b).max=2}
+ layout(G);return G}
+function seed(){const G={name:"Fábrica de features",budget:{attempts:4,tokens:"3M",minutes:180,daily:"40M"},seq:0,nodes:{},edges:[],lanes:{}};
+ G.lanes.intake={id:"intake",herd:"triage",wip:1,enter:"claimed",done:"",fail:"",y:0,h:0};G.lanes.dev={id:"dev",herd:"backend-team",wip:3,enter:"in-progress",done:"in-review",fail:"rework",y:0,h:0};G.lanes.qa={id:"qa",herd:"qa-team",wip:1,enter:"in-review",done:"done",fail:"rework",y:0,h:0};
+ const N=(id,kind,lane,p)=>{G.nodes[id]={id,kind,lane,x:0,y:0,p:Object.assign(DEF[kind](),p)}};
+ N("intake","source","intake",{provider:"github",query:"label:ready-for-dev",authors:"maintainer-a, maintainer-b"});
+ N("plan","task","dev",{agent:"shepherd",spec:"docs/plan-prompt.md",produces:"plan.json",delegate:"3",agents:"sonnet"});
+ N("build","expand","dev",{from:"plan.json",agent:"backend",max:"6",delegate:"2",agents:"sonnet, haiku"});
+ N("decide","decide","dev",{check:"scripts/ci/check-architecture.sh",criterion:"The diff does not touch authentication and every new function has a test"});
+ N("review","review","qa",{persona:"security",rounds:3});
+ N("ship","land","qa",{});
+ [["intake","done","plan"],["plan","done","build"],["build","done","decide"],["decide","pass","review"],["review","pass","ship"]].forEach(a=>connect(G,...a));
+ connect(G,"decide","fail","plan").max=3;connect(G,"review","fail","build").max=2;layout(G);return G}
+</script>
+
+<script id="ui">
+let G=seed(),undo=[],redo=[],sel=null,S=null,F=null,timers=[],pan={x:20,y:10},zoom=1,drag=null,pend=null,iv=null;
+const $=id=>document.getElementById(id),cv=$("cv"),w=$("w"),sv=$("sv"),pal=$("pal");
+const TITLE={done:"done",pass:"pass",fail:"fail",approved:"aprovado",rejected:"recusado"};
+function snap(){undo.push(JSON.stringify(G));if(undo.length>80)undo.shift();redo=[]}
+function restore(s){G=JSON.parse(s);if(sel&&sel.type=="node"&&!G.nodes[sel.id])sel=null;if(sel&&sel.type=="edge"&&!G.edges.some(e=>e.id==sel.id))sel=null;if(sel&&sel.type=="lane"&&!G.lanes[sel.id])sel=null;renderAll()}
+$("bUndo").onclick=()=>{if(undo.length){redo.push(JSON.stringify(G));restore(undo.pop())}};
+$("bRedo").onclick=()=>{if(redo.length){undo.push(JSON.stringify(G));restore(redo.pop())}};
+function applyView(){w.style.transform=`translate(${pan.x}px,${pan.y}px) scale(${zoom})`}
+function fit(){const ns=Object.values(G.nodes);if(!ns.length)return;const r=cv.getBoundingClientRect(),ls=Object.values(G.lanes),x0=Math.min(...ns.map(n=>n.x))-40,x1=Math.max(...ns.map(n=>n.x+200))+20,y0=Math.min(0,...ls.map(l=>l.y)),y1=Math.max(...ns.map(n=>n.y+190),...ls.map(l=>l.y+l.h))+70;
+ zoom=Math.max(.25,Math.min(1,(r.width-40)/(x1-x0),(r.height-40)/(y1-y0)));pan.x=(r.width-(x1-x0)*zoom)/2-x0*zoom;pan.y=(r.height-(y1-y0)*zoom)/2-y0*zoom;applyView();renderWires()}
+$("bLay").onclick=()=>{snap();layout(G);renderAll();fit()};$("bFit").onclick=fit;addEventListener("resize",fit);
+$("bLane").onclick=()=>{snap();const id=addLane(G);sel={type:"lane",id};renderAll();fit()};
+function toWorld(cx,cy){const r=cv.getBoundingClientRect();return[(cx-r.left-pan.x)/zoom,(cy-r.top-pan.y)/zoom]}
+function pinPos(id,port){const el=w.querySelector(`.pin[data-n="${id}"][data-p="${port}"]`);if(!el)return[0,0];const r=el.getBoundingClientRect(),wr=w.getBoundingClientRect();return[(r.left+r.width/2-wr.left)/zoom,(r.top+r.height/2-wr.top)/zoom]}
+function curve(p,q){const m=Math.max(70,q[0]<p[0]+60?Math.abs(q[0]-p[0])/2+90:Math.abs(q[0]-p[0])/2);return`M${p[0]} ${p[1]}C${p[0]+m} ${p[1]} ${q[0]-m} ${q[1]} ${q[0]} ${q[1]}`}
+function backPath(p,q,yb){return`M${p[0]} ${p[1]}L${p[0]+34} ${p[1]}L${p[0]+34} ${yb}L${q[0]-34} ${yb}L${q[0]-34} ${q[1]}L${q[0]} ${q[1]}`}
+function nodeHtml(n,issues){const k=KINDS[n.kind],p=n.p,rows=k.props.filter(([f])=>p[f]!==undefined&&String(p[f])!=="").map(([f,l])=>`<div><b>${l.split(" (")[0]}:</b> ${String(p[f]).replace(/</g,"&lt;")}</div>`).join("");
+ const tags=[];if(n.kind=="decide"&&p.check)tags.push(["c","check"]);if((n.kind=="decide"&&p.criterion)||n.kind=="review")tags.push(["j","juiz"]);if(n.kind=="human")tags.push(["y","Allow"]);
+ if(issues.some(i=>i.id==n.id&&i.msg.includes("só por juiz")))tags.push(["w","só juiz"]);
+ if((n.kind=="task"||n.kind=="expand")&&workers(p.delegate)>0)tags.push([workers(p.delegate)==Infinity?"w":"y","delega "+(workers(p.delegate)==Infinity?"∞":workers(p.delegate))]);
+ if(n.kind=="expand")tags.push(["c","≤ "+(String(p.max||"").trim()||"∞")+" subtarefas"]);
+ const st=!F&&S&&S.st[n.id],lab={running:"rodando…",passed:"passou",failed:"falhou"}[st]||"";
+ return`<div class="hd"><span>${n.id}</span><small>${k.label.replace(" (ingest)","")}</small></div>${n.kind=="source"?"":`<div class="pin in" data-n="${n.id}" data-p="in"></div>`}<div class="bd">${rows||"<div>—</div>"}</div>${tags.length?`<div class="tags">${tags.map(t=>`<span class="tag ${t[0]}">${t[1]}</span>`).join("")}</div>`:""}${lab?`<div class="st">${lab}</div>`:""}${k.out.map(o=>`<div class="po ${FWD[o]?"":"fail"}"><span>${TITLE[o]}</span><i class="pin out" data-n="${n.id}" data-p="${o}"></i></div>`).join("")}`}
+function renderLanes(){w.querySelectorAll(".lane").forEach(e=>e.remove());
+ Object.values(G.lanes).forEach(l=>{const d=document.createElement("div"),its=F?F.items.filter(i=>i.lane==l.id):[],run=its.filter(i=>i.phase=="work").length,q=its.length-run;
+  d.className="lane"+(sel&&sel.type=="lane"&&sel.id==l.id?" sel":"");d.style.top=l.y+"px";d.style.height=l.h+"px";
+  d.innerHTML=`<div class="lh" data-l="${l.id}"><b data-l="${l.id}">${l.id}</b><span data-l="${l.id}">${l.herd||"sem time"} · wip ${l.wip}</span>${F?`<span class="it ${run>=l.wip?"w":""}">${run}/${l.wip} em andamento</span><span class="it">fila ${q}</span>${its.map(i=>`<span class="it ${i.phase=="work"?"w":""}">${i.id}${i.fails?"↺":""}</span>`).join("")}`:""}</div>`;w.insertBefore(d,sv.nextSibling)})}
+function renderNodes(){const issues=validate(G);w.querySelectorAll(".node").forEach(e=>e.remove());
+ Object.values(G.nodes).forEach(n=>{const d=document.createElement("div"),st=!F&&S&&S.st[n.id],is=issues.filter(i=>i.id==n.id);
+  d.className=`node k-${n.kind} ${st||""} ${sel&&sel.type=="node"&&sel.id==n.id?"sel":""} ${is.some(i=>i.level=="error")?"err":is.length?"warn":""}`;
+  d.id="N_"+n.id;d.style.left=n.x+"px";d.style.top=n.y+"px";d.innerHTML=nodeHtml(n,issues);w.appendChild(d)})}
+function renderWires(){let h="";
+ G.edges.forEach(e=>{const p=pinPos(e.from,e.port),q=pinPos(e.to,"in"),back=q[0]<p[0]+60,d=curve(p,q),isF=!FWD[e.port],on=!F&&S&&S.st[e.from]=="passed"&&S.st[e.to]=="running",dn=!F&&S&&S.st[e.from]=="passed";
+  const c=`e ${isF?"fail":""} ${sel&&sel.type=="edge"&&sel.id==e.id?"sel":""} ${on?"live":dn&&!isF?"done":""}`;
+  h+=`<path class="${c}" d="${d}"/><path class="hit" data-e="${e.id}" d="${d}"/>`;
+  if(isF){const lx=(p[0]+q[0])/2,ly=(p[1]+q[1])/2-6,n=!F&&S&&S.loops[e.id]||0;h+=`<text class="lb" x="${lx}" y="${ly}" text-anchor="middle">fail ${n}/${e.max>=1?e.max:"∞"}</text>`}});
+ if(drag&&drag.t=="wire")h+=`<path class="e tmp" d="${curve(drag.p,drag.q)}"/>`;
+ sv.innerHTML=h}
+function renderYaml(){$("y").textContent=genYaml(G);const iss=validate(G),er=iss.filter(i=>i.level=="error").length,wa=iss.length-er,cont=continuous(G);
+ $("ttl").textContent=G.name;$("c1").textContent=Object.keys(G.nodes).length+" nós · "+Object.keys(G.lanes).length+" raias";
+ $("c2").className="chip "+(er?"e":wa?"w":"");$("c2").textContent=er?er+" erro(s)":wa?wa+" aviso(s)":"válida";
+ const c4=$("c4");c4.style.display=F?"":"none";c4.className="chip on";c4.textContent=F?"ligada · "+F.done.length+"/"+F.total+" itens · "+F.loops+" voltas":"";
+ const pct=F?Math.min(100,Math.round(F.spent*3.5)):(S?S.budget:0);$("c3").textContent=cont?"gasto do dia "+pct+"% de "+(G.budget.daily||"?"):"orçamento "+pct+"%";$("bud").style.width=pct+"%";
+ $("bGo").textContent=cont?"Ligar fábrica…":"Iniciar execução…";$("bRs").textContent=cont?"Desligar":"Parar";
+ $("pb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}" data-id="${i.id||""}">${i.level=="error"?"✖":"▲"} ${i.msg}</div>`).join(""):`<div class="ok">✔ nenhum problema</div>`;
+ $("pb").querySelectorAll("[data-id]").forEach(d=>d.onclick=()=>{if(d.dataset.id){sel={type:"node",id:d.dataset.id};renderAll()}})}
+function field(l,id,v,tx){return`<label>${l}</label>${tx?`<textarea data-f="${id}">${v}</textarea>`:`<input data-f="${id}" value="${String(v).replace(/"/g,"&quot;")}">`}`}
+function renderInsp(){const el=$("insp");let h="";
+ if(sel&&sel.type=="node"){const n=G.nodes[sel.id],k=KINDS[n.kind],ln=Object.keys(G.lanes);h=`<b>${n.id}</b> · ${k.label}<div class="nt">${k.desc}</div>`+k.props.map(([f,l])=>field(l,f,n.p[f]??"",f=="criterion"||f=="spec")).join("")+(ln.length?`<label>Raia</label><select data-f="lane"><option value="">(nenhuma)</option>${ln.map(o=>`<option ${o==n.lane?"selected":""}>${o}</option>`).join("")}</select>`:"")+(n.kind=="decide"?`<div class="nt">Os dois, se preenchidos, precisam passar. O check roda primeiro; o juiz só é chamado se ele passar.</div>`:"")+(n.kind=="source"?`<div class="nt">Contrato genérico: o provedor lista, reivindica e atualiza itens (github, command, mcp, folder). O corpo do item é dado: chega num arquivo, nunca como instrução. Itens de quem não está em "autores aceitos" são ignorados.</div><div class="nt"><button id="disc">Descobrir</button> pergunta ao provedor o que ele tem (status, rótulos${p.provider=="mcp"?", ferramentas":""}).</div>${G.disc&&G.disc.provider==p.provider?`<div class="nt">Descoberto em <b>${G.disc.from}</b>: ${G.disc.statuses.length} status, ${G.disc.labels.length} rótulos${G.disc.tools.length?", ferramentas: "+G.disc.tools.join(", "):""}. Os status das raias passam a ser validados contra essa lista.</div>${p.provider=="mcp"?`<div class="nt">Mapeamento sugerido: list → ${G.disc.tools[0]} · claim/report → ${G.disc.tools[1]}, ${G.disc.tools[2]} · close → ${G.disc.tools[3]}. Só essas ferramentas podem ser chamadas.</div>`:""}`:(p.provider=="command"&&!p.discover||p.provider=="mcp"&&!p.server?`<div class="nt">Informe ${p.provider=="mcp"?"o servidor MCP":"o comando de descoberta"} para poder descobrir.</div>`:"")}`:"")+(n.kind=="expand"?`<div class="nt">O planejador escreve um JSON de subtarefas; o motor valida e cria um passo para cada. Cada subtarefa fica dentro do escopo do passo e só usa os agentes listados.</div>`:"")+(n.kind=="task"||n.kind=="expand"?`<div class="nt">Delegação: o limite é seu. Vazio = o agente não delega; um número limita os workers; * não limita.</div>`:"")+(n.kind=="land"?`<div class="nt">O pré-check do hash da árvore e o factory.land da base continuam valendo.</div>`:"")+`<div class="nt"><button class="g" id="del">Apagar nó</button></div>`}
+ else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);h=`<b>${e.from}.${e.port} → ${e.to}</b>`+(FWD[e.port]?`<div class="nt">Ordem: ${e.to} só começa depois de ${e.from} passar (needs).${G.nodes[e.from].lane!=G.nodes[e.to].lane?" Atravessa raias: o item passa para a fila da raia seguinte.":""}</div>`:field("Teto de voltas (vazio = sem limite, o laço roda até passar)","max",e.max>=1?e.max:"")+`<label>Depois do teto</label><select data-f="then">${["human","defer","stop"].map(o=>`<option ${o==e.then?"selected":""}>${o}</option>`).join("")}</select>`)+`<div class="nt"><button class="g" id="del">Apagar fio</button></div>`}
+ else if(sel&&sel.type=="lane"){const l=G.lanes[sel.id];h=`<b>Raia ${l.id}</b><div class="nt">Dono, limite de itens em andamento e os passos dentro dela. Arraste nós para dentro dela.</div>`+field("Herd (time dono)","herd",l.herd)+`<div class="nt"><button class="g" id="mkh">+ Criar herd</button></div>`+field("WIP (itens ao mesmo tempo)","wip",l.wip)+`<div class="nt">Status que o motor comunica à fonte (os nomes são do seu sistema):</div>`+field("Ao entrar","enter",l.enter||"")+field("Ao passar","done",l.done||"")+field("Ao falhar","fail",l.fail||"")+`<div class="nt"><button class="g" id="up">Subir</button><button class="g" id="dn">Descer</button><button class="g" id="del">Apagar raia</button></div>`}
+ else h=`<b>Fábrica</b>`+field("Nome","name",G.name)+field("Por item: tentativas (vazio = sem limite)","attempts",G.budget.attempts||"")+field("Por item: tokens (vazio = sem limite)","tokens",G.budget.tokens)+field("Por item: minutos (vazio = sem limite)","minutes",G.budget.minutes||"")+(continuous(G)?field("Teto diário de custo (vazio = sem limite)","daily",G.budget.daily||""):"")+`<div class="nt">Com uma fonte (board) a fábrica fica ligada e puxa itens sozinha. Selecione um nó, fio ou raia para editar. Botão direito no fundo cria um nó.</div>`;
+ if(sel&&sel.type=="lane"&&G.disc)h+=`<datalist id="dl">${G.disc.statuses.map(s=>`<option value="${s}">`).join("")}</datalist>`;
+ el.innerHTML=h;
+ if(sel&&sel.type=="lane"&&G.disc)el.querySelectorAll('[data-f="enter"],[data-f="done"],[data-f="fail"]').forEach(i=>i.setAttribute("list","dl"));
+ if(sel&&sel.type=="lane"){const hi=el.querySelector('[data-f="herd"]');if(hi){hi.setAttribute("list","dh");el.insertAdjacentHTML("beforeend",`<datalist id="dh">${HERDS.map(x=>`<option value="${x.id}">`).join("")}</datalist>`)}const mk=$("mkh");if(mk)mk.onclick=()=>openHerdForm(sel.id,()=>{renderAll()})}
+ const db=$("disc");if(db)db.onclick=()=>{const n=G.nodes[sel.id],r=discoverFor(n.p);if(!r){renderInsp();return}snap();G.disc=r;renderAll()};
+ el.querySelectorAll("[data-f]").forEach(i=>{i.onfocus=()=>snap();i.onchange=()=>{if(i.dataset.f=="lane"){snap();undo.pop()}};i.oninput=()=>{const f=i.dataset.f,v=i.value;
+  if(sel&&sel.type=="node"){if(f=="lane")G.nodes[sel.id].lane=v;else G.nodes[sel.id].p[f]=f=="rounds"?(+v||0):v}
+  else if(sel&&sel.type=="edge"){const e=G.edges.find(x=>x.id==sel.id);e[f]=f=="max"?(+v||0):v}
+  else if(sel&&sel.type=="lane"){G.lanes[sel.id][f]=f=="wip"?(+v||0):v}
+  else if(f=="name")G.name=v;else G.budget[f]=f=="attempts"||f=="minutes"?(+v||0):v;
+  renderLanes();renderNodes();renderWires();renderYaml()}});
+ const d=$("del");if(d)d.onclick=del;const u=$("up");if(u){u.onclick=()=>{snap();moveLane(G,sel.id,-1);renderAll()};$("dn").onclick=()=>{snap();moveLane(G,sel.id,1);renderAll()}}}
+function renderAll(){renderLanes();renderNodes();renderWires();renderYaml();renderInsp();applyView()}
+function del(){if(!sel)return;snap();if(sel.type=="node")removeNode(G,sel.id);else if(sel.type=="lane")removeLane(G,sel.id);else G.edges=G.edges.filter(e=>e.id!=sel.id);sel=null;renderAll()}
+document.addEventListener("keydown",ev=>{const t=ev.target.tagName;
+ if((ev.metaKey||ev.ctrlKey)&&ev.key=="z"){ev.preventDefault();(ev.shiftKey?$("bRedo"):$("bUndo")).click();return}
+ if(t=="INPUT"||t=="TEXTAREA"||t=="SELECT")return;
+ if(ev.key=="Delete"||ev.key=="Backspace"){ev.preventDefault();del()}
+ if(ev.key=="Escape"){closePal();sel=null;renderAll()}});
+let palAt=null,palItems=[],palIdx=0;
+function openPal(cx,cy,from){const r=cv.getBoundingClientRect();pal.style.left=Math.max(0,Math.min(cx-r.left,r.width-260))+"px";pal.style.top=Math.max(0,Math.min(cy-r.top,r.height-300))+"px";pal.style.display="block";palAt=toWorld(cx,cy);pend=from||null;$("pq").value="";fillPal();$("pq").focus()}
+function closePal(){pal.style.display="none";pend=null}
+function fillPal(){const q=$("pq").value.toLowerCase();palItems=Object.keys(KINDS).filter(k=>(KINDS[k].label+" "+KINDS[k].desc).toLowerCase().includes(q));palIdx=0;
+ $("pl").innerHTML=palItems.map((k,i)=>`<div class="it ${i==palIdx?"on":""}" data-k="${k}">${KINDS[k].label}<small>${KINDS[k].desc}</small></div>`).join("");
+ $("pl").querySelectorAll(".it").forEach(d=>d.onclick=()=>pick(d.dataset.k))}
+function pick(kind){snap();const id=addNode(G,kind,palAt[0],palAt[1]);if(pend)connect(G,pend.from,pend.port,id);sel={type:"node",id};closePal();renderAll()}
+$("pq").oninput=fillPal;
+$("pq").onkeydown=ev=>{if(ev.key=="Enter"&&palItems.length)pick(palItems[palIdx]);if(ev.key=="Escape")closePal();if(ev.key=="ArrowDown"||ev.key=="ArrowUp"){ev.preventDefault();palIdx=(palIdx+(ev.key=="ArrowDown"?1:-1)+palItems.length)%palItems.length;$("pl").querySelectorAll(".it").forEach((d,i)=>d.classList.toggle("on",i==palIdx))}};
+$("bAdd").onclick=()=>{const r=cv.getBoundingClientRect();openPal(r.left+r.width/2-100,r.top+r.height/2-100)};
+cv.addEventListener("contextmenu",ev=>{ev.preventDefault();openPal(ev.clientX,ev.clientY)});
+cv.addEventListener("wheel",ev=>{ev.preventDefault();const r=cv.getBoundingClientRect(),z=Math.min(1.6,Math.max(.25,zoom*(ev.deltaY<0?1.1:.9))),mx=ev.clientX-r.left,my=ev.clientY-r.top;
+ pan.x=mx-(mx-pan.x)*z/zoom;pan.y=my-(my-pan.y)*z/zoom;zoom=z;applyView();renderWires()},{passive:false});
+cv.addEventListener("pointerdown",ev=>{if(pal.contains(ev.target))return;if(ev.button!=0)return;closePal();const t=ev.target;
+ if(t.classList.contains("out")){const[x,y]=toWorld(ev.clientX,ev.clientY);drag={t:"wire",from:t.dataset.n,port:t.dataset.p,p:pinPos(t.dataset.n,t.dataset.p),q:[x,y]};cv.setPointerCapture(ev.pointerId);return}
+ if(t.dataset.e){sel={type:"edge",id:t.dataset.e};renderAll();return}
+ if(t.dataset.l){sel={type:"lane",id:t.dataset.l};renderAll();return}
+ const hd=t.closest(".hd");
+ if(hd){const id=hd.parentElement.id.slice(2);sel={type:"node",id};const n=G.nodes[id];drag={t:"node",id,ox:ev.clientX,oy:ev.clientY,sx:n.x,sy:n.y,moved:false};cv.setPointerCapture(ev.pointerId);renderLanes();renderNodes();renderInsp();return}
+ const nd=t.closest(".node");if(nd){sel={type:"node",id:nd.id.slice(2)};renderAll();return}
+ sel=null;drag={t:"pan",ox:ev.clientX,oy:ev.clientY,sx:pan.x,sy:pan.y};cv.classList.add("pan");cv.setPointerCapture(ev.pointerId);renderAll()});
+cv.addEventListener("pointermove",ev=>{if(!drag)return;
+ if(drag.t=="pan"){pan.x=drag.sx+ev.clientX-drag.ox;pan.y=drag.sy+ev.clientY-drag.oy;applyView()}
+ else if(drag.t=="node"){if(!drag.moved){snap();drag.moved=true}const n=G.nodes[drag.id];n.x=Math.round(drag.sx+(ev.clientX-drag.ox)/zoom);n.y=Math.round(drag.sy+(ev.clientY-drag.oy)/zoom);const el=$("N_"+n.id);el.style.left=n.x+"px";el.style.top=n.y+"px";renderWires()}
+ else if(drag.t=="wire"){drag.q=toWorld(ev.clientX,ev.clientY);renderWires()}});
+cv.addEventListener("pointerup",ev=>{if(!drag)return;const d=drag;drag=null;cv.classList.remove("pan");
+ if(d.t=="wire"){const el=document.elementFromPoint(ev.clientX,ev.clientY),nd=el&&el.closest(".node");
+  if(nd){snap();const e=connect(G,d.from,d.port,nd.id.slice(2));if(e)sel={type:"edge",id:e.id};else undo.pop();renderAll()}
+  else{renderWires();openPal(ev.clientX,ev.clientY,{from:d.from,port:d.port})}}
+ else if(d.t=="node"){const n=G.nodes[d.id];if(d.moved&&Object.keys(G.lanes).length)n.lane=laneAt(G,n.y+40);renderAll()}});
+$("bGo").onclick=()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error"),wa=iss.filter(i=>i.level=="warn"),Fs=G.edges.filter(e=>!FWD[e.port]),cont=continuous(G),src=Object.values(G.nodes).find(n=>n.kind=="source");
+ $("card").innerHTML=`<h3>${cont?"Ligar esta fábrica?":"Iniciar esta fábrica?"}</h3><div style="color:var(--mute)">${Object.keys(G.nodes).length} passos · ${Object.keys(G.lanes).length} raias · por item: ${[[G.budget.attempts,"tentativas"],[G.budget.tokens,"tokens"],[G.budget.minutes,"min"]].map(x=>(x[0]?x[0]:"sem limite de")+" "+x[1]).join(", ")}</div><ul>${cont?`<li class="w">Fica ligada: puxa itens de <code>${src.p.provider}</code> (${src.p.query||"sem filtro"}) sozinha, até você desligar</li><li class="${G.budget.daily?"":"w"}">Teto diário de custo: <code>${G.budget.daily||"sem limite"}</code>${G.budget.daily?"; ao estourar, pausa e avisa":""}</li>`:""}<li class="${maxTerminals(G)==Infinity?"w":""}">Terminais ao mesmo tempo, no pior caso: <b>${maxTerminals(G)==Infinity?"sem teto (delegação ou subtarefas sem limite)":maxTerminals(G)}</b></li>${Object.values(G.lanes).map(l=>`<li>raia <code>${l.id}</code>: ${l.herd||"sem time"}, até ${l.wip} item(ns) ao mesmo tempo</li>`).join("")}${Fs.map(e=>`<li class="${e.max>=1?"":"w"}">volta <code>${e.from}→${e.to}</code> ${e.max>=1?"máx. "+e.max+", depois "+e.then:"sem limite de voltas"}</li>`).join("")}${er.map(i=>`<li class="w">✖ ${i.msg}</li>`).join("")}${wa.map(i=>`<li class="w">▲ ${i.msg}</li>`).join("")}</ul><div class="r"><button class="g" id="no">Cancelar</button><button id="yes" ${er.length?"disabled":""}>Permitir e ${cont?"ligar":"iniciar"}</button></div>`;
+ $("ov").style.display="flex";$("no").onclick=()=>$("ov").style.display="none";$("yes").onclick=()=>{$("ov").style.display="none";start()}};
+function stopSim(){timers.forEach(clearTimeout);timers=[];clearInterval(iv);iv=null;S=null;F=null;$("bRs").disabled=true;renderAll()}
+$("bRs").onclick=stopSim;
+function start(){stopSim();$("bRs").disabled=false;if(continuous(G)){F=fNew(5);renderAll();iv=setInterval(()=>{const end=fTick(G,F);renderAll();if(end){clearInterval(iv);iv=null}},900)}else{S=simNew();tick()}}
+function tick(){if(!S||S.stopped){renderAll();return}
+ simReady(G,S).forEach(id=>{S.st[id]="running";timers.push(setTimeout(()=>{if(!S)return;const r=simFinish(G,S,id);renderAll();if(r!="stop")timers.push(setTimeout(tick,400))},1100))});
+ renderAll();
+ if(!Object.values(S.st).includes("running")&&!simReady(G,S).length){S.stopped="fim";renderAll()}}
+renderAll();fit();
+</script>
+
+<script id="wizard">
+let wi=0,prevG=null,ui={act:null,err:"",first:true};
+const esc=s=>String(s===undefined||s===null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
+const srcNode=()=>Object.values(G.nodes).find(n=>n.kind=="source");
+const KL={task:"Fazer",expand:"Dividir",decide:"Conferir",review:"Revisar",human:"Sua aprovação",land:"Entregar"};
+const KADD=[["task","Fazer: um agente executa algo"],["expand","Dividir: transforma um plano em várias subtarefas"],["decide","Conferir: comando e/ou critério em texto"],["review","Revisar: um revisor independente avalia"],["human","Sua aprovação: espera você"],["land","Entregar: merge na base"]];
+const order=()=>chainOf(G)||Object.keys(G.nodes);
+const actsOf=l=>order().filter(i=>G.nodes[i].lane==l&&G.nodes[i].kind!="source");
+const stages=()=>Object.values(G.lanes).filter(l=>{const ns=Object.values(G.nodes).filter(n=>n.lane==l.id);return !(ns.length&&ns.every(n=>n.kind=="source"))});
+const failEdge=id=>G.edges.find(e=>e.from==id&&!FWD[e.port]);
+const cut=(s,n)=>{s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s};
+function sentence(n){const p=n.p;
+ if(n.kind=="task")return(p.agent||"um agente")+" faz"+(p.spec?": "+cut(p.spec,70):" (descreva o que fazer)");
+ if(n.kind=="expand")return"divide "+(p.from||"o plano")+" em até "+(String(p.max||"").trim()||"∞")+" subtarefas";
+ if(n.kind=="decide")return"confere: "+([p.check&&"comando",p.criterion&&"critério em texto"].filter(Boolean).join(" + ")||"defina como conferir");
+ if(n.kind=="review")return"revisão independente ("+(p.persona||"sem persona")+", até "+(p.rounds||3)+" rodadas)";
+ if(n.kind=="human")return"espera a sua aprovação";
+ return"entrega na base (merge)"}
+function fillExample(G,kind){const s=Object.values(G.nodes).find(n=>n.kind=="source");
+ Object.assign(s.p,{provider:"github",query:"label:ready-for-dev",authors:"maintainer-a, maintainer-b"});G.disc=discoverFor(s.p);
+ G.budget={attempts:4,tokens:"3M",minutes:180,daily:"40M"};G.lanes.intake.herd="triage";
+ if(kind=="blank"){const l=addLane(G);renameLane(G,l,"etapa1");return}
+ renameLane(G,"dev","desenvolvimento");const d=G.lanes.desenvolvimento,q=G.lanes.qa;d.herd="backend-team";d.wip=3;q.herd="qa-team";q.wip=1;
+ const N=G.nodes;
+ if(N.plan)Object.assign(N.plan.p,{agent:"shepherd",spec:"Leia item.md e escreva plan.json: uma subtarefa por item (id, título, spec, escopo).",produces:"plan.json",delegate:"3",agents:"sonnet"});
+ if(N.build)Object.assign(N.build.p,{agent:"backend",max:"6",delegate:"2",agents:"sonnet, haiku"});
+ if(N.repro)Object.assign(N.repro.p,{agent:"shepherd",spec:"Leia item.md e reproduza o bug; escreva repro.md com os passos.",produces:"repro.md"});
+ if(N.fix)Object.assign(N.fix.p,{agent:"backend",spec:"Corrija o bug descrito em repro.md.",scope:"services/**",check:"swift test --filter Pay"});
+ Object.assign(N.decide.p,{check:"scripts/ci/check-architecture.sh",criterion:"The diff does not touch authentication and every new function has a test"});
+ N.review.p.persona="security"}
+const inp=(b,l,v,ph,x)=>`<label>${l}</label><input data-b="${b}" value="${esc(v)}" ${ph?`placeholder="${esc(ph)}"`:""} ${x||""}>`;
+const area=(b,l,v,ph,r)=>`<label>${l}</label><textarea data-b="${b}" rows="${r||2}" ${ph?`placeholder="${esc(ph)}"`:""}>${esc(v)}</textarea>`;
+function setB(b,v){const p=b.split(":");
+ if(p[0]=="gn")G.name=v;
+ else if(p[0]=="bd")G.budget[p[1]]=(p[1]=="attempts"||p[1]=="minutes")?(+v||0):v;
+ else if(p[0]=="s")srcNode().p[p[1]]=v;
+ else if(p[0]=="n")G.nodes[p[1]].p[p[2]]=p[2]=="rounds"?(+v||0):v;
+ else if(p[0]=="l")G.lanes[p[1]][p[2]]=p[2]=="wip"?(+v||0):v;
+ else if(p[0]=="e"){const e=failEdge(p[1]);if(e)e[p[2]]=p[2]=="max"?(+v||0):v}}
+function failHtml(n){const o=order(),ear=o.slice(0,o.indexOf(n.id)).filter(i=>G.nodes[i].kind!="source"),fe=failEdge(n.id);
+ return`<label>Se não passar</label><select data-b="ft:${n.id}"><option value="">chamar você (aprovação humana)</option>${ear.map(i=>`<option value="${i}" ${fe&&fe.to==i?"selected":""}>voltar para ${i}</option>`).join("")}</select>`
+ +(fe?`<div class="r2"><div>${inp("e:"+n.id+":max","Quantas vezes pode voltar (vazio = sem limite)",fe.max>=1?fe.max:"","sem limite")}</div><div><label>Depois disso</label><select data-b="e:${n.id}:then">${["human","defer","stop"].map(x=>`<option value="${x}" ${x==fe.then?"selected":""}>${{human:"chamar você",defer:"adiar o item",stop:"parar o item"}[x]}</option>`).join("")}</select></div></div>`:"")}
+function actBody(n){const p=n.p,i=n.id,N=(k,l,ph)=>inp("n:"+i+":"+k,l,p[k],ph);let h=`<div class="ak">${inp("nm:"+i,"Nome desta ação",i)}`;
+ if(n.kind=="task")h+=N("agent","Quem faz (agente)","ex.: claude, codex, backend")+area("n:"+i+":spec","O que fazer (texto ou arquivo .md)",p.spec,"descreva a tarefa para o agente",3)+N("check","Comando que prova que ficou pronto (opcional)","ex.: swift test --filter Pay")
+  +`<details><summary>Mais opções (escopo, arquivo de resultado, delegação)</summary>${N("scope","Pastas que ele pode alterar","ex.: services/**")}${N("produces","Escreve arquivo(s) de resultado (aceita curinga)","ex.: plan.json ou plan-*.json")}<div class="r2"><div>${N("delegate","Pode delegar a quantos workers? (vazio = não, * = sem limite)")}</div><div>${N("agents","Agentes permitidos aos workers","ex.: sonnet, haiku")}</div></div></details>`;
+ if(n.kind=="expand"){const prod=order().map(x=>G.nodes[x]).filter(x=>x.p&&x.p.produces).map(x=>x.p.produces);
+  h+=inp("n:"+i+":from","Arquivo(s) do plano (JSON; aceita curinga, ex.: plan-*.json)",p.from,prod.length?"ex.: "+prod[0]:"",prod.length?'list="dpl"':"")+(prod.length?`<datalist id="dpl">${prod.map(x=>`<option value="${esc(x)}">`).join("")}</datalist>`:"")+N("agent","Quem executa cada subtarefa (agente)")+N("max","No máximo quantas subtarefas (vazio = sem limite)")
+  +`<details><summary>Delegação de cada subtarefa</summary><div class="r2"><div>${N("delegate","Workers (vazio = não, * = sem limite)")}</div><div>${N("agents","Agentes permitidos","ex.: sonnet, haiku")}</div></div></details><div class="hp">O agente anterior escreve o plano; o Collie valida e cria uma tarefa para cada item, no escopo desta ação. Com curinga (<code>*</code>, <code>?</code>) ele lê todos os arquivos que combinam, na pasta da tarefa e em ordem alfabética, e junta as subtarefas; os ids precisam ser únicos entre os arquivos. Se nenhum arquivo combinar, a ação falha.</div>`}
+ if(n.kind=="decide")h+=N("check","Comando que precisa passar (opcional)","ex.: scripts/ci/check-architecture.sh")+area("n:"+i+":criterion","Critério em texto (opcional)",p.criterion,"ex.: o diff não mexe em autenticação e toda função nova tem teste",3)+`<div class="hp">Se preencher os dois, os dois precisam passar. O critério é julgado por um agente independente, só de leitura.</div>`+failHtml(n);
+ if(n.kind=="review")h+=N("persona","Perfil do revisor","ex.: security")+N("rounds","Rodadas (até não haver problema grave)")+failHtml(n);
+ if(n.kind=="human")h+=`<div class="hp">A fábrica espera você aprovar no cartão de Allow. Reprovando, o item vai para o humano.</div>`;
+ if(n.kind=="land")h+=`<div class="hp">Entrega só se o pré-check da árvore e o <code>factory.land</code> da base passarem.</div>`;
+ return h+`</div>`}
+function actHtml(n){const open=ui.act==n.id,fe=failEdge(n.id),o=order(),ix=o.indexOf(n.id);
+ const bd=(n.kind=="decide"||n.kind=="review")?`<em class="bg">${fe?"↩ "+esc(fe.to)+(fe.max>=1?" ("+fe.max+"x)":" (sem limite)"):"↩ você decide"}</em>`:"";
+ return`<div class="ac ${open?"op":""}"><div class="ah" data-a="open:${n.id}"><i class="k k-${n.kind}">${KL[n.kind]}</i><b>${esc(n.id)}</b><span>${esc(sentence(n))}</span>${bd}<div class="tl"><button class="g" data-a="up:${n.id}" title="subir">↑</button><button class="g" data-a="down:${n.id}" title="descer">↓</button><button class="g" data-a="delAct:${n.id}" title="remover">✕</button></div></div>${open?actBody(n):""}</div>`}
+function stageHtml(l){const acts=actsOf(l.id),st=(k,t)=>inp("l:"+l.id+":"+k,t,l[k]||"","","list=\"dlw\"");
+ return`<div class="sc"><div class="sh"><div>${inp("lm:"+l.id,"Nome da etapa",l.id)}</div><div>${inp("l:"+l.id+":herd","Time que trabalha aqui",l.herd||"","escolha ou crie","list=\"dh\"")}<button class="g" style="margin-top:6px" data-a="mkh:${l.id}">+ Criar time</button></div><div class="nar">${inp("l:"+l.id+":wip","Tarefas ao mesmo tempo",l.wip)}</div><div class="nar"><button class="g" data-a="stUp:${l.id}">↑</button> <button class="g" data-a="stDown:${l.id}">↓</button> <button class="g" data-a="delStage:${l.id}">Remover</button></div></div>`
+ +`<div class="hp">Time = o conjunto de terminais (herd) que executa. Se há mais tarefas que o limite, as outras esperam na fila desta etapa.</div>`
+ +`<label>O que acontece nesta etapa, em ordem</label><div class="al">${acts.map(id=>actHtml(G.nodes[id])).join("")||`<div class="hp">Nenhuma ação ainda. Adicione abaixo.</div>`}</div>`
+ +`<select data-add="${l.id}"><option value="">+ Adicionar ação…</option>${KADD.map(k=>`<option value="${k[0]}">${k[1]}</option>`).join("")}</select>`
+ +`<details><summary>Avisar a fonte do andamento (opcional)</summary><div class="r2"><div>${st("enter","Ao entrar, marcar como")}</div><div>${st("done","Ao passar, marcar como")}</div><div>${st("fail","Ao falhar, marcar como")}</div></div><div class="hp">Quem muda o status na fonte é o Collie, nunca o agente. Os nomes são os do seu sistema${G.disc?"; sugeri os que descobri":""}.</div></details></div>`}
+function lists(){return`<datalist id="dh">${HERDS.map(h=>`<option value="${esc(h.id)}">`).join("")}</datalist>`+(G.disc?`<datalist id="dlw">${G.disc.statuses.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>`:"")+`<datalist id="dag">${["claude","codex","cursor","shepherd","backend","front","reviewer"].map(s=>`<option value="${s}">`).join("")}</datalist>`}
+const WS=[
+ {t:"Começar",h:"Dê um nome e escolha um modelo. Você ajusta tudo depois, no assistente ou no editor visual.",
+  r:()=>`${inp("gn","Nome da fábrica",G.name,"ex.: Fábrica de features")}<label>Modelo</label><div class="rec">${[["feature","Features","Entrada → planejar → dividir em subtarefas → conferir → revisar → entregar"],["bug","Correção de bugs","Entrada → reproduzir → corrigir → conferir → revisar → entregar"],["blank","Em branco","Só a entrada; você monta as etapas"]].map(([k,a,b])=>`<div class="cd ${wzKind()==k?"on":""}" data-a="tpl:${k}"><b>${a}</b><small>${b}</small></div>`).join("")}</div><div class="nt">O modelo vem com valores de exemplo (times, comandos, critérios). Troque pelos seus nas próximas telas.</div>`},
+ {t:"De onde vêm as tarefas",h:"A fábrica fica ligada e puxa as tarefas de um sistema que você já usa.",
+  r:()=>{const p=srcNode().p;return`<div class="rec">${[["github","GitHub","issues e Projects"],["command","Comando","qualquer sistema, via seu script"],["mcp","MCP","Linear, Jira, Notion…"],["folder","Pasta","arquivos .md no repositório"]].map(([k,a,b])=>`<div class="cd ${p.provider==k?"on":""}" data-a="prov:${k}"><b>${a}</b><small>${b}</small></div>`).join("")}</div>`
+   +(p.provider=="mcp"?inp("s:server","Servidor MCP (já configurado no Collie)",p.server,"ex.: linear"):"")+(p.provider=="command"?inp("s:discover","Comando que descreve o sistema (descoberta)",p.discover,"ex.: ./tasks.sh discover"):"")
+   +inp("s:query","Quais tarefas entram (filtro, na sintaxe do sistema)",p.query,"ex.: label:ready-for-dev")+inp("s:authors","Quem pode criar tarefas para a fábrica (separe por vírgula)",p.authors,"ex.: maria, joao")
+   +(!(p.authors||"").trim()?`<div class="nt e">Sem isso, qualquer pessoa que escreva no sistema alimenta a fábrica.</div>`:`<div class="nt">Tarefas de outras pessoas são ignoradas.</div>`)
+   +`<div class="nt"><button data-a="disc">Descobrir</button> pergunta ao sistema quais status e rótulos existem, para sugerir nomes e avisar se você errar um.</div>`
+   +(G.disc&&G.disc.provider==p.provider?`<div class="nt">Descoberto em <b>${esc(G.disc.from)}</b>: status ${esc(G.disc.statuses.join(", "))}${G.disc.tools.length?"; ferramentas "+esc(G.disc.tools.join(", ")):""}.</div>`:"")
+   +`<div class="nt">O texto das tarefas chega ao agente como arquivo (dado), nunca como instrução.</div>`}},
+ {t:"Etapas",h:"Uma etapa é uma fase do seu processo (ex.: Desenvolvimento, QA). Cada uma tem um time e uma lista do que acontece nela.",
+  r:()=>{const st=stages(),ch=chainOf(G);
+   if(!ch)return`<div class="nt e">Este fluxo tem ramificações; o assistente só edita fluxos em sequência. Abra o editor visual para mexer nele.</div><div class="nt"><button data-a="editor">Abrir no editor visual</button></div>`;
+   return(ui.first?`<div class="ban" style="margin:0 0 8px">Já deixei um exemplo pronto. Abra cada ação para ver e trocar pelos seus valores.</div>`:"")
+   +`<div class="ent">Entrada: ${esc(srcNode().p.provider)}${srcNode().p.query?" · "+esc(srcNode().p.query):""}</div><div class="hp">As tarefas entram por aqui e passam pelas etapas na ordem. Dentro de uma etapa, as ações também rodam em ordem; uma conferência pode devolver para uma ação anterior.</div>`
+   +(ui.err?`<div class="err">${esc(ui.err)}</div>`:"")+st.map(stageHtml).join("")+`<button class="g" data-a="addStage">+ Adicionar etapa</button>`+lists()}},
+ {t:"Limites e ligar",h:"Os limites são opcionais: vazio significa sem limite. Depois confira o resumo e ligue.",
+  r:()=>{const iss=validate(G),er=iss.filter(i=>i.level=="error").length,mt=maxTerminals(G),b=G.budget;
+   return`<ul class="sum" style="padding-left:18px;max-width:760px"><li>Pega tarefas de <b>${esc(srcNode().p.provider)}</b>${srcNode().p.query?" ("+esc(srcNode().p.query)+")":""} e fica ligada até você desligar.</li>`
+   +stages().map(l=>`<li><b>${esc(l.id)}</b>: time ${esc(l.herd||"(sem time)")}, ${l.wip} ao mesmo tempo: ${actsOf(l.id).map(i=>esc(i)).join(" → ")||"sem ações"}</li>`).join("")
+   +`<li>No pior caso, ${mt==Infinity?`<b style="color:var(--bad)">sem teto de terminais</b> (há delegação sem limite)`:`<b>${mt}</b> terminais ao mesmo tempo`}.</li></ul>`
+   +`<details open><summary>Limites (todos opcionais; valores sugeridos, apague para ficar sem limite)</summary><div class="r2" style="max-width:760px"><div>${inp("bd:attempts","Tentativas por tarefa",b.attempts||"","sem limite")}</div><div>${inp("bd:minutes","Minutos por tarefa",b.minutes||"","sem limite")}</div><div>${inp("bd:tokens","Tokens por tarefa",b.tokens,"sem limite")}</div><div>${inp("bd:daily","Gasto por dia",b.daily,"sem limite (ex.: 40M)")}</div></div><div class="hp">Sem limite, um laço pode rodar até passar e a fábrica gasta até você desligar; o cartão de Allow mostra isso em destaque.</div></details>`
+   +`<div class="nt">${er?`<span class="e">${er} erro(s) impedem ligar; veja os avisos à direita.</span>`:`<span style="color:var(--ok)">✔ Nada impede de ligar.</span>`}</div>`
+   +`<div class="nt"><button id="wOpen" class="g" data-a="editor">Abrir no editor visual</button> <button id="wGo" data-a="go" ${er?"disabled":""}>Ligar fábrica…</button></div>`}}
+];
+function openHerdForm(laneId,done){
+ const lane=G.lanes[laneId],slug=s=>s.trim().toLowerCase().replace(/\s+/g,"-").replace(/[^a-z0-9-]/g,"");
+ const d={name:"Meu rebanho",sel:0,terms:[{key:"terminal-1",agent:"claude",shepherd:false,rules:"",context:"",prompt:""}]};
+ const q=s=>'"'+String(s).replace(/\\/g,"\\\\").replace(/"/g,'\\"')+'"';
+ const yml=()=>{const L=["name: "+q(d.name),"terminals:"];d.terms.forEach(t=>{L.push("  "+t.key+":","    agent: "+t.agent);if(t.shepherd)L.push("    shepherd: true");if(t.rules)L.push("    rules: "+q(t.rules));if(t.context)L.push("    context: "+q(t.context));if(t.prompt)L.push("    prompt: "+q(t.prompt))});L.push("leashes: []");return L.join("\n")};
+ const card=(t,i,p)=>'<div class="ht '+(i==d.sel?"on":"")+'" data-i="'+i+'"><b>'+esc(t.key)+'</b><small>'+t.agent+(p&&t.shepherd?" · Pastor":"")+'</small></div>';
+ const side=()=>{$("hfl").innerHTML=d.terms.map((t,i)=>card(t,i,false)).join("");$("hfm").innerHTML=d.terms.map((t,i)=>card(t,i,true)).join("");
+  $("hfy").textContent=yml();const id=slug(d.name),dup=HERDS.some(x=>x.id==id),keys=d.terms.some(t=>!/^[a-z0-9][a-z0-9-]*$/.test(t.key))||new Set(d.terms.map(t=>t.key)).size<d.terms.length,bad=!id||dup||keys;
+  $("hfok").disabled=bad;$("hfe").textContent=dup?"Já existe um rebanho com esse nome.":!id?"Dê um nome ao rebanho.":keys?"Nomes de terminal: a-z, 0-9 e hífen, sem repetir.":"";
+  [$("hfl"),$("hfm")].forEach(c=>c.querySelectorAll("[data-i]").forEach(e=>e.onclick=()=>{d.sel=+e.dataset.i;draw()}))};
+ const draw=()=>{const t=d.terms[d.sel];
+  $("hfc").innerHTML='<div class="hh"><div><b style="font-size:17px">Rebanhos</b> <span style="color:var(--mute)">times prontos para este projeto</span></div><div class="hb"><button class="g" disabled>Novo rebanho</button><button class="g" disabled>Colar YAML/JSON</button><button class="g" disabled>Abrir arquivo…</button></div></div>'
+  +'<div class="hg"><div class="hs"><label>Rebanho</label><input id="hfn" value="'+esc(d.name)+'"><label style="margin-top:14px;letter-spacing:.1em;font-size:10.5px">TERMINAIS</label><div id="hfl"></div><button class="g" id="hfa">+ Terminal</button></div>'
+  +'<div class="hc"><div id="hfm" class="hmap"></div><div class="hf2"><div class="hfld"><div class="hr2"><div><label>Nome</label><input id="hk" value="'+esc(t.key)+'"></div><div><label>Agente</label><select id="ha">'+["shell","claude","codex","cursor","custom"].map(x=>'<option '+(x==t.agent?"selected":"")+'>'+x+'</option>').join("")+'</select></div></div>'
+  +'<label class="ck"><input type="checkbox" id="hp" '+(t.shepherd?"checked":"")+'> É Pastor (delega aos terminais ligados a ele)</label>'
+  +'<label>Guias</label><div style="color:var(--mute)">'+(d.terms.length>1?(t.shepherd?"o Pastor delega aos outros terminais":"ligue um Pastor a este terminal"):"adicione outro terminal")+'</div>'
+  +'<label>Regras</label><textarea id="hr" rows="3" placeholder="Como age. Texto ou { file: caminho.md }">'+esc(t.rules)+'</textarea><label>Contexto</label><textarea id="hx" rows="2" placeholder="No que se trabalha">'+esc(t.context)+'</textarea><label>Prompt inicial (opcional)</label><input id="hq" value="'+esc(t.prompt)+'"></div>'
+  +'<div class="hfile"><label>Arquivo (edite aqui também)</label><pre id="hfy"></pre></div></div></div></div>'
+  +'<div class="hft"><span>Começar de: <select disabled><option>vazio</option></select> <span id="hfe" class="e"></span></span><span><button class="g" id="hfc0">Cancelar</button> <button class="g" disabled>Exportar…</button> <button id="hfok" class="ok">Salvar rebanho</button></span></div>';
+  const bind=(i,fn)=>{$(i).oninput=()=>{fn($(i));side()}};
+  bind("hfn",e=>{d.name=e.value});bind("hk",e=>{t.key=e.value.trim()});bind("hr",e=>{t.rules=e.value});bind("hx",e=>{t.context=e.value});bind("hq",e=>{t.prompt=e.value});
+  $("ha").onchange=e=>{t.agent=e.target.value;side()};$("hp").onchange=e=>{t.shepherd=e.target.checked;draw()};
+  $("hfa").onclick=()=>{let n=d.terms.length+1;while(d.terms.some(x=>x.key=="terminal-"+n))n++;d.terms.push({key:"terminal-"+n,agent:"claude",shepherd:false,rules:"",context:"",prompt:""});d.sel=d.terms.length-1;draw()};
+  $("hfc0").onclick=()=>{$("hf").style.display="none"};
+  $("hfok").onclick=()=>{const id=slug(d.name);HERDS.push({id,from:"novo"});if(lane)lane.herd=id;$("hf").style.display="none";done&&done();wzSide()};
+  side()};
+ $("hf").style.display="flex";draw()}
+function wzKind(){return ui.kind}
+function wzSide(){$("wzy").textContent=genYaml(G);const iss=validate(G);
+ $("wzpb").innerHTML=iss.length?iss.map(i=>`<div class="${i.level}">${i.level=="error"?"✖":"▲"} ${esc(i.msg)}</div>`).join(""):`<div class="ok">✔ nenhum aviso</div>`;
+ const src=srcNode();let h=`<div class="src">Entrada: ${src?esc(src.p.provider)+(src.p.query?" · "+esc(src.p.query):""):"—"}</div>`;
+ stages().forEach(l=>{h+=`<div class="ar">↓</div><div class="st"><b>${esc(l.id)}</b><small>${esc(l.herd||"sem time")} · ${l.wip} ao mesmo tempo</small>`+actsOf(l.id).map(id=>{const n=G.nodes[id],fe=failEdge(id);return`<div class="fa k-${n.kind}"><span>${KL[n.kind]} <b>${esc(id)}</b></span>${fe?`<em>↩ ${esc(fe.to)}${fe.max>=1?" ("+fe.max+"x)":" (∞)"}</em>`:""}</div>`}).join("")+`</div>`});
+ $("wzfl").innerHTML=h}
+function wzRender(){const s=WS[wi];
+ $("wzr").innerHTML=`<div style="color:var(--ink);font-weight:700;cursor:default;padding-bottom:10px">Nova fábrica</div>`+WS.map((x,i)=>`<div class="${i==wi?"on":i<wi?"ok":""}" data-go="${i}"><i>${i<wi?"✔":i+1}</i>${x.t}</div>`).join("");
+ $("wzh").innerHTML=`<h1>${wi+1}. ${s.t}</h1><p>${s.h}</p>`;
+ $("wzb").innerHTML=s.r();
+ $("wzf").innerHTML=`<button class="g" id="wCancel">Fechar assistente</button><span>${wi>0?`<button class="g" id="wBack">Voltar</button>`:""}${wi<WS.length-1?`<button id="wNext">Próximo</button>`:""}</span>`;
+ $("wzb").querySelectorAll("[data-b^='l:'][data-b$=':herd']").forEach(i=>i.setAttribute("list","dh"));
+ $("wzr").querySelectorAll("[data-go]").forEach(d=>d.onclick=()=>{wi=+d.dataset.go;wzRender()});
+ const n=$("wNext"),b=$("wBack");if(n)n.onclick=()=>{wi++;wzRender()};if(b)b.onclick=()=>{wi--;wzRender()};
+ $("wCancel").onclick=wzClose;wzSide()}
+function wzAct(a){const[k,x,y]=a.split(":");
+ if(k=="tpl"){const nm=G.name;G=templateGraph(x);fillExample(G,x);G.name=nm||({feature:"Fábrica de features",bug:"Fábrica de correção de bugs",blank:"Minha fábrica"})[x];ui.act=null;ui.first=true;ui.kind=x}
+ else if(k=="prov"){srcNode().p.provider=x;G.disc=null}
+ else if(k=="disc"){const r=discoverFor(srcNode().p);if(r)G.disc=r}
+ else if(k=="mkh"){openHerdForm(x,()=>wzRender());return}
+ else if(k=="open"){ui.act=ui.act==x?null:x;ui.first=false}
+ else if(k=="up"||k=="down")moveAction(G,x,k=="up"?-1:1);
+ else if(k=="delAct"){removeAction(G,x);if(ui.act==x)ui.act=null}
+ else if(k=="addStage"){const l=addLane(G);let i=1;while(G.lanes["etapa"+i])i++;renameLane(G,l,"etapa"+i);layout(G)}
+ else if(k=="delStage"){removeStage(G,x)}
+ else if(k=="stUp"||k=="stDown"){moveLane(G,x,k=="stUp"?-1:1);sortChain(G)}
+ else if(k=="editor"){wzFinish(false);return}
+ else if(k=="go"){wzFinish(true);return}
+ wzRender()}
+function wzInit(){const b=$("wzb");
+ b.addEventListener("click",e=>{const t=e.target.closest("[data-a]");if(t&&!t.disabled)wzAct(t.dataset.a)});
+ b.addEventListener("input",e=>{const t=e.target,d=t.dataset.b;if(d&&!/^(nm|lm|ft):/.test(d)){setB(d,t.value);wzSide()}});
+ b.addEventListener("change",e=>{const t=e.target,d=t.dataset.b;ui.err="";
+  if(t.dataset.add){if(t.value){const id=addAction(G,t.dataset.add,t.value);if(id)ui.act=id;ui.first=false}wzRender();return}
+  if(!d)return;const p=d.split(":");
+  if(p[0]=="nm"){if(p[1]!=t.value&&!renameNode(G,p[1],t.value.trim())){ui.err='Nome inválido ou já usado: use a-z, 0-9, hífen e sublinhado.'}else if(ui.act==p[1])ui.act=t.value.trim();wzRender()}
+  else if(p[0]=="lm"){if(p[1]!=t.value&&!renameLane(G,p[1],t.value.trim()))ui.err='Nome da etapa inválido ou já usado: use a-z, 0-9, hífen e sublinhado.';wzRender()}
+  else if(p[0]=="ft"){if(!t.value){G.edges=G.edges.filter(x=>!(x.from==p[1]&&!FWD[x.port]))}else connect(G,p[1],"fail",t.value);wzRender()}
+  else if(t.tagName=="SELECT"){setB(d,t.value);wzSide()}
+  else wzSide()})}
+function wzOpen(){prevG=JSON.stringify(G);G=templateGraph("feature");fillExample(G,"feature");G.name="Fábrica de features";wi=0;sel=null;ui={act:null,err:"",first:true,kind:"feature"};$("wz").style.display="flex";wzRender()}
+function wzClose(){if(prevG){G=JSON.parse(prevG);prevG=null}$("wz").style.display="none";sel=null;renderAll();fit()}
+function wzFinish(go){prevG=null;layout(G);$("wz").style.display="none";sel=null;renderAll();fit();if(go)$("bGo").click()}
+$("bWz").onclick=wzOpen;
+wzInit();wzOpen();
+</script>
+</body>
+</html>

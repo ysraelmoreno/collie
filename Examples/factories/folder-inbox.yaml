@@ -1,0 +1,26 @@
+name: Tarefas de uma pasta
+mode: continuous
+budget: { attempts: 2, tokens: 1M, minutes: 60, daily: 5M }
+lanes:
+  intake: { herd: triage, wip: 1, steps: [intake], status: { enter: doing } }
+  dev: { herd: dev-team, wip: 1, steps: [do, verify, approve, ship], status: { enter: doing, done: done, fail: failed } }
+steps:
+  intake:
+    source: { provider: folder, folder: tasks/inbox, accept: { unverified: true } }
+  do:
+    needs: [intake]
+    agent: backend
+    spec: docs/factory/do.md
+    scope: [docs/**]
+    check: ./scripts/test.sh
+  verify:
+    needs: [do]
+    check: ./scripts/test.sh
+    on:
+      fail: { goto: do, max: 2, then: human }
+  approve:
+    needs: [verify]
+    human: allow
+  ship:
+    needs: [approve]
+    land: true

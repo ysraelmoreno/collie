@@ -5,7 +5,7 @@ import CollieClient
 import CollieCore
 import CollieTheme
 
-/// The single sidebar (240 pt; collapsed 56 pt, ⌘\): "＋ Novo agente", the paddock list by name with its state in
+/// The single sidebar (240 pt; collapsed 56 pt, ⌘\): "Novo agente", the paddock list by name with its state in
 /// words, the current paddock expanded (header, ⋯ menu, agent tree with each agent's panels), and `footer` at the foot
 /// (`SidebarFooter` unless one is passed). Rows come from `SidebarModel`.
 struct Sidebar: View {
@@ -33,31 +33,30 @@ struct Sidebar: View {
         let pending = AgentTree.pending(accessCards: client.accessCards, leashRequests: client.leashRequests, appCards: client.appCards)
         let rows = SidebarModel.paddockRows(paddocks: client.paddocks, terminals: client.terminals, badges: client.badges,
                                             pending: pending, current: client.currentPaddock, panels: client.panels)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: CollieSpace.ml) {
             toggle
             if collapsed { collapsedList(rows) } else { expanded(rows, pending: pending) }
             footer ?? AnyView(SidebarFooter(ctx: ctx, collapsed: collapsed))
         }
-        .padding(collapsed ? 8 : 12)
+        .collieDensity(.compact)
+        .padding(collapsed ? CollieSpace.m : CollieSpace.l)
         .padding(.top, CanvasChrome<EmptyView>.lightsInset)   // below the traffic lights (hidden title bar)
         .frame(width: collapsed ? Self.collapsedWidth : Self.width, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.collieSidebar)
-        .overlay(alignment: .trailing) { Rectangle().fill(Color.collieBorder).frame(width: 1) }
+        .overlay(alignment: .trailing) { Rectangle().fill(CollieRole.border).frame(width: CollieStroke.hairline) }
     }
 
     /// ⌘\ lives on this visible button, so the shortcut works wherever the sidebar is mounted.
     private var toggle: some View {
         HStack {
             if !collapsed { Spacer(minLength: 0) }
-            Button { collapsed.toggle() } label: {
-                Image(systemName: "sidebar.left").font(.system(size: 13)).foregroundStyle(Color.collieMuted)
-                    .frame(width: 28, height: 22).contentShape(.rect)
+            CollieIconButton(symbol: "sidebar.left",
+                             label: collapsed ? tr("Mostrar a lateral", "Show sidebar") : tr("Recolher a lateral", "Collapse sidebar"),
+                             help: collapsed ? tr("Mostrar a lateral (⌘\\)", "Show sidebar (⌘\\)") : tr("Recolher a lateral (⌘\\)", "Collapse sidebar (⌘\\)")) {
+                collapsed.toggle()
             }
-            .buttonStyle(.plain)
             .keyboardShortcut("\\", modifiers: .command)
-            .help(collapsed ? tr("Mostrar a lateral (⌘\\)", "Show sidebar (⌘\\)") : tr("Recolher a lateral (⌘\\)", "Collapse sidebar (⌘\\)"))
-            .accessibilityLabel(collapsed ? tr("Mostrar a lateral", "Show sidebar") : tr("Recolher a lateral", "Collapse sidebar"))
         }
         .frame(maxWidth: .infinity)
     }
@@ -65,21 +64,18 @@ struct Sidebar: View {
     // MARK: expanded
 
     private func expanded(_ rows: [SidebarModel.PaddockRow], pending: [UUID: Int]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: CollieSpace.ml) {
             newAgent
             HStack {
-                Text(tr("Cercados", "Paddocks")).font(.collieUI(12, .medium)).foregroundStyle(Color.collieMuted).accessibilityAddTraits(.isHeader)
+                Text(tr("Cercados", "Paddocks").uppercased()).collieText(.overline).foregroundStyle(CollieRole.muted).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if ctx.paddocks.busy { ProgressView().controlSize(.mini) }
-                Button { ctx.paddocks.newPaddock() } label: {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.collieMuted)
-                        .frame(width: 20, height: 20).contentShape(.rect)
+                if ctx.paddocks.busy { ProgressView() }
+                CollieIconButton(.new, label: tr("Novo cercado…", "New paddock…"), help: tr("Novo cercado…", "New paddock…")) {
+                    ctx.paddocks.newPaddock()
                 }
-                .buttonStyle(.plain)
-                .help(tr("Novo cercado…", "New paddock…")).accessibilityLabel(tr("Novo cercado…", "New paddock…"))
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: CollieSpace.xxs) {
                     ForEach(rows) { r in
                         if r.isCurrent { current(r, pending: pending) } else { paddockRow(r) }
                     }
@@ -94,11 +90,14 @@ struct Sidebar: View {
             Button(tr("Painel…", "Panel…"), action: ctx.openPanel)
             Button(tr("A partir de rebanho…", "From a herd…")) { ctx.openHerds(nil) }
         } label: {
-            Text(tr("＋ Novo agente", "＋ New agent")).font(.collieUI(13, .medium)).foregroundStyle(Color.collieOnAccent)
-                .frame(maxWidth: .infinity).frame(height: 32)
-                .background(Color.collieAccent, in: .rect(cornerRadius: 9)).contentShape(.rect)
+            HStack(spacing: CollieSpace.s) {
+                Image(systemName: CollieIcon.new.symbol).accessibilityHidden(true)
+                Text(tr("Novo agente", "New agent"))
+            }
+            .frame(maxWidth: .infinity)
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .menuStyle(.button).buttonStyle(CollieButtonStyle(.primary)).menuIndicator(.hidden)
+        .collieDensity(.regular)
         .accessibilityLabel(tr("Novo agente", "New agent"))
     }
 
@@ -108,15 +107,18 @@ struct Sidebar: View {
     /// One paddock: dot + name + state in words; a click moves to it.
     private func paddockRow(_ r: SidebarModel.PaddockRow) -> some View {
         Button { select(r.id) } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: CollieSpace.m) {
                 StateDot(status: r.activity.dot)
-                Text(r.name).font(.collieUI(13)).foregroundStyle(Color.collieText).lineLimit(1)
-                Spacer(minLength: 4)
-                Text(r.status).font(.collieUI(11)).foregroundStyle(r.needs > 0 ? Color.collieAttention : .collieMuted).lineLimit(1)
+                Text(r.name).collieText(.body).foregroundStyle(CollieRole.text).lineLimit(1)
+                Spacer(minLength: CollieSpace.xs)
+                if r.needs > 0 {
+                    CollieChip(r.status, tier: .attention)
+                } else {
+                    Text(r.status).collieText(.footnote).foregroundStyle(CollieRole.muted).lineLimit(1)
+                }
             }
-            .padding(.horizontal, 8).padding(.vertical, 5).contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .collieRowButton()
         .help("\(r.name) · \(r.status)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(r.name), \(r.status)")
@@ -130,13 +132,13 @@ struct Sidebar: View {
         let tree = SidebarModel.tree(terminals: client.terminals, connections: client.connections, badges: client.badges,
                                      pending: pending, panels: client.panels, paddock: r.id, collapsed: folded)
         let order = tree.map(\.id)   // the rows as shown: what a ⇧-click ranges over
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: 6) {
-                StateDot(status: r.activity.dot).padding(.top, 4)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(r.name).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText).lineLimit(1)
+        return VStack(alignment: .leading, spacing: CollieSpace.xxs) {
+            HStack(alignment: .top, spacing: CollieSpace.s) {
+                StateDot(status: r.activity.dot).padding(.top, CollieSpace.xs)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(r.name).collieText(.itemTitle).foregroundStyle(CollieRole.text).lineLimit(1)
                     if let b = r.branch {
-                        Text(b).font(.collieMono(11)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.middle).help(b)
+                        Text(b).collieText(.caption).foregroundStyle(CollieRole.muted).lineLimit(1).truncationMode(.middle).help(b)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -145,12 +147,12 @@ struct Sidebar: View {
                 Spacer(minLength: 0)
                 if let p = paddock(r.id) { paddockMenu(p) }
             }
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .padding(.horizontal, CollieSpace.m).padding(.vertical, CollieSpace.s)
             ForEach(tree) { row in treeRow(row, order: order) }
             if let p = paddock(r.id), !p.isFolder { bays(p, pending: pending) }
         }
-        .padding(.bottom, 4)
-        .background(Color.collieRaised.opacity(0.5), in: .rect(cornerRadius: 9))
+        .padding(.bottom, CollieSpace.xs)
+        .background(CollieRole.raised.opacity(CollieOpacity.outline), in: .rect(cornerRadius: CollieRadius.row))
     }
 
     /// `indent`: extra levels (a bay's tree sits one deeper than its header).
@@ -162,30 +164,26 @@ struct Sidebar: View {
     }
 
     /// The "Bays" section under the paddock's tree: the label with its ＋, then one group per bay (icon, name, ⋯,
-    /// branch in mono with the state chip, its tree indented), or a line on what a bay is for.
+    /// branch in mono with the state chip, its tree indented), or the empty state with its action.
     private func bays(_ p: Paddock, pending: [UUID: Int]) -> some View {
         let client = ctx.client
         let groups = SidebarModel.bayGroups(bays: client.bays, terminals: client.terminals, connections: client.connections,
                                               badges: client.badges, pending: pending, panels: client.panels, paddock: p,
                                               collapsed: folded, selected: NewAgentTarget.bay(for: ctx.tabs.tab(paddock: p, bays: client.bays)),
                                               infos: bayInfos)
-        return VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: CollieSpace.xxs) {
             HStack {
-                Text(tr("Baias", "Bays")).font(.collieUI(11, .medium)).foregroundStyle(Color.collieMuted).accessibilityAddTraits(.isHeader)
+                Text(tr("Baias", "Bays").uppercased()).collieText(.overline).foregroundStyle(CollieRole.muted).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Button { newBayIn = p } label: {
-                    Image(systemName: "plus").font(.system(size: 10, weight: .medium)).foregroundStyle(Color.collieMuted)
-                        .frame(width: 18, height: 18).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .help(tr("Nova baia…", "New bay…")).accessibilityLabel(tr("Nova baia…", "New bay…"))
+                CollieIconButton(.new, label: tr("Nova baia…", "New bay…"), help: tr("Nova baia…", "New bay…")) { newBayIn = p }
             }
-            .padding(.horizontal, 8).padding(.top, 6)
+            .padding(.horizontal, CollieSpace.m).padding(.top, CollieSpace.s)
             if groups.isEmpty {
-                Text(tr("Nenhuma baia. Uma baia é para outro contexto de trabalho (uma feature, um bug).",
-                        "No bay. A bay is for another work context (a feature, a bug)."))
-                    .font(.collieUI(11)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
+                CollieEmptyState(CollieNoun.bay.none) {
+                    CollieButton(tr("Nova baia…", "New bay…"), icon: .new) { newBayIn = p }
+                        .help(tr("Uma baia é para outro contexto de trabalho (uma feature, um bug).",
+                                 "A bay is for another work context (a feature, a bug)."))
+                }
             }
             ForEach(groups) { g in bayGroup(g, paddock: p.id) }
         }
@@ -196,34 +194,30 @@ struct Sidebar: View {
     private func bayGroup(_ g: SidebarModel.BayGroup, paddock: UUID) -> some View {
         let order = g.agents.map(\.id)
         let chipText = g.missing ? tr("sem worktree", "worktree missing") : g.contained ? BayInfo.containedLabel : g.state.label
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: 6) {
+        return VStack(alignment: .leading, spacing: CollieSpace.xxs) {
+            HStack(alignment: .top, spacing: CollieSpace.s) {
                 Button { ctx.tabs.pick(.bay(g.id), paddock: paddock) } label: {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "square.stack.3d.up").font(.system(size: 10)).foregroundStyle(Color.collieMuted)
-                            .padding(.top, 3).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(g.name).font(.collieUI(12, .semibold)).foregroundStyle(Color.collieText).lineLimit(1)
-                            HStack(spacing: 4) {
-                                Text(g.branch).font(.collieMono(10)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.middle)
-                                Text(chipText).font(.collieUI(10, .medium)).foregroundStyle(g.chip.color).lineLimit(1)
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .overlay(Capsule().strokeBorder(g.chip.color.opacity(0.5)))
+                    HStack(alignment: .top, spacing: CollieSpace.s) {
+                        Image(systemName: "square.stack.3d.up").collieText(.micro).foregroundStyle(CollieRole.muted)
+                            .padding(.top, CollieSpace.xxs).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: CollieSpace.xxs) {
+                            Text(g.name).collieText(.bodyStrong).foregroundStyle(CollieRole.text).lineLimit(1)
+                            HStack(spacing: CollieSpace.xs) {
+                                Text(g.branch).collieText(.caption).foregroundStyle(CollieRole.muted).lineLimit(1).truncationMode(.middle)
+                                CollieChip(chipText, tier: g.chip.sidebarTier)
                             }
                         }
                         Spacer(minLength: 0)
                     }
-                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .collieRowButton(selected: g.isSelected)
                 .help("\(g.name) · \(g.branch) · \(chipText) · \(g.activity.text)")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(tr("Baia \(g.name), \(chipText), \(g.activity.text)", "Bay \(g.name), \(chipText), \(g.activity.text)"))
                 .accessibilityAddTraits(g.isSelected ? [.isButton, .isSelected] : .isButton)
                 if let acts = ctx.bay, let a = ctx.client.bays.first(where: { $0.id == g.id }) { BayMenu(bay: a, actions: acts) }
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(g.isSelected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))
+            .padding(.trailing, CollieSpace.m)
             ForEach(g.agents) { row in treeRow(row, order: order, indent: 1) }
         }
     }
@@ -235,10 +229,10 @@ struct Sidebar: View {
             Divider()
             Button(tr("Lotes…", "Lots…")) { showLots = true }
             Button(tr("Fábrica…", "Factory…")) { showFactory = true }
-        } label: { Image(systemName: "ellipsis") }
+        } label: { Image(systemName: CollieIcon.more.symbol) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .help(tr("Menu do cercado", "Paddock menu")).accessibilityLabel(tr("Menu do cercado", "Paddock menu"))
-            .popover(isPresented: $showFactory, arrowEdge: .trailing) { FactoryControls(paddock: p, actions: ctx.paddocks).padding(14).frame(width: 280) }
+            .popover(isPresented: $showFactory, arrowEdge: .trailing) { FactoryControls(paddock: p, actions: ctx.paddocks).padding(CollieSpace.l).frame(width: 280) }
             .sheet(isPresented: $showLots) { LotsSheet(client: ctx.client) { showLots = false } }
     }
 
@@ -248,42 +242,46 @@ struct Sidebar: View {
         let status = NodeStatus(badge: r.status, exitCode: nil)
         let state = status.text ?? tr("parado", "idle")
         let selected = ctx.canvas.selection.contains(r.id)
-        return HStack(spacing: 4) {
+        let fold = r.isCollapsed ? tr("Expandir \(r.name)", "Expand \(r.name)") : tr("Recolher \(r.name)", "Collapse \(r.name)")
+        return HStack(spacing: CollieSpace.xs) {
             if r.isParent {
                 Button { folded.formSymmetricDifference([r.id]) } label: {
-                    Image(systemName: r.isCollapsed ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color.collieMuted).frame(width: 14, height: 22).contentShape(.rect)
+                    Image(systemName: r.isCollapsed ? "chevron.right" : "chevron.down").collieText(.micro)
+                        .foregroundStyle(CollieRole.muted).frame(width: 14, height: 22).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(r.isCollapsed ? tr("Expandir \(r.name)", "Expand \(r.name)") : tr("Recolher \(r.name)", "Collapse \(r.name)"))
+                .help(fold)
+                .accessibilityLabel(fold)
             } else {
                 Color.clear.frame(width: 14, height: 22)
             }
             Button { click(r.id, order: order) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: CollieSpace.s) {
                     StateDot(status: status)
-                    Text(r.name).font(.collieUI(13, r.depth == 0 ? .medium : .regular)).foregroundStyle(Color.collieText).lineLimit(1)
-                    if let role { CollieTag(role, tone: .accent) }
+                    Text(r.name).collieText(r.depth == 0 ? .bodyStrong : .body).foregroundStyle(CollieRole.text).lineLimit(1)
+                    if let role { CollieChip(role, tier: .accent) }
                     Spacer(minLength: 0)
                     if r.pending > 0 {
-                        Text("\(r.pending)").font(.collieMono(10, .medium)).monospacedDigit().foregroundStyle(Color.collieBackground)
-                            .padding(.horizontal, 5).padding(.vertical, 1).background(Color.collieAttention, in: .capsule)
+                        CollieChip("\(r.pending)", tier: .attention, help: CollieNoun.request.number(r.pending))
                     }
-                    Text(state).font(.collieUI(11)).foregroundStyle(Color.collieMuted).lineLimit(1)
+                    if status == .attention {
+                        CollieChip(state, tier: .attention)
+                    } else {
+                        Text(state).collieText(.footnote).foregroundStyle(CollieRole.muted).lineLimit(1)
+                    }
                 }
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .collieRowButton(padded: false)
             .simultaneousGesture(TapGesture(count: 2).onEnded { ctx.edit(r.id) })
             .help([r.name, r.summonedByName.map { tr("convocado por \($0)", "summoned by \($0)") }, state].compactMap { $0 }.joined(separator: " · "))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel([r.name, role, state, r.pending > 0 ? tr("\(r.pending) pedidos", "\(r.pending) requests") : nil]
+            .accessibilityLabel([r.name, role, state, r.pending > 0 ? CollieNoun.request.number(r.pending) : nil]
                 .compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         }
-        .padding(.vertical, 1).padding(.trailing, 8)
-        .padding(.leading, 4 + CGFloat(r.depth + indent) * 12)
-        .background(selected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))
+        .padding(.vertical, CollieSpace.xxs).padding(.trailing, CollieSpace.m)
+        .padding(.leading, CollieSpace.xs + CGFloat(r.depth + indent) * CollieSpace.l)
+        .background(selected ? CollieRole.accent.opacity(CollieOpacity.tint) : .clear, in: .rect(cornerRadius: CollieRadius.row))
         .overlay { RightClickCatcher { e, v in rightClick(r.id, e, v) } }
     }
 
@@ -297,17 +295,16 @@ struct Sidebar: View {
             }
             click(p.id, order: order)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: CollieSpace.s) {
                 Image(systemName: p.placement == .canvas ? "rectangle.on.rectangle" : "sidebar.right")
-                    .font(.system(size: 10)).foregroundStyle(Color.collieMuted).frame(width: 14).accessibilityHidden(true)
-                Text(p.name).font(.collieUI(12)).foregroundStyle(Color.collieTextSecondary).lineLimit(1)
+                    .collieText(.micro).foregroundStyle(CollieRole.muted).frame(width: 14).accessibilityHidden(true)
+                Text(p.name).collieText(.small).foregroundStyle(CollieRole.textSecondary).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 3).contentShape(.rect)
+            .padding(.vertical, CollieSpace.xxs)
+            .padding(.leading, CollieSpace.xxl + CollieSpace.xxs + CGFloat(depth) * CollieSpace.l).padding(.trailing, CollieSpace.m)
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 22 + CGFloat(depth) * 12).padding(.trailing, 8)
-        .background(selected ? Color.collieRaised : .clear, in: .rect(cornerRadius: 7))
+        .collieRowButton(selected: selected, padded: false)
         .help("\(p.name) · \(place)")
         .accessibilityLabel(tr("\(p.name), painel", "\(p.name), panel"))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -337,38 +334,32 @@ struct Sidebar: View {
     /// Two letters per paddock in a square (the current one filled), the request count on it, the name in the help.
     private func collapsedList(_ rows: [SidebarModel.PaddockRow]) -> some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 8) {
+            VStack(spacing: CollieSpace.m) {
                 ForEach(rows) { r in
                     Button { select(r.id) } label: {
-                        Text(SidebarModel.initials(r.name)).font(.collieUI(13, .semibold))
-                            .foregroundStyle(r.isCurrent ? Color.collieOnAccent : .collieTextSecondary)
+                        Text(SidebarModel.initials(r.name)).collieText(.bodyStrong)
+                            .foregroundStyle(r.isCurrent ? CollieRole.onAccent : CollieRole.textSecondary)
                             .frame(width: 38, height: 38)
-                            .background(r.isCurrent ? Color.collieAccent : .collieRaised, in: .rect(cornerRadius: 10))
+                            .background(r.isCurrent ? CollieRole.accent : CollieRole.raised, in: .rect(cornerRadius: CollieRadius.field))
                             .overlay(alignment: .topTrailing) {
                                 if r.needs > 0 {
-                                    Text("\(r.needs)").font(.collieMono(9, .bold)).monospacedDigit().foregroundStyle(Color.collieBackground)
-                                        .padding(.horizontal, 4).padding(.vertical, 1).background(Color.collieAttention, in: .capsule)
-                                        .offset(x: 4, y: -4)
+                                    CollieChip("\(r.needs)", tier: .attention, help: CollieNoun.request.number(r.needs))
+                                        .background(CollieRole.background, in: .rect(cornerRadius: CollieRadius.chip))
+                                        .offset(x: CollieSpace.xs, y: -CollieSpace.xs)
                                 }
                             }
-                            .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .collieRowButton(padded: false)
                     .help("\(r.name) · \(r.status)")
                     .accessibilityLabel("\(r.name), \(r.status)")
                     .accessibilityAddTraits(r.isCurrent ? [.isButton, .isSelected] : .isButton)
                     .contextMenu { if let p = paddock(r.id) { PaddockMenu(paddock: p, actions: ctx.paddocks) } }
                 }
-                Button { ctx.paddocks.newPaddock() } label: {
-                    Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.collieMuted)
-                        .frame(width: 38, height: 38)
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.collieBorder, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                        .contentShape(.rect)
+                CollieIconButton(.new, label: tr("Novo cercado…", "New paddock…"), help: tr("Novo cercado…", "New paddock…")) {
+                    ctx.paddocks.newPaddock()
                 }
-                .buttonStyle(.plain)
-                .help(tr("Novo cercado…", "New paddock…")).accessibilityLabel(tr("Novo cercado…", "New paddock…"))
             }
-            .padding(.vertical, 4)   // room for the count that overhangs the square
+            .padding(.vertical, CollieSpace.xs)   // room for the count that overhangs the square
             .frame(maxWidth: .infinity)
         }
     }
@@ -383,8 +374,8 @@ private struct StateDot: View {
 
     var body: some View {
         let pulses = status == .attention && !reduceMotion
-        Image(systemName: symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(color)
-            .opacity(pulses && dim ? 0.35 : 1)
+        Image(systemName: symbol).collieText(.micro).imageScale(.small).foregroundStyle(tier.color)
+            .opacity(pulses && dim ? CollieOpacity.disabled : 1)
             .animation(pulses ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : nil, value: dim)
             .onAppear { dim = true }
             .accessibilityHidden(true)
@@ -392,8 +383,8 @@ private struct StateDot: View {
     private var symbol: String {
         switch status { case .idle: "circle"; case .working: "circle.fill"; case .attention: "exclamationmark.circle.fill"; case .stopped: "xmark.circle.fill" }
     }
-    private var color: Color {
-        switch status { case .idle: .collieMuted; case .working: .collieSecondary; case .attention: .collieAttention; case .stopped: .collieDanger }
+    private var tier: CollieTier {
+        switch status { case .idle: .neutral; case .working: .info; case .attention: .attention; case .stopped: .danger }
     }
 }
 
@@ -403,11 +394,11 @@ struct LotsSheet: View {
     let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: CollieSpace.l) {
             ScrollView { LotsSection(client: client) }
-            HStack { Spacer(); Button(tr("Fechar", "Close"), action: close).keyboardShortcut(.cancelAction) }
+            HStack { Spacer(); Button(tr("Fechar", "Close"), action: close).buttonStyle(CollieButtonStyle(.secondary)).keyboardShortcut(.cancelAction) }
         }
-        .padding(18).frame(width: 380, height: 420)
+        .padding(CollieSpace.xl).frame(width: 380, height: 420)
     }
 }
 
@@ -420,17 +411,27 @@ struct FactoryControls: View {
     var body: some View {
         let p = paddock
         let s = FactorySwitch.make(p, busy: actions.busy, refusal: actions.factoryRefusal[p.id], note: actions.factoryNote[p.id])
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: CollieSpace.m) {
             Toggle(tr("Fábrica", "Factory"), isOn: Binding(get: { s.isOn }, set: { actions.setFactory(p, $0) }))
                 .toggleStyle(.switch).disabled(!s.enabled).help(s.label)
             Text(tr("Laços com auto-land integram o trabalho sozinhos: gate, revisão e CI limpos, depois merge local, nunca push.",
                     "Loops with auto-land land their own work: clean gate, review and CI, then a local merge, never a push."))
-                .font(.collieUI(12)).foregroundStyle(Color.collieTextSecondary).fixedSize(horizontal: false, vertical: true)
-            if let r = s.refusal {
-                Text(r).font(.collieMono(11)).foregroundStyle(Color.collieDanger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
-            ForEach(s.note, id: \.self) { Text($0).font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary).lineLimit(1) }
+                .collieText(.small).foregroundStyle(CollieRole.textSecondary).fixedSize(horizontal: false, vertical: true)
+            if let r = s.refusal { CollieBanner(.danger, r) }
+            ForEach(s.note, id: \.self) { Text($0).collieText(.caption).foregroundStyle(CollieRole.textSecondary).lineLimit(1) }
         }
         .task(id: p.factory ? p.id : nil) { if p.factory { await actions.loadFactoryNote(p) } }
+    }
+}
+
+private extension ChipKind {
+    var sidebarTier: CollieTier {
+        switch self {
+        case .ok: .accent
+        case .info: .info
+        case .warn: .attention
+        case .danger: .danger
+        case .muted: .neutral
+        }
     }
 }

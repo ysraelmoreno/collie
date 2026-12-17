@@ -1,0 +1,31 @@
+name: Tarefas de um servidor MCP
+mode: continuous
+budget: { attempts: 3, tokens: 3M, minutes: 180, daily: 30M }
+lanes:
+  intake: { herd: triage, wip: 1, steps: [intake], status: { enter: claimed } }
+  dev: { herd: dev-team, wip: 2, steps: [plan, build, verify, ship], status: { enter: in-progress, done: in-review, fail: rework } }
+steps:
+  intake:
+    source:
+      provider: mcp
+      server: tasks
+      tools: { list: list_issues, claim: update_issue, report: create_comment, close: close_issue }
+      query: "state:ready"
+      accept: { authors: [maintainer-a] }
+  plan:
+    needs: [intake]
+    agent: shepherd
+    spec: docs/factory/plan.md
+    produces: plan.json
+  build:
+    needs: [plan]
+    expand: { from: plan.json, agent: backend, max: 4 }
+    delegate: { workers: 2, agents: [sonnet] }
+  verify:
+    needs: [build]
+    check: ./scripts/test.sh
+    on:
+      fail: { goto: plan, max: 2, then: human }
+  ship:
+    needs: [verify]
+    land: true

@@ -73,8 +73,7 @@ enum TodosBoards {
     }
 
     static var emptyBay: String {
-        tr("Nenhum agente nesta baia. “＋ Novo agente” coloca o agente aqui quando esta baia está selecionada.",
-           "No agent in this bay. “＋ New agent” puts the agent here when this bay is selected.")
+        tr("Nenhum agente nesta baia", "No agents in this bay")
     }
 
     static func header(for tab: ContextTab, paddock: Paddock, bays: [Bay], terminals: [TerminalRecord]) -> Header? {
@@ -104,33 +103,30 @@ struct BoardHeaderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: header.icon).font(.system(size: 12)).foregroundStyle(Color.collieSecondary).accessibilityHidden(true)
-                Text(header.title).font(.collieUI(14, .semibold)).lineLimit(1)
-                if header.waiting { Circle().fill(Color.collieAttention).frame(width: 7, height: 7).help(tr("espera você", "waiting for you")) }
-                if let chip = header.chip, let s = header.state {
-                    Text(s.label).font(.collieUI(10, .medium)).foregroundStyle(chip.color).lineLimit(1)
-                        .padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().strokeBorder(chip.color.opacity(0.5)))
-                }
+            HStack(spacing: CollieSpace.m) {
+                Image(systemName: header.icon).collieText(.small).foregroundStyle(CollieTier.info.color).accessibilityHidden(true)
+                Text(header.title).collieText(.itemTitle).lineLimit(1)
+                if header.waiting { Circle().fill(CollieTier.attention.color).frame(width: 7, height: 7).help(tr("espera você", "waiting for you")) }
+                if let chip = header.chip, let s = header.state { CollieChip(s.label, tier: chip.tier) }
                 if let br = header.branch {
-                    Text(br).font(.collieMono(11)).foregroundStyle(Color.collieMuted).lineLimit(1).truncationMode(.middle).help(br)
+                    Text(br).collieText(.caption).foregroundStyle(CollieRole.muted).lineLimit(1).truncationMode(.middle).help(br)
                 }
-                if let s = header.subtitle { Text(s).font(.collieUI(12)).foregroundStyle(Color.collieMuted).lineLimit(1) }
+                if let s = header.subtitle { Text(s).collieText(.small).foregroundStyle(CollieRole.muted).lineLimit(1) }
                 Spacer(minLength: 0)
-                Button(tr("Abrir aba", "Open tab"), action: open).controlSize(.small)
+                Button(tr("Abrir aba", "Open tab"), action: open).buttonStyle(CollieButtonStyle(.quiet))
                 if let a = bay, let actions {
                     ForEach(header.actions) { act in
-                        let armed = act == .discard && actions.armed == a.id
-                        Button(armed ? tr("Confirmar descarte", "Confirm discard") : act.title, role: act.destructive ? .destructive : nil) {
+                        BayActionButton(action: act, armed: act == .discard && actions.armed == a.id, enabled: act.enabled(state: a.state),
+                                        help: act.hint(state: a.state) ?? act.title) {
                             if let n = actions.perform(act, on: a) { actions.message = n }
                         }
-                        .controlSize(.small).disabled(!act.enabled(state: a.state)).help(act.hint(state: a.state) ?? act.title)
                     }
                 }
             }
-            .padding(.horizontal, 12).frame(height: 48)
+            .collieDensity(.compact)
+            .padding(.horizontal, CollieSpace.l).frame(height: 48)
             if let e = header.empty {
-                Text(e).font(.collieUI(12)).foregroundStyle(Color.collieMuted).padding(.horizontal, 16)
+                Text(e).collieText(.small).foregroundStyle(CollieRole.muted).padding(.horizontal, CollieSpace.xl)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

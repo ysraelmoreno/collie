@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import CollieClient
 import CollieCore
+import CollieTheme
 @testable import CollieApp
 
 private let paddock = Paddock(id: UUID(), name: "p", repoRoot: "/r", path: "/r/p", branch: "collie/p", baseBranch: "main")
@@ -77,5 +78,25 @@ private func term(_ bay: UUID?) -> TerminalRecord {
         let base = try #require(BayBar.model(tab: .base, paddock: paddock))
         #expect(base.name == "Cercado · base" && base.actions.isEmpty && base.branch == "collie/p")
         #expect(BayBar.model(tab: .bay(UUID()), paddock: paddock) == nil)
+    }
+
+    @Test func baseBarCountsTheBaseAgentsOnce() throws {
+        let ts = [term(nil), term(nil), term(UUID())]
+        let base = try #require(BayBar.model(tab: .base, paddock: paddock, terminals: ts))
+        #expect(base.facts == ["2 agentes"])
+        #expect(try #require(BayBar.model(tab: .todos, paddock: paddock, terminals: ts)).facts.isEmpty)
+    }
+
+    @Test func chipTierFollowsTheChipKind() {
+        let kinds: [ChipKind] = [.ok, .info, .warn, .danger, .muted]
+        #expect(kinds.map(\.tier) == [.accent, .info, .attention, .danger, .neutral])
+    }
+
+    @Test func irreversibleActionsKeepTextWithTheirIcon() {
+        #expect(BayAction.newAgent.icon == .new && BayAction.discard.icon == .delete && BayAction.openPR.icon == .openExternally)
+        #expect(BayAction.land.icon == nil)
+        #expect(BayAction.discard.icon?.keepsText == true)
+        #expect(BayAction.land.kind(armed: false) == .primary)
+        #expect(BayAction.discard.kind(armed: false) == .secondary && BayAction.discard.kind(armed: true) == .attention)
     }
 }

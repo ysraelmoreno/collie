@@ -6,6 +6,19 @@ Names in quotes are labels of the app in Portuguese.
 
 ## [Unreleased]
 
+### Added
+- **Software factory ("Fábrica de software"):** a flow of agents written as YAML or JSON in `<project>/.collie/factories/` (lanes, steps with `needs`, checks, an isolated judge, review rounds, your approval and `land`, and `on.fail` loops). Everything but `name` is optional: a missing budget, loop `max`, daily cap or delegation limit is a warning, never a refusal.
+- **Task intake:** a running factory pulls items from a source (`github`, `command`, `mcp` through the project's `.mcp.json`, or `folder`), filters them by `accept.authors` (or `unverified`) before any agent, hands each item to the agent only as an `item.md` file, runs it in its own bay and reports the status back from the engine, never from the agent. Each provider has its own fields (`repo`; `command` or `list|claim|report|close|discover`; `server` and `tools`; `folder`) plus `poll`; the Allow card lists in red every command the source runs outside the sandbox, and `fab.discover` and the "Descobrir" button list what the source offers, asking first with an owner card when that runs a project program (`command`, `mcp`). A task's `spec` is a file path in the project.
+- **Delegation and `expand`:** `delegate: { workers, agents }` per step and `expand` turns a plan file (with `*` and `?` wildcards) into subtasks, both without a ceiling unless you set one.
+- **Screens and commands:** ⌘K "Fábrica de software…", a graph editor, a 4-screen assistant and the "Execução" panel; `fab.list|get|check|save|remove|start|status|stop|pause|resume|discover` and `item.note|block|ask` (an item's agent, only for its own item).
+- **Allow card for the factory (`fab-run`):** it shows the worst case of terminals and marks in red what has no limit, "só juiz" for a `land` decided by a judge alone and a source with no author filter; it lasts until you stop the factory and has no "Sempre neste cercado".
+- **Factory delivery mode:** a `land` step takes `mode: merge` (the default: the paddock's land with `factory.land` from the base and the tree proof) or `mode: pr` (pushes only the item's bay branch to the paddock's remote and opens a PR to the base; merges nothing). The editor and the assistant have a "Entrega: Mesclar | Abrir PR" picker; the Allow card marks in red each `land` that opens a PR, with the remote's name; the item ends `done` with the note "PR aberta".
+- **A Shepherd can ask to turn a factory on:** `fab.start` (MCP `fab_start`) from a Shepherd in a paddock of the project only creates the same `fab-run` Allow card, with a red "requested by an agent" line and the Shepherd as requester; the factory turns on only when you allow it in the app. One pending card per flow; after 3 denied requests in a row from the same Shepherd on a flow, its requests are refused until you turn it on or the service restarts.
+- **Examples:** `Examples/factories/` has one factory per source, with a script for `command`, a `.mcp.json` for `mcp` and sample files for `folder`; a test reads each one and validates it.
+
+### Security
+- A factory never turns itself on and a Shepherd can't turn it on (only ask), stop it, approve or land for it; a factory card in a terminal's request row opens the full card instead of allowing inline; third-party item text is data, and source commands run outside the agent with a clean environment.
+
 ## [1.4.0] — 2026-12-16
 
 Codex and Cursor terminals now learn what Collie is from their first turn, and an ask to them ends when their turn does.

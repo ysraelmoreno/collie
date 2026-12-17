@@ -8,10 +8,20 @@ private actor PlaceFake {
     var calls: [(String, [String: JSONValue])] = []
     var failWith: ProtocolError?
 
+    var failSpawn: ProtocolError?
+    var failCreate: ProtocolError?
+
     func set(failWith: ProtocolError?) { self.failWith = failWith }
+    func set(failCreate: ProtocolError?, failSpawn: ProtocolError?) { self.failCreate = failCreate; self.failSpawn = failSpawn }
+    func commands() -> [String] { calls.map(\.0) }
 
     func handle(_ cmd: String, _ a: [String: JSONValue]) async throws(ProtocolError) -> JSONValue {
         calls.append((cmd, a))
+        if cmd == "paddock.create" {
+            if let failCreate { throw failCreate }
+            return .object(["name": a["name"] ?? .null, "path": .string("/r/.collie/paddocks/x")])
+        }
+        if cmd == "admin.spawn", let failSpawn { throw failSpawn }
         if let failWith, cmd == "fab.start" { throw failWith }
         if cmd == "fab.status" { throw ProtocolError(code: .notFound, message: "não está ligada") }
         return .object([:])
@@ -73,6 +83,49 @@ private func shepherd(_ name: String, in p: Paddock, bay: UUID? = nil) -> Termin
         await m.startRun("f1", cwd: "/r")
         let args = await f.last("fab.start")
         #expect(args == ["id": .string("f1"), "cwd": .string("/r")], "\(String(describing: args))")
+    }
+
+    @Test func nomeInvalidoERecusadoSemChamarODaemon() async {
+        let (m, f) = make()
+        for bad in ["", "  ", "Meu Cercado", "a/b", "../x", "ação"] {
+            let ok = await m.createPlace(for: "f1", name: bad, repo: "/r")
+            #expect(!ok && m.createError != nil, "\(bad)")
+        }
+        #expect(await f.commands().isEmpty)
+        #expect(FabModel.defaultPlaceName(for: "Minha Fábrica!") == "fabrica-minha-fabrica")
+    }
+
+    @Test func criacaoOkSelecionaOCercadoENaoLiga() async {
+        let (m, f) = make()
+        m.setPlaces([FabPlace(paddock: "a", shepherd: "pa")], current: "a")
+        let ok = await m.createPlace(for: "f1", name: "fabrica-f1", repo: "/r")
+        #expect(ok && m.createError == nil && !m.creating)
+        #expect(m.place(for: "f1") == FabPlace(paddock: "fabrica-f1", shepherd: "pastor-fabrica-f1"), "\(String(describing: m.place(for: "f1")))")
+        #expect(await f.commands() == ["paddock.create", "admin.spawn"])
+        let create = await f.last("paddock.create"), spawn = await f.last("admin.spawn")
+        #expect(create == ["name": .string("fabrica-f1"), "repo": .string("/r")], "\(String(describing: create))")
+        #expect(spawn?["shepherd"] == .bool(true) && spawn?["paddock"] == .string("fabrica-f1") && spawn?["cwd"] == .string("/r/.collie/paddocks/x"),
+                "\(String(describing: spawn))")
+        m.setPlaces([FabPlace(paddock: "a", shepherd: "pa")], current: "a")
+        #expect(m.place(for: "f1")?.paddock == "fabrica-f1", "o cercado novo sobrevive ao espelho atrasado")
+        m.setPlaces([FabPlace(paddock: "a", shepherd: "pa"), FabPlace(paddock: "fabrica-f1", shepherd: "pastor-fabrica-f1")], current: "a")
+        #expect(m.places.count == 2)
+    }
+
+    @Test func falhaAoCriarMostraErroENadaFicaSelecionado() async {
+        let (m, f) = make()
+        await f.set(failCreate: ProtocolError(code: .invalidArgs, message: "paddock 'x' already exists"), failSpawn: nil)
+        let ok = await m.createPlace(for: "f1", name: "x", repo: "/r")
+        #expect(!ok && m.createError == "paddock 'x' already exists" && m.places.isEmpty, "\(String(describing: m.createError))")
+        #expect(await f.commands() == ["paddock.create"])
+    }
+
+    @Test func falhaDoPastorDizQualCercadoFoiCriado() async {
+        let (m, f) = make()
+        await f.set(failCreate: nil, failSpawn: ProtocolError(code: .internal, message: "sem pty"))
+        let ok = await m.createPlace(for: "f1", name: "x", repo: "/r")
+        #expect(!ok && m.places.isEmpty)
+        #expect(m.createError?.contains("'x'") == true && m.createError?.contains("sem pty") == true, "\(String(describing: m.createError))")
     }
 
     @Test func semPastorViraExplicacaoSemEsconderOErro() async {

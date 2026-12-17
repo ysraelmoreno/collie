@@ -7,7 +7,9 @@ struct FabRunView: View {
     @ObservedObject var model: FabModel
     let detail: FabDetail
     let cwd: String
+    let repo: String
     @State private var open: String?
+    @State private var newName: String?
 
     private var mode: FabRunMode { model.run?.mode ?? .off }
 
@@ -51,18 +53,46 @@ struct FabRunView: View {
     }
 
     @ViewBuilder private var place: some View {
-        if model.places.isEmpty {
-            Text(tr("A fábrica roda num cercado com um Pastor do projeto.", "The factory runs in a paddock with a Shepherd of the project."))
-                .font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
-        } else {
-            Picker(tr("Roda em:", "Runs in:"), selection: Binding(get: { model.place(for: detail.id)?.paddock ?? "" },
-                                                                 set: { model.choose($0, for: detail.id) })) {
-                ForEach(model.places) { p in
-                    Text(verbatim: FabText.shown(p.paddock, max: 40) + " · " + FabText.shown(p.shepherd, max: 40)).tag(p.paddock)
+        HStack(spacing: 10) {
+            if model.places.isEmpty {
+                Text(tr("A fábrica roda num cercado com um Pastor do projeto.", "The factory runs in a paddock with a Shepherd of the project."))
+                    .font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Picker(tr("Roda em:", "Runs in:"), selection: Binding(get: { model.place(for: detail.id)?.paddock ?? "" },
+                                                                     set: { model.choose($0, for: detail.id) })) {
+                    ForEach(model.places) { p in
+                        Text(verbatim: FabText.shown(p.paddock, max: 40) + " · " + FabText.shown(p.shepherd, max: 40)).tag(p.paddock)
+                    }
                 }
+                .font(.collieUI(12)).fixedSize()
             }
-            .font(.collieUI(12)).fixedSize()
+            Spacer(minLength: 0)
+            Button(tr("Criar cercado para a fábrica", "Create paddock for the factory")) {
+                model.clearCreateError()
+                newName = FabModel.defaultPlaceName(for: detail.id)
+            }
+            .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.creating || newName != nil)
         }
+        if newName != nil {
+            HStack(spacing: 8) {
+                TextField(tr("Nome do cercado", "Paddock name"), text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
+                    .textFieldStyle(.roundedBorder).font(.collieMono(12)).frame(maxWidth: 260)
+                Button(tr("Criar", "Create")) { createPlace() }
+                    .buttonStyle(CollieButtonStyle(.primary)).disabled(model.creating)
+                Button(tr("Cancelar", "Cancel")) { newName = nil; model.clearCreateError() }
+                    .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.creating)
+                if model.creating { Text(tr("criando…", "creating…")).font(.collieUI(12)).foregroundStyle(Color.collieMuted) }
+            }
+        }
+        if let e = model.createError {
+            Text(verbatim: FabText.shown(e, max: 300)).font(.collieMono(11)).foregroundStyle(Color.collieDanger)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func createPlace() {
+        guard let name = newName else { return }
+        Task { if await model.createPlace(for: detail.id, name: name, repo: repo) { newName = nil } }
     }
 
     @ViewBuilder private var controls: some View {

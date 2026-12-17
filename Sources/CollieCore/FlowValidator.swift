@@ -1,0 +1,219 @@
+import Foundation
+
+public struct FlowIssue: Codable, Sendable, Equatable {
+    public enum Level: String, Codable, Sendable { case error, warning }
+    public var level: Level
+    public var step: String?
+    public var message: String
+    public init(level: Level, step: String? = nil, message: String) {
+        self.level = level; self.step = step; self.message = message
+    }
+}
+
+public enum FlowValidator {
+    public static func validate(_ doc: FlowDoc) -> [FlowIssue] {
+        var out: [FlowIssue] = []
+        func error(_ step: String?, _ pt: String, _ en: String) { out.append(FlowIssue(level: .error, step: step, message: tr(pt, en))) }
+        func warn(_ step: String?, _ pt: String, _ en: String) { out.append(FlowIssue(level: .warning, step: step, message: tr(pt, en))) }
+
+        var byId: [String: FlowStep] = [:]
+        for s in doc.steps {
+            if !FlowFormat.isName(s.id) { error(s.id, "\(s.id): id inválido (a-z0-9_-)", "\(s.id): invalid id (a-z0-9_-)") }
+            if byId[s.id] != nil { error(s.id, "\(s.id): id repetido (x2)", "\(s.id): duplicate id (x2)") } else { byId[s.id] = s }
+        }
+
+        var laneOf: [String: String] = [:]
+        var laneIds = Set<String>()
+        for l in doc.lanes {
+            if !FlowFormat.isName(l.id) { error(nil, "etapa \(l.id): id inválido (lanes a-z0-9_-)", "lane \(l.id): invalid id (lanes a-z0-9_-)") }
+            if !laneIds.insert(l.id).inserted { error(nil, "etapa \(l.id): id repetido (lanes x2)", "lane \(l.id): duplicate id (lanes x2)") }
+            if l.wip < 1 { error(nil, "etapa \(l.id): wip deve ser 1 ou mais", "lane \(l.id): wip must be 1 or more") }
+            if l.herd.isEmpty { warn(nil, "etapa \(l.id): sem time (herd) dono", "lane \(l.id): no owning herd") }
+            for sid in l.steps {
+                if byId[sid] == nil {
+                    error(nil, "etapa \(l.id): steps cita '\(sid)', que não existe", "lane \(l.id): steps cites '\(sid)', which does not exist")
+                } else if let other = laneOf[sid], other != l.id {
+                    error(sid, "\(sid): passo em 2 lanes (\(other), \(l.id))", "\(sid): step in 2 lanes (\(other), \(l.id))")
+                } else { laneOf[sid] = l.id }
+            }
+        }
+
+        let b = doc.budget
+        for (key, value) in [("tokens", b.tokens), ("daily", b.daily)] {
+            if let v = value, v.wholeMatch(of: /[0-9]+(\.[0-9]+)?[KMB]?/) == nil {
+                error(nil, "budget.\(key): valor inválido '\(v.prefix(40))' (ex.: 3M)", "budget.\(key): invalid value '\(v.prefix(40))' (e.g. 3M)")
+            }
+        }
+        if b.attempts == nil && b.tokens == nil && b.minutes == nil {
+            warn(nil, "sem orçamento por item (budget: attempts, tokens, minutes): um item pode rodar sem fim",
+                 "no per-item budget (attempts, tokens, minutes): an item can run forever")
+        }
+        if doc.isContinuous && b.daily == nil {
+            warn(nil, "fábrica ligada sem teto diário (budget.daily): puxa itens e gasta até você desligar",
+                 "running factory without a daily cap (budget.daily): it pulls items and spends until you stop it")
+        }
+
+        var dependents: [String: [String]] = [:]
+        for s in doc.steps {
+            for n in s.needs {
+                if byId[n] == nil { error(s.id, "\(s.id): needs cita '\(n)', que não existe", "\(s.id): needs cites '\(n)', which does not exist") }
+                else { dependents[n, default: []].append(s.id) }
+            }
+        }
+
+        func ancestors(_ id: String) -> Set<String> {
+            var seen = Set<String>(), stack = [id]
+            while let c = stack.popLast() {
+                for n in byId[c]?.needs ?? [] where byId[n] != nil && seen.insert(n).inserted { stack.append(n) }
+            }
+            return seen
+        }
+
+        var color: [String: Int] = [:]
+        var cyclic = false
+        func visit(_ id: String) {
+            color[id] = 1
+            for n in dependents[id] ?? [] {
+                if color[n] == 1 { cyclic = true } else if color[n] == nil { visit(n) }
+            }
+            color[id] = 2
+        }
+        for s in doc.steps where color[s.id] == nil { visit(s.id) }
+        if cyclic { error(nil, "ciclo em needs (↺): use on.fail para voltar", "cycle in needs (↺): use on.fail to go back") }
+
+        var reached = Set<String>()
+        var queue = doc.steps.filter { $0.needs.isEmpty }.map(\.id)
+        while let c = queue.popLast() {
+            guard reached.insert(c).inserted else { continue }
+            queue.append(contentsOf: dependents[c] ?? [])
+        }
+
+        for s in doc.steps {
+            let id = s.id
+            if !reached.contains(id) { error(id, "\(id): inalcançável (⊘)", "\(id): unreachable (⊘)") }
+
+            switch s.kind {
+            case .source(let provider, let server, let discover, _, let authors, let unverified):
+                if !s.needs.isEmpty { error(id, "\(id): a source não recebe needs", "\(id): a source takes no needs") }
+                if provider.isEmpty { error(id, "\(id): source sem provider", "\(id): source without provider") }
+                if provider == "mcp", (server ?? "").isEmpty { error(id, "\(id): provider mcp sem server", "\(id): mcp provider without server") }
+                if provider == "command", (discover ?? "").isEmpty {
+                    warn(id, "\(id): provider command sem discover (status e filtros sem validação)", "\(id): command provider without discover (statuses and filters unchecked)")
+                }
+                if authors.isEmpty && !unverified {
+                    warn(id, "\(id): sem accept.authors: qualquer um que escreva na fonte alimenta a fábrica",
+                         "\(id): no accept.authors: anyone who writes to the source feeds the factory")
+                }
+            case .task(let agent, _, _, _, let produces, let delegate):
+                if agent.isEmpty { warn(id, "\(id): sem agent", "\(id): no agent") }
+                if let produces, badPath(produces) {
+                    error(id, "\(id): produces inválido (/ inicial, .. ou **)", "\(id): invalid produces (leading /, .. or **)")
+                }
+                if let delegate, delegate.workers == .unlimited { warn(id, "\(id): delegate sem limite de workers", "\(id): delegate without a workers limit") }
+            case .expand(let from, _, let max, let delegate):
+                if s.needs.isEmpty { error(id, "\(id): sem entrada (needs=[])", "\(id): no entry (needs=[])") }
+                if from.isEmpty { error(id, "\(id): expand sem from", "\(id): expand without from") }
+                else if badPath(from) { error(id, "\(id): from inválido (/ inicial, .. ou **)", "\(id): invalid from (leading /, .. or **)") }
+                else if !from.hasPrefix("/") {
+                    let wrote = ancestors(id).contains { a in
+                        if case .task(_, _, _, _, let p?, _)? = byId[a]?.kind, !p.isEmpty { return globMatches(from, p) || globMatches(p, from) }
+                        return false
+                    }
+                    if !wrote { warn(id, "\(id): nenhum passo anterior tem produces que combine com '\(from.prefix(40))'", "\(id): no earlier step has a produces matching '\(from.prefix(40))'") }
+                }
+                if max == .unlimited { warn(id, "\(id): expand sem max de subtarefas", "\(id): expand without a max of subtasks") }
+                if let delegate, delegate.workers == .unlimited { warn(id, "\(id): delegate sem limite de workers", "\(id): delegate without a workers limit") }
+            case .decide(let check, let criterion, _):
+                if s.needs.isEmpty { error(id, "\(id): sem entrada (needs=[])", "\(id): no entry (needs=[])") }
+                if (check ?? "").isEmpty && (criterion ?? "").isEmpty {
+                    error(id, "\(id): sem check nem criterion", "\(id): neither check nor criterion")
+                }
+            case .review(let persona, _, _):
+                if s.needs.isEmpty { error(id, "\(id): sem entrada (needs=[])", "\(id): no entry (needs=[])") }
+                if persona.isEmpty { warn(id, "\(id): review sem persona", "\(id): review without persona") }
+            case .human:
+                if s.needs.isEmpty { error(id, "\(id): sem entrada (needs=[])", "\(id): no entry (needs=[])") }
+            case .land:
+                if s.needs.isEmpty { error(id, "\(id): sem entrada (needs=[])", "\(id): no entry (needs=[])") }
+                var strong = false, judge = false
+                for a in ancestors(id) {
+                    switch byId[a]?.kind {
+                    case .human?: strong = true
+                    case .task(_, _, _, let check?, _, _)?: if !check.isEmpty { strong = true }
+                    case .decide(let check, let criterion, _)?:
+                        if !(check ?? "").isEmpty { strong = true }
+                        if !(criterion ?? "").isEmpty { judge = true }
+                    case .review?: judge = true
+                    default: break
+                    }
+                }
+                if !strong {
+                    if judge { warn(id, "\(id): land decidido só por juiz (⚖)", "\(id): land decided by a judge only (⚖)") }
+                    else { warn(id, "\(id): land sem nenhum check ou human antes (∅)", "\(id): land with no check or human before it (∅)") }
+                }
+            }
+
+            if let f = s.onFail {
+                if byId[f.goto] == nil { error(id, "\(id): goto '\(f.goto)' não existe", "\(id): goto '\(f.goto)' does not exist") }
+                else if !ancestors(id).contains(f.goto) {
+                    error(id, "\(id): goto '\(f.goto)' precisa ser ancestral em needs", "\(id): goto '\(f.goto)' must be an ancestor in needs")
+                }
+                if f.max == .unlimited { warn(id, "\(id): volta (on.fail) sem max: roda até passar", "\(id): on.fail without max: runs until it passes") }
+            }
+
+            if !doc.lanes.isEmpty && laneOf[id] == nil { warn(id, "\(id): fora de qualquer etapa [lanes]", "\(id): outside every lane [lanes]") }
+        }
+        return out
+    }
+
+    public static func worstCaseTerminals(_ doc: FlowDoc) -> Int? {
+        var byId: [String: FlowStep] = [:]
+        for s in doc.steps where byId[s.id] == nil { byId[s.id] = s }
+        func workers(_ d: FlowDelegate?) -> Int? {
+            guard let d else { return 0 }
+            if case .count(let n) = d.workers { return n }
+            return nil
+        }
+        var total = 0
+        for lane in doc.lanes {
+            var extra = 0
+            for id in lane.steps {
+                switch byId[id]?.kind {
+                case .task(_, _, _, _, _, let delegate)?:
+                    guard let w = workers(delegate) else { return nil }
+                    extra = Swift.max(extra, w)
+                case .expand(_, _, let max, let delegate)?:
+                    guard case .count(let c) = max, let w = workers(delegate) else { return nil }
+                    extra = Swift.max(extra, c * (1 + w))
+                default: break
+                }
+            }
+            total += lane.wip * (1 + extra)
+        }
+        return total
+    }
+
+    private static func badPath(_ p: String) -> Bool {
+        p.hasPrefix("/") || p.contains("**") || p.split(separator: "/", omittingEmptySubsequences: false).contains("..")
+    }
+
+    private static func globMatches(_ pattern: String, _ text: String) -> Bool {
+        let p = Array(pattern), t = Array(text)
+        var dp = Array(repeating: Array(repeating: false, count: t.count + 1), count: p.count + 1)
+        dp[0][0] = true
+        for i in 0..<p.count {
+            for j in 0...t.count where dp[i][j] {
+                if p[i] == "*" {
+                    var k = j
+                    dp[i + 1][k] = true
+                    while k < t.count, t[k] != "/" { k += 1; dp[i + 1][k] = true }
+                } else if j < t.count {
+                    if p[i] == "?" {
+                        if t[j] != "/" { dp[i + 1][j + 1] = true }
+                    } else if p[i] == t[j] { dp[i + 1][j + 1] = true }
+                }
+            }
+        }
+        return dp[p.count][t.count]
+    }
+}

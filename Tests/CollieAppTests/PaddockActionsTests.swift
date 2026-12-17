@@ -38,7 +38,7 @@ private let paddock = Paddock(id: UUID(), name: "api", repoRoot: "/r", path: "/r
 
 @MainActor @Test(.appPT) func paddockPaletteCommands() {
     let a = actions()
-    #expect(a.commands(for: paddock).map(\.title) == ["Status do cercado api…", "Land api…", "Excluir cercado api…"])
+    #expect(a.commands(for: paddock).map(\.title) == ["Status do cercado api…", "Aterrissar api…", "Excluir cercado api…"])
     a.run { try await Task.sleep(for: .seconds(1)) }
     #expect(a.commands(for: paddock).map(\.title) == ["Status do cercado api…"])   // Land / Excluir wait for the running one
 }

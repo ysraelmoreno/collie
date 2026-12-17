@@ -24,6 +24,7 @@ public struct FabItemCursor: Codable, Sendable, Equatable {
     public var lane: String?
     public var status: FabStatusEvent?
     public var blocked: String?
+    public var skipped: Set<String>?
     public var phase: FabPhase
 
     public init(item: String) {
@@ -43,6 +44,7 @@ public struct FabItemCursor: Codable, Sendable, Equatable {
 
 public enum FabEventIn: Sendable, Equatable {
     case passed(String)
+    case routed(String, lane: String?)
     case failed(String, String)
     case humanAllowed(String)
     case humanDenied
@@ -98,9 +100,15 @@ public struct FabMachine: Sendable {
         var fx: [FabEffect] = []
         emit(.started, &c, &fx)
         for s in doc.steps {
-            if case .source = s.kind {
-                c.passed.insert(s.id)
+            if case .source(let src) = s.kind {
                 if c.lane == nil { c.lane = laneOf[s.id] }
+                if src.triage != nil {
+                    c.runs[s.id, default: 0] += 1
+                    c.stage[s.id] = .run
+                    fx.append(.runTask(s.id))
+                } else {
+                    c.passed.insert(s.id)
+                }
             }
         }
         advance(&c, &fx)
@@ -118,6 +126,7 @@ public struct FabMachine: Sendable {
         case .blocked: block(&c, &fx)
         case .humanAllowed(let id): allow(id, &c, &fx)
         case .passed(let id): pass(id, &c, &fx)
+        case .routed(let id, let lane): route(id, lane, &c, &fx)
         case .failed(let id, _): fail(id, &c, &fx)
         }
         return (c, fx)
@@ -224,8 +233,37 @@ public struct FabMachine: Sendable {
         advance(&c, &fx)
     }
 
+    private func route(_ id: String, _ lane: String?, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
+        guard c.blocked == nil, c.stage[id] == .run, let s = byId[id], case .source(let src) = s.kind, let triage = src.triage else { return }
+        if let lane, !triage.may.lanes.contains(lane) {
+            block(&c, &fx)
+            return
+        }
+        if lane == nil, !triage.may.lanes.isEmpty {
+            block(&c, &fx)
+            return
+        }
+        var skip = Set<String>()
+        for l in triage.may.lanes where l != lane {
+            for sid in lanes[l]?.steps ?? [] where sid != id && laneOf[sid] == l { skip.insert(sid) }
+        }
+        c.skipped = skip.isEmpty ? nil : skip
+        c.passed.formUnion(skip)
+        pass(id, &c, &fx)
+    }
+
     private func fail(_ id: String, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
         guard c.blocked == nil, let st = c.stage[id], st != .human, let s = byId[id] else { return }
+        if case .source = s.kind {
+            c.failures += 1
+            if let limit = doc.budget.attempts, c.failures >= limit {
+                c.stage[id] = nil
+                deferItem("attempts", &c, &fx)
+                return
+            }
+            block(&c, &fx)
+            return
+        }
         c.stage[id] = nil
         c.failures += 1
         if let limit = doc.budget.attempts, c.failures >= limit {
@@ -263,6 +301,7 @@ public struct FabMachine: Sendable {
             c.stage[s.id] = nil
         }
         c.passed.subtract(closure)
+        c.passed.formUnion(c.skipped ?? [])
         if f.reset { fx.append(.resetWork(f.goto)) }
         if let from = laneOf[id], let to = laneOf[f.goto], from != to, lanes[from]?.fail != nil {
             emit(.failed, &c, &fx)
@@ -291,6 +330,10 @@ public struct FabMachine: Sendable {
         c.runs[s.id, default: 0] += 1
         let st: FabStage
         switch s.kind {
+        case .source(let src) where src.triage != nil:
+            c.passed.subtract(c.skipped ?? [])
+            c.skipped = nil
+            st = .run
         case .source:
             c.passed.insert(s.id)
             return

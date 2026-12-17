@@ -19,6 +19,7 @@ actor FabFakeSource: FabSource {
     var reports: [Report] = []
     var notes: [String] = []
     var closes: [Close] = []
+    var relabels: [String] = []
     nonisolated let lists = Arrivals()
     nonisolated let reported = Arrivals()
     nonisolated let closed = Arrivals()
@@ -61,6 +62,10 @@ actor FabFakeSource: FabSource {
         notes.append(note)
         reports.append(Report(id: item.id, event: event, word: word))
         await reported.hit()
+    }
+
+    func relabel(_ item: FabItem, add: [String], remove: [String]) async throws {
+        relabels.append(item.id + " +" + add.joined(separator: ",") + " -" + remove.joined(separator: ","))
     }
 
     func close(_ item: FabItem, _ result: FabCloseResult) async throws {

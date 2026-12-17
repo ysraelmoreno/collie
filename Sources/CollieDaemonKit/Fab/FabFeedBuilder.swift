@@ -66,7 +66,7 @@ enum FabFeedBuilder {
             if let repo = spec.repo, !FabValidator.isRepo(repo) {
                 throw refuse("repo inválido: use dono/nome", "invalid repo: use owner/name")
             }
-            source = GitHubSource(repo: spec.repo, cwd: cwd, env: env)
+            source = GitHubSource(repo: spec.repo, claim: spec.claimLabels ?? FabLabelEdit(), cwd: cwd, env: env)
         case "command":
             guard let c = commands(spec) else {
                 throw refuse("command sem list nem command", "command without list or command")

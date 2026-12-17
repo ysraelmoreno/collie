@@ -84,13 +84,14 @@ struct CommandPalette: View {
 /// L6: the palette's way to what left the screen (the context panel's sections, the rail's icons, the status bar). Each
 /// entry reaches what already exists; `ContentView` says what (the switch over every case is exhaustive).
 enum PaletteEntry: String, CaseIterable {
-    case herds, lots, factory, memory, loops, work, tour, diagnostics
+    case herds, lots, factory, fabs, memory, loops, work, tour, diagnostics
 
     var title: String {
         switch self {
         case .herds: tr("Rebanhos…", "Herds…")
         case .lots: tr("Lotes…", "Lots…")
         case .factory: tr("Fábrica…", "Factory…")
+        case .fabs: tr("Fábrica de software…", "Software factory…")
         case .memory: tr("Memória", "Memory")
         case .loops: tr("Laços…", "Loops…")
         case .work: tr("Trabalho", "Work")

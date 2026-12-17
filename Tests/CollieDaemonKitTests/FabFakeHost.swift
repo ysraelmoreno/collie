@@ -93,5 +93,36 @@ actor FabFakeHost: FabHost {
         return nextVerdict(step.id)
     }
 
+    var humans: [Bool] = [], asked: [String] = [], summaries: [String] = []
+    var holdHuman = false
+    nonisolated let humansAsked = Arrivals()
+    func answering(_ a: [Bool], hold: Bool = false) {
+        humans = a
+        holdHuman = hold
+    }
+    func releaseHuman() {
+        holdHuman = false
+        releaseAll()
+    }
+
+    func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool {
+        asked.append(step)
+        summaries.append(summary)
+        await humansAsked.hit()
+        if holdHuman { await park() }
+        if Task.isCancelled || humans.isEmpty { return false }
+        return humans.removeFirst()
+    }
+
+    var landings: [LandOutcome] = []
+    var landed = 0
+    func landing(_ o: [LandOutcome]) { landings = o }
+
+    func land(bay: BayRef, flow: String) async -> LandOutcome {
+        landed += 1
+        guard !landings.isEmpty else { return .landed(String(repeating: "a", count: 40)) }
+        return landings.removeFirst()
+    }
+
     nonisolated func now() -> Date { Date() }
 }

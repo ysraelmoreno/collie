@@ -5,6 +5,7 @@ import CollieProtocol
 actor FabRunner {
     static let checkTimeout: Duration = .seconds(1800)
     static let failureMax = 4000
+    static let landRedo = 2
 
     let state: FabState
     let host: any FabHost
@@ -207,6 +208,47 @@ actor FabRunner {
         return .failed(sid, why)
     }
 
+    static func summary(_ sid: String, _ doc: FabDoc, _ failure: String?) -> String {
+        let head: String
+        if case .human? = doc.steps.first(where: { $0.id == sid })?.kind {
+            head = tr("o fluxo pede sua aprovação", "the flow asks for your approval")
+        } else {
+            head = tr("o passo não passou e não tem volta: Permitir aceita o passo, Negar encerra o item",
+                      "the step did not pass and has no way back: Allow accepts the step, Deny ends the item")
+        }
+        return head + (failure.map { "\n" + String($0.suffix(600)) } ?? "")
+    }
+
+    private func landing(_ sid: String, _ doc: FabDoc, _ bay: BayRef, _ failure: inout String?, _ flow: String, _ id: String) async -> FabEventIn {
+        guard let status = await state.get(flow)?.status, [.running, .paused].contains(status) else {
+            await log(flow, id, "land \(sid) without allow")
+            return .blocked(tr("a fábrica está sem o Allow do fluxo: nada é entregue", "the factory has no flow Allow: nothing lands"))
+        }
+        await log(flow, id, "land \(sid)" + (FabJudge.judgeOnly(doc, sid) ? " judge-only" : ""))
+        var redo = 0
+        while true {
+            switch await host.land(bay: bay, flow: flow) {
+            case .landed(let sha):
+                failure = nil
+                await log(flow, id, "landed " + FabIntake.clean(sha, max: 64))
+                return .passed(sid)
+            case .redo where redo < Self.landRedo && !Task.isCancelled:
+                redo += 1
+                await log(flow, id, "land \(sid) redo")
+            case .redo:
+                let why = tr("a base mudou durante a entrega de '\(sid)'", "the base moved during the landing of '\(sid)'")
+                failure = why
+                await log(flow, id, "land \(sid) base moved")
+                return .failed(sid, why)
+            case .blocked(let reason):
+                let why = tr("a entrega de '\(sid)' não passou:", "the landing of '\(sid)' did not pass:") + "\n" + String(reason.suffix(Self.failureMax))
+                failure = why
+                await log(flow, id, "land \(sid) blocked")
+                return .failed(sid, why)
+            }
+        }
+    }
+
     private func perform(_ fx: FabEffect, _ doc: FabDoc, _ bay: BayRef, _ failure: inout String?, _ flow: String, _ id: String) async -> FabEventIn? {
         func step(_ sid: String) -> FabStep? { doc.steps.first { $0.id == sid } }
         switch fx {
@@ -249,18 +291,27 @@ actor FabRunner {
             }
             guard FabJudge.roundAllowed(round, rounds: rounds) else {
                 await log(flow, id, "review \(sid) rounds over")
-                await edit(flow, id) { $0.note = tr("a revisão '\(sid)' não aprovou em \(rounds) rodadas", "review '\(sid)' did not approve in \(rounds) rounds") }
-                return .humanDenied
+                let why = tr("a revisão '\(sid)' não aprovou em \(rounds) rodadas: Permitir aceita o item, Negar encerra",
+                             "review '\(sid)' did not approve in \(rounds) rounds: Allow accepts the item, Deny ends it")
+                let ok = await host.askHuman(step: sid, summary: why + (failure.map { "\n" + $0 } ?? ""), flow: flow, bay: bay)
+                if Task.isCancelled { return nil }
+                await log(flow, id, ok ? "human \(sid) allowed" : "human \(sid) denied")
+                return ok ? .passed(sid) : .humanDenied
             }
             await log(flow, id, "review \(sid) round \(round)")
             let v = await host.review(s, persona: persona, until: until, round: round, bay: bay)
             return await judged(sid, v, &failure, flow, id)
-        case .runExpand(let sid), .land(let sid):
+        case .land(let sid):
+            return await landing(sid, doc, bay, &failure, flow, id)
+        case .runExpand(let sid):
             await log(flow, id, "unsupported \(sid)")
             return .blocked(tr("o passo '\(sid)' ainda não roda nesta versão", "step '\(sid)' does not run in this version yet"))
         case .askHuman(let sid):
             await log(flow, id, "human \(sid)")
-            return nil
+            let ok = await host.askHuman(step: sid, summary: Self.summary(sid, doc, failure), flow: flow, bay: bay)
+            if Task.isCancelled { return nil }
+            await log(flow, id, ok ? "human \(sid) allowed" : "human \(sid) denied")
+            return ok ? .humanAllowed(sid) : .humanDenied
         case .setStatus(let e):
             await log(flow, id, "status \(e.rawValue)")
             return nil

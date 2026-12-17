@@ -143,7 +143,7 @@ private func both<T>(_ f: () -> T) -> (pt: T, en: T) {
         ("shell.new", "Shell.swift", "Nova baia…", "New bay…"),
         ("sidebar.header", "Sidebar.swift", "Baias", "Bays"),
         ("sidebar.new", "Sidebar.swift", "Nova baia…", "New bay…"),
-        ("sidebar.empty", "Sidebar.swift", "Nenhuma baia. Uma baia é para outro contexto de trabalho (uma feature, um bug).", "No bay. A bay is for another work context (a feature, a bug)."),
+        ("sidebar.emptyTip", "Sidebar.swift", "Uma baia é para outro contexto de trabalho (uma feature, um bug).", "A bay is for another work context (a feature, a bug)."),
         ("board.empty", "TodosBoards.swift", "Nenhum agente nesta baia. “＋ Novo agente” coloca o agente aqui quando esta baia está selecionada.", "No agent in this bay. “＋ New agent” puts the agent here when this bay is selected."),
         ("prefs.title", "AutoPinPreferences.swift", "Baias que aterrissam sozinhas", "Bays that land on their own"),
         ("prefs.noRule", "AutoPinPreferences.swift", "Sem regra auto no collie-work.json: toda baia pede você.", "No auto rule in collie-work.json: every bay asks you."),

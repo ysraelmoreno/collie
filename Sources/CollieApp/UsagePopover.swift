@@ -40,31 +40,31 @@ struct UsagePopover: View {
     private var loaded: Bool { feed.loaded }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let failure { Text(failure).foregroundStyle(Color.collieDanger).font(.collieUI(11)) }
-            else if !loaded { ProgressView().controlSize(.small) }
-            else if reports.isEmpty { Text(tr("Nenhum provedor de uso configurado.", "No usage provider configured.")).font(.collieUI(13)).foregroundStyle(Color.collieMuted) }
+        VStack(alignment: .leading, spacing: CollieSpace.l) {
+            if let failure { CollieBanner(.danger, failure) }
+            else if !loaded { ProgressView().collieDensity(.compact) }
+            else if reports.isEmpty { CollieEmptyState(tr("Nenhum provedor de uso configurado", "No usage provider configured")) }
             ForEach(reports, id: \.providerId) { r in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(r.label).font(.collieUI(13, .semibold)).foregroundStyle(Color.collieText)
-                    if let e = r.error { Text(e).font(.collieUI(11)).foregroundStyle(Color.collieAttention) }
+                VStack(alignment: .leading, spacing: CollieSpace.s) {
+                    Text(r.label).collieText(.itemTitle).foregroundStyle(CollieRole.text)
+                    if let e = r.error { CollieBanner(.attention, e) }
                     ForEach(r.windows, id: \.label) { w in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: CollieSpace.xxs) {
                             HStack {
-                                Text(w.label).font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary)
+                                Text(w.label).collieText(.caption).foregroundStyle(CollieRole.textSecondary)
                                 Spacer()
-                                Text(w.usedPercent.map { "\(Int($0.rounded()))%" } ?? "—").font(.collieMono(11)).foregroundStyle(Color.collieTextSecondary).monospacedDigit()
+                                Text(w.usedPercent.map { "\(Int($0.rounded()))%" } ?? "—").collieText(.caption).foregroundStyle(CollieRole.textSecondary).monospacedDigit()
                             }
-                            ProgressView(value: min(max((w.usedPercent ?? 0) / 100, 0), 1)).tint(Color.collieAccent)
+                            ProgressView(value: min(max((w.usedPercent ?? 0) / 100, 0), 1)).tint(CollieRole.accent)
                             if let at = w.resetsAt, let s = Self.resets(at) {
-                                Text(tr("reinicia em \(s)", "resets in \(s)")).font(.collieMono(10)).foregroundStyle(Color.collieMuted)
+                                Text(tr("reinicia em \(s)", "resets in \(s)")).collieText(.micro).foregroundStyle(CollieRole.muted)
                             }
                         }
                     }
                 }
             }
         }
-        .padding(14).frame(width: 280, alignment: .leading)
+        .padding(CollieSpace.l).frame(width: 280, alignment: .leading)
         .task { await feed.refresh(client) }   // the window's feed polls every 5 min; opening refreshes now
     }
 

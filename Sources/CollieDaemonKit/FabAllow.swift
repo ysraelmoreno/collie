@@ -17,9 +17,10 @@ extension CommandRouter {
         var found: TerminalRecord?
         for t in ws.terminals where t.isShepherd && t.bayId == nil && t.paddockId != nil {
             if let named, t.name != named { continue }
-            let home: URL
-            if let paddock = ws.paddocks.first(where: { $0.id == t.paddockId }) { home = URL(fileURLWithPath: paddock.repoRoot) } else { home = try await projectRoot(of: t) }
-            guard SignedAppCheck.realPath(home) == SignedAppCheck.realPath(root) else {
+            var homes = [try await projectRoot(of: t)]
+            if let paddock = ws.paddocks.first(where: { $0.id == t.paddockId }) { homes += [URL(fileURLWithPath: paddock.repoRoot), URL(fileURLWithPath: paddock.path)] }
+            let want = SignedAppCheck.realPath(root)
+            guard homes.contains(where: { SignedAppCheck.realPath($0) == want }) else {
                 guard named == nil else {
                     throw ProtocolError(code: .invalidArgs, message: tr("'\(t.name)' não é Pastor deste projeto", "'\(t.name)' is not a Shepherd of this project"))
                 }

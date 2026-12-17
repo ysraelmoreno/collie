@@ -17,10 +17,7 @@ extension CommandRouter {
         var found: TerminalRecord?
         for t in ws.terminals where t.isShepherd && t.bayId == nil && t.paddockId != nil {
             if let named, t.name != named { continue }
-            var homes = [try await projectRoot(of: t)]
-            if let paddock = ws.paddocks.first(where: { $0.id == t.paddockId }) { homes += [URL(fileURLWithPath: paddock.repoRoot), URL(fileURLWithPath: paddock.path)] }
-            let want = SignedAppCheck.realPath(root)
-            guard homes.contains(where: { SignedAppCheck.realPath($0) == want }) else {
+            guard try await fabServes(t, root: root) else {
                 guard named == nil else {
                     throw ProtocolError(code: .invalidArgs, message: tr("'\(t.name)' não é Pastor deste projeto", "'\(t.name)' is not a Shepherd of this project"))
                 }
@@ -35,7 +32,14 @@ extension CommandRouter {
         return found
     }
 
-    func fabStart(_ f: RepoFab, root: URL, shepherd: String?) async throws -> JSONValue {
+    func fabServes(_ t: TerminalRecord, root: URL) async throws -> Bool {
+        var homes = [try await projectRoot(of: t)]
+        if let paddock = ws.paddocks.first(where: { $0.id == t.paddockId }) { homes += [URL(fileURLWithPath: paddock.repoRoot), URL(fileURLWithPath: paddock.path)] }
+        let want = SignedAppCheck.realPath(root)
+        return homes.contains { SignedAppCheck.realPath($0) == want }
+    }
+
+    func fabStart(_ f: RepoFab, root: URL, shepherd: String?, asker: TerminalRecord? = nil) async throws -> JSONValue {
         let id = f.id
         let errors = f.issues.filter { $0.level == .error }
         guard errors.isEmpty else {
@@ -49,7 +53,13 @@ extension CommandRouter {
             }
             throw ProtocolError(code: .conflict, message: tr("a fábrica '\(id)' já está ligada ou esperando o Allow", "factory '\(id)' is already on or waiting for Allow"))
         }
-        let starter = try await fabStarterShepherd(root: root, named: shepherd)
+        let starter: TerminalRecord
+        if let asker {
+            try fabAskAllowed(key, asker)
+            starter = try await fabAsker(asker, root: root)
+        } else {
+            starter = try await fabStarterShepherd(root: root, named: shepherd)
+        }
         guard let pid = starter.paddockId, let paddock = ws.paddocks.first(where: { $0.id == pid }), !paddock.isFolder else {
             throw ProtocolError(code: .invalidArgs, message: tr("'\(starter.name)' não está num cercado com worktree git", "'\(starter.name)' is not in a paddock with a git worktree"))
         }
@@ -58,9 +68,12 @@ extension CommandRouter {
         if f.doc.steps.contains(where: { if case .land(.pr) = $0.kind { true } else { false } }) { remote = await fabPRRemote(paddock) }
         let card = AppCard(kind: .confirm, paddock: pid, paddockName: paddock.name, app: "fab-run",
                            name: tr("Fábrica de software", "Software factory"), base: nil,
-                           call: FabAllowText.summary(f.doc, commands: built?.shown ?? [], place: (paddock.name, starter.name), remote: remote), by: nil)
+                           call: Self.fabAskedLine(asker) + FabAllowText.summary(f.doc, commands: built?.shown ?? [], place: (paddock.name, starter.name), remote: remote), by: asker?.id)
+        guard fabCards[key] == nil else {
+            throw ProtocolError(code: .conflict, message: tr("a fábrica '\(id)' já está esperando o Allow", "factory '\(id)' is already waiting for Allow"))
+        }
         fabCards[key] = card.id
-        let cwd = root.path, doc = f.doc, source = f.text, sid = starter.id
+        let cwd = root.path, doc = f.doc, source = f.text, sid = starter.id, aid = asker?.id
         await fabState.update(key) { r in
             r.cwd = cwd
             r.status = .awaitingAllow
@@ -71,6 +84,7 @@ extension CommandRouter {
             let allowed = await self.confirmCard(card, wait: wait)
             let withdrawn = await self.takeFabCard(key)
             guard allowed, !withdrawn else {
+                if let aid { await self.fabAskDenied(key, aid) }
                 if !withdrawn { await self.fabState.update(key) { if $0.status == .awaitingAllow { $0.status = .off } } }
                 return
             }
@@ -81,6 +95,10 @@ extension CommandRouter {
             }
             await self.startFab(key, doc: doc, cwd: cwd, starter: sid)
         }
+        guard asker == nil else {
+            return .object(["id": .string(id), "state": .string("awaiting approval"),
+                            "note": .string(tr("pedido criado, aguardando o Allow do dono", "request created, waiting for the owner's Allow"))])
+        }
         return .object(["id": .string(id), "state": .string("awaiting approval"), "card": .string(card.id.uuidString.lowercased())])
     }
 
@@ -88,6 +106,7 @@ extension CommandRouter {
 
     func startFab(_ flow: String, doc: FabDoc, cwd: String, starter: UUID) async {
         fabStarters[flow] = starter
+        fabAskDenials.removeValue(forKey: flow)
         var feed: FabFeed?
         var failure: String?
         do throws(ProtocolError) { feed = try await fabFeed(doc, cwd: URL(fileURLWithPath: cwd))?.feed } catch { failure = error.message }

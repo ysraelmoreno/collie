@@ -316,12 +316,14 @@ struct AppRequestRow: View {
     @State private var error: String?
     @State private var details = false
 
+    nonisolated static func inline(_ card: AppCard) -> Bool { card.kind == .confirm && !card.app.hasPrefix("fab-") }
+
     var body: some View {
         RequestLayout(more: more, error: error) {
             question.truncationMode(.middle)
         } actions: {
             Button(tr("Negar", "Deny")) { answer(false) }.buttonStyle(CollieButtonStyle(.quiet))
-            if card.kind == .confirm {
+            if Self.inline(card) {
                 if card.app == "work-loop" {
                     Button(tr("Sempre neste cercado", "Always in this paddock")) { answer(true, always: true) }.buttonStyle(CollieButtonStyle(.quiet))
                         .help(AccessCopy.loopAlwaysHelp)

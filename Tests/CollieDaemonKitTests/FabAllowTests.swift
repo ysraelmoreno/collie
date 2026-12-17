@@ -197,8 +197,10 @@ private func status(_ r: Response) -> String? {
     @Test func pastorNaoLigaNemPara() async throws {
         try await withDaemon { d, p in
             let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
-            for cmd in ["fab.start", "fab.stop"] {
-                let r = try await asTerminal(p, rig.pastor, cmd, ["id": .string("entrega"), "cwd": .string(rig.repo.path)])
+            let start = try await asTerminal(p, rig.pastor, "fab.start", ["id": .string("entrega"), "cwd": .string(rig.repo.path)])
+            #expect(start.error?.code == .notShepherd, "\(start)")
+            for cmd in ["fab.stop", "fab.pause", "fab.resume", "fab.save", "fab.remove", "fab.check", "fab.discover"] {
+                let r = try await asTerminal(p, rig.starter, cmd, ["id": .string("entrega"), "cwd": .string(rig.repo.path)])
                 #expect(r.error?.code == .unauthorized, "\(cmd): \(r)")
             }
             let cards = await d.router.appCards.filter { $0.app == "fab-run" }
@@ -314,6 +316,132 @@ private func status(_ r: Response) -> String? {
             #expect(!r.ok)
             let cards = await d.router.appCards.filter { $0.app == "fab-run" }
             #expect(cards.isEmpty)
+        }
+    }
+}
+
+private extension CommandRouter {
+    func fabTestBay(_ id: UUID, bay: UUID) {
+        guard let i = ws.terminals.firstIndex(where: { $0.id == id }) else { return }
+        ws.terminals[i].bayId = bay
+    }
+}
+
+private func ask(_ p: Paths, _ t: Term, _ extra: [String: JSONValue] = [:]) async throws -> Response {
+    var a: [String: JSONValue] = ["id": .string("entrega")]
+    for (k, v) in extra { a[k] = v }
+    return try await asTerminal(p, t, "fab.start", a)
+}
+
+@Suite(.serialized) struct FabAgentStartTests {
+    @Test func pastorPedeCartaoMostraQuemESoOAllowLiga() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            let elsewhere = try await makeRepo(); defer { try? FileManager.default.removeItem(at: elsewhere) }
+            let r = try await ask(p, rig.starter, ["cwd": .string(elsewhere.path), "shepherd": .string("M")])
+            #expect(r.ok, "\(r)")
+            guard case .object(let o)? = r.result else { Issue.record("\(r)"); return }
+            #expect(o["state"] == .string("awaiting approval") && o["card"] == nil && o["note"] != nil, "\(o)")
+            let c = try #require(await card(d))
+            #expect(c.kind == .confirm && c.command == nil && c.by == rig.starter.id, "\(c)")
+            let text = c.call ?? ""
+            let first = text.split(separator: "\n").first.map(String.init) ?? ""
+            #expect(first.hasPrefix(FabAllowText.mark) && first.contains(tr("pedido por um agente", "requested by an agent")) && first.contains("«\(rig.name)»"), "\(text)")
+            #expect(text.contains("«Entrega»"), "\(text)")
+            let key = try await rig.key(d)
+            let mine = await d.router.fabCards[key]
+            #expect(mine == c.id, "\(String(describing: mine))")
+            let seen = try await asTerminal(p, rig.starter, "fab.status", ["id": .string("entrega")])
+            #expect(status(seen) == "awaitingAllow", "\(seen)")
+            let always = try await answer(d, p, c, allow: true, extra: ["always": .bool(true)])
+            #expect(always.error?.code == .invalidArgs, "\(always)")
+            let waiting = await d.router.fabState.get(key)
+            #expect(waiting?.status == .awaitingAllow, "\(String(describing: waiting))")
+            let runner = await d.router.fabRunner
+            #expect(runner == nil)
+            let sessions = await d.router.appSessionAllows
+            let ok = try await answer(d, p, c, allow: true, extra: ["session": .bool(true)])
+            #expect(ok.ok, "\(ok)")
+            let after = await d.router.appSessionAllows
+            #expect(after.count == sessions.count, "\(after.count)")
+            await reaches(d, key) { $0?.status == .running }
+            let starter = await d.router.fabStarter(key)
+            #expect(starter == rig.starter.id)
+            let stop = try await rig.call(d, p, "fab.stop")
+            #expect(stop.ok, "\(stop)")
+            await reaches(d, key) { $0?.status == .off }
+        }
+    }
+
+    @Test func segundoPedidoComCartaoAbertoEConflito() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            let first = try await ask(p, rig.starter)
+            #expect(first.ok, "\(first)")
+            _ = try #require(await card(d))
+            let second = try await ask(p, rig.starter)
+            #expect(second.error?.code == .conflict, "\(second)")
+            let owner = try await rig.start(d, p)
+            #expect(owner.error?.code == .conflict, "\(owner)")
+            let cards = await d.router.appCards.filter { $0.app == "fab-run" }
+            #expect(cards.count == 1, "\(cards)")
+        }
+    }
+
+    @Test func negarNaoLigaETresNegadosBloqueiamOPastor() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            let key = try await rig.key(d)
+            for n in 1...CommandRouter.fabAskLimit {
+                let r = try await ask(p, rig.starter)
+                #expect(r.ok, "\(n): \(r)")
+                let c = try #require(await card(d))
+                let no = try await answer(d, p, c, allow: false)
+                #expect(no.ok, "\(n): \(no)")
+                await reaches(d, key) { $0?.status == .off }
+                let runner = await d.router.fabRunner
+                #expect(runner == nil, "\(n)")
+            }
+            let blocked = try await ask(p, rig.starter)
+            #expect(blocked.error?.code == .tooMany, "\(blocked)")
+            let none = await d.router.appCards.filter { $0.app == "fab-run" }
+            #expect(none.isEmpty, "\(none)")
+            let owner = try await rig.start(d, p)
+            #expect(owner.ok, "\(owner)")
+            let c = try #require(await card(d))
+            let yes = try await answer(d, p, c, allow: true)
+            #expect(yes.ok, "\(yes)")
+            await reaches(d, key) { $0?.status == .running }
+            let stop = try await rig.call(d, p, "fab.stop")
+            #expect(stop.ok, "\(stop)")
+            await reaches(d, key) { $0?.status == .off }
+            let again = try await ask(p, rig.starter)
+            #expect(again.ok, "\(again)")
+        }
+    }
+
+    @Test func soPastorDeCercadoDoProjetoPede() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            let common = try await spawn(d, p, "W", cwd: rig.repo, shepherd: false)
+            let worker = try await spawn(d, p, "O", cwd: rig.repo, shepherd: false, paddock: "feat")
+            let itemShepherd = try await spawn(d, p, "I", cwd: rig.repo, shepherd: true, paddock: "feat")
+            await d.router.fabTestBay(itemShepherd.id, bay: UUID())
+            for (who, t) in [("comum", common), ("operario", worker), ("pastor sem cercado", rig.pastor), ("pastor de item", itemShepherd)] {
+                let r = try await ask(p, t, ["cwd": .string(rig.repo.path)])
+                #expect(r.error?.code == .notShepherd, "\(who): \(r)")
+            }
+            let other = try await makeRepo(); defer { try? FileManager.default.removeItem(at: other) }
+            let m2 = try await spawn(d, p, "M2", cwd: other, shepherd: true)
+            let made = try await asTerminal(p, m2, "paddock.create", ["name": .string("outro")])
+            #expect(made.ok, "\(made)")
+            let s2 = try await spawn(d, p, "S2", cwd: other, shepherd: true, paddock: "outro")
+            let theirs = try await ask(p, s2, ["cwd": .string(rig.repo.path), "shepherd": .string(rig.name)])
+            #expect(theirs.error?.code == .notFound, "\(theirs)")
+            let cards = await d.router.appCards.filter { $0.app == "fab-run" }
+            #expect(cards.isEmpty, "\(cards)")
+            let st = await d.router.fabState.get(try await rig.key(d))
+            #expect(st == nil, "\(String(describing: st))")
         }
     }
 }

@@ -1468,7 +1468,9 @@ vermelho cada comando (`list`, `claim`, `report`, `close`, `discover` e o comand
 ### Comandos
 
 `fab.list`, `fab.get` e `fab.status` são lidos pelo app e por Pastores (o Pastor só enxerga o próprio projeto, com segredos
-mascarados). O resto é **só do app**: um Pastor não verifica, salva, remove, descobre, liga, desliga, pausa nem retoma.
+mascarados; o Pastor de um cercado enxerga o projeto do cercado). Um Pastor de cercado também pode **pedir** para ligar
+(`fab.start`, veja "Pedido de um Pastor" abaixo). O resto é **só do app**: um Pastor não verifica, salva, remove, descobre,
+desliga, pausa nem retoma, e nunca liga sem o seu Allow.
 
 | Comando | Para que serve |
 |---|---|
@@ -1478,7 +1480,7 @@ mascarados). O resto é **só do app**: um Pastor não verifica, salva, remove, 
 | `fab.save <id> --text … --cwd … [--replace]` | Valida e grava em `.collie/factories/<id>.yaml` (`.json` se o texto começa com `{`). Recusa se há erro; avisos passam. |
 | `fab.remove <id> --cwd …` | Move o fluxo para `.collie/factories/.removed/`. |
 | `fab.discover [<id> \| --provider … [--server …] [--discover …]] --cwd …` | O que a fonte oferece: `{fields, tools, suggested, statuses, labels, capabilities}`. Com `id`, usa o passo `source` do fluxo. |
-| `fab.start <id> --cwd … [--shepherd nome]` | Mostra o cartão **Allow**; só **Permitir** liga a fábrica. Recusa fluxo com erro. Se o arquivo mudar entre o cartão e o Permitir, não liga. |
+| `fab.start <id> --cwd … [--shepherd nome]` | Mostra o cartão **Allow**; só **Permitir** liga a fábrica. Recusa fluxo com erro. Se o arquivo mudar entre o cartão e o Permitir, não liga. Vindo de um Pastor de cercado é só um **pedido**: `--cwd` e `--shepherd` são ignorados (o projeto é o do cercado e o Pastor que pede é o iniciador) e a resposta é `{id, state}`. |
 | `fab.status <id>` | `{id, status, awaitingCard, items}`; cada item traz `id`, `step`, `phase` (`waiting`, `running`, `passed`, `failed`, `blocked`, `human`, `done`) e uma nota. |
 | `fab.stop <id>` | Desliga (cancela o que está em andamento) ou retira o cartão que ainda esperava resposta. |
 | `fab.pause <id>` / `fab.resume <id>` | Pausa: não pega item novo e deixa os em curso terminarem. Retomar volta a puxar. |
@@ -1529,6 +1531,21 @@ não é o `trustLoops` dos laços. Cada `human` pede outro cartão (`fab-human`,
 reinício do serviço: depois de um reinício a fábrica volta a **pedir o Allow**, cada item retoma da etapa em que estava
 sem refazer o que passou e sem criar baia duplicada.
 
+### Pedido de um Pastor
+
+Um Pastor num cercado do projeto pode pedir para ligar a fábrica com `fab.start <id>` (ferramenta MCP `fab_start`). O
+pedido só cria o mesmo cartão **Allow** (`fab-run`), com tudo o que ele mostra, mais uma linha em vermelho "pedido por um
+agente" com o nome do Pastor, que também aparece como quem pediu. A fábrica só liga se você **Permitir** no app; não há
+"Sempre" nem "nesta sessão". O Pastor recebe "pedido criado, aguardando o Allow do dono" na hora, sem esperar a sua
+resposta, e acompanha por `fab.status`.
+
+- Só pede um Pastor de cercado (não de baia, não chamado por outro Pastor) e só para fluxos do projeto do cercado. Agentes
+  comuns, operários e Pastores de item ou de outro projeto são recusados.
+- Um cartão pendente por fluxo: outro pedido enquanto ele está aberto volta `conflict`.
+- Depois de **3** pedidos seguidos do mesmo Pastor negados (ou vencidos, ou retirados) no mesmo fluxo, os pedidos dele
+  para esse fluxo são recusados (`tooMany`) até você ligar a fábrica ou o serviço reiniciar.
+- `fab.stop`, `fab.pause`, `fab.resume`, `fab.save`, `fab.remove`, `fab.check` e `fab.discover` continuam só do app.
+
 ### Delegação e `expand`
 
 - **`delegate: { workers, agents }`** (em `task` e `expand`) deixa o agente do passo chamar `summon` para até `workers`
@@ -1551,8 +1568,8 @@ sem refazer o que passou e sem criar baia duplicada.
 
 - **Não liga sozinha.** Só o dono liga, pelo Allow no app, como no `plan apply`. Salvar, editar ou importar um fluxo
   (inclusive o de `.collie/factories` num clone novo) não liga nada.
-- **O Pastor não liga, não desliga, não aprova nem entrega por ela.** Ele lê (`fab.list`, `fab.get`, `fab.status`); o
-  resto é do app.
+- **O Pastor não liga, não desliga, não aprova nem entrega por ela.** Ele lê (`fab.list`, `fab.get`, `fab.status`) e,
+  num cercado, pode **pedir** para ligar (`fab.start`), o que só mostra o seu Allow; o resto é do app.
 - **Não dá "pronto" por palavra de agente.** Só `check`, juiz ou `human` encerram um passo.
 - **Não impõe tetos.** Orçamento, voltas, delegação e `max` são seus; sem eles a fábrica gasta até você parar, e o Allow
   mostra isso em vermelho.

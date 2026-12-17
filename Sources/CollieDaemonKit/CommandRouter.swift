@@ -150,6 +150,7 @@ actor CommandRouter {
     nonisolated let fabState: FabState
     var fabStarters: [String: UUID] = [:]
     var fabCards: [String: UUID] = [:]
+    var fabAskDenials: [String: [UUID: Int]] = [:]
     var fabRunner: FabRunner?
     /// Loops waiting for the owner's card: work id → card id (`work.stop` withdraws it).
     var loopCards: [UUID: UUID] = [:]

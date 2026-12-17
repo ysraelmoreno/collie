@@ -7,13 +7,13 @@ extension CommandRouter {
     func fabCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)
         if let caller {
-            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.start", "fab.stop", "fab.pause", "fab.resume"].contains(r.command) {
+            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.stop", "fab.pause", "fab.resume"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
         }
         func project() async throws -> URL? {
-            if let caller { return try await projectRoot(of: caller) }
+            if let caller { return try await fabHome(of: caller) }
             return repoRoot(str(r, "cwd"))
         }
         func required() async throws -> URL {
@@ -104,10 +104,11 @@ extension CommandRouter {
         case "fab.start":
             let id = try need(r, "id")
             let root = try await required()
+            if let caller { _ = try await fabAsker(caller, root: root) }
             guard let f = await FabFiles.list(root: root, home: sandboxHomeDir).flows.first(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: tr("o projeto não tem o fluxo '\(HerdFormat.printable(String(id.prefix(64))))'", "the project has no flow '\(HerdFormat.printable(String(id.prefix(64))))'"))
             }
-            return try await fabStart(f, root: root, shepherd: str(r, "shepherd"))
+            return try await fabStart(f, root: root, shepherd: caller == nil ? str(r, "shepherd") : nil, asker: caller)
         case "fab.status":
             let id = try need(r, "id")
             if caller != nil { _ = try await required() }
@@ -140,6 +141,41 @@ extension CommandRouter {
     }
 
     func fabKey(_ id: String, root: URL) async -> String { await fabState.adopt(cwd: root.path, flow: id) }
+
+    static let fabAskLimit = 3
+
+    func fabHome(of t: TerminalRecord) async throws -> URL {
+        guard t.bayId == nil, let paddock = ws.paddocks.first(where: { $0.id == t.paddockId }), !paddock.isFolder,
+              let root = repoRoot(paddock.repoRoot) else { return try await projectRoot(of: t) }
+        return root
+    }
+
+    func fabAsker(_ t: TerminalRecord, root: URL) async throws -> TerminalRecord {
+        let item = await fabItemOf(t)
+        guard t.isShepherd, t.bayId == nil, t.summonedBy == nil, t.paddockId != nil, item == nil, try await fabServes(t, root: root) else {
+            throw ProtocolError(code: .notShepherd, message: tr("só um Pastor de um cercado deste projeto pede para ligar a fábrica",
+                                                                "only a Shepherd in a paddock of this project can ask to turn the factory on"))
+        }
+        return t
+    }
+
+    func fabAskAllowed(_ key: String, _ t: TerminalRecord) throws {
+        guard (fabAskDenials[key]?[t.id] ?? 0) < Self.fabAskLimit else {
+            throw ProtocolError(code: .tooMany, message: tr("o dono negou \(Self.fabAskLimit) pedidos seguidos deste Pastor para esta fábrica: só o dono pode ligá-la agora",
+                                                            "the owner denied \(Self.fabAskLimit) requests in a row from this Shepherd for this factory: only the owner can turn it on now"))
+        }
+    }
+
+    func fabAskDenied(_ key: String, _ shepherd: UUID) {
+        fabAskDenials[key, default: [:]][shepherd, default: 0] += 1
+    }
+
+    static func fabAskedLine(_ t: TerminalRecord?) -> String {
+        guard let t else { return "" }
+        let name = "«" + FabIntake.clean(t.name, max: 40).replacingOccurrences(of: "«", with: "‹").replacingOccurrences(of: "»", with: "›") + "»"
+        return FabAllowText.mark + tr("pedido por um agente: o Pastor \(name) pediu; só o seu Permitir liga",
+                                      "requested by an agent: Shepherd \(name) asked; only your Allow turns it on") + "\n"
+    }
 
     func fabItemOf(_ t: TerminalRecord) async -> (flow: String, item: String, bay: BayRef?)? {
         guard let bay = t.bayId else { return nil }

@@ -12,10 +12,11 @@ Names in quotes are labels of the app in Portuguese.
 - **Delegation and `expand`:** `delegate: { workers, agents }` per step and `expand` turns a plan file (with `*` and `?` wildcards) into subtasks, both without a ceiling unless you set one.
 - **Screens and commands:** ⌘K "Fábrica de software…", a graph editor, a 4-screen assistant and the "Execução" panel; `fab.list|get|check|save|remove|start|status|stop|pause|resume|discover` and `item.note|block|ask` (an item's agent, only for its own item).
 - **Allow card for the factory (`fab-run`):** it shows the worst case of terminals and marks in red what has no limit, "só juiz" for a `land` decided by a judge alone and a source with no author filter; it lasts until you stop the factory and has no "Sempre neste cercado".
+- **A Shepherd can ask to turn a factory on:** `fab.start` (MCP `fab_start`) from a Shepherd in a paddock of the project only creates the same `fab-run` Allow card, with a red "requested by an agent" line and the Shepherd as requester; the factory turns on only when you allow it in the app. One pending card per flow; after 3 denied requests in a row from the same Shepherd on a flow, its requests are refused until you turn it on or the service restarts.
 - **Examples:** `Examples/factories/` has one factory per source, with a script for `command`, a `.mcp.json` for `mcp` and sample files for `folder`; a test reads each one and validates it.
 
 ### Security
-- A factory never turns itself on and a Shepherd can't turn it on, stop it, approve or land for it; third-party item text is data, and source commands run outside the agent with a clean environment.
+- A factory never turns itself on and a Shepherd can't turn it on (only ask), stop it, approve or land for it; a factory card in a terminal's request row opens the full card instead of allowing inline; third-party item text is data, and source commands run outside the agent with a clean environment.
 
 ## [1.4.0] — 2026-12-16
 

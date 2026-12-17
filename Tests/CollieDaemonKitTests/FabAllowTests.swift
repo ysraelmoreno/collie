@@ -486,4 +486,23 @@ private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
         let text = FabAllowText.summary(doc)
         #expect(!text.contains(FabAllowText.mark), "\(text)")
     }
+
+    @Test func cartaoDizEmQualCercadoEComQualPastor() {
+        let doc = FabDoc(name: "ok", steps: [FabStep(id: "a", kind: .task(agent: "claude", spec: "x.md", scope: [], check: nil, produces: nil, delegate: nil))])
+        let text = FabAllowText.summary(doc, place: (paddock: "meu-cercado", shepherd: "pastor\u{202E}x"))
+        let first = text.split(separator: "\n").first.map(String.init) ?? ""
+        #expect(first.contains("«meu-cercado»") && first.contains("«pastorx»"), "\(first)")
+        #expect(!FabAllowText.summary(doc).contains("«meu-cercado»"))
+    }
+
+    @Test func linhaDoCercadoNaoTiraAvisoVermelhoNemEstouraLimite() {
+        var steps = (0..<80).map { i in
+            FabStep(id: "s\(i)", kind: .task(agent: "claude", spec: "x.md", scope: [], check: nil, produces: nil, delegate: nil))
+        }
+        steps.append(FabStep(id: "land-nu", needs: ["s0"], kind: .land))
+        let text = FabAllowText.summary(FabDoc(name: "n", steps: steps), place: (paddock: String(repeating: "c", count: 300), shepherd: "p"))
+        #expect(text.count <= FabAllowText.limit, "\(text.count)")
+        #expect(text.hasPrefix("Roda no cercado") || text.hasPrefix("Runs in paddock"), "\(text.prefix(40))")
+        #expect(text.split(separator: "\n").contains { $0.hasPrefix(FabAllowText.mark) && $0.contains("«land-nu»") }, "\(text)")
+    }
 }

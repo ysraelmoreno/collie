@@ -179,6 +179,27 @@ extension FabStepKind {
         update(step: id) { $0.kind = $0.kind.with(field, value) }
     }
 
+    public static func fields(of step: FabStep) -> [FabField] {
+        switch step.kind {
+        case .source: [.provider, .server, .discover, .query, .authors]
+        case .task: [.agent, .spec, .scope, .check, .produces]
+        case .expand: [.from, .agent, .max]
+        case .decide: [.check, .criterion, .judge]
+        case .review: [.persona, .rounds, .until]
+        case .human, .land: []
+        }
+    }
+
+    public static func parseLimit(_ text: String) -> FabLimit? { FabStepKind.limit(text) }
+
+    public static func limitText(_ limit: FabLimit) -> String { FabStepKind.limitText(limit) }
+
+    public static func value(_ field: FabField, of step: FabStep) -> String { step.kind.value(field) ?? "" }
+
+    public static func unverified(_ step: FabStep) -> Bool {
+        if case .source(_, _, _, _, _, let u) = step.kind { u } else { false }
+    }
+
     public func setUnverified(_ on: Bool, of id: String) {
         update(step: id) {
             if case .source(let p, let s, let d, let q, let a, _) = $0.kind {

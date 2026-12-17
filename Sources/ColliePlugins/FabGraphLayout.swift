@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import CollieCore
 
 public struct FabGraphLayout {
@@ -34,6 +35,91 @@ public struct FabGraphLayout {
             }
         }
         return out
+    }
+
+    public enum Metric {
+        public static let nodeW: CGFloat = 200
+        public static let nodeH: CGFloat = 96
+        public static let colPitch: CGFloat = 244
+        public static let rowPitch: CGFloat = 116
+        public static let head: CGFloat = 30
+        public static let pad: CGFloat = 14
+        public static let left: CGFloat = 18
+        public static let gap: CGFloat = 12
+        public static let portRadius: CGFloat = 10
+    }
+
+    public struct Band: Equatable, Sendable {
+        public var lane: String?
+        public var frame: CGRect
+        public init(lane: String?, frame: CGRect) { self.lane = lane; self.frame = frame }
+    }
+
+    public enum Side: Sendable { case input, output }
+
+    public struct PortHit: Equatable, Sendable {
+        public var id: String
+        public var side: Side
+        public init(id: String, side: Side) { self.id = id; self.side = side }
+    }
+
+    public struct Plan: Equatable, Sendable {
+        public var bands: [Band]
+        public var rects: [String: CGRect]
+        public var order: [String]
+        public var size: CGSize
+        public init(bands: [Band], rects: [String: CGRect], order: [String], size: CGSize) {
+            self.bands = bands; self.rects = rects; self.order = order; self.size = size
+        }
+
+        public func hit(point: CGPoint) -> String? {
+            order.reversed().first { rects[$0]?.contains(point) == true }
+        }
+
+        public func port(of id: String, side: Side) -> CGPoint? {
+            guard let r = rects[id] else { return nil }
+            return CGPoint(x: side == .output ? r.maxX : r.minX, y: r.midY)
+        }
+
+        public func portHit(point: CGPoint, radius: CGFloat = Metric.portRadius) -> PortHit? {
+            for id in order.reversed() {
+                for side in [Side.output, Side.input] {
+                    guard let p = port(of: id, side: side) else { continue }
+                    if hypot(p.x - point.x, p.y - point.y) <= radius { return PortHit(id: id, side: side) }
+                }
+            }
+            return nil
+        }
+
+        public func lane(at point: CGPoint) -> String? {
+            bands.first { $0.lane != nil && $0.frame.contains(point) }?.lane
+        }
+    }
+
+    public static func plan(_ doc: FabDoc) -> Plan {
+        let placed = places(doc)
+        var groups: [(lane: String?, places: [Place])] = doc.lanes.map { lane in (lane.id, placed.filter { $0.lane == lane.id }) }
+        let loose = placed.filter { $0.lane == nil }
+        if !loose.isEmpty { groups.append((nil, loose)) }
+        var y = Metric.gap
+        var spans: [(lane: String?, y: CGFloat, h: CGFloat)] = []
+        var rects: [String: CGRect] = [:]
+        for g in groups {
+            let rows = max(1, (g.places.map(\.row).max() ?? 0) + 1)
+            let h = Metric.head + CGFloat(rows) * Metric.rowPitch + Metric.pad
+            for p in g.places {
+                rects[p.id] = CGRect(x: Metric.left + CGFloat(p.column) * Metric.colPitch,
+                                     y: y + Metric.head + CGFloat(p.row) * Metric.rowPitch,
+                                     width: Metric.nodeW, height: Metric.nodeH)
+            }
+            spans.append((g.lane, y, h))
+            y += h + Metric.gap
+        }
+        let width = max((rects.values.map(\.maxX).max() ?? 0) + Metric.left, 320)
+        let bands = spans.map { Band(lane: $0.lane, frame: CGRect(x: 0, y: $0.y, width: width, height: $0.h)) }
+        var seen: Set<String> = []
+        let order = doc.steps.map(\.id).filter { rects[$0] != nil && seen.insert($0).inserted }
+        return Plan(bands: bands, rects: rects, order: order, size: CGSize(width: width, height: max(y, 120)))
     }
 
     public struct Face: Equatable, Sendable {

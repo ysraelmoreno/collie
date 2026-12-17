@@ -1,5 +1,7 @@
+import Foundation
 import Testing
 import CollieCore
+import CollieProtocol
 @testable import ColliePlugins
 
 private func task(_ id: String, _ needs: [String] = []) -> FabStep {
@@ -64,5 +66,60 @@ private func place(_ places: [FabGraphLayout.Place], _ id: String) -> FabGraphLa
         let h = FabGraphLayout.face(hostile)
         #expect(h.summary.count <= 125 && !h.summary.contains("\n") && h.tags.map(\.text) == ["delega ∞"])
         #expect(FabGraphLayout.face(FabStep(id: "h", kind: .human)).label == "Sua aprovação")
+    }
+
+    @Test func planoCobreTodosOsNosEAsBandas() {
+        let doc = FabDoc.template("Features")
+        let plan = FabGraphLayout.plan(doc)
+        #expect(plan.order == doc.steps.map(\.id) && plan.rects.count == doc.steps.count)
+        #expect(plan.bands.compactMap(\.lane) == doc.lanes.map(\.id))
+        #expect(plan.rects.values.allSatisfy { $0.maxX <= plan.size.width && $0.maxY <= plan.size.height })
+    }
+
+    @Test func hitAcertaONoMaisAlto() {
+        let doc = FabDoc.template("Features")
+        var plan = FabGraphLayout.plan(doc)
+        let first = plan.rects["plan"]!
+        let center = CGPoint(x: first.midX, y: first.midY)
+        #expect(plan.hit(point: center) == "plan")
+        #expect(plan.hit(point: CGPoint(x: -5, y: -5)) == nil)
+        plan.rects["build"] = first
+        #expect(plan.hit(point: center) == "build")
+    }
+
+    @Test func portaDeSaidaEntrada() {
+        let doc = FabDoc.template("Features")
+        let plan = FabGraphLayout.plan(doc)
+        let r = plan.rects["plan"]!
+        let out = plan.port(of: "plan", side: .output)!
+        let into = plan.port(of: "plan", side: .input)!
+        #expect(out == CGPoint(x: r.maxX, y: r.midY) && into == CGPoint(x: r.minX, y: r.midY))
+        #expect(plan.port(of: "fantasma", side: .output) == nil)
+        #expect(plan.portHit(point: CGPoint(x: out.x + 3, y: out.y - 2)) == FabGraphLayout.PortHit(id: "plan", side: .output))
+        #expect(plan.portHit(point: CGPoint(x: into.x - 3, y: into.y + 2)) == FabGraphLayout.PortHit(id: "plan", side: .input))
+        #expect(plan.portHit(point: CGPoint(x: r.midX, y: r.midY)) == nil)
+    }
+
+    @MainActor @Test func soltarEmOutraEtapaMudaEtapa() {
+        let doc = FabDoc.template("Features")
+        let model = FabEditorModel(id: "f", doc: doc, original: "", cwd: "/tmp",
+                                   call: { _, _ throws(ProtocolError) in .null })
+        let plan = FabGraphLayout.plan(doc)
+        let from = plan.rects["plan"]!, target = plan.rects["review"]!
+        #expect(plan.lane(at: CGPoint(x: from.midX, y: from.midY)) == "dev")
+        let drop = CGPoint(x: from.midX + 10, y: from.midY + (target.midY - from.midY))
+        let lane = plan.lane(at: drop)
+        #expect(lane == "qa")
+        model.move(step: "plan", toLane: lane ?? "")
+        #expect(model.laneId(of: "plan") == "qa" && model.doc.lanes.filter { $0.steps.contains("plan") }.count == 1)
+        model.undo()
+        #expect(model.laneId(of: "plan") == "dev")
+        model.move(step: "plan", toLane: "dev")
+        #expect(!model.canUndo)
+    }
+
+    @Test func foraDasBandasNaoTemEtapa() {
+        let plan = FabGraphLayout.plan(FabDoc.template("Features"))
+        #expect(plan.lane(at: CGPoint(x: -20, y: -20)) == nil)
     }
 }

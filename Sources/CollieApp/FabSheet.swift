@@ -14,6 +14,7 @@ struct FabSheet: View {
     @State private var cwd = ""
     @State private var selected: String?
     @State private var showFile = false
+    @State private var editor: FabEditorModel?
 
     init(client: DaemonClient, canvas: CanvasState) {
         self.client = client; self.canvas = canvas
@@ -35,6 +36,13 @@ struct FabSheet: View {
             PanelFooter(model.error.map { FabText.shown($0) } ?? tr("\(model.items.count) fábricas", "\(model.items.count) factories"),
                         trailing: model.busy ? tr("aguarde…", "wait…") : nil)
         }
+        .disabled(editor != nil)
+        .overlay {
+            if let editor {
+                FabEditorView(model: editor) { saved in closeEditor(saved: saved) }
+                    .background(Color.collieSurface)
+            }
+        }
         .frame(width: 1040, height: 680).background(Color.collieSurface)
         .task { await start() }
         .onChange(of: client.currentPaddock) { Task { selected = nil; await start() } }
@@ -44,6 +52,22 @@ struct FabSheet: View {
         cwd = paddockPath ?? HerdsSheet.defaultCwd(client: client, canvas: canvas)
         await model.reload(cwd: cwd)
         if let first = model.items.first { await pick(first.id) }
+    }
+
+    private func startEditing(_ d: FabDetail) {
+        let client = self.client
+        editor = FabEditorModel(id: d.id, doc: d.doc, original: d.text, cwd: cwd,
+                                call: { cmd, args throws(ProtocolError) in try await client.adminCall(cmd, args) })
+    }
+
+    private func closeEditor(saved: Bool) {
+        let id = editor?.id
+        editor = nil
+        guard saved, let id else { return }
+        Task {
+            await model.reload(cwd: cwd)
+            await pick(id)
+        }
     }
 
     private func pick(_ id: String) async {
@@ -95,6 +119,7 @@ struct FabSheet: View {
                     Text(verbatim: FabText.shown(d.doc.name, max: 80)).font(.collieUI(16, .semibold)).foregroundStyle(Color.collieText).lineLimit(1)
                     if d.doc.isContinuous { CollieTag(tr("contínua", "continuous"), tone: .secondary) }
                     Spacer()
+                    Button(tr("Editar", "Edit")) { startEditing(d) }.buttonStyle(CollieButtonStyle(.secondary))
                     Text(verbatim: tr("\(d.doc.steps.count) passos · \(d.doc.lanes.count) etapas", "\(d.doc.steps.count) steps · \(d.doc.lanes.count) lanes"))
                         .font(.collieMono(12)).foregroundStyle(Color.collieMuted)
                 }

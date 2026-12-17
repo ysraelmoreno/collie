@@ -109,7 +109,7 @@ actor FabRunner {
         }
         for item in run.items where item.phase == .waiting && live[item.id] == nil && !gate.isQueued(item.id) {
             guard may(item) else { continue }
-            if let lane = FabLanes.entry(doc, machine, item) {
+            if let lane = FabLanes.entry(FabExpand.doc(doc, item.expanded), machine, item) {
                 guard gate.request(item.id, lane: lane, wip: Self.wip(doc, lane: lane)) else { continue }
             }
             begin(item)
@@ -190,9 +190,10 @@ actor FabRunner {
     }
 
     private func drive(_ flow: String, _ id: String) async -> Exit {
-        guard let doc = docs[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id }) else { return .finished }
+        guard let base = docs[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id }) else { return .finished }
         guard !Task.isCancelled else { return .finished }
-        let machine = FabMachine(doc: doc)
+        var doc = FabExpand.doc(base, item.expanded)
+        var machine = FabMachine(doc: doc)
         await edit(flow, id) { $0.phase = .running }
         let bay: BayRef
         do { bay = try await host.openBay(item: item.item ?? FabItem(id: id), flow: flow, existing: item.bay) } catch {
@@ -225,6 +226,10 @@ actor FabRunner {
                 return .parked
             }
             guard let event = await perform(fx, doc, bay, &failure, flow, id) else { continue }
+            if case .runExpand = fx, let now = await effective(flow, id) {
+                doc = now
+                machine = FabMachine(doc: doc)
+            }
             if Task.isCancelled { await park(flow, id); return .finished }
             var (next, more) = machine.step(cursor, event)
             if doc.budget.minutes != nil, next.phase == .running {
@@ -433,8 +438,7 @@ actor FabRunner {
         case .land(let sid):
             return await landing(sid, doc, bay, &failure, flow, id)
         case .runExpand(let sid):
-            await log(flow, id, "unsupported \(sid)")
-            return .blocked(tr("o passo '\(sid)' ainda não roda nesta versão", "step '\(sid)' does not run in this version yet"))
+            return await expanding(sid, bay, &failure, flow, id)
         case .askHuman(let sid):
             await log(flow, id, "human \(sid)")
             let ok = await host.askHuman(step: sid, summary: Self.summary(sid, doc, failure), flow: flow, bay: bay)

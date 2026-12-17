@@ -579,6 +579,9 @@ actor CommandRouter {
             if req.command.hasPrefix("herd.") {   // admin or Shepherd; app-only ones checked in herdCommand
                 return Response(id: req.id, ok: true, result: try await herdCommand(req, peer: peer))
             }
+            if req.command.hasPrefix("item.") {
+                return Response(id: req.id, ok: true, result: try await fabItemCommand(req, peer: peer))
+            }
             if req.command.hasPrefix("fab.") {   // admin or Shepherd; app-only ones checked in fabCommand
                 return Response(id: req.id, ok: true, result: try await fabCommand(req, peer: peer))
             }

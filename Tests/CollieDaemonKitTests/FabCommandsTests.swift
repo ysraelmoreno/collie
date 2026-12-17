@@ -139,6 +139,34 @@ private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: Str
         }
     }
 
+    @Test func discoverSoDoAppPorFluxoOuProvedor() async throws {
+        let folder = "name: Pasta\nsteps:\n  intake:\n    source:\n      provider: folder\n      query: inbox\n  a:\n    needs: [intake]\n    agent: x\n    spec: faca\n"
+        let dir = try project(["pasta.yaml": folder, "um.yaml": flow("Um")])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await withDaemon { d, p in
+            let cwd = JSONValue.string(dir.path)
+            let shepherd = try await spawn(d, p, cwd: dir, shepherd: true)
+            let theirs = try await asTerminal(p, shepherd, "fab.discover", ["provider": .string("folder")])
+            #expect(theirs.error?.code == .unauthorized)
+            let byId = try await admin(d, p, "fab.discover", ["id": .string("pasta"), "cwd": cwd])
+            #expect(byId.ok, "\(byId)")
+            #expect(obj(byId)["statuses"] == .array(FolderSource.subfolders.map { .string($0) }))
+            #expect(obj(byId)["tools"] == .array([]) && obj(byId)["suggested"] != nil && obj(byId)["fields"] != nil)
+            let direct = try await admin(d, p, "fab.discover", ["provider": .string("folder"), "cwd": cwd])
+            #expect(direct.ok && obj(direct)["statuses"] == obj(byId)["statuses"])
+            let none = try await admin(d, p, "fab.discover", ["cwd": cwd])
+            #expect(none.error?.code == .invalidArgs)
+            let noSource = try await admin(d, p, "fab.discover", ["id": .string("um"), "cwd": cwd])
+            #expect(noSource.error?.code == .invalidArgs)
+            let missing = try await admin(d, p, "fab.discover", ["id": .string("nao"), "cwd": cwd])
+            #expect(missing.error?.code == .notFound)
+            let unknown = try await admin(d, p, "fab.discover", ["provider": .string("pombo"), "cwd": cwd])
+            #expect(unknown.error?.code == .invalidArgs)
+            let noCwd = try await admin(d, p, "fab.discover", ["provider": .string("folder")])
+            #expect(noCwd.error?.code == .invalidArgs)
+        }
+    }
+
     @Test func checkNaoGrava() async throws {
         let dir = try project()
         defer { try? FileManager.default.removeItem(at: dir) }

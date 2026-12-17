@@ -147,6 +147,9 @@ actor CommandRouter {
     /// Loop contexts (w3-1: a paddock, or a bay of one) with a loop, from `work.run`'s first line (before any await)
     /// to the loop's end: one loop per context.
     var loopContexts: Set<UUID> = []
+    nonisolated let fabState: FabState
+    var fabStarters: [String: UUID] = [:]
+    var fabRunner: FabRunner?
     /// Loops waiting for the owner's card: work id → card id (`work.stop` withdraws it).
     var loopCards: [UUID: UUID] = [:]
     /// C5c, tests only: awaited by `work.run` while it holds the paddock's reservation, before anything starts (nil: none).
@@ -368,6 +371,7 @@ actor CommandRouter {
         self.chat = ChatLog(dir: workDir, name: "work-chat-\(config.workspaceId.uuidString.lowercased())")
         self.boards = LotBoards(lotsDir: config.paths.root.appendingPathComponent("lots"))
         self.herds = HerdStore(dir: config.paths.root.appendingPathComponent("herds"))
+        self.fabState = FabState(dir: config.paths.root.appendingPathComponent("fab"), now: { Date() })
         self.comments = CommentStore(dir: config.paths.root.appendingPathComponent("comments"))
         self.assistant = WorkAssistant(model: config.localModel)
         let curatorDir = config.paths.root.appendingPathComponent("curator")

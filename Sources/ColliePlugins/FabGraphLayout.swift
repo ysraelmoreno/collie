@@ -142,9 +142,9 @@ public struct FabGraphLayout {
         var tags: [(text: String, tone: Face.Tone)] = []
         let label: String, summary: String
         switch step.kind {
-        case .source(let provider, _, _, let query, _, _):
+        case .source(let src):
             label = tr("Fonte", "Source")
-            summary = [provider, query].filter { !$0.isEmpty }.map(s).joined(separator: " · ")
+            summary = [src.provider, src.folder ?? src.query].filter { !$0.isEmpty }.map(s).joined(separator: " · ")
         case .task(let agent, let spec, _, let check, _, let d):
             label = tr("Fazer", "Do")
             summary = [agent, spec].filter { !$0.isEmpty }.map(s).joined(separator: " · ")

@@ -34,7 +34,7 @@ private func place(_ places: [FabGraphLayout.Place], _ id: String) -> FabGraphLa
     }
 
     @Test func exemploSeisColunas() {
-        let source = FabStep(id: "intake", kind: .source(provider: "github", server: nil, discover: nil, query: "label:ready", authors: ["x"], unverified: false))
+        let source = FabStep(id: "intake", kind: .source(FabSourceSpec(provider: "github", server: nil, discover: nil, query: "label:ready", authors: ["x"], unverified: false)))
         let expand = FabStep(id: "build", needs: ["plan"], kind: .expand(from: "plan.json", agent: "backend", max: .count(6), delegate: nil))
         let doc = FabDoc(name: "Feature",
                          lanes: [FabLane(id: "intake", steps: ["intake"]), FabLane(id: "dev", steps: ["plan", "build", "decide"]),

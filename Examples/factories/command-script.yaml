@@ -6,11 +6,11 @@ lanes:
   dev: { herd: dev-team, wip: 2, steps: [do, verify, ship], status: { enter: doing, done: done, fail: failed } }
 steps:
   intake:
-    source: { provider: command, discover: "sh scripts/factory/tasks.sh", query: "status:open", accept: { authors: [maintainer-a] } }
+    source: { provider: command, command: "sh scripts/factory/tasks.sh", query: "status:open", poll: 300, accept: { authors: [maintainer-a] } }
   do:
     needs: [intake]
     agent: backend
-    spec: Leia item.md e faça o que a tarefa pede, só dentro da pasta docs.
+    spec: docs/factory/do.md
     scope: [docs/**]
     check: ./scripts/test.sh
   verify:

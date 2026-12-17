@@ -540,8 +540,9 @@ struct AppCardView: View {
                     }
                 }
                 Text(tr("Sem resposta no prazo vale Negar, e a regra nunca liga.", "No answer in time counts as Deny, and the rule never turns on.")).font(.collieUI(11)).foregroundStyle(Color.collieMuted)
-            } else if card.kind == .confirm, card.app == "fab-run" {
-                Text(tr("Ligar a fábrica de software?", "Turn on the software factory?")).font(.collieUI(13, .semibold))
+            } else if card.kind == .confirm, card.app == "fab-run" || card.app == "fab-discover" {
+                Text(card.app == "fab-run" ? tr("Ligar a fábrica de software?", "Turn on the software factory?")
+                                           : tr("Rodar a descoberta da fonte?", "Run the source discovery?")).font(.collieUI(13, .semibold))
                 ForEach(Array((card.call ?? "").split(separator: "\n", omittingEmptySubsequences: true).enumerated()), id: \.offset) { _, line in
                     let warn = line.hasPrefix(AppCardView.fabWarning)
                     Text(verbatim: AccessCopy.shown(String(line)))

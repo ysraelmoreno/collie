@@ -160,7 +160,7 @@ private let input = FabItemInput(id: "i1")
             FabLane(id: "dev", steps: ["a"], enter: "in-progress", done: "in-review", fail: "rework"),
             FabLane(id: "qa", steps: ["b"], enter: "in-review", done: "done", fail: "rework"),
         ]
-        let source = FabStep(id: "s", kind: .source(provider: "command", server: nil, discover: nil, query: "", authors: [], unverified: true))
+        let source = FabStep(id: "s", kind: .source(FabSourceSpec(provider: "command", server: nil, discover: nil, query: "", authors: [], unverified: true)))
         let m = machine([source, task("a", needs: ["s"]), task("b", needs: ["a"], fail: FabFail(goto: "a", max: .count(3)))], lanes: lanes)
         var (c, fx) = m.start(item: input)
         #expect(fx == [.setStatus(.started), .setStatus(.inProgress), .runTask("a")])

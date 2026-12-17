@@ -11,6 +11,79 @@ public struct FabIssue: Codable, Sendable, Equatable {
 }
 
 public enum FabValidator {
+    static func sourceIssues(_ id: String, _ src: FabSourceSpec) -> [FabIssue] {
+        var out: [FabIssue] = []
+        func error(_ pt: String, _ en: String) { out.append(FabIssue(level: .error, step: id, message: tr(pt, en))) }
+        func warn(_ pt: String, _ en: String) { out.append(FabIssue(level: .warning, step: id, message: tr(pt, en))) }
+        let provider = src.provider
+        if provider.isEmpty {
+            error("\(id): source sem provider", "\(id): source without provider")
+        } else if !FabSourceSpec.providers.contains(provider) {
+            error("\(id): provider '\(provider.prefix(40))' desconhecido (github, command, mcp, folder)",
+                  "\(id): unknown provider '\(provider.prefix(40))' (github, command, mcp, folder)")
+        }
+        var stray: [String] = []
+        if provider != "github", src.repo != nil { stray.append("repo") }
+        if provider != "folder", src.folder != nil { stray.append("folder") }
+        if provider != "mcp", src.server != nil { stray.append("server") }
+        if provider != "mcp", !src.tools.isEmpty { stray.append("tools") }
+        if provider != "command", src.command != nil { stray.append("command") }
+        if provider != "command", !src.commands.isEmpty { stray.append("list/claim/report/close") }
+        if provider != "command", src.discover != nil { stray.append("discover") }
+        if !provider.isEmpty, !stray.isEmpty {
+            warn("\(id): \(stray.joined(separator: ", ")) não vale para provider \(provider.prefix(40)) (ignorado)",
+                 "\(id): \(stray.joined(separator: ", ")) does not apply to provider \(provider.prefix(40)) (ignored)")
+        }
+        switch provider {
+        case "github":
+            if let repo = src.repo, !isRepo(repo) {
+                error("\(id): repo inválido '\(repo.prefix(60))' (use dono/nome)", "\(id): invalid repo '\(repo.prefix(60))' (use owner/name)")
+            }
+        case "mcp":
+            if (src.server ?? "").isEmpty { error("\(id): provider mcp sem server", "\(id): mcp provider without server") }
+            if (src.tools.list ?? "").isEmpty {
+                warn("\(id): mcp sem tools.list: a fábrica não liga até mapear a ferramenta que lista os itens",
+                     "\(id): mcp without tools.list: the factory will not start until the listing tool is mapped")
+            }
+        case "command":
+            if (src.discover ?? "").isEmpty && (src.command ?? "").isEmpty {
+                warn("\(id): provider command sem discover (status e filtros sem validação)",
+                     "\(id): command provider without discover (statuses and filters unchecked)")
+            }
+            if (src.commands.list ?? "").isEmpty && (src.command ?? "").isEmpty {
+                warn("\(id): command sem list nem command: a fábrica não liga até dizer como listar os itens",
+                     "\(id): command without list or command: the factory will not start until it says how to list items")
+            }
+            let lines = [src.command, src.discover, src.commands.list, src.commands.claim, src.commands.report, src.commands.close]
+            if lines.contains(where: { line in (line ?? "").contains(where: { c in c.isNewline || c == "\u{0}" }) }) {
+                error("\(id): comando da fonte com quebra de linha", "\(id): source command with a line break")
+            }
+        case "folder":
+            let path = src.folder ?? src.query
+            if path.isEmpty {
+                warn("\(id): folder sem pasta: a fábrica não liga até dizer a pasta (folder)",
+                     "\(id): folder without a folder: the factory will not start until it names the folder")
+            } else if path.hasPrefix("/") || path.split(separator: "/").contains("..") {
+                error("\(id): pasta da fonte fora do projeto (/ inicial ou ..)", "\(id): source folder outside the project (leading / or ..)")
+            }
+        default: break
+        }
+        if let poll = src.poll, poll < 30 { warn("\(id): poll de \(poll) s; o mínimo é 30 s", "\(id): poll of \(poll) s; the minimum is 30 s") }
+        if src.authors.isEmpty && !src.unverified {
+            warn("\(id): sem accept.authors: qualquer um que escreva na fonte alimenta a fábrica",
+                 "\(id): no accept.authors: anyone who writes to the source feeds the factory")
+        }
+        return out
+    }
+
+    public static func isRepo(_ repo: String) -> Bool {
+        let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, !repo.hasPrefix("-") else { return false }
+        return parts.allSatisfy { p in
+            !p.isEmpty && p != "." && p != ".." && p.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "_.-".unicodeScalars.contains($0)) }
+        }
+    }
+
     public static func validate(_ doc: FabDoc) -> [FabIssue] {
         var out: [FabIssue] = []
         func error(_ step: String?, _ pt: String, _ en: String) { out.append(FabIssue(level: .error, step: step, message: tr(pt, en))) }
@@ -96,17 +169,9 @@ public enum FabValidator {
             if !reached.contains(id) { error(id, "\(id): inalcançável (⊘)", "\(id): unreachable (⊘)") }
 
             switch s.kind {
-            case .source(let provider, let server, let discover, _, let authors, let unverified):
+            case .source(let src):
                 if !s.needs.isEmpty { error(id, "\(id): a source não recebe needs", "\(id): a source takes no needs") }
-                if provider.isEmpty { error(id, "\(id): source sem provider", "\(id): source without provider") }
-                if provider == "mcp", (server ?? "").isEmpty { error(id, "\(id): provider mcp sem server", "\(id): mcp provider without server") }
-                if provider == "command", (discover ?? "").isEmpty {
-                    warn(id, "\(id): provider command sem discover (status e filtros sem validação)", "\(id): command provider without discover (statuses and filters unchecked)")
-                }
-                if authors.isEmpty && !unverified {
-                    warn(id, "\(id): sem accept.authors: qualquer um que escreva na fonte alimenta a fábrica",
-                         "\(id): no accept.authors: anyone who writes to the source feeds the factory")
-                }
+                out += sourceIssues(id, src)
             case .task(let agent, _, _, _, let produces, let delegate):
                 if agent.isEmpty { warn(id, "\(id): sem agent", "\(id): no agent") }
                 if let produces, badPath(produces) {

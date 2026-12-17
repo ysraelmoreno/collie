@@ -25,8 +25,8 @@ private func example() -> FabDoc {
             FabLane(id: "qa", herd: "qa-team", wip: 1, steps: ["review", "ship"], enter: "in-review", done: "done", fail: "rework"),
         ],
         steps: [
-            FabStep(id: "intake", kind: .source(provider: "github", server: nil, discover: nil, query: "label:ready-for-dev",
-                                                 authors: ["maintainer-a"], unverified: false)),
+            FabStep(id: "intake", kind: .source(FabSourceSpec(provider: "github", server: nil, discover: nil, query: "label:ready-for-dev",
+                                                 authors: ["maintainer-a"], unverified: false))),
             task("plan", needs: ["intake"], agent: "shepherd", produces: "plan.json", delegate: FabDelegate(workers: .count(3), agents: ["sonnet"])),
             FabStep(id: "build", needs: ["plan"],
                      kind: .expand(from: "plan.json", agent: "backend", max: .count(6), delegate: FabDelegate(workers: .count(2), agents: ["sonnet"]))),
@@ -102,8 +102,8 @@ private func example() -> FabDoc {
     @Test func sourceRegras() {
         func source(_ provider: String, server: String? = nil, discover: String? = nil, authors: [String] = ["a"], unverified: Bool = false,
                     needs: [String] = []) -> FabDoc {
-            doc([task("t"), FabStep(id: "s", needs: needs, kind: .source(provider: provider, server: server, discover: discover, query: "q",
-                                                                          authors: authors, unverified: unverified))])
+            doc([task("t"), FabStep(id: "s", needs: needs, kind: .source(FabSourceSpec(provider: provider, server: server, discover: discover, query: "q",
+                                                                          authors: authors, unverified: unverified)))])
         }
         #expect(has(source("github", needs: ["t"]), .error, "source", step: "s"))
         #expect(has(source(""), .error, "provider", step: "s"))
@@ -113,6 +113,45 @@ private func example() -> FabDoc {
         #expect(!has(source("command", discover: "d"), .warning, "discover"))
         #expect(has(source("github", authors: []), .warning, "authors", step: "s"))
         #expect(!has(source("github", authors: [], unverified: true), .warning, "authors"))
+    }
+
+    @Test func sourceCamposPorProvedor() {
+        func source(_ spec: FabSourceSpec) -> FabDoc { doc([FabStep(id: "s", kind: .source(spec))], budget: FabBudget(attempts: 1, daily: "1M")) }
+        func errors(_ spec: FabSourceSpec) -> [FabIssue] { FabValidator.validate(source(spec)).filter { $0.level == .error } }
+        let fine = [
+            FabSourceSpec(provider: "github", authors: ["a"], repo: "owner/my.repo"),
+            FabSourceSpec(provider: "command", authors: ["a"], command: "sh tasks.sh"),
+            FabSourceSpec(provider: "mcp", server: "t", authors: ["a"], tools: FabSourceOps(list: "l")),
+            FabSourceSpec(provider: "folder", unverified: true, folder: "tasks/inbox"),
+        ]
+        for spec in fine {
+            let all = FabValidator.validate(source(spec))
+            #expect(all.isEmpty, "\(spec.provider): \(all.map(\.message))")
+        }
+        let pombo = FabValidator.validate(source(FabSourceSpec(provider: "pombo", authors: ["a"])))
+        #expect(pombo.contains { $0.level == .error && $0.message.contains("pombo") }, "\(pombo.map(\.message))")
+        for repo in ["owner", "a/b/c", "-x/y", "../y", "o/..", "o/n ame", "o/"] {
+            let found = errors(FabSourceSpec(provider: "github", authors: ["a"], repo: repo))
+            #expect(found.contains { $0.message.contains("repo") }, "\(repo): \(found.map(\.message))")
+        }
+        #expect(has(source(FabSourceSpec(provider: "mcp", server: "t", authors: ["a"])), .warning, "tools.list", step: "s"))
+        let noList = FabSourceSpec(provider: "command", discover: "./d.sh", authors: ["a"])
+        #expect(has(source(noList), .warning, "list", step: "s") && errors(noList).isEmpty, "\(FabValidator.validate(source(noList)).map(\.message))")
+        let perOp = FabSourceSpec(provider: "command", discover: "./d.sh", authors: ["a"], commands: FabSourceOps(list: "./l.sh"))
+        #expect(FabValidator.validate(source(perOp)).isEmpty, "\(FabValidator.validate(source(perOp)).map(\.message))")
+        let broken = FabSourceSpec(provider: "command", authors: ["a"], command: "sh x.sh\nrm -rf x")
+        #expect(errors(broken).count == 1, "\(errors(broken).map(\.message))")
+        #expect(has(source(FabSourceSpec(provider: "folder", unverified: true)), .warning, "folder", step: "s"))
+        for path in ["/etc", "../fora", "a/../../b"] {
+            let found = errors(FabSourceSpec(provider: "folder", unverified: true, folder: path))
+            #expect(found.count == 1, "\(path): \(found.map(\.message))")
+        }
+        let stray = FabSourceSpec(provider: "github", server: "t", authors: ["a"], folder: "x", tools: FabSourceOps(list: "l"), command: "c")
+        let strayAll = FabValidator.validate(source(stray))
+        #expect(strayAll.filter { $0.level == .error }.isEmpty && strayAll.contains { $0.message.contains("server, tools, command") || $0.message.contains("folder, server, tools, command") },
+                "\(strayAll.map(\.message))")
+        #expect(has(source(FabSourceSpec(provider: "github", authors: ["a"], poll: 5)), .warning, "poll", step: "s"))
+        #expect(!has(source(FabSourceSpec(provider: "github", authors: ["a"], poll: 30)), .warning, "poll"))
     }
 
     @Test func expandRegras() {
@@ -176,7 +215,7 @@ private func example() -> FabDoc {
         #expect(has(fail, .warning, "on.fail", step: "b"))
         #expect(has(doc([task("a")], budget: FabBudget()), .warning, "budget"))
         #expect(!has(doc([task("a")]), .warning, "budget"))
-        let continuous = doc([FabStep(id: "s", kind: .source(provider: "github", server: nil, discover: nil, query: "q", authors: ["a"], unverified: false))])
+        let continuous = doc([FabStep(id: "s", kind: .source(FabSourceSpec(provider: "github", server: nil, discover: nil, query: "q", authors: ["a"], unverified: false)))])
         #expect(has(continuous, .warning, "budget.daily"))
         var withDaily = continuous
         withDaily.budget.daily = "1M"

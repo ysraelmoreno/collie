@@ -27,8 +27,45 @@ public struct FabFail: Codable, Sendable, Equatable {
     }
 }
 
+public struct FabSourceOps: Codable, Sendable, Equatable {
+    public var list: String?
+    public var claim: String?
+    public var report: String?
+    public var close: String?
+    public init(list: String? = nil, claim: String? = nil, report: String? = nil, close: String? = nil) {
+        self.list = list; self.claim = claim; self.report = report; self.close = close
+    }
+
+    public var isEmpty: Bool { list == nil && claim == nil && report == nil && close == nil }
+}
+
+public struct FabSourceSpec: Codable, Sendable, Equatable {
+    public static let providers = ["github", "command", "mcp", "folder"]
+
+    public var provider: String
+    public var server: String?
+    public var discover: String?
+    public var query: String
+    public var authors: [String]
+    public var unverified: Bool
+    public var poll: Int?
+    public var repo: String?
+    public var folder: String?
+    public var tools: FabSourceOps
+    public var command: String?
+    public var commands: FabSourceOps
+
+    public init(provider: String, server: String? = nil, discover: String? = nil, query: String = "", authors: [String] = [],
+                unverified: Bool = false, poll: Int? = nil, repo: String? = nil, folder: String? = nil,
+                tools: FabSourceOps = FabSourceOps(), command: String? = nil, commands: FabSourceOps = FabSourceOps()) {
+        self.provider = provider; self.server = server; self.discover = discover; self.query = query
+        self.authors = authors; self.unverified = unverified; self.poll = poll; self.repo = repo; self.folder = folder
+        self.tools = tools; self.command = command; self.commands = commands
+    }
+}
+
 public enum FabStepKind: Codable, Sendable, Equatable {
-    case source(provider: String, server: String?, discover: String?, query: String, authors: [String], unverified: Bool)
+    case source(FabSourceSpec)
     case task(agent: String, spec: String, scope: [String], check: String?, produces: String?, delegate: FabDelegate?)
     case expand(from: String, agent: String, max: FabLimit, delegate: FabDelegate?)
     case decide(check: String?, criterion: String?, judge: String?)

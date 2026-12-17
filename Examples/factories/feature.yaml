@@ -11,7 +11,7 @@ steps:
   plan:
     needs: [intake]
     agent: shepherd
-    spec: docs/plan-prompt.md
+    spec: docs/factory/plan.md
     produces: plan.json
     delegate: { workers: 3, agents: [sonnet] }
   build:

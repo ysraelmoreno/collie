@@ -47,7 +47,7 @@ public enum FabKindName: String, CaseIterable, Sendable, Equatable {
 
     public var blank: FabStepKind {
         switch self {
-        case .source: return .source(provider: "github", server: nil, discover: nil, query: "", authors: [], unverified: false)
+        case .source: return .source(FabSourceSpec(provider: "github"))
         case .task: return .task(agent: "", spec: "", scope: [], check: nil, produces: nil, delegate: nil)
         case .expand: return .expand(from: "plan.json", agent: "", max: .unlimited, delegate: nil)
         case .decide: return .decide(check: nil, criterion: nil, judge: nil)

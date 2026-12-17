@@ -401,7 +401,10 @@ actor FabRunner {
 
     static func summary(_ sid: String, _ doc: FabDoc, _ failure: String?) -> String {
         let head: String
-        if case .human? = doc.steps.first(where: { $0.id == sid })?.kind {
+        if doc.triage(sid) != nil {
+            head = tr("a triagem do item não foi aplicada: Permitir roda a triagem de novo, Negar encerra o item",
+                      "the item's triage was not applied: Allow runs the triage again, Deny ends the item")
+        } else if case .human? = doc.steps.first(where: { $0.id == sid })?.kind {
             head = tr("o fluxo pede sua aprovação", "the flow asks for your approval")
         } else {
             head = tr("o passo não passou e não tem volta: Permitir aceita o passo, Negar encerra o item",
@@ -456,6 +459,8 @@ actor FabRunner {
     private func perform(_ fx: FabEffect, _ doc: FabDoc, _ bay: BayRef, _ failure: inout String?, _ flow: String, _ id: String) async -> FabEventIn? {
         func step(_ sid: String) -> FabStep? { doc.steps.first { $0.id == sid } }
         switch fx {
+        case .runTask(let sid) where doc.triage(sid) != nil:
+            return await triaging(sid, doc, bay, &failure, flow, id)
         case .runTask(let sid):
             guard let s = step(sid), case .task(_, let spec, _, _, _, _) = s.kind else {
                 return .failed(sid, tr("o passo '\(sid)' não é uma tarefa", "step '\(sid)' is not a task"))

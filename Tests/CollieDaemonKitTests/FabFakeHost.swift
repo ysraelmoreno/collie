@@ -34,6 +34,8 @@ actor FabFakeHost: FabHost {
         for c in s { c.resume() }
     }
     func script(_ step: String, _ o: [TaskOutcome]) { outcomes[step] = o }
+    var routes: [String] = []
+    func routing(_ texts: [String]) { routes = texts }
     func checking(_ cmd: String, _ o: [CheckOutcome]) { checkResults[cmd] = o }
     func releaseAll() {
         held = []
@@ -70,6 +72,9 @@ actor FabFakeHost: FabHost {
     func runTask(_ step: FabStep, bay: BayRef, spec: String, failure: String?) async -> TaskOutcome {
         let key = bay.name + "/" + step.id
         tasks.append(key)
+        if case .task(_, _, _, _, let produces?, _) = step.kind, produces == FabRoute.path, !routes.isEmpty {
+            _ = try? FabItemFile.write(routes.removeFirst(), FabTriage.file, in: URL(fileURLWithPath: bay.path))
+        }
         given.append(failure)
         running += 1
         most = Swift.max(most, running)

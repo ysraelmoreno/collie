@@ -218,6 +218,9 @@ enum FabAllowText {
             switch s.kind {
             case .source(let src):
                 c = tr("fonte \(q(src.provider, 20)), autores: ", "source \(q(src.provider, 20)), authors: ") + (src.authors.isEmpty ? tr("sem filtro", "no filter") : ids(src.authors))
+                    + (src.claimLabels.map { e in e.isEmpty ? "" : tr(", ao pegar +", ", on claim +") + ids(e.add) + " -" + ids(e.remove) } ?? "")
+                    + (src.triage.map { t in tr(", triagem por \(q(t.agent, 20)) (rótulos ", ", triage by \(q(t.agent, 20)) (labels ") + ids(t.may.labels)
+                        + tr("; etapas ", "; lanes ") + ids(t.may.lanes) + ")" } ?? "")
                 if src.authors.isEmpty { noAuthors.append(s.id) }
             case .task(let agent, _, _, let check, _, _):
                 c = tr("tarefa de \(q(agent, 20))", "task by \(q(agent, 20))") + checked(check)

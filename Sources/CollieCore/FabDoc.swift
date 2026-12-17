@@ -39,8 +39,34 @@ public struct FabSourceOps: Codable, Sendable, Equatable {
     public var isEmpty: Bool { list == nil && claim == nil && report == nil && close == nil }
 }
 
+public struct FabLabelEdit: Codable, Sendable, Equatable {
+    public var add: [String]
+    public var remove: [String]
+    public init(add: [String] = [], remove: [String] = []) { self.add = add; self.remove = remove }
+
+    public var isEmpty: Bool { add.isEmpty && remove.isEmpty }
+}
+
+public struct FabMay: Codable, Sendable, Equatable {
+    public var labels: [String]
+    public var lanes: [String]
+    public init(labels: [String] = [], lanes: [String] = []) { self.labels = labels; self.lanes = lanes }
+
+    public var isEmpty: Bool { labels.isEmpty && lanes.isEmpty }
+}
+
+public struct FabTriage: Codable, Sendable, Equatable {
+    public static let file = "route.json"
+
+    public var agent: String
+    public var spec: String
+    public var may: FabMay
+    public init(agent: String = "", spec: String = "", may: FabMay = FabMay()) { self.agent = agent; self.spec = spec; self.may = may }
+}
+
 public struct FabSourceSpec: Codable, Sendable, Equatable {
     public static let providers = ["github", "command", "mcp", "folder"]
+    public static let labelProviders = ["github"]
 
     public var provider: String
     public var server: String?
@@ -54,13 +80,17 @@ public struct FabSourceSpec: Codable, Sendable, Equatable {
     public var tools: FabSourceOps
     public var command: String?
     public var commands: FabSourceOps
+    public var claimLabels: FabLabelEdit?
+    public var triage: FabTriage?
 
     public init(provider: String, server: String? = nil, discover: String? = nil, query: String = "", authors: [String] = [],
                 unverified: Bool = false, poll: Int? = nil, repo: String? = nil, folder: String? = nil,
-                tools: FabSourceOps = FabSourceOps(), command: String? = nil, commands: FabSourceOps = FabSourceOps()) {
+                tools: FabSourceOps = FabSourceOps(), command: String? = nil, commands: FabSourceOps = FabSourceOps(),
+                claimLabels: FabLabelEdit? = nil, triage: FabTriage? = nil) {
         self.provider = provider; self.server = server; self.discover = discover; self.query = query
         self.authors = authors; self.unverified = unverified; self.poll = poll; self.repo = repo; self.folder = folder
         self.tools = tools; self.command = command; self.commands = commands
+        self.claimLabels = claimLabels; self.triage = triage
     }
 }
 
@@ -132,6 +162,11 @@ public struct FabDoc: Codable, Sendable, Equatable {
 
     public var isContinuous: Bool {
         steps.contains { if case .source = $0.kind { true } else { false } }
+    }
+
+    public func triage(_ id: String) -> FabTriage? {
+        guard case .source(let src)? = steps.first(where: { $0.id == id })?.kind else { return nil }
+        return src.triage
     }
 }
 

@@ -84,9 +84,12 @@ protocol FabSource: Sendable {
     func report(_ item: FabItem, _ event: FabStatusEvent, word: String?) async throws
     func report(_ item: FabItem, _ event: FabStatusEvent, word: String?, note: String) async throws
     func close(_ item: FabItem, _ result: FabCloseResult) async throws
+    func relabel(_ item: FabItem, add: [String], remove: [String]) async throws
 }
 
 extension FabSource {
+    func relabel(_ item: FabItem, add: [String], remove: [String]) async throws {}
+
     func report(_ item: FabItem, _ event: FabStatusEvent, word: String?) async throws {
         try await report(item, event)
     }

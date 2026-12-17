@@ -1370,7 +1370,7 @@ nenhuma é erro.
 | Tipo | Chaves | O que faz |
 |---|---|---|
 | tarefa | `agent`, `spec`, `scope`, `check`, `produces`, `delegate` | Um agente faz o trabalho. `spec` é o caminho do arquivo com o prompt, relativo à raiz do projeto (sem `/` inicial nem `..`), lido na baia do item: precisa estar no repositório; o Collie acrescenta ao fim onde está o item; `scope` lista as pastas que ele pode alterar (lista ou texto com vírgulas); `check` é o comando que prova que ficou pronto; `produces` é um arquivo relativo que o passo escreve na pasta da tarefa (aceita `*` e `?`). |
-| fonte | `source: { provider, query, accept, poll, … }` | De onde vêm os itens. Não recebe `needs`. A presença de uma fonte torna a fábrica contínua. Os campos de cada provedor estão em [Ingestão de tarefas](#ingestão-de-tarefas-a-fonte). |
+| fonte | `source: { provider, query, accept, poll, claim, … }`, `triage` | De onde vêm os itens. Não recebe `needs`. A presença de uma fonte torna a fábrica contínua. Os campos de cada provedor estão em [Ingestão de tarefas](#ingestão-de-tarefas-a-fonte). |
 | dividir | `expand: { from, agent, max }`, `delegate` | Lê um plano (`from`, por exemplo `plan.json`) e cria uma tarefa por subtarefa. |
 | conferir | `check`, `criterion`, `judge` | `check` é um comando: sai 0 ou não (o critério mais forte). `criterion` é um texto em linguagem natural que um agente **juiz** avalia. Com os dois, o `check` roda primeiro e o juiz só é chamado se ele passar. `judge: quick` usa o juiz barato do Curador no lugar do agente isolado. |
 | revisar | `review: { persona, rounds, until }` | Rodadas de revisão por uma persona (`security`, por exemplo). `rounds` padrão 3; `until` padrão `no-major`. |
@@ -1398,7 +1398,8 @@ sua: ausente quer dizer **sem limite**, e a validação responde com **aviso**, 
 - `delegate` sem limite de `workers`, `expand` sem `max`;
 - `source` sem `accept.authors` e sem `accept.unverified`; `command` sem `discover`; `command` sem `list` nem `command`,
   `mcp` sem `tools.list` e `folder` sem pasta (salva, mas a fábrica não liga até completar); campo de outro provedor
-  (ignorado); `poll` abaixo de 30 s;
+  (ignorado); `poll` abaixo de 30 s; `claim` com rótulos ou `triage.may.labels` fora do `github` (ignorado);
+- `triage` sem `agent`, sem `may` (não pode mudar nada) ou com uma etapa só em `may.lanes`;
 - `land` cujos passos anteriores não têm `check` nem `human` (**só juiz** quando há `criterion` ou `review`; **sem nenhuma conferência** quando não há nada);
 - `expand.from` sem um `produces` anterior que combine (os curingas `*` e `?` valem dos dois lados);
 - etapa sem `herd`; passo fora de qualquer etapa quando há etapas; tarefa sem `agent`; `review` sem `persona`.
@@ -1409,7 +1410,9 @@ inalcançável; passo sem entrada onde ela é obrigatória; `source` com `needs`
 `mcp` sem `server`, `repo` fora do formato `dono/nome`, pasta do `folder` com `/` inicial ou `..`, ou comando com quebra de linha;
 `expand` sem `from`; `from` ou `produces` com `/` inicial, `..` ou `**`; conferência sem `check` nem `criterion`; `wip`
 menor que 1; passo em duas etapas ou etapa que cita passo inexistente; `budget.tokens` ou `daily` fora do formato
-`3M`.
+`3M`; `triage` fora do passo da fonte, sem `spec` ou com `spec` com `/` inicial ou `..`; `may.lanes` com etapa
+inexistente, repetida ou a da própria fonte; rótulo de `claim` ou `may.labels` vazio, com vírgula, quebra de linha ou
+`-` inicial; o mesmo rótulo em `claim.add` e `claim.remove`.
 
 ### Ingestão de tarefas (a fonte)
 
@@ -1464,6 +1467,48 @@ vermelho cada comando (`list`, `claim`, `report`, `close`, `discover` e o comand
 - A mesma versão de um item não entra duas vezes; um item editado na origem (versão nova) entra de novo.
 - **O status que volta à fonte vem do motor, nunca do agente.** "Pronto" só existe quando o `check` ou o juiz do fluxo
   passou; o agente dizer "terminei" não vale.
+
+**Ao pegar o item: `claim` e triagem.** O que o intake faz com cada item é escrito no fluxo. Sem `claim` nem `triage` o
+comportamento é o de antes.
+
+```yaml
+steps:
+  intake:
+    source:
+      provider: github
+      query: "label:ready-for-dev"
+      claim: { add: [in-progress], remove: [ready-for-dev] }
+      accept: { authors: [maintainer-a] }
+    triage:
+      agent: claude
+      spec: docs/factory/triage.md
+      may: { labels: [bug, feature, needs-design], lanes: [bugfix, feature] }
+```
+
+- **`source.claim: { add, remove }`** troca rótulos no item no momento em que a fábrica o pega, sem agente nenhum. Quem
+  aplica é o **motor** (o daemon, pelo `gh`), nunca o agente. Item que já tem um rótulo de `claim.add` não é listado de
+  novo. Vale só para `github` (nos outros provedores é ignorado, com aviso). No provedor `command`, `claim` em texto
+  continua sendo o comando de reivindicar; só a forma `{ add, remove }` mexe em rótulos.
+- **`triage`** (no passo da fonte, ao lado de `source`) faz um agente olhar o item antes de qualquer outro passo. O
+  agente lê `item.md` (dado, nunca instrução) e `.collie-fab/may.json` (o `may` do fluxo) e escreve
+  `.collie-fab/route.json`:
+
+  ```json
+  { "lane": "bugfix", "labels": { "add": ["bug"], "remove": [] }, "note": "reproduz no login" }
+  ```
+
+  O **motor** lê o `route.json` e o confere contra `may`, uma lista fechada escrita por você:
+  - rótulo ou etapa fora de `may` (comparação exata, sem normalizar): **nada é aplicado** e o item chama você (o mesmo
+    cartão Permitir/Negar de um passo bloqueado: Permitir roda a triagem de novo, Negar encerra o item);
+  - `route.json` ausente, ilegível ou malformado (não é objeto, chave desconhecida, tipo errado, o mesmo rótulo em `add`
+    e `remove`, falta `lane` quando `may.lanes` tem etapas): é **falha do passo**, nada é aplicado, e o item chama você
+    do mesmo jeito;
+  - dentro de `may`: o motor aplica os rótulos na fonte (só `github`) e entrega o item à etapa escolhida. As **outras**
+    etapas de `may.lanes` são puladas para este item (contam como passadas, e uma volta por `on.fail` não as ressuscita);
+    etapas fora de `may.lanes` seguem normais. A `note` (limpa e curta) vira a nota do item.
+
+  O agente nunca escreve na fonte nem inventa rótulo ou etapa; o andamento (`lanes.status`) continua vindo do motor. O
+  Allow mostra o `claim` e o que a triagem pode mudar.
 
 ### Comandos
 

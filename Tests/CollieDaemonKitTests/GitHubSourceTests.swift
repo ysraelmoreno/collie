@@ -205,4 +205,35 @@ import CollieProtocol
         let leaked = (try? String(contentsOf: r.dir.appendingPathComponent("leaked.log"), encoding: .utf8)) ?? ""
         #expect(leaked.isEmpty)
     }
+
+    @Test func claimTrocaRotulosDoFluxoPeloMotor() async throws {
+        let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        let src = GitHubSource(repo: "owner/name", claim: FabLabelEdit(add: ["in-progress"], remove: ["ready-for-dev"]), cwd: r.dir, gh: r.gh,
+                               env: ["PATH": "/usr/bin:/bin"])
+        try await src.claim(FabItem(id: "12"))
+        let calls = try r.calls()
+        #expect(calls.first == ["issue", "edit", "12", "--add-label=in-progress", "--remove-label=ready-for-dev", "--repo", "owner/name"])
+        #expect(calls.count == 2 && Array(calls[1].prefix(2)) == ["issue", "comment"])
+    }
+
+    @Test func claimSemRotulosNaoEditaAIssue() async throws {
+        let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        try await r.source().claim(FabItem(id: "12"))
+        #expect(try r.calls().map { Array($0.prefix(2)) } == [["issue", "comment"]])
+    }
+
+    @Test func listaIgnoraIssueJaReivindicadaPeloClaim() async throws {
+        let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        try r.put("issues.json", issues)
+        let src = GitHubSource(claim: FabLabelEdit(add: ["bug"]), cwd: r.dir, gh: r.gh, env: ["PATH": "/usr/bin:/bin"])
+        #expect(try await src.list(query: "").map(\.id) == ["13", "14"])
+    }
+
+    @Test func relabelDescartaRotuloInvalidoERepetido() async throws {
+        let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        try await r.source().relabel(FabItem(id: "12"), add: ["bug", "bug", "a,b", "-x"], remove: ["bug", "triage"])
+        #expect(try r.calls() == [["issue", "edit", "12", "--add-label=bug", "--remove-label=triage"]])
+        try await r.source().relabel(FabItem(id: "12"), add: [], remove: [])
+        #expect(try r.calls().count == 1)
+    }
 }

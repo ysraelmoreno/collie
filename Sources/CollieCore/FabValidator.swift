@@ -73,7 +73,72 @@ public enum FabValidator {
             warn("\(id): sem accept.authors: qualquer um que escreva na fonte alimenta a fábrica",
                  "\(id): no accept.authors: anyone who writes to the source feeds the factory")
         }
+        let relabels = FabSourceSpec.labelProviders.contains(provider)
+        if let claim = src.claimLabels {
+            if let bad = (claim.add + claim.remove).first(where: { !isLabel($0) }) {
+                error("\(id): claim com rótulo inválido '\(bad.prefix(40))' (vazio, vírgula ou quebra de linha)",
+                      "\(id): claim with an invalid label '\(bad.prefix(40))' (empty, comma or line break)")
+            }
+            if !Set(claim.add).isDisjoint(with: claim.remove) {
+                error("\(id): claim com o mesmo rótulo em add e remove", "\(id): claim with the same label in add and remove")
+            }
+            if !claim.isEmpty, !provider.isEmpty, !relabels {
+                warn("\(id): claim com rótulos só vale para github (ignorado em \(provider.prefix(40)))",
+                     "\(id): claim labels only apply to github (ignored for \(provider.prefix(40)))")
+            }
+        }
+        if let may = src.triage?.may, !may.labels.isEmpty, !provider.isEmpty, !relabels {
+            warn("\(id): triage.may.labels só vale para github (ignorado em \(provider.prefix(40)))",
+                 "\(id): triage.may.labels only applies to github (ignored for \(provider.prefix(40)))")
+        }
         return out
+    }
+
+    static func triageIssues(_ id: String, _ triage: FabTriage, _ doc: FabDoc, laneOf: [String: String]) -> [FabIssue] {
+        var out: [FabIssue] = []
+        func error(_ pt: String, _ en: String) { out.append(FabIssue(level: .error, step: id, message: tr(pt, en))) }
+        func warn(_ pt: String, _ en: String) { out.append(FabIssue(level: .warning, step: id, message: tr(pt, en))) }
+        if triage.agent.isEmpty { warn("\(id): triage sem agent", "\(id): triage without agent") }
+        if triage.spec.isEmpty {
+            error("\(id): triage sem spec", "\(id): triage without spec")
+        } else if badPath(triage.spec) {
+            error("\(id): triage.spec inválido (/ inicial, .. ou **)", "\(id): invalid triage.spec (leading /, .. or **)")
+        }
+        if triage.may.isEmpty {
+            warn("\(id): triage sem may: a triagem não pode mudar rótulo nem etapa",
+                 "\(id): triage without may: the triage can change no label and no lane")
+        }
+        if let bad = triage.may.labels.first(where: { !isLabel($0) }) {
+            error("\(id): triage.may.labels com rótulo inválido '\(bad.prefix(40))' (vazio, vírgula ou quebra de linha)",
+                  "\(id): triage.may.labels with an invalid label '\(bad.prefix(40))' (empty, comma or line break)")
+        }
+        var seen = Set<String>()
+        for lane in triage.may.lanes {
+            if !seen.insert(lane).inserted {
+                error("\(id): triage.may.lanes repete '\(lane.prefix(40))'", "\(id): triage.may.lanes repeats '\(lane.prefix(40))'")
+            } else if !doc.lanes.contains(where: { $0.id == lane }) {
+                error("\(id): triage.may.lanes cita '\(lane.prefix(40))', que não existe", "\(id): triage.may.lanes cites '\(lane.prefix(40))', which does not exist")
+            } else if laneOf[id] == lane {
+                error("\(id): triage.may.lanes cita a etapa da própria fonte ('\(lane.prefix(40))')",
+                      "\(id): triage.may.lanes cites the source's own lane ('\(lane.prefix(40))')")
+            }
+        }
+        if triage.may.lanes.count == 1 {
+            warn("\(id): triage.may.lanes com uma etapa só: não há etapa para escolher",
+                 "\(id): triage.may.lanes with a single lane: there is no lane to choose")
+        }
+        return out
+    }
+
+    public static func isLabel(_ s: String) -> Bool {
+        guard !s.isEmpty, s.count <= 100, s == s.trimmingCharacters(in: .whitespaces), !s.hasPrefix("-") else { return false }
+        return !s.unicodeScalars.contains { u in
+            if u == "," { return true }
+            switch u.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned: return true
+            default: return false
+            }
+        }
     }
 
     public static func isRepo(_ repo: String) -> Bool {
@@ -172,6 +237,7 @@ public enum FabValidator {
             case .source(let src):
                 if !s.needs.isEmpty { error(id, "\(id): a source não recebe needs", "\(id): a source takes no needs") }
                 out += sourceIssues(id, src)
+                if let triage = src.triage { out += triageIssues(id, triage, doc, laneOf: laneOf) }
             case .task(let agent, _, _, _, let produces, let delegate):
                 if agent.isEmpty { warn(id, "\(id): sem agent", "\(id): no agent") }
                 if let produces, badPath(produces) {

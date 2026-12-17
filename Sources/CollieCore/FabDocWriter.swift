@@ -59,10 +59,10 @@ extension FabDoc {
         return .map(m, inline: true)
     }
 
-    private static func entries(_ ops: FabSourceOps) -> [(String, Node)] {
+    private static func entries(_ ops: FabSourceOps, claim: FabLabelEdit? = nil) -> [(String, Node)] {
         var m: [(String, Node)] = []
         if let v = ops.list { m.append(("list", .text(v))) }
-        if let v = ops.claim { m.append(("claim", .text(v))) }
+        if let claim { m.append(("claim", node(claim))) } else if let v = ops.claim { m.append(("claim", .text(v))) }
         if let v = ops.report { m.append(("report", .text(v))) }
         if let v = ops.close { m.append(("close", .text(v))) }
         return m
@@ -74,7 +74,7 @@ extension FabDoc {
         if let v = src.repo { m.append(("repo", .text(v))) }
         if let v = src.folder { m.append(("folder", .text(v))) }
         if let v = src.command { m.append(("command", .text(v))) }
-        m += entries(src.commands)
+        m += entries(src.commands, claim: src.claimLabels)
         if let v = src.discover { m.append(("discover", .text(v))) }
         if !src.tools.isEmpty { m.append(("tools", .map(entries(src.tools), inline: true))) }
         m.append(("query", .text(src.query)))
@@ -86,6 +86,15 @@ extension FabDoc {
         return .map(m, inline: true)
     }
 
+    private static func node(_ e: FabLabelEdit) -> Node {
+        .map([("add", .list(e.add.map(Node.text))), ("remove", .list(e.remove.map(Node.text)))], inline: true)
+    }
+
+    private static func node(_ t: FabTriage) -> Node {
+        let may: Node = .map([("labels", .list(t.may.labels.map(Node.text))), ("lanes", .list(t.may.lanes.map(Node.word)))], inline: true)
+        return .map([("agent", .text(t.agent)), ("spec", .text(t.spec)), ("may", may)], inline: true)
+    }
+
     private static func node(_ s: FabStep) -> Node {
         var m: [(String, Node)] = []
         if !s.needs.isEmpty { m.append(("needs", .list(s.needs.map(Node.word)))) }
@@ -93,6 +102,7 @@ extension FabDoc {
         switch s.kind {
         case .source(let spec):
             m.append(("source", node(spec)))
+            if let triage = spec.triage { m.append(("triage", node(triage))) }
         case .task(let agent, let spec, let scope, let check, let produces, let delegate):
             m.append(("agent", .text(agent)))
             m.append(("spec", .text(spec)))

@@ -223,6 +223,12 @@ struct FabEditorView: View {
         case .persona: tr("Revisor", "Reviewer")
         case .rounds: tr("Rodadas", "Rounds")
         case .until: tr("Até", "Until")
+        case .claimAdd: tr("Ao pegar: pôr rótulos (vírgula)", "On claim: add labels (comma)")
+        case .claimRemove: tr("Ao pegar: tirar rótulos (vírgula)", "On claim: remove labels (comma)")
+        case .triageAgent: tr("Triagem: agente", "Triage: agent")
+        case .triageSpec: tr("Triagem: instrução (spec)", "Triage: instruction (spec)")
+        case .mayLabels: tr("Triagem pode usar rótulos (vírgula)", "Triage may use labels (comma)")
+        case .mayLanes: tr("Triagem pode mandar para etapas (vírgula)", "Triage may route to lanes (comma)")
         }
     }
 

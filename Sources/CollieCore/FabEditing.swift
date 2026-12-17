@@ -215,7 +215,7 @@ extension FabDoc {
         guard !lanes.contains(where: { $0.id == new }) else { throw .duplicate(new) }
         var d = self
         d.lanes[i].id = new
-        return d
+        return d.mappingMay { $0 == old ? new : $0 }
     }
 
     public func addLane(_ id: String, herd: String = "", wip: Int = 1) throws(FabEditError) -> FabDoc {
@@ -235,6 +235,17 @@ extension FabDoc {
             d = try d.removeStep(sid)
         }
         d.lanes.removeAll { $0.id == id }
+        return d.mappingMay { $0 == id ? nil : $0 }
+    }
+
+    private func mappingMay(_ change: (String) -> String?) -> FabDoc {
+        var d = self
+        for i in d.steps.indices {
+            guard case .source(var src) = d.steps[i].kind, var triage = src.triage else { continue }
+            triage.may.lanes = triage.may.lanes.compactMap(change)
+            src.triage = triage
+            d.steps[i].kind = .source(src)
+        }
         return d
     }
 

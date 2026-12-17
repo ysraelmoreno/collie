@@ -8,7 +8,7 @@ enum FabYAML: YAMLReading {
 
     private static let commonKeys: Set<String> = ["needs", "on"]
     private static let allowed: [String: Set<String>] = [
-        "source": ["source"],
+        "source": ["source", "triage"],
         "task": ["agent", "spec", "scope", "check", "produces", "delegate"],
         "expand": ["expand", "delegate"],
         "decide": ["check", "criterion", "judge"],
@@ -182,7 +182,7 @@ enum FabYAML: YAMLReading {
         }
         let kind: FabStepKind
         switch type {
-        case "source": kind = try source(f["source"]!)
+        case "source": kind = try source(f["source"]!, triage: f["triage"])
         case "task":
             kind = .task(agent: try field(f, "agent") ?? "", spec: try field(f, "spec") ?? "",
                          scope: try list(f, "scope"), check: try field(f, "check"),
@@ -222,7 +222,7 @@ enum FabYAML: YAMLReading {
         return d
     }
 
-    private static func source(_ node: Node) throws(ProtocolError) -> FabStepKind {
+    private static func source(_ node: Node, triage: Node?) throws(ProtocolError) -> FabStepKind {
         var spec = FabSourceSpec(provider: "")
         for (key, at, value) in try pairs(node) {
             switch key {
@@ -235,7 +235,8 @@ enum FabYAML: YAMLReading {
             case "folder": spec.folder = try optionalText(value)
             case "command": spec.command = try optionalText(value)
             case "list": spec.commands.list = try optionalText(value)
-            case "claim": spec.commands.claim = try optionalText(value)
+            case "claim":
+                if value.mapping != nil { spec.claimLabels = try labelEdit(value) } else { spec.commands.claim = try optionalText(value) }
             case "report": spec.commands.report = try optionalText(value)
             case "close": spec.commands.close = try optionalText(value)
             case "tools": spec.tools = try ops(value)
@@ -250,7 +251,41 @@ enum FabYAML: YAMLReading {
             default: throw unknown(key, at)
             }
         }
+        if let triage, !absent(triage) { spec.triage = try self.triage(triage) }
         return .source(spec)
+    }
+
+    private static func labelEdit(_ node: Node) throws(ProtocolError) -> FabLabelEdit {
+        var e = FabLabelEdit()
+        for (key, at, value) in try pairs(node) {
+            switch key {
+            case "add": e.add = try strings(value)
+            case "remove": e.remove = try strings(value)
+            default: throw unknown(key, at)
+            }
+        }
+        return e
+    }
+
+    private static func triage(_ node: Node) throws(ProtocolError) -> FabTriage {
+        var t = FabTriage()
+        for (key, at, value) in try pairs(node) {
+            switch key {
+            case "agent": t.agent = try optionalText(value) ?? ""
+            case "spec": t.spec = try optionalText(value) ?? ""
+            case "may":
+                if absent(value) { continue }
+                for (k, a, v) in try pairs(value) {
+                    switch k {
+                    case "labels": t.may.labels = try strings(v)
+                    case "lanes": t.may.lanes = try strings(v)
+                    default: throw unknown(k, a)
+                    }
+                }
+            default: throw unknown(key, at)
+            }
+        }
+        return t
     }
 
     private static func ops(_ node: Node) throws(ProtocolError) -> FabSourceOps {

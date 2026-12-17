@@ -8,6 +8,7 @@ public enum FabField: String, CaseIterable, Sendable {
     case from, max
     case criterion, judge
     case persona, rounds, until
+    case claimAdd, claimRemove, triageAgent, triageSpec, mayLabels, mayLanes
 }
 
 extension FabStepKind {
@@ -29,6 +30,12 @@ extension FabStepKind {
         case (.source(let src), .discover): return src.discover ?? ""
         case (.source(let src), .query): return src.query
         case (.source(let src), .authors): return src.authors.joined(separator: ", ")
+        case (.source(let src), .claimAdd): return (src.claimLabels?.add ?? []).joined(separator: ", ")
+        case (.source(let src), .claimRemove): return (src.claimLabels?.remove ?? []).joined(separator: ", ")
+        case (.source(let src), .triageAgent): return src.triage?.agent ?? ""
+        case (.source(let src), .triageSpec): return src.triage?.spec ?? ""
+        case (.source(let src), .mayLabels): return (src.triage?.may.labels ?? []).joined(separator: ", ")
+        case (.source(let src), .mayLanes): return (src.triage?.may.lanes ?? []).joined(separator: ", ")
         case (.task(let a, _, _, _, _, _), .agent): return a
         case (.task(_, let s, _, _, _, _), .spec): return s
         case (.task(_, _, let s, _, _, _), .scope): return s.joined(separator: ", ")
@@ -59,6 +66,19 @@ extension FabStepKind {
             case .discover: src.discover = opt
             case .query: src.query = t
             case .authors: src.authors = list
+            case .claimAdd, .claimRemove:
+                var claim = src.claimLabels ?? FabLabelEdit()
+                if f == .claimAdd { claim.add = list } else { claim.remove = list }
+                src.claimLabels = claim.isEmpty ? nil : claim
+            case .triageAgent, .triageSpec, .mayLabels, .mayLanes:
+                var triage = src.triage ?? FabTriage()
+                switch f {
+                case .triageAgent: triage.agent = t
+                case .triageSpec: triage.spec = t
+                case .mayLabels: triage.may.labels = list
+                default: triage.may.lanes = list
+                }
+                src.triage = triage == FabTriage() ? nil : triage
             default: return self
             }
             return .source(src)
@@ -209,7 +229,7 @@ extension FabLandMode {
 
     public static func fields(of step: FabStep) -> [FabField] {
         switch step.kind {
-        case .source: [.provider, .server, .discover, .query, .authors]
+        case .source: [.provider, .server, .discover, .query, .authors, .claimAdd, .claimRemove, .triageAgent, .triageSpec, .mayLabels, .mayLanes]
         case .task: [.agent, .spec, .scope, .check, .produces]
         case .expand: [.from, .agent, .max]
         case .decide: [.check, .criterion, .judge]

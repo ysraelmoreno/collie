@@ -42,6 +42,7 @@ struct GitHubSource: FabSource {
 
     let repo: String?
     let labels: Labels
+    let claimLabels: FabLabelEdit
     let cwd: URL
     let gh: URL?
     let timeout: Duration
@@ -49,10 +50,10 @@ struct GitHubSource: FabSource {
     let limit: Int
     let searchPath: [String]
 
-    init(repo: String? = nil, labels: Labels = Labels(), cwd: URL, gh: URL? = nil, timeout: Duration = .seconds(60),
-         env: [String: String] = ProcessInfo.processInfo.environment, limit: Int = 100,
+    init(repo: String? = nil, labels: Labels = Labels(), claim: FabLabelEdit = FabLabelEdit(), cwd: URL, gh: URL? = nil,
+         timeout: Duration = .seconds(60), env: [String: String] = ProcessInfo.processInfo.environment, limit: Int = 100,
          searchPath: [String] = FabProcess.extraPath) {
-        self.repo = repo; self.labels = labels; self.cwd = cwd; self.gh = gh; self.timeout = timeout; self.env = env; self.limit = limit
+        self.repo = repo; self.labels = labels; self.claimLabels = claim; self.cwd = cwd; self.gh = gh; self.timeout = timeout; self.env = env; self.limit = limit
         self.searchPath = searchPath
     }
 
@@ -67,7 +68,7 @@ struct GitHubSource: FabSource {
         var args = ["issue", "list", "--state", "open", "--limit", String(limit), "--json", Self.listFields]
         if !query.isEmpty { args.append("--search=\(query)") }
         args += try repoArgs()
-        let taken = Set(labels.all)
+        let taken = Set(labels.all).union(claimLabels.add)
         return try decode([Issue].self, from: try await run(args)).compactMap { (issue: Issue) -> FabItem? in
             guard issue.labels.allSatisfy({ !taken.contains($0.name) }) else { return nil }
             return issue.item
@@ -75,7 +76,22 @@ struct GitHubSource: FabSource {
     }
 
     func claim(_ item: FabItem) async throws {
+        try await relabel(item, add: claimLabels.add, remove: claimLabels.remove)
         try await apply(item, .started)
+    }
+
+    func relabel(_ item: FabItem, add: [String], remove: [String]) async throws {
+        let add = Self.names(add), remove = Self.names(remove).filter { !add.contains($0) }
+        guard !add.isEmpty || !remove.isEmpty else { return }
+        var args = ["issue", "edit", try number(item)]
+        for name in add { args.append("--add-label=" + name) }
+        for name in remove { args.append("--remove-label=" + name) }
+        _ = try await run(args + (try repoArgs()))
+    }
+
+    static func names(_ list: [String]) -> [String] {
+        var seen = Set<String>()
+        return list.filter { FabValidator.isLabel($0) && seen.insert($0).inserted }
     }
 
     func report(_ item: FabItem, _ event: FabStatusEvent) async throws {

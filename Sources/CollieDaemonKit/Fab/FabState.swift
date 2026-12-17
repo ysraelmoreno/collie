@@ -1,11 +1,11 @@
 import Foundation
 
-struct FlowEvent: Codable, Sendable, Equatable {
+struct FabEvent: Codable, Sendable, Equatable {
     var at: Date
     var text: String
 }
 
-struct FlowItemState: Codable, Sendable, Equatable {
+struct FabItemState: Codable, Sendable, Equatable {
     enum Phase: String, Codable, Sendable { case waiting, running, passed, failed, blocked, human, done }
     var id: String
     var flow: String
@@ -16,23 +16,23 @@ struct FlowItemState: Codable, Sendable, Equatable {
     var bayId: UUID?
     var workId: UUID?
     var note: String?
-    var events: [FlowEvent]
+    var events: [FabEvent]
 }
 
-struct FlowRunState: Codable, Sendable, Equatable {
+struct FabRunState: Codable, Sendable, Equatable {
     enum Status: String, Codable, Sendable { case off, awaitingAllow, running, paused }
     var flow: String
     var cwd: String
     var status: Status
-    var items: [FlowItemState]
+    var items: [FabItemState]
     var daily: [String: Int]
 }
 
-actor FlowState {
+actor FabState {
     static let maxEvents = 500
     let dir: URL
     private let now: @Sendable () -> Date
-    private var runs: [String: FlowRunState] = [:]
+    private var runs: [String: FabRunState] = [:]
     private var versions: [String: Int] = [:]
     private var waiters: [String: [UUID: CheckedContinuation<Void, Never>]] = [:]
 
@@ -51,7 +51,7 @@ actor FlowState {
 
     func load() {
         guard let data = try? Data(contentsOf: file) else { runs = [:]; return }
-        if let decoded = try? Self.decoder.decode([String: FlowRunState].self, from: data) { runs = decoded; return }
+        if let decoded = try? Self.decoder.decode([String: FabRunState].self, from: data) { runs = decoded; return }
         let stamp = Int(now().timeIntervalSince1970)
         let backup = dir.appendingPathComponent("state.json.corrupt-\(stamp)")
         try? FileManager.default.removeItem(at: backup)
@@ -59,12 +59,12 @@ actor FlowState {
         runs = [:]
     }
 
-    func get(_ flow: String) -> FlowRunState? { runs[flow] }
-    func all() -> [FlowRunState] { runs.values.sorted { $0.flow < $1.flow } }
+    func get(_ flow: String) -> FabRunState? { runs[flow] }
+    func all() -> [FabRunState] { runs.values.sorted { $0.flow < $1.flow } }
     func version(_ flow: String) -> Int { versions[flow] ?? 0 }
 
-    func update(_ flow: String, _ change: (inout FlowRunState) -> Void) {
-        var run = runs[flow] ?? FlowRunState(flow: flow, cwd: "", status: .off, items: [], daily: [:])
+    func update(_ flow: String, _ change: (inout FabRunState) -> Void) {
+        var run = runs[flow] ?? FabRunState(flow: flow, cwd: "", status: .off, items: [], daily: [:])
         change(&run)
         run.flow = flow
         for i in run.items.indices where run.items[i].events.count > Self.maxEvents {
@@ -90,7 +90,7 @@ actor FlowState {
             if wasRunning { run.status = .awaitingAllow }
             for i in run.items.indices where run.items[i].phase == .running {
                 run.items[i].phase = .waiting
-                run.items[i].events.append(FlowEvent(at: now(), text: "restart"))
+                run.items[i].events.append(FabEvent(at: now(), text: "restart"))
             }
             runs[flow] = run
             versions[flow, default: 0] += 1

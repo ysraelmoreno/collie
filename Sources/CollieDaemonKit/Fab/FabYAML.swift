@@ -3,7 +3,7 @@ import Yams
 import CollieCore
 import CollieProtocol
 
-enum FlowYAML: YAMLReading {
+enum FabYAML: YAMLReading {
     static var noun: (pt: String, en: String) { ("fluxo", "flow") }
 
     private static let commonKeys: Set<String> = ["needs", "on"]
@@ -18,10 +18,10 @@ enum FlowYAML: YAMLReading {
     ]
     private static let known: Set<String> = commonKeys.union(allowed.values.reduce(into: Set<String>()) { $0.formUnion($1) })
 
-    static func parse(_ text: String) throws(ProtocolError) -> FlowDoc {
-        guard text.utf8.count <= FlowFormat.maxBytes else {
-            throw ProtocolError(code: .invalidArgs, message: tr("fluxo: arquivo grande demais (máximo \(FlowFormat.maxBytes / 1024) KiB)",
-                                                                "flow: file too large (max \(FlowFormat.maxBytes / 1024) KiB)"))
+    static func parse(_ text: String) throws(ProtocolError) -> FabDoc {
+        guard text.utf8.count <= FabFormat.maxBytes else {
+            throw ProtocolError(code: .invalidArgs, message: tr("fluxo: arquivo grande demais (máximo \(FabFormat.maxBytes / 1024) KiB)",
+                                                                "flow: file too large (max \(FabFormat.maxBytes / 1024) KiB)"))
         }
         var s = text.replacingOccurrences(of: "\r\n", with: "\n")
         if s.unicodeScalars.first == "\u{FEFF}" { s.unicodeScalars.removeFirst() }
@@ -32,8 +32,8 @@ enum FlowYAML: YAMLReading {
         return try document(root)
     }
 
-    private static func document(_ root: Node) throws(ProtocolError) -> FlowDoc {
-        var doc = FlowDoc(name: ""), named = false
+    private static func document(_ root: Node) throws(ProtocolError) -> FabDoc {
+        var doc = FabDoc(name: ""), named = false
         for (key, at, value) in try pairs(root) {
             switch key {
             case "name": if !absent(value) { doc.name = try text(value); named = true }
@@ -44,8 +44,8 @@ enum FlowYAML: YAMLReading {
             case "lanes": for l in try pairs(value) { doc.lanes.append(try lane(l.key, l.value)) }
             case "steps":
                 let entries = try pairs(value)
-                guard entries.count <= FlowFormat.maxSteps else {
-                    throw bad(value, tr("passos demais (máximo \(FlowFormat.maxSteps))", "too many steps (max \(FlowFormat.maxSteps))"))
+                guard entries.count <= FabFormat.maxSteps else {
+                    throw bad(value, tr("passos demais (máximo \(FabFormat.maxSteps))", "too many steps (max \(FabFormat.maxSteps))"))
                 }
                 for st in entries { doc.steps.append(try step(st.key, st.at, st.value)) }
             default: throw unknown(key, at)
@@ -68,7 +68,7 @@ enum FlowYAML: YAMLReading {
         return v
     }
 
-    private static func limit(_ n: Node, star: Bool = false) throws(ProtocolError) -> FlowLimit {
+    private static func limit(_ n: Node, star: Bool = false) throws(ProtocolError) -> FabLimit {
         if absent(n) { return .unlimited }
         if let s = n.scalar {
             if s.string == "unlimited" { return .unlimited }
@@ -107,20 +107,20 @@ enum FlowYAML: YAMLReading {
         return try strings(n)
     }
 
-    private static func delegateField(_ f: [String: Node]) throws(ProtocolError) -> FlowDelegate? {
+    private static func delegateField(_ f: [String: Node]) throws(ProtocolError) -> FabDelegate? {
         guard let n = f["delegate"] else { return nil }
         return try delegate(n)
     }
 
-    private static func budget(_ node: Node) throws(ProtocolError) -> FlowBudget {
-        if absent(node) { return FlowBudget() }
+    private static func budget(_ node: Node) throws(ProtocolError) -> FabBudget {
+        if absent(node) { return FabBudget() }
         if let s = node.scalar {
             guard s.string == "unlimited" else {
                 throw bad(node, tr("esperava unlimited ou {attempts, tokens, minutes, daily}", "expected unlimited or {attempts, tokens, minutes, daily}"))
             }
-            return FlowBudget()
+            return FabBudget()
         }
-        var b = FlowBudget()
+        var b = FabBudget()
         for (key, at, value) in try pairs(node) {
             switch key {
             case "attempts": b.attempts = try optionalCount(value)
@@ -133,8 +133,8 @@ enum FlowYAML: YAMLReading {
         return b
     }
 
-    private static func lane(_ id: String, _ node: Node) throws(ProtocolError) -> FlowLane {
-        var l = FlowLane(id: id)
+    private static func lane(_ id: String, _ node: Node) throws(ProtocolError) -> FabLane {
+        var l = FabLane(id: id)
         for (key, at, value) in try pairs(node) {
             switch key {
             case "herd": l.herd = try text(value)
@@ -155,7 +155,7 @@ enum FlowYAML: YAMLReading {
         return l
     }
 
-    private static func step(_ id: String, _ at: Node, _ node: Node) throws(ProtocolError) -> FlowStep {
+    private static func step(_ id: String, _ at: Node, _ node: Node) throws(ProtocolError) -> FabStep {
         var f: [String: Node] = [:]
         for (key, keyNode, value) in try pairs(node) {
             guard known.contains(key) else { throw unknown(key, keyNode) }
@@ -179,7 +179,7 @@ enum FlowYAML: YAMLReading {
         for (key, keyNode, _) in try pairs(node) where !ok.contains(key) {
             throw bad(keyNode, tr("'\(key.prefix(40))' não vale em passo do tipo \(type)", "'\(key.prefix(40))' does not apply to a \(type) step"))
         }
-        let kind: FlowStepKind
+        let kind: FabStepKind
         switch type {
         case "source": kind = try source(f["source"]!)
         case "task":
@@ -195,14 +195,14 @@ enum FlowYAML: YAMLReading {
             kind = .human
         default: kind = .land
         }
-        var fail: FlowFail?
+        var fail: FabFail?
         if let on = f["on"] { fail = try onClause(on) }
-        return FlowStep(id: id, needs: try list(f, "needs"), kind: kind, onFail: fail, line: at.mark?.line ?? 0)
+        return FabStep(id: id, needs: try list(f, "needs"), kind: kind, onFail: fail, line: at.mark?.line ?? 0)
     }
 
-    private static func delegate(_ node: Node) throws(ProtocolError) -> FlowDelegate? {
+    private static func delegate(_ node: Node) throws(ProtocolError) -> FabDelegate? {
         if absent(node) { return nil }
-        var d = FlowDelegate()
+        var d = FabDelegate()
         for (key, at, value) in try pairs(node) {
             switch key {
             case "workers": d.workers = try limit(value, star: true)
@@ -213,7 +213,7 @@ enum FlowYAML: YAMLReading {
         return d
     }
 
-    private static func source(_ node: Node) throws(ProtocolError) -> FlowStepKind {
+    private static func source(_ node: Node) throws(ProtocolError) -> FabStepKind {
         var provider = "", server: String?, discover: String?, query = "", authors: [String] = [], unverified = false
         for (key, at, value) in try pairs(node) {
             switch key {
@@ -235,8 +235,8 @@ enum FlowYAML: YAMLReading {
         return .source(provider: provider, server: server, discover: discover, query: query, authors: authors, unverified: unverified)
     }
 
-    private static func expand(_ node: Node, delegate: FlowDelegate?) throws(ProtocolError) -> FlowStepKind {
-        var from = "", agent = "", max = FlowLimit.unlimited
+    private static func expand(_ node: Node, delegate: FabDelegate?) throws(ProtocolError) -> FabStepKind {
+        var from = "", agent = "", max = FabLimit.unlimited
         for (key, at, value) in try pairs(node) {
             switch key {
             case "from": from = try text(value)
@@ -248,7 +248,7 @@ enum FlowYAML: YAMLReading {
         return .expand(from: from, agent: agent, max: max, delegate: delegate)
     }
 
-    private static func review(_ node: Node) throws(ProtocolError) -> FlowStepKind {
+    private static func review(_ node: Node) throws(ProtocolError) -> FabStepKind {
         var persona = "", rounds = 3, until = "no-major"
         for (key, at, value) in try pairs(node) {
             switch key {
@@ -261,8 +261,8 @@ enum FlowYAML: YAMLReading {
         return .review(persona: persona, rounds: rounds, until: until)
     }
 
-    private static func onClause(_ node: Node) throws(ProtocolError) -> FlowFail? {
-        var result: FlowFail?
+    private static func onClause(_ node: Node) throws(ProtocolError) -> FabFail? {
+        var result: FabFail?
         for (key, at, value) in try pairs(node) {
             guard key == "fail" else { throw unknown(key, at) }
             if let s = value.scalar {
@@ -271,14 +271,14 @@ enum FlowYAML: YAMLReading {
                 }
                 continue
             }
-            var fail = FlowFail(goto: "")
+            var fail = FabFail(goto: "")
             var hasGoto = false
             for (k, a, v) in try pairs(value) {
                 switch k {
                 case "goto": fail.goto = try text(v); hasGoto = true
                 case "max": fail.max = try limit(v)
                 case "then":
-                    guard let then = FlowThen(rawValue: try text(v)) else { throw bad(v, tr("then: human, defer ou stop", "then: human, defer or stop")) }
+                    guard let then = FabThen(rawValue: try text(v)) else { throw bad(v, tr("then: human, defer ou stop", "then: human, defer or stop")) }
                     fail.then = then
                 case "reset": fail.reset = try bool(v)
                 default: throw unknown(k, a)

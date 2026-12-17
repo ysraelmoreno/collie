@@ -4,7 +4,7 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
-let flowExampleYAML = """
+let fabExampleYAML = """
 name: Feature com revisão
 mode: continuous
 budget: { attempts: 4, tokens: 3M, minutes: 180, daily: 40M }
@@ -42,28 +42,28 @@ steps:
 """
 
 private func failure(_ text: String) -> String? {
-    do { _ = try FlowYAML.parse(text); return nil } catch { return error.message }
+    do { _ = try FabYAML.parse(text); return nil } catch { return error.message }
 }
 
-@Suite struct FlowYAMLTests {
+@Suite struct FabYAMLTests {
     @Test func lePassosDeTodosOsTipos() throws {
-        let doc = try FlowYAML.parse(flowExampleYAML)
+        let doc = try FabYAML.parse(fabExampleYAML)
         #expect(doc.name == "Feature com revisão")
         #expect(doc.steps.map(\.id) == ["intake", "plan", "build", "decide", "review", "ship"])
         #expect(doc.lanes.map(\.id) == ["intake", "dev", "qa"])
         #expect(doc.isContinuous)
-        #expect(doc.budget == FlowBudget(attempts: 4, tokens: "3M", minutes: 180, daily: "40M"))
-        #expect(doc.lanes[1] == FlowLane(id: "dev", herd: "backend-team", wip: 3, steps: ["plan", "build", "decide"],
+        #expect(doc.budget == FabBudget(attempts: 4, tokens: "3M", minutes: 180, daily: "40M"))
+        #expect(doc.lanes[1] == FabLane(id: "dev", herd: "backend-team", wip: 3, steps: ["plan", "build", "decide"],
                                          enter: "in-progress", done: "in-review", fail: "rework"))
         #expect(doc.steps[0].kind == .source(provider: "github", server: nil, discover: nil, query: "label:ready-for-dev",
                                              authors: ["maintainer-a", "maintainer-b"], unverified: false))
         #expect(doc.steps[1].kind == .task(agent: "shepherd", spec: "docs/plan-prompt.md", scope: [], check: nil,
-                                           produces: "plan.json", delegate: FlowDelegate(workers: .count(3), agents: ["sonnet"])))
+                                           produces: "plan.json", delegate: FabDelegate(workers: .count(3), agents: ["sonnet"])))
         #expect(doc.steps[2].kind == .expand(from: "plan.json", agent: "backend", max: .count(6),
-                                             delegate: FlowDelegate(workers: .count(2), agents: ["sonnet", "haiku"])))
+                                             delegate: FabDelegate(workers: .count(2), agents: ["sonnet", "haiku"])))
         #expect(doc.steps[3].kind == .decide(check: "scripts/ci/check-architecture.sh",
                                              criterion: "The diff does not touch authentication and every new function has a test", judge: nil))
-        #expect(doc.steps[3].onFail == FlowFail(goto: "plan", max: .count(3), then: .human, reset: false))
+        #expect(doc.steps[3].onFail == FabFail(goto: "plan", max: .count(3), then: .human, reset: false))
         #expect(doc.steps[4].kind == .review(persona: "security", rounds: 3, until: "no-major"))
         #expect(doc.steps[4].onFail?.goto == "build")
         #expect(doc.steps[5].kind == .land)
@@ -72,7 +72,7 @@ private func failure(_ text: String) -> String? {
     }
 
     @Test func maxUnlimitedEAusenteSaoSemLimite() throws {
-        let doc = try FlowYAML.parse("""
+        let doc = try FabYAML.parse("""
         name: x
         steps:
           a: { agent: z, spec: s }
@@ -89,12 +89,12 @@ private func failure(_ text: String) -> String? {
             expand: { from: p.json, agent: z, max: unlimited }
         """)
         #expect(doc.steps[1].kind == .expand(from: "p.json", agent: "z", max: .unlimited, delegate: nil))
-        #expect(doc.steps[2].onFail == FlowFail(goto: "a", max: .unlimited, then: .human, reset: false))
+        #expect(doc.steps[2].onFail == FabFail(goto: "a", max: .unlimited, then: .human, reset: false))
         #expect(doc.steps[3].kind == .expand(from: "p.json", agent: "z", max: .unlimited, delegate: nil))
     }
 
     @Test func workersAsteriscoViraUnlimited() throws {
-        let doc = try FlowYAML.parse("""
+        let doc = try FabYAML.parse("""
         name: x
         steps:
           a: { agent: z, spec: s, delegate: { workers: "*" } }
@@ -103,9 +103,9 @@ private func failure(_ text: String) -> String? {
         """)
         guard case .task(_, _, _, _, _, let d0) = doc.steps[0].kind, case .task(_, _, _, _, _, let d1) = doc.steps[1].kind,
               case .task(_, _, _, _, _, let d2) = doc.steps[2].kind else { Issue.record("tipo"); return }
-        #expect(d0 == FlowDelegate(workers: .unlimited, agents: []))
-        #expect(d1 == FlowDelegate(workers: .unlimited, agents: ["x"]))
-        #expect(d2 == FlowDelegate(workers: .unlimited, agents: ["x"]))
+        #expect(d0 == FabDelegate(workers: .unlimited, agents: []))
+        #expect(d1 == FabDelegate(workers: .unlimited, agents: ["x"]))
+        #expect(d2 == FabDelegate(workers: .unlimited, agents: ["x"]))
     }
 
     @Test func chaveDesconhecida() {
@@ -174,21 +174,21 @@ private func failure(_ text: String) -> String? {
     }
 
     @Test func arquivoGrandeDemais() {
-        let big = "name: x\n# " + String(repeating: "a", count: FlowFormat.maxBytes)
+        let big = "name: x\n# " + String(repeating: "a", count: FabFormat.maxBytes)
         #expect(failure(big) != nil)
     }
 
     @Test func passosDemais() {
-        let steps = (0...FlowFormat.maxSteps).map { "  s\($0): { agent: z, spec: s }" }.joined(separator: "\n")
+        let steps = (0...FabFormat.maxSteps).map { "  s\($0): { agent: z, spec: s }" }.joined(separator: "\n")
         #expect(failure("name: x\nsteps:\n" + steps) != nil)
-        let ok = (0..<FlowFormat.maxSteps).map { "  s\($0): { agent: z, spec: s }" }.joined(separator: "\n")
+        let ok = (0..<FabFormat.maxSteps).map { "  s\($0): { agent: z, spec: s }" }.joined(separator: "\n")
         #expect(failure("name: x\nsteps:\n" + ok) == nil)
     }
 
     @Test func crlfEBomLeemIgual() throws {
-        let plain = try FlowYAML.parse(flowExampleYAML)
-        let crlf = "\u{FEFF}" + flowExampleYAML.replacingOccurrences(of: "\n", with: "\r\n")
-        #expect(try FlowYAML.parse(crlf) == plain)
+        let plain = try FabYAML.parse(fabExampleYAML)
+        let crlf = "\u{FEFF}" + fabExampleYAML.replacingOccurrences(of: "\n", with: "\r\n")
+        #expect(try FabYAML.parse(crlf) == plain)
     }
 
     @Test func tabNaIndentacao() {
@@ -213,14 +213,14 @@ private func failure(_ text: String) -> String? {
             on:
               fail: { goto: a, max: 2, then: stop }
         """
-        let doc = try FlowYAML.parse(json)
-        let other = try FlowYAML.parse(yaml)
+        let doc = try FabYAML.parse(json)
+        let other = try FabYAML.parse(yaml)
         #expect(doc == other)
-        #expect(doc.steps[1].onFail == FlowFail(goto: "a", max: .count(2), then: .stop, reset: false))
+        #expect(doc.steps[1].onFail == FabFail(goto: "a", max: .count(2), then: .stop, reset: false))
     }
 
     @Test func failHumanSemObjeto() throws {
-        let doc = try FlowYAML.parse("""
+        let doc = try FabYAML.parse("""
         name: x
         steps:
           a: { agent: z, spec: s }

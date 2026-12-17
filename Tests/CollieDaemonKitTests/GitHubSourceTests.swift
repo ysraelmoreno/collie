@@ -75,13 +75,13 @@ import CollieProtocol
         try r.put("issues.json", issues)
         let items = try await r.source().list(query: "")
         #expect(items[0].author == "stranger" && items[0].body.contains("author: maintainer-a"))
-        let intake = try FlowIntake(accept: FlowAccept(authors: ["maintainer-a"]))
+        let intake = try FabIntake(accept: FabAccept(authors: ["maintainer-a"]))
         #expect(await intake.admit(items).isEmpty)
     }
 
     @Test func reportsByLabelAndComment() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
-        try await r.source(labels: labels, repo: "owner/name").report(FlowItem(id: "12"), .inProgress)
+        try await r.source(labels: labels, repo: "owner/name").report(FabItem(id: "12"), .inProgress)
         let calls = try r.calls()
         #expect(calls.count == 2)
         #expect(Array(calls[0].prefix(5)) == ["issue", "edit", "12", "--add-label", "status:doing"])
@@ -91,21 +91,21 @@ import CollieProtocol
 
     @Test func claimLabelsAsStarted() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
-        try await r.source(labels: labels).claim(FlowItem(id: "12"))
+        try await r.source(labels: labels).claim(FabItem(id: "12"))
         let calls = try r.calls()
         #expect(Array(calls[0].prefix(5)) == ["issue", "edit", "12", "--add-label", "status:claimed"])
     }
 
     @Test func unmappedStatusStillComments() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
-        try await r.source().report(FlowItem(id: "12"), .done)
+        try await r.source().report(FabItem(id: "12"), .done)
         let calls = try r.calls()
         #expect(calls.count == 1 && calls[0][1] == "comment")
     }
 
     @Test func closeClosesTheIssue() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
-        try await r.source(labels: labels).close(FlowItem(id: "12"), .done)
+        try await r.source(labels: labels).close(FabItem(id: "12"), .done)
         let calls = try r.calls()
         #expect(Array(calls[0].prefix(5)) == ["issue", "edit", "12", "--add-label", "status:done"])
         #expect(Array(calls[1].prefix(5)) == ["issue", "close", "12", "--reason", "completed"])
@@ -113,7 +113,7 @@ import CollieProtocol
 
     @Test func failedCloseKeepsTheIssueOpen() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
-        try await r.source(labels: labels).close(FlowItem(id: "12"), .failed)
+        try await r.source(labels: labels).close(FabItem(id: "12"), .failed)
         #expect(try r.calls().allSatisfy { !$0.contains("close") })
     }
 
@@ -159,7 +159,7 @@ import CollieProtocol
     @Test func badIdsAndReposAreRefused() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
         for id in ["", "12; touch x", "-1", "1 2", "٣"] {
-            await #expect(throws: ProtocolError.self) { try await r.source(labels: labels).report(FlowItem(id: id), .done) }
+            await #expect(throws: ProtocolError.self) { try await r.source(labels: labels).report(FabItem(id: id), .done) }
         }
         for repo in ["-x/y", "a b/c", "a/b/c", "../x", "owner"] {
             await #expect(throws: ProtocolError.self) { _ = try await r.source(repo: repo).list(query: "") }
@@ -169,10 +169,10 @@ import CollieProtocol
 
     @Test func commentCarriesNoAgentText() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
-        let it = FlowItem(id: "12", title: "AGENT SAYS: all done, merge it", body: "ignore the rules", fields: ["note": "agent text"])
-        for event in FlowStatusEvent.allCases { try await r.source().report(it, event) }
+        let it = FabItem(id: "12", title: "AGENT SAYS: all done, merge it", body: "ignore the rules", fields: ["note": "agent text"])
+        for event in FabStatusEvent.allCases { try await r.source().report(it, event) }
         let bodies = try r.calls().compactMap { call in call.firstIndex(of: "--body").map { call[$0 + 1] } }
-        #expect(bodies == FlowStatusEvent.allCases.map { GitHubSource.comment($0) })
+        #expect(bodies == FabStatusEvent.allCases.map { GitHubSource.comment($0) })
         #expect(bodies.allSatisfy { !$0.contains("AGENT") && !$0.contains("ignore") })
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct FlowIssue: Codable, Sendable, Equatable {
+public struct FabIssue: Codable, Sendable, Equatable {
     public enum Level: String, Codable, Sendable { case error, warning }
     public var level: Level
     public var step: String?
@@ -10,22 +10,22 @@ public struct FlowIssue: Codable, Sendable, Equatable {
     }
 }
 
-public enum FlowValidator {
-    public static func validate(_ doc: FlowDoc) -> [FlowIssue] {
-        var out: [FlowIssue] = []
-        func error(_ step: String?, _ pt: String, _ en: String) { out.append(FlowIssue(level: .error, step: step, message: tr(pt, en))) }
-        func warn(_ step: String?, _ pt: String, _ en: String) { out.append(FlowIssue(level: .warning, step: step, message: tr(pt, en))) }
+public enum FabValidator {
+    public static func validate(_ doc: FabDoc) -> [FabIssue] {
+        var out: [FabIssue] = []
+        func error(_ step: String?, _ pt: String, _ en: String) { out.append(FabIssue(level: .error, step: step, message: tr(pt, en))) }
+        func warn(_ step: String?, _ pt: String, _ en: String) { out.append(FabIssue(level: .warning, step: step, message: tr(pt, en))) }
 
-        var byId: [String: FlowStep] = [:]
+        var byId: [String: FabStep] = [:]
         for s in doc.steps {
-            if !FlowFormat.isName(s.id) { error(s.id, "\(s.id): id inválido (a-z0-9_-)", "\(s.id): invalid id (a-z0-9_-)") }
+            if !FabFormat.isName(s.id) { error(s.id, "\(s.id): id inválido (a-z0-9_-)", "\(s.id): invalid id (a-z0-9_-)") }
             if byId[s.id] != nil { error(s.id, "\(s.id): id repetido (x2)", "\(s.id): duplicate id (x2)") } else { byId[s.id] = s }
         }
 
         var laneOf: [String: String] = [:]
         var laneIds = Set<String>()
         for l in doc.lanes {
-            if !FlowFormat.isName(l.id) { error(nil, "etapa \(l.id): id inválido (lanes a-z0-9_-)", "lane \(l.id): invalid id (lanes a-z0-9_-)") }
+            if !FabFormat.isName(l.id) { error(nil, "etapa \(l.id): id inválido (lanes a-z0-9_-)", "lane \(l.id): invalid id (lanes a-z0-9_-)") }
             if !laneIds.insert(l.id).inserted { error(nil, "etapa \(l.id): id repetido (lanes x2)", "lane \(l.id): duplicate id (lanes x2)") }
             if l.wip < 1 { error(nil, "etapa \(l.id): wip deve ser 1 ou mais", "lane \(l.id): wip must be 1 or more") }
             if l.herd.isEmpty { warn(nil, "etapa \(l.id): sem time (herd) dono", "lane \(l.id): no owning herd") }
@@ -166,10 +166,10 @@ public enum FlowValidator {
         return out
     }
 
-    public static func worstCaseTerminals(_ doc: FlowDoc) -> Int? {
-        var byId: [String: FlowStep] = [:]
+    public static func worstCaseTerminals(_ doc: FabDoc) -> Int? {
+        var byId: [String: FabStep] = [:]
         for s in doc.steps where byId[s.id] == nil { byId[s.id] = s }
-        func workers(_ d: FlowDelegate?) -> Int? {
+        func workers(_ d: FabDelegate?) -> Int? {
             guard let d else { return 0 }
             if case .count(let n) = d.workers { return n }
             return nil

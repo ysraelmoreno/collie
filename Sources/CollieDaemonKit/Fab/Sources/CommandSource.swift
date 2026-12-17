@@ -2,7 +2,7 @@ import Foundation
 import CollieCore
 import CollieProtocol
 
-enum FlowProcess {
+enum FabProcess {
     static let extraPath = ["/opt/homebrew/bin", "/usr/local/bin"]
 
     static func cleanEnv(_ user: [String: String]) -> [String: String] {
@@ -31,14 +31,14 @@ enum FlowProcess {
             throw ProtocolError(code: .invalidArgs, message: tr("comando inválido", "invalid command"))
         }
         return try await BoundedProcess.run(executable: executable, args: args, in: cwd,
-                                            env: cleanEnv(env).merging(add) { $1 }, timeout: timeout, cap: FlowLimits.output, stdin: stdin)
+                                            env: cleanEnv(env).merging(add) { $1 }, timeout: timeout, cap: FabLimits.output, stdin: stdin)
     }
 
     static func exec(_ executable: URL, _ args: [String], cwd: URL, stdin: Data?, timeout: Duration,
                      env: [String: String], add: [String: String] = [:]) async throws(ProtocolError) -> ProcessResult {
         let result = try await raw(executable, args, cwd: cwd, stdin: stdin, timeout: timeout, env: env, add: add)
         guard result.status == 0 else {
-            let why = FlowIntake.clean(result.stderr, max: 200)
+            let why = FabIntake.clean(result.stderr, max: 200)
             throw ProtocolError(code: .unavailable, message: tr("o comando saiu com \(result.status): \(why)", "the command exited with \(result.status): \(why)"))
         }
         guard !result.truncated else {
@@ -47,8 +47,8 @@ enum FlowProcess {
         return result
     }
 
-    static func items(from data: Data) throws(ProtocolError) -> [FlowItem] {
-        struct Lenient: Decodable { let item: FlowItem?; init(from d: Decoder) throws { item = try? FlowItem(from: d) } }
+    static func items(from data: Data) throws(ProtocolError) -> [FabItem] {
+        struct Lenient: Decodable { let item: FabItem?; init(from d: Decoder) throws { item = try? FabItem(from: d) } }
         struct Wrapped: Decodable { let items: [Lenient] }
         let decoder = JSONDecoder()
         if let list = try? decoder.decode([Lenient].self, from: data) { return list.compactMap(\.item) }
@@ -56,14 +56,14 @@ enum FlowProcess {
         throw ProtocolError(code: .unavailable, message: tr("a fonte devolveu um JSON que não é uma lista de itens", "the source returned JSON that is not a list of items"))
     }
 
-    static func payload(_ op: String, query: String? = nil, item: FlowItem? = nil, event: String? = nil, result: String? = nil) -> Data {
-        struct Body: Encodable { var op: String; var query: String?; var item: FlowItem?; var event: String?; var result: String? }
+    static func payload(_ op: String, query: String? = nil, item: FabItem? = nil, event: String? = nil, result: String? = nil) -> Data {
+        struct Body: Encodable { var op: String; var query: String?; var item: FabItem?; var event: String?; var result: String? }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return (try? encoder.encode(Body(op: op, query: query, item: item, event: event, result: result))) ?? Data("{}".utf8)
     }
 }
 
-struct CommandSource: FlowSource {
+struct CommandSource: FabSource {
     struct Commands: Sendable, Equatable {
         var list: [String]
         var claim: [String]?
@@ -84,32 +84,32 @@ struct CommandSource: FlowSource {
         self.commands = commands; self.cwd = cwd; self.timeout = timeout; self.env = env
     }
 
-    func discover() async throws -> FlowDiscovery {
-        guard let argv = commands.discover else { return FlowDiscovery() }
-        let out = try await FlowProcess.run(argv, cwd: cwd, stdin: FlowProcess.payload("discover"), timeout: timeout, env: env)
-        guard let found = try? JSONDecoder().decode(FlowDiscovery.self, from: out.stdoutData) else {
+    func discover() async throws -> FabDiscovery {
+        guard let argv = commands.discover else { return FabDiscovery() }
+        let out = try await FabProcess.run(argv, cwd: cwd, stdin: FabProcess.payload("discover"), timeout: timeout, env: env)
+        guard let found = try? JSONDecoder().decode(FabDiscovery.self, from: out.stdoutData) else {
             throw ProtocolError(code: .unavailable, message: tr("discover devolveu um JSON inválido", "discover returned invalid JSON"))
         }
         return found
     }
 
-    func list(query: String) async throws -> [FlowItem] {
-        let out = try await FlowProcess.run(commands.list, cwd: cwd, stdin: FlowProcess.payload("list", query: query), timeout: timeout, env: env)
-        return try FlowProcess.items(from: out.stdoutData)
+    func list(query: String) async throws -> [FabItem] {
+        let out = try await FabProcess.run(commands.list, cwd: cwd, stdin: FabProcess.payload("list", query: query), timeout: timeout, env: env)
+        return try FabProcess.items(from: out.stdoutData)
     }
 
-    func claim(_ item: FlowItem) async throws {
+    func claim(_ item: FabItem) async throws {
         guard let argv = commands.claim else { return }
-        _ = try await FlowProcess.run(argv, cwd: cwd, stdin: FlowProcess.payload("claim", item: item), timeout: timeout, env: env)
+        _ = try await FabProcess.run(argv, cwd: cwd, stdin: FabProcess.payload("claim", item: item), timeout: timeout, env: env)
     }
 
-    func report(_ item: FlowItem, _ event: FlowStatusEvent) async throws {
+    func report(_ item: FabItem, _ event: FabStatusEvent) async throws {
         guard let argv = commands.report else { return }
-        _ = try await FlowProcess.run(argv, cwd: cwd, stdin: FlowProcess.payload("report", item: item, event: event.rawValue), timeout: timeout, env: env)
+        _ = try await FabProcess.run(argv, cwd: cwd, stdin: FabProcess.payload("report", item: item, event: event.rawValue), timeout: timeout, env: env)
     }
 
-    func close(_ item: FlowItem, _ result: FlowCloseResult) async throws {
+    func close(_ item: FabItem, _ result: FabCloseResult) async throws {
         guard let argv = commands.close else { return }
-        _ = try await FlowProcess.run(argv, cwd: cwd, stdin: FlowProcess.payload("close", item: item, result: result.rawValue), timeout: timeout, env: env)
+        _ = try await FabProcess.run(argv, cwd: cwd, stdin: FabProcess.payload("close", item: item, result: result.rawValue), timeout: timeout, env: env)
     }
 }

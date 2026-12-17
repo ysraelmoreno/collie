@@ -1,13 +1,13 @@
 import Foundation
 
-extension FlowDoc {
+extension FabDoc {
     public func yaml() -> String { Self.block(tree, indent: "") }
     public func json() -> String { Self.jsonBlock(tree, indent: "") + "\n" }
 
     public static func hasComment(_ text: String) -> Bool { HerdDoc.hasComment(text) }
 }
 
-extension FlowDoc {
+extension FabDoc {
     private indirect enum Node {
         case literal(String)
         case word(String)
@@ -26,7 +26,7 @@ extension FlowDoc {
         return .map(root, inline: false)
     }
 
-    private static func node(_ b: FlowBudget) -> Node {
+    private static func node(_ b: FabBudget) -> Node {
         var m: [(String, Node)] = []
         if let v = b.attempts { m.append(("attempts", .literal(String(v)))) }
         if let v = b.tokens { m.append(("tokens", .text(v))) }
@@ -35,7 +35,7 @@ extension FlowDoc {
         return m.isEmpty ? .word("unlimited") : .map(m, inline: true)
     }
 
-    private static func node(_ l: FlowLane) -> Node {
+    private static func node(_ l: FabLane) -> Node {
         var m: [(String, Node)] = [("herd", .text(l.herd)), ("wip", .literal(String(l.wip))), ("steps", .list(l.steps.map(Node.word)))]
         var status: [(String, Node)] = []
         if let v = l.enter { status.append(("enter", .text(v))) }
@@ -45,20 +45,20 @@ extension FlowDoc {
         return .map(m, inline: true)
     }
 
-    private static func node(_ limit: FlowLimit) -> Node {
+    private static func node(_ limit: FabLimit) -> Node {
         switch limit {
         case .count(let n): .literal(String(n))
         case .unlimited: .word("unlimited")
         }
     }
 
-    private static func node(_ d: FlowDelegate) -> Node {
+    private static func node(_ d: FabDelegate) -> Node {
         var m: [(String, Node)] = [("workers", node(d.workers))]
         if !d.agents.isEmpty { m.append(("agents", .list(d.agents.map(Node.text)))) }
         return .map(m, inline: true)
     }
 
-    private static func node(_ s: FlowStep) -> Node {
+    private static func node(_ s: FabStep) -> Node {
         var m: [(String, Node)] = []
         if !s.needs.isEmpty { m.append(("needs", .list(s.needs.map(Node.word)))) }
         var failsToHuman = false

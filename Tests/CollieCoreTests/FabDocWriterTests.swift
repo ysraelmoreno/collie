@@ -2,17 +2,17 @@ import Testing
 import Foundation
 @testable import CollieCore
 
-@Suite struct FlowDocWriterTests {
-    private func doc() -> FlowDoc {
-        FlowDoc(
+@Suite struct FabDocWriterTests {
+    private func doc() -> FabDoc {
+        FabDoc(
             name: "a: \"b\" #c",
-            budget: FlowBudget(attempts: 2, tokens: "3M"),
-            lanes: [FlowLane(id: "dev", herd: "time", wip: 2, steps: ["a", "b"], enter: "x: y")],
+            budget: FabBudget(attempts: 2, tokens: "3M"),
+            lanes: [FabLane(id: "dev", herd: "time", wip: 2, steps: ["a", "b"], enter: "x: y")],
             steps: [
-                FlowStep(id: "a", kind: .task(agent: "claude", spec: "linha 1\nlinha 2: \"q\" # não é comentário", scope: ["src/**"],
-                                              check: nil, produces: nil, delegate: FlowDelegate(workers: .unlimited, agents: []))),
-                FlowStep(id: "b", needs: ["a"], kind: .expand(from: "p.json", agent: "claude", max: .unlimited, delegate: nil),
-                         onFail: FlowFail(goto: "a", max: .unlimited, then: .stop, reset: true)),
+                FabStep(id: "a", kind: .task(agent: "claude", spec: "linha 1\nlinha 2: \"q\" # não é comentário", scope: ["src/**"],
+                                              check: nil, produces: nil, delegate: FabDelegate(workers: .unlimited, agents: []))),
+                FabStep(id: "b", needs: ["a"], kind: .expand(from: "p.json", agent: "claude", max: .unlimited, delegate: nil),
+                         onFail: FabFail(goto: "a", max: .unlimited, then: .stop, reset: true)),
             ])
     }
 
@@ -35,7 +35,7 @@ import Foundation
         #expect(y.contains("name: \"a: \\\"b\\\" #c\""))
         #expect(y.contains("spec: \"linha 1\\nlinha 2: \\\"q\\\" # não é comentário\""))
         #expect(y.contains("enter: \"x: y\""))
-        #expect(!FlowDoc.hasComment(y))
+        #expect(!FabDoc.hasComment(y))
     }
 
     @Test func unlimitedEscritoComoPalavra() {
@@ -43,13 +43,13 @@ import Foundation
         #expect(y.contains("max: unlimited"))
         #expect(y.contains("workers: unlimited"))
         #expect(y.contains("budget: { attempts: 2, tokens: \"3M\" }"))
-        #expect(FlowDoc(name: "x").yaml().contains("budget: unlimited"))
+        #expect(FabDoc(name: "x").yaml().contains("budget: unlimited"))
     }
 
     @Test func comentarioDetectado() {
-        #expect(FlowDoc.hasComment("name: x # nota"))
-        #expect(FlowDoc.hasComment("# topo\nname: x"))
-        #expect(!FlowDoc.hasComment("name: \"a # b\""))
-        #expect(!FlowDoc.hasComment(doc().yaml()))
+        #expect(FabDoc.hasComment("name: x # nota"))
+        #expect(FabDoc.hasComment("# topo\nname: x"))
+        #expect(!FabDoc.hasComment("name: \"a # b\""))
+        #expect(!FabDoc.hasComment(doc().yaml()))
     }
 }

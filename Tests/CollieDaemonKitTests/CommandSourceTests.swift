@@ -32,7 +32,7 @@ import CollieProtocol
         JSON
         """#)
         let items = try await source(d, .init(list: list)).list(query: "state:ready")
-        #expect(items == [FlowItem(id: "7", title: "T", body: "B", labels: ["x"], url: "https://example.test/7",
+        #expect(items == [FabItem(id: "7", title: "T", body: "B", labels: ["x"], url: "https://example.test/7",
                                    author: "maintainer-a", version: "v1", fields: ["n": "1"])])
         let sent = try String(contentsOf: d.appendingPathComponent("list.sh.in"), encoding: .utf8)
         #expect(sent.contains(#""query":"state:ready""#) && sent.contains(#""op":"list""#))
@@ -51,7 +51,7 @@ import CollieProtocol
         if [ -f "$(dirname "$0")/ok" ]; then echo '[{"id": "1", "author": "maintainer-a", "version": "1"}]'; else echo 'oops {'; fi
         """#)
         let src = source(d, .init(list: list))
-        let intake = try FlowIntake(accept: FlowAccept(authors: ["maintainer-a"]))
+        let intake = try FabIntake(accept: FabAccept(authors: ["maintainer-a"]))
         await #expect(throws: ProtocolError.self) { _ = try await src.list(query: "") }
         #expect(await intake.seenVersions.isEmpty)
         try Data().write(to: d.appendingPathComponent("ok"))
@@ -82,7 +82,7 @@ import CollieProtocol
         let found = try await source(d, .init(list: list, discover: discover)).discover()
         #expect(found.statuses == ["todo", "doing [31m"] && found.labels == ["bug"])
         #expect(found.fields == ["priority"] && found.capabilities == ["claim", "report"])
-        #expect(try await source(d, .init(list: list)).discover() == FlowDiscovery())
+        #expect(try await source(d, .init(list: list)).discover() == FabDiscovery())
     }
 
     @Test func discoverWithInvalidJsonIsAnError() async throws {
@@ -109,7 +109,7 @@ import CollieProtocol
         let report = try script(d, "report.sh", #"cat > "$(dirname "$0")/report.in""#)
         let close = try script(d, "close.sh", #"cat > "$(dirname "$0")/close.in""#)
         let src = source(d, .init(list: list, claim: claim, report: report, close: close))
-        let it = FlowItem(id: "9", title: "$(touch pwned)", body: "`touch pwned`; touch pwned", author: "maintainer-a", version: "1")
+        let it = FabItem(id: "9", title: "$(touch pwned)", body: "`touch pwned`; touch pwned", author: "maintainer-a", version: "1")
         try await src.claim(it)
         try await src.report(it, .needsHuman)
         try await src.close(it, .failed)
@@ -125,9 +125,9 @@ import CollieProtocol
         let d = try dir(); defer { try? FileManager.default.removeItem(at: d) }
         let list = try script(d, "list.sh", "echo '[]'")
         let src = source(d, .init(list: list))
-        try await src.claim(FlowItem(id: "1"))
-        try await src.report(FlowItem(id: "1"), .done)
-        try await src.close(FlowItem(id: "1"), .done)
+        try await src.claim(FabItem(id: "1"))
+        try await src.report(FabItem(id: "1"), .done)
+        try await src.close(FabItem(id: "1"), .done)
     }
 
     @Test func commandsThatLookLikeOptionsOrAssignmentsAreRefused() async throws {

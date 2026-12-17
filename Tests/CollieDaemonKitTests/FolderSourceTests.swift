@@ -81,7 +81,7 @@ import CollieProtocol
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.root) }
         try r.put("a.md", "# first")
         let src = try FolderSource(folder: "tasks", root: r.root)
-        let intake = try FlowIntake(accept: FlowAccept(unverified: true))
+        let intake = try FabIntake(accept: FabAccept(unverified: true))
         let first = await intake.admit(try await src.list(query: ""))
         #expect(first.count == 1)
         #expect(await intake.admit(try await src.list(query: "")).isEmpty)
@@ -118,9 +118,9 @@ import CollieProtocol
         try Data("x".utf8).write(to: outside)
         let src = try FolderSource(folder: "tasks", root: r.root)
         for id in ["", ".", "..", "../x.md", "sub/a.md", outside.path] {
-            await #expect(throws: ProtocolError.self) { try await src.claim(FlowItem(id: id)) }
+            await #expect(throws: ProtocolError.self) { try await src.claim(FabItem(id: id)) }
         }
-        await #expect(throws: ProtocolError.self) { try await src.claim(FlowItem(id: "ghost.md")) }
+        await #expect(throws: ProtocolError.self) { try await src.claim(FabItem(id: "ghost.md")) }
         #expect(FileManager.default.fileExists(atPath: outside.path))
     }
 
@@ -133,8 +133,8 @@ import CollieProtocol
         try r.put("a.md", "x")
         try FileManager.default.createSymbolicLink(at: r.tasks.appendingPathComponent("doing"), withDestinationURL: outside)
         let src = try FolderSource(folder: "tasks", root: r.root)
-        await #expect(throws: ProtocolError.self) { try await src.claim(FlowItem(id: "victim.md")) }
-        await #expect(throws: ProtocolError.self) { try await src.claim(FlowItem(id: "a.md")) }
+        await #expect(throws: ProtocolError.self) { try await src.claim(FabItem(id: "victim.md")) }
+        await #expect(throws: ProtocolError.self) { try await src.claim(FabItem(id: "a.md")) }
         #expect(FileManager.default.fileExists(atPath: outside.appendingPathComponent("victim.md").path))
         #expect(r.exists("a.md"))
     }

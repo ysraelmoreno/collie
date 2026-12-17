@@ -3,7 +3,7 @@ import CryptoKit
 import CollieCore
 import CollieProtocol
 
-struct FolderSource: FlowSource {
+struct FolderSource: FabSource {
     static let maxBytes = 256 * 1024
     static let subfolders = ["doing", "done", "failed"]
 
@@ -22,11 +22,11 @@ struct FolderSource: FlowSource {
         self.maxBytes = maxBytes
     }
 
-    func discover() async throws -> FlowDiscovery {
-        FlowDiscovery(statuses: Self.subfolders, labels: [], fields: [], capabilities: ["claim", "report", "close"])
+    func discover() async throws -> FabDiscovery {
+        FabDiscovery(statuses: Self.subfolders, labels: [], fields: [], capabilities: ["claim", "report", "close"])
     }
 
-    func list(query: String) async throws -> [FlowItem] {
+    func list(query: String) async throws -> [FabItem] {
         var st = stat()
         guard lstat(folder.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
             throw ProtocolError(code: .notFound, message: tr("a pasta da fonte não existe", "the source folder does not exist"))
@@ -40,9 +40,9 @@ struct FolderSource: FlowSource {
         }
     }
 
-    func claim(_ item: FlowItem) async throws { try move(item.id, to: "doing") }
+    func claim(_ item: FabItem) async throws { try move(item.id, to: "doing") }
 
-    func report(_ item: FlowItem, _ event: FlowStatusEvent) async throws {
+    func report(_ item: FabItem, _ event: FabStatusEvent) async throws {
         switch event {
         case .started, .inProgress, .needsHuman: try move(item.id, to: "doing")
         case .failed: try move(item.id, to: "failed")
@@ -50,7 +50,7 @@ struct FolderSource: FlowSource {
         }
     }
 
-    func close(_ item: FlowItem, _ result: FlowCloseResult) async throws {
+    func close(_ item: FabItem, _ result: FabCloseResult) async throws {
         switch result {
         case .done: try move(item.id, to: "done")
         case .failed: try move(item.id, to: "failed")
@@ -58,9 +58,9 @@ struct FolderSource: FlowSource {
         }
     }
 
-    private static func item(name: String, text: String, json: Bool, data: Data) -> FlowItem {
+    private static func item(name: String, text: String, json: Bool, data: Data) -> FabItem {
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        var item = FlowItem(id: name, title: stem(name), body: text, version: String(digest.prefix(16)))
+        var item = FabItem(id: name, title: stem(name), body: text, version: String(digest.prefix(16)))
         if json, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let title = object["title"] as? String, !title.isEmpty { item.title = title }
             if let body = object["body"] as? String { item.body = body }

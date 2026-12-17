@@ -2,7 +2,7 @@ import Foundation
 import CollieCore
 import CollieProtocol
 
-struct FlowItem: Codable, Sendable, Equatable {
+struct FabItem: Codable, Sendable, Equatable {
     var id: String
     var title: String
     var body: String
@@ -28,21 +28,21 @@ struct FlowItem: Codable, Sendable, Equatable {
         self.id = id
         title = try Self.scalar(c, .title) ?? ""
         body = try Self.scalar(c, .body) ?? ""
-        labels = ((try? c.decode([FlowScalar].self, forKey: .labels)) ?? []).compactMap(\.text)
+        labels = ((try? c.decode([FabScalar].self, forKey: .labels)) ?? []).compactMap(\.text)
         url = try Self.scalar(c, .url)
         author = try Self.scalar(c, .author)
         version = try Self.scalar(c, .version)
         var fields: [String: String] = [:]
-        for (k, v) in (try? c.decode([String: FlowScalar].self, forKey: .fields)) ?? [:] { if let t = v.text { fields[k] = t } }
+        for (k, v) in (try? c.decode([String: FabScalar].self, forKey: .fields)) ?? [:] { if let t = v.text { fields[k] = t } }
         self.fields = fields
     }
 
     private static func scalar(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) throws -> String? {
-        try? c.decodeIfPresent(FlowScalar.self, forKey: key)?.text
+        try? c.decodeIfPresent(FabScalar.self, forKey: key)?.text
     }
 }
 
-struct FlowScalar: Decodable, Sendable {
+struct FabScalar: Decodable, Sendable {
     let text: String?
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -54,7 +54,7 @@ struct FlowScalar: Decodable, Sendable {
     }
 }
 
-struct FlowDiscovery: Codable, Sendable, Equatable {
+struct FabDiscovery: Codable, Sendable, Equatable {
     var statuses: [String] = []
     var labels: [String] = []
     var fields: [String] = []
@@ -69,41 +69,41 @@ struct FlowDiscovery: Codable, Sendable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         func list(_ k: Keys) -> [String] {
-            let raw = ((try? c.decode([FlowScalar].self, forKey: k)) ?? []).compactMap(\.text)
-            return raw.prefix(FlowLimits.discovered).map { FlowIntake.clean($0, max: FlowLimits.discoveredText) }.filter { !$0.isEmpty }
+            let raw = ((try? c.decode([FabScalar].self, forKey: k)) ?? []).compactMap(\.text)
+            return raw.prefix(FabLimits.discovered).map { FabIntake.clean($0, max: FabLimits.discoveredText) }.filter { !$0.isEmpty }
         }
         statuses = list(.statuses); labels = list(.labels); fields = list(.fields); capabilities = list(.capabilities)
     }
 }
 
-protocol FlowSource: Sendable {
-    func discover() async throws -> FlowDiscovery
-    func list(query: String) async throws -> [FlowItem]
-    func claim(_ item: FlowItem) async throws
-    func report(_ item: FlowItem, _ event: FlowStatusEvent) async throws
-    func close(_ item: FlowItem, _ result: FlowCloseResult) async throws
+protocol FabSource: Sendable {
+    func discover() async throws -> FabDiscovery
+    func list(query: String) async throws -> [FabItem]
+    func claim(_ item: FabItem) async throws
+    func report(_ item: FabItem, _ event: FabStatusEvent) async throws
+    func close(_ item: FabItem, _ result: FabCloseResult) async throws
 }
 
-enum FlowLimits {
+enum FabLimits {
     static let id = 200, title = 200, body = 64 * 1024, labels = 50, label = 100, url = 2048, author = 100
     static let fields = 50, fieldKey = 100, fieldValue = 1000, discovered = 100, discoveredText = 100
     static let items = 500, output = 16 << 20
 }
 
-struct FlowAccept: Sendable, Equatable {
+struct FabAccept: Sendable, Equatable {
     var authors: [String]
     var unverified: Bool
     init(authors: [String] = [], unverified: Bool = false) { self.authors = authors; self.unverified = unverified }
 }
 
-actor FlowIntake {
+actor FabIntake {
     private let authors: Set<String>
     private let unverified: Bool
     private var seen: [String: String]
     private var claimed: Set<String> = []
     private var claiming: Set<String> = []
 
-    init(accept: FlowAccept, seen: [String: String] = [:]) throws(ProtocolError) {
+    init(accept: FabAccept, seen: [String: String] = [:]) throws(ProtocolError) {
         let authors = Set(accept.authors.map { Self.fold($0) }.filter { !$0.isEmpty })
         guard !authors.isEmpty || accept.unverified else {
             throw ProtocolError(code: .invalidArgs, message: tr(
@@ -115,10 +115,10 @@ actor FlowIntake {
 
     var seenVersions: [String: String] { seen }
 
-    func admit(_ raw: [FlowItem]) -> [FlowItem] {
-        var out: [FlowItem] = []
+    func admit(_ raw: [FabItem]) -> [FabItem] {
+        var out: [FabItem] = []
         var batch: Set<String> = []
-        for item in raw.prefix(FlowLimits.items) {
+        for item in raw.prefix(FabLimits.items) {
             guard allowed(item.author) else { continue }
             let clean = Self.normalize(item)
             guard !clean.id.isEmpty else { continue }
@@ -132,7 +132,7 @@ actor FlowIntake {
 
     func forget(_ id: String) { seen[id] = nil; claimed = claimed.filter { !$0.hasPrefix(id + "\u{0}") } }
 
-    func claim(_ item: FlowItem, via source: any FlowSource) async throws {
+    func claim(_ item: FabItem, via source: any FabSource) async throws {
         let key = item.id + "\u{0}" + (item.version ?? "")
         guard !claimed.contains(key), claiming.insert(key).inserted else { return }
         defer { claiming.remove(key) }
@@ -152,17 +152,17 @@ actor FlowIntake {
         return t
     }
 
-    static func normalize(_ item: FlowItem) -> FlowItem {
-        var out = FlowItem(id: clean(item.id, max: FlowLimits.id))
-        out.title = clean(item.title, max: FlowLimits.title)
+    static func normalize(_ item: FabItem) -> FabItem {
+        var out = FabItem(id: clean(item.id, max: FabLimits.id))
+        out.title = clean(item.title, max: FabLimits.title)
         out.body = cleanBody(item.body)
-        out.labels = Array(item.labels.prefix(FlowLimits.labels)).map { clean($0, max: FlowLimits.label) }.filter { !$0.isEmpty }
-        out.url = item.url.map { clean($0, max: FlowLimits.url) }.flatMap { $0.hasPrefix("https://") || $0.hasPrefix("http://") ? $0 : nil }
-        out.author = item.author.map { clean($0, max: FlowLimits.author) }.flatMap { $0.isEmpty ? nil : $0 }
-        out.version = item.version.map { clean($0, max: FlowLimits.id) }
-        for (k, v) in item.fields.sorted(by: { $0.key < $1.key }).prefix(FlowLimits.fields) {
-            let key = clean(k, max: FlowLimits.fieldKey)
-            if !key.isEmpty { out.fields[key] = clean(v, max: FlowLimits.fieldValue) }
+        out.labels = Array(item.labels.prefix(FabLimits.labels)).map { clean($0, max: FabLimits.label) }.filter { !$0.isEmpty }
+        out.url = item.url.map { clean($0, max: FabLimits.url) }.flatMap { $0.hasPrefix("https://") || $0.hasPrefix("http://") ? $0 : nil }
+        out.author = item.author.map { clean($0, max: FabLimits.author) }.flatMap { $0.isEmpty ? nil : $0 }
+        out.version = item.version.map { clean($0, max: FabLimits.id) }
+        for (k, v) in item.fields.sorted(by: { $0.key < $1.key }).prefix(FabLimits.fields) {
+            let key = clean(k, max: FabLimits.fieldKey)
+            if !key.isEmpty { out.fields[key] = clean(v, max: FabLimits.fieldValue) }
         }
         return out
     }
@@ -185,7 +185,7 @@ actor FlowIntake {
     static func cleanBody(_ s: String) -> String {
         var out = String.UnicodeScalarView()
         var bytes = 0
-        let limit = FlowLimits.body - 4
+        let limit = FabLimits.body - 4
         var cut = false
         for scalar in s.unicodeScalars {
             let keep: Unicode.Scalar = (scalar == "\n" || scalar == "\t") ? scalar : (scalar == "\r" ? "\u{0}" : (isUnsafe(scalar) ? " " : scalar))

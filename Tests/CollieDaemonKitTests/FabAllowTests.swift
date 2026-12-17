@@ -246,6 +246,6 @@ private func status(_ r: Response) -> String? {
                     onFail: FabFail(goto: "a", max: .count(2))),
             FabStep(id: "ship", needs: ["b"], kind: .land)])
         let text = FabAllowText.summary(doc)
-        #expect(!text.contains(FabAllowText.mark), text)
+        #expect(!text.contains(FabAllowText.mark), "\(text)")
     }
 }

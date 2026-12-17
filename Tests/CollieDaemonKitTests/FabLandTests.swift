@@ -239,7 +239,7 @@ private struct RunRig {
         let checked = FabDoc(name: "F", steps: [task("build", check: "make test"), ok, ship])
         #expect(!FabJudge.judgeOnly(checked, "ship"))
         #expect(FabJudge.judgeOnly(FabDoc(name: "F", steps: [task("build"), ok, ship]), "ship"))
-        #expect(!FabJudge.judgeOnly(FabDoc(name: "F", steps: [task("build"), FabStep(id: "h", needs: ["build"], kind: .human), ship]), "ship"))
+        #expect(!FabJudge.judgeOnly(FabDoc(name: "F", steps: [task("build"), FabStep(id: "h", needs: ["build"], kind: .human), FabStep(id: "ship", needs: ["h"], kind: .land)]), "ship"))
     }
 
     @Test func cartaoHumanoSemSempre() async throws {

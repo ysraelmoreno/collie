@@ -100,7 +100,9 @@ extension CommandRouter {
             guard let run = await fabState.get(id), mine == nil || run.cwd == mine else {
                 throw ProtocolError(code: .notFound, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está ligada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not on"))
             }
-            return out(Self.fabStatusJSON(run, pending: fabCards[id] != nil))
+            let status = Self.fabStatusJSON(run, pending: fabCards[id] != nil)
+            guard case .object(let fields) = status else { return status }
+            return out(fields)
         case "fab.stop":
             return try await fabStop(try need(r, "id"))
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))

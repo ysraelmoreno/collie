@@ -285,7 +285,7 @@ extension CommandRouter {
         }
         try reserve(name)
         defer { launching.remove(name) }
-        var rec = TerminalRecord(id: UUID(), name: name, preset: .shell, command: nil, cwd: cwd, isShepherd: true, paddockId: p.id,
+        var rec = TerminalRecord(id: UUID(), name: name, preset: .claude, command: nil, cwd: cwd, isShepherd: true, paddockId: p.id,
                                  sandbox: .sandboxed, projectRoot: cwd)
         rec.bayId = a.id
         do {

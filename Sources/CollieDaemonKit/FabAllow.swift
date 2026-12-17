@@ -44,8 +44,10 @@ extension CommandRouter {
         guard let pid = starter.paddockId, let paddock = ws.paddocks.first(where: { $0.id == pid }), !paddock.isFolder else {
             throw ProtocolError(code: .invalidArgs, message: tr("'\(starter.name)' não está num cercado com worktree git", "'\(starter.name)' is not in a paddock with a git worktree"))
         }
+        let built = try await fabFeed(f.doc, cwd: root)
         let card = AppCard(kind: .confirm, paddock: pid, paddockName: paddock.name, app: "fab-run",
-                           name: tr("Fábrica de software", "Software factory"), base: nil, call: FabAllowText.summary(f.doc), by: nil)
+                           name: tr("Fábrica de software", "Software factory"), base: nil,
+                           call: FabAllowText.summary(f.doc, commands: built?.shown ?? []), by: nil)
         fabCards[id] = card.id
         let cwd = root.path, doc = f.doc, source = f.text, sid = starter.id
         await fabState.update(id) { r in
@@ -75,7 +77,16 @@ extension CommandRouter {
 
     func startFab(_ flow: String, doc: FabDoc, cwd: String, starter: UUID) async {
         fabStarters[flow] = starter
-        await fabEngine().start(flow, doc: doc, cwd: cwd)
+        var feed: FabFeed?
+        var failure: String?
+        do throws(ProtocolError) { feed = try await fabFeed(doc, cwd: URL(fileURLWithPath: cwd))?.feed } catch { failure = error.message }
+        await fabEngine().start(flow, doc: doc, cwd: cwd, feed: feed)
+        if let failure { await fabState.update(flow) { $0.sourceError = failure } }
+    }
+
+    func fabFeed(_ doc: FabDoc, cwd: URL) async throws(ProtocolError) -> FabFeedBuild? {
+        let env = await loopUserEnv()
+        return try FabFeedBuilder.build(doc, cwd: cwd, runDir: config.paths.runDir, env: env)
     }
 
     func fabStop(_ id: String) async throws -> JSONValue {
@@ -130,7 +141,24 @@ enum FabAllowText {
         return (strong, judge)
     }
 
-    static func summary(_ doc: FabDoc) -> String {
+    static func argv(_ argv: [String]) -> String {
+        let shown = argv.prefix(8).map { q($0, 40) }.joined(separator: " ")
+        return shown + (argv.count > 8 ? tr(" … e mais \(argv.count - 8)", " … and \(argv.count - 8) more") : "")
+    }
+
+    static func commandLines(_ commands: [FabShownCommand]) -> [String] {
+        var groups: [(ops: [String], argv: [String])] = []
+        for c in commands {
+            if let i = groups.firstIndex(where: { $0.argv == c.argv }) { groups[i].ops.append(c.op) } else { groups.append(([c.op], c.argv)) }
+        }
+        let lines = groups.prefix(3).map { g in
+            tr("roda fora do sandbox (\(g.ops.joined(separator: ", "))): ", "runs outside the sandbox (\(g.ops.joined(separator: ", "))): ") + argv(g.argv)
+        }
+        guard groups.count > 3 else { return lines }
+        return lines + [tr("… e mais \(groups.count - 3) comando(s) fora do sandbox", "… and \(groups.count - 3) more command(s) outside the sandbox")]
+    }
+
+    static func summary(_ doc: FabDoc, commands: [FabShownCommand] = []) -> String {
         var info: [String] = [tr("Ligar a fábrica ", "Turn on the factory ") + q(doc.name, 80) + tr(": \(doc.steps.count) passos.", ": \(doc.steps.count) steps.")]
         var red: [String] = []
         var noLimit: [String] = [], noAuthors: [String] = [], judgeOnly: [String] = [], noCheck: [String] = []
@@ -138,9 +166,9 @@ enum FabAllowText {
         for s in doc.steps {
             let c: String
             switch s.kind {
-            case .source(let provider, _, _, _, let authors, _):
-                c = tr("fonte \(q(provider, 20)), autores: ", "source \(q(provider, 20)), authors: ") + (authors.isEmpty ? tr("sem filtro", "no filter") : ids(authors))
-                if authors.isEmpty { noAuthors.append(s.id) }
+            case .source(let src):
+                c = tr("fonte \(q(src.provider, 20)), autores: ", "source \(q(src.provider, 20)), authors: ") + (src.authors.isEmpty ? tr("sem filtro", "no filter") : ids(src.authors))
+                if src.authors.isEmpty { noAuthors.append(s.id) }
             case .task(let agent, _, _, let check, _, _):
                 c = tr("tarefa de \(q(agent, 20))", "task by \(q(agent, 20))") + checked(check)
             case .expand(_, let agent, let max, _):
@@ -186,6 +214,7 @@ enum FabAllowText {
         if !noLimit.isEmpty { red.append(tr("voltas sem limite: ", "loops with no limit: ") + ids(noLimit)) }
         if !noAuthors.isEmpty { red.append(tr("fonte sem filtro de autores: ", "source with no author filter: ") + ids(noAuthors)) }
         if !judgeOnly.isEmpty { red.append(tr("land só por juiz: ", "land by judge only: ") + ids(judgeOnly)) }
+        red += commandLines(commands)
         if !noCheck.isEmpty { red.append(tr("land sem conferência nem humano: ", "land with no check or human: ") + ids(noCheck)) }
         info.append(tr("Vale até ser parada; não é \"Sempre neste cercado\".", "Lasts until stopped; it is not \"Always in this paddock\"."))
         let reds = red.map { mark + String($0.prefix(190)) }

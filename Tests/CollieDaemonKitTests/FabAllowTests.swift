@@ -218,7 +218,145 @@ private func status(_ r: Response) -> String? {
     }
 }
 
+private let feedText = """
+name: Entrada
+budget: { attempts: 1, daily: "10" }
+steps:
+  intake:
+    source: { provider: command, command: "sh fake/tasks.sh", accept: { authors: [maintainer-a] } }
+  approve:
+    needs: [intake]
+    human: allow
+"""
+
+private let fakeTasks = """
+#!/bin/sh
+input=$(cat)
+case "$input" in
+  *'"op":"list"'*)
+    printf '%s\\n' '[{"id":"T-1","title":"um","author":"maintainer-a","version":"1"},{"id":"T-2","title":"dois","author":"maintainer-a","version":"1"},{"id":"T-3","title":"tres","author":"outsider","version":"1"}]'
+    ;;
+esac
+"""
+
+private let fakeDiscover = """
+#!/bin/sh
+cat >/dev/null
+: > ran-discover
+printf '%s\\n' '{"statuses":["todo"],"labels":[],"fields":["prio"],"capabilities":["claim"]}'
+"""
+
+private func script(_ repo: URL, _ name: String, _ body: String) throws {
+    let dir = repo.appendingPathComponent("fake")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appendingPathComponent(name)
+    try Data(body.utf8).write(to: url)
+    _ = chmod(url.path, 0o755)
+}
+
+private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
+    let asks = await d.router.asks
+    let pulses = asks.changed.changes()
+    if let c = await d.router.appCards.first(where: { $0.app == app }) { return c }
+    for await _ in pulses {
+        if let c = await d.router.appCards.first(where: { $0.app == app }) { return c }
+    }
+    return nil
+}
+
+@Suite(.serialized) struct FabAllowFeedTests {
+    @Test func fonteCommandLigadaPeloAllowEntregaItensAoRunner() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            try script(rig.repo, "tasks.sh", fakeTasks)
+            try Data(feedText.utf8).write(to: rig.repo.appendingPathComponent(".collie/factories/entrada.yaml"))
+            let r = try await rig.start(d, p, id: "entrada")
+            #expect(r.ok, "\(r)")
+            let c = try #require(await card(d))
+            let text = c.call ?? ""
+            let reds = text.split(separator: "\n").filter { $0.hasPrefix(FabAllowText.mark) }
+            #expect(reds.contains { $0.contains("«sh» «fake/tasks.sh»") && $0.contains("list") }, "\(text)")
+            let a = try await answer(d, p, c, allow: true)
+            #expect(a.ok, "\(a)")
+            await reaches(d, "entrada") { run in
+                let ids = Set(run?.items.map(\.id) ?? [])
+                return ids.contains("T-1") && ids.contains("T-2")
+            }
+            let run = await d.router.fabState.get("entrada")
+            let ids = run?.items.map(\.id) ?? []
+            #expect(!ids.contains("T-3"), "\(ids)")
+            #expect(run?.sourceError == nil, "\(String(describing: run?.sourceError))")
+            let stop = try await admin(d, p, "fab.stop", ["id": .string("entrada")])
+            #expect(stop.ok, "\(stop)")
+            await reaches(d, "entrada") { $0?.status == .off }
+        }
+    }
+
+    @Test func fonteSemComoListarNaoMostraCartao() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            let text = feedText.replacingOccurrences(of: "command: \"sh fake/tasks.sh\"", with: "discover: \"sh fake/tasks.sh\"")
+            try Data(text.utf8).write(to: rig.repo.appendingPathComponent(".collie/factories/entrada.yaml"))
+            let r = try await rig.start(d, p, id: "entrada")
+            #expect(r.error?.code == .invalidArgs, "\(r)")
+            let cards = await d.router.appCards.filter { $0.app == "fab-run" }
+            #expect(cards.isEmpty, "\(cards)")
+            let st = await d.router.fabState.get("entrada")
+            #expect(st == nil || st?.status == .off, "\(String(describing: st))")
+        }
+    }
+
+    @Test func discoverDeComandoPedeCartaoDoDono() async throws {
+        try await withDaemon { d, p in
+            let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
+            try script(rig.repo, "discover.sh", fakeDiscover)
+            let args: [String: JSONValue] = ["provider": .string("command"), "discover": .string("sh fake/discover.sh"), "cwd": .string(rig.repo.path)]
+            let marker = rig.repo.appendingPathComponent("ran-discover")
+            async let denied = admin(d, p, "fab.discover", args)
+            let c1 = try #require(await appCard(d, "fab-discover"))
+            #expect(c1.kind == .confirm && c1.command == nil && c1.by == nil, "\(c1)")
+            #expect((c1.call ?? "").contains("«sh» «fake/discover.sh»"), "\(c1.call ?? "")")
+            let always = try await answer(d, p, c1, allow: true, extra: ["always": .bool(true)])
+            #expect(always.error?.code == .invalidArgs, "\(always)")
+            let no = try await answer(d, p, c1, allow: false)
+            #expect(no.ok, "\(no)")
+            let r1 = try await denied
+            #expect(r1.error?.code == .unauthorized, "\(r1)")
+            #expect(!FileManager.default.fileExists(atPath: marker.path), "\(marker.path)")
+            async let allowed = admin(d, p, "fab.discover", args)
+            let c2 = try #require(await appCard(d, "fab-discover"))
+            let yes = try await answer(d, p, c2, allow: true)
+            #expect(yes.ok, "\(yes)")
+            let r2 = try await allowed
+            #expect(r2.ok, "\(r2)")
+            guard case .object(let o)? = r2.result else { Issue.record("\(r2)"); return }
+            #expect(o["statuses"] == .array([.string("todo")]), "\(o)")
+            #expect(FileManager.default.fileExists(atPath: marker.path), "\(marker.path)")
+            let folder = try await admin(d, p, "fab.discover", ["provider": .string("folder"), "cwd": .string(rig.repo.path)])
+            #expect(folder.ok, "\(folder)")
+        }
+    }
+}
+
 @Suite struct FabAllowTextTests {
+    @Test func comandosDaFonteAparecemEmVermelho() {
+        let doc = FabDoc(name: "f", budget: FabBudget(attempts: 1, daily: "5"), steps: [
+            FabStep(id: "in", kind: .source(FabSourceSpec(provider: "command", authors: ["a"], command: "sh t.sh"))),
+        ])
+        let shown = [FabShownCommand(op: "list", argv: ["./l.sh", "--open"])]
+            + ["claim", "report", "close", "discover"].map { FabShownCommand(op: $0, argv: ["sh", "t.sh"]) }
+        let text = FabAllowText.summary(doc, commands: shown)
+        let reds = text.split(separator: "\n").filter { $0.hasPrefix(FabAllowText.mark) }
+        #expect(reds.count == 2, "\(text)")
+        #expect(reds.contains { $0.contains("«./l.sh» «--open»") && $0.contains("list") }, "\(text)")
+        #expect(reds.contains { $0.contains("«sh» «t.sh»") && $0.contains("claim, report, close, discover") }, "\(text)")
+        let many = (0..<6).map { FabShownCommand(op: "op\($0)", argv: ["c\($0)"]) }
+        let capped = FabAllowText.summary(doc, commands: many)
+        let cappedReds = capped.split(separator: "\n").filter { $0.hasPrefix(FabAllowText.mark) }
+        #expect(capped.count <= FabAllowText.limit && cappedReds.count == 4, "\(capped)")
+        #expect(!FabAllowText.summary(doc).contains(FabAllowText.mark), "\(FabAllowText.summary(doc))")
+    }
+
     private func task(_ i: Int, check: String? = "swift test") -> FabStep {
         FabStep(id: "s\(i)", needs: i > 0 ? ["s\(i - 1)"] : [], kind: .task(agent: "claude", spec: "x.md", scope: [], check: check, produces: nil, delegate: nil),
                 onFail: i > 0 ? FabFail(goto: "s\(i - 1)", max: .unlimited) : nil)
@@ -226,7 +364,7 @@ private func status(_ r: Response) -> String? {
 
     @Test func cartaoCabeNoLimiteSemOmitirAviso() {
         var steps = (0..<80).map { task($0) }
-        steps.append(FabStep(id: "src", kind: .source(provider: "github", server: nil, discover: nil, query: "", authors: [], unverified: false)))
+        steps.append(FabStep(id: "src", kind: .source(FabSourceSpec(provider: "github", server: nil, discover: nil, query: "", authors: [], unverified: false))))
         steps.append(FabStep(id: "j", needs: ["src"], kind: .decide(check: nil, criterion: "bom", judge: nil)))
         steps.append(FabStep(id: "land-juiz", needs: ["j"], kind: .land))
         steps.append(FabStep(id: "t", needs: ["src"], kind: .task(agent: "claude", spec: "x.md", scope: [], check: nil, produces: nil, delegate: nil)))

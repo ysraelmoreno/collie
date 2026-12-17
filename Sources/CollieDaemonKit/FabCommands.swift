@@ -71,17 +71,16 @@ extension CommandRouter {
                 guard let f = await FabFiles.list(root: root, home: sandboxHomeDir).flows.first(where: { $0.id == id }) else {
                     throw ProtocolError(code: .notFound, message: tr("o projeto não tem o fluxo '\(HerdFormat.printable(String(id.prefix(64))))'", "the project has no flow '\(HerdFormat.printable(String(id.prefix(64))))'"))
                 }
-                var found: (String, String?, String?)?
-                for s in f.doc.steps where found == nil {
-                    if case .source(let p, let sv, let d, _, _, _) = s.kind { found = (p, sv, d) }
-                }
-                guard let found else {
+                guard let found = FabFeedBuilder.spec(f.doc) else {
                     throw ProtocolError(code: .invalidArgs, message: tr("o fluxo '\(f.id)' não tem passo source", "flow '\(f.id)' has no source step"))
                 }
-                provider = found.0; server = found.1; discover = found.2
+                provider = found.provider; server = found.server; discover = found.discover ?? found.command
             }
             guard let provider, !provider.isEmpty else {
                 throw ProtocolError(code: .invalidArgs, message: tr("'fab.discover' pede id ou provider", "'fab.discover' needs id or provider"))
+            }
+            if let argv = try fabDiscoverArgv(provider: provider, server: server, discover: discover, root: root) {
+                try await fabDiscoverConfirm(argv, provider: provider, root: root)
             }
             let result = try await FabDiscover.run(provider: provider, server: server, discover: discover.map(FabDiscover.argv),
                                                    project: root, runDir: config.paths.runDir, env: await loopUserEnv())

@@ -9,6 +9,7 @@ private func card(_ app: String, kind: AppCard.Kind = .confirm) -> AppCard {
 
 @MainActor @Test func fabRunNaoTemSempreNemSessao() {
     #expect(AppCardView.extraActions(card("fab-run")).isEmpty)
+    #expect(AppCardView.extraActions(card("fab-discover")).isEmpty)
 }
 
 @MainActor @Test func outrosCartoesMantemSuasAcoes() {

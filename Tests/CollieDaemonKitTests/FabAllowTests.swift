@@ -378,17 +378,17 @@ private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
             #expect(reds.contains { $0.contains("«sh» «fake/tasks.sh»") && $0.contains("list") }, "\(text)")
             let a = try await answer(d, p, c, allow: true)
             #expect(a.ok, "\(a)")
-            await reaches(d, "entrada") { run in
+            await reaches(d, try await rig.key(d, id: "entrada")) { run in
                 let ids = Set(run?.items.map(\.id) ?? [])
                 return ids.contains("T-1") && ids.contains("T-2")
             }
-            let run = await d.router.fabState.get("entrada")
+            let run = await d.router.fabState.get(try await rig.key(d, id: "entrada"))
             let ids = run?.items.map(\.id) ?? []
             #expect(!ids.contains("T-3"), "\(ids)")
             #expect(run?.sourceError == nil, "\(String(describing: run?.sourceError))")
             let stop = try await admin(d, p, "fab.stop", ["id": .string("entrada")])
             #expect(stop.ok, "\(stop)")
-            await reaches(d, "entrada") { $0?.status == .off }
+            await reaches(d, try await rig.key(d, id: "entrada")) { $0?.status == .off }
         }
     }
 
@@ -401,7 +401,7 @@ private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
             #expect(r.error?.code == .invalidArgs, "\(r)")
             let cards = await d.router.appCards.filter { $0.app == "fab-run" }
             #expect(cards.isEmpty, "\(cards)")
-            let st = await d.router.fabState.get("entrada")
+            let st = await d.router.fabState.get(try await rig.key(d, id: "entrada"))
             #expect(st == nil || st?.status == .off, "\(String(describing: st))")
         }
     }

@@ -11,14 +11,14 @@ struct AskView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) { content }
+                VStack(alignment: .leading, spacing: CollieSpace.ml) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                    .padding(CollieSpace.l)
             }
             .frame(maxHeight: 420)
-            Rectangle().fill(Color.collieBorder).frame(height: 1)
-            Text(keys).font(.collieUI(12)).foregroundStyle(Color.collieMuted)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+            Rectangle().fill(CollieRole.border).frame(height: CollieStroke.hairline)
+            Text(keys).collieText(.mono).foregroundStyle(CollieRole.muted)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, CollieSpace.l).padding(.vertical, CollieSpace.m)
         }
         .frame(maxHeight: 480)
     }
@@ -26,13 +26,13 @@ struct AskView: View {
     @ViewBuilder private var content: some View {
         switch model.bar.phase {
         case .typing:
-            line(tr("↩ pedir ao Collie", "↩ ask Collie"), Color.collieMuted)
+            CollieEmptyState(symbol: CollieTier.accent.symbol, tr("↩ pedir ao Collie", "↩ ask Collie"))
         case .planning:
-            HStack(spacing: 8) { ProgressView().controlSize(.small); line(tr("planejando…", "planning…"), Color.collieMuted) }
+            HStack(spacing: CollieSpace.m) { ProgressView().collieDensity(.compact); line(tr("planejando…", "planning…"), CollieRole.muted) }
         case .question(let q):
-            line(q, Color.collieText)
+            line(q, CollieRole.text)
         case .failed(let m):
-            line(m, Color.red)
+            CollieBanner(.danger, m)
         case .plan(let plan):
             cards(plan.steps, states: nil)
         case .running(let states):
@@ -54,7 +54,7 @@ struct AskView: View {
     }
 
     private func line(_ s: String, _ color: Color) -> some View {
-        Text(s).font(.collieUI(14)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+        Text(s).collieText(.body).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
 
     /// One card per group (paddock), in the plan's order.
@@ -65,38 +65,36 @@ struct AskView: View {
         var groups: [String] = []
         for (_, p) in rows where !groups.contains(p.group) { groups.append(p.group) }
         return ForEach(groups, id: \.self) { g in
-            VStack(alignment: .leading, spacing: 6) {
-                Text(g).font(.collieUI(13).weight(.semibold)).foregroundStyle(Color.collieText)
-                ForEach(rows.filter { $0.1.group == g }, id: \.0) { i, p in
-                    row(p, state: states.flatMap { $0.indices.contains(i) ? $0[i] : nil })
+            CollieCard {
+                VStack(alignment: .leading, spacing: CollieSpace.s) {
+                    Text(g).collieText(.bodyStrong).foregroundStyle(CollieRole.text)
+                    ForEach(rows.filter { $0.1.group == g }, id: \.0) { i, p in
+                        row(p, state: states.flatMap { $0.indices.contains(i) ? $0[i] : nil })
+                    }
                 }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.collieRaised, in: .rect(cornerRadius: 8))
         }
     }
 
     private func row(_ p: AskPreview, state: AskStepState?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                if let state { Text(Self.mark(state)).font(.collieUI(13)) }
-                Text(p.title).font(.collieUI(13)).foregroundStyle(Color.collieText)
-                if let d = p.detail { Text(Self.homeRelative(d)).font(.collieUI(12)).foregroundStyle(Color.collieMuted) }
+        VStack(alignment: .leading, spacing: CollieSpace.xs) {
+            HStack(spacing: CollieSpace.s) {
+                if let state { Text(Self.mark(state)).collieText(.body) }
+                Text(p.title).collieText(.body).foregroundStyle(CollieRole.text)
+                if let d = p.detail { Text(Self.homeRelative(d)).collieText(.small).foregroundStyle(CollieRole.muted) }
             }
             if let b = p.body {
-                Text(b).font(.collieUI(13)).foregroundStyle(Color.collieText).fixedSize(horizontal: false, vertical: true)
+                Text(b).collieText(.body).foregroundStyle(CollieRole.text).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             switch state {
-            case .failed(let m)?: Text(m).font(.collieUI(12)).foregroundStyle(Color.red)
+            case .failed(let m)?: CollieBanner(.danger, m)
             case .undelivered(let m)?:
-                Text(tr("tarefa não entregue: \(m)", "task not delivered: \(m)")).font(.collieUI(12)).foregroundStyle(Color.orange)
-                if let b = p.body {
-                    Button(tr("Copiar tarefa", "Copy task")) {
+                CollieBanner(.attention, tr("tarefa não entregue", "task not delivered"), message: m) {
+                    if let b = p.body, let copy = CollieIconButton(.copy, label: tr("Copiar tarefa", "Copy task"),
+                                                                     help: tr("Copiar tarefa", "Copy task"), action: {
                         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(b, forType: .string)
-                    }
-                    .font(.collieUI(12))
+                    }) { copy }
                 }
             default: EmptyView()
             }

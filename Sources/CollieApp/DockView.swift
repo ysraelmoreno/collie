@@ -36,25 +36,25 @@ struct DockView: View {
         let ps = panels
         let current = ps.first { $0.id == selected } ?? ps.first
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
+            HStack(spacing: CollieSpace.xxs) {
                 ForEach(ps) { p in
                     Button { selected = p.id } label: {
-                        Text(p.name).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 3)
-                            .foregroundStyle(p.id == current?.id ? Color.collieText : .collieMuted)
-                            .background(p.id == current?.id ? Color.collieRaised : .clear, in: .rect(cornerRadius: 6))
-                    }.buttonStyle(.plain)
+                        Text(p.name).lineLimit(1).padding(.horizontal, CollieSpace.m).padding(.vertical, CollieSpace.xxs)
+                            .foregroundStyle(p.id == current?.id ? CollieRole.text : CollieRole.muted)
+                    }
+                    .collieRowButton(selected: p.id == current?.id, padded: false).fixedSize()
                     .accessibilityAddTraits(p.id == current?.id ? .isSelected : [])
                 }
                 Spacer(minLength: 0)
                 if let current { PanelMenu(panel: current, client: client) }
             }
-            .font(.collieUI(13)).padding(.horizontal, 6).frame(height: 30)
-            Rectangle().fill(Color.collieBorder).frame(height: 1)
+            .collieText(.body).padding(.horizontal, CollieSpace.s).frame(height: 30)
+            Rectangle().fill(CollieRole.border).frame(height: CollieStroke.hairline)
             if let current {
                 if store.instance(for: current.id) != nil {
                     PanelContent(store: store, panel: current).id(current.id)
                 } else {
-                    Text(tr("Plug-in indisponível", "Plug-in unavailable")).foregroundStyle(Color.collieMuted).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CollieEmptyState(tr("Plug-in indisponível", "Plug-in unavailable")).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -98,7 +98,7 @@ struct DockShell<Canvas: View>: View {
             }
             if has(.dockBottom) { DockView(placement: .dockBottom, client: client, store: store) }
         }
-        .background(Color.collieBackground)
+        .background(CollieRole.background)
     }
 }
 

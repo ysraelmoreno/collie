@@ -35,7 +35,9 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "ContextT
         let items = ContextTabs.tabs(paddock: p, bays: [b, a], terminals: ts, selected: .todos)
         #expect(items.map(\.tab) == [.todos, .base, .bay(a.id), .bay(b.id)])
         #expect(items.map(\.title) == ["Todos", "Cercado · base", "a", "b"])
-        #expect(items.map(\.meta) == ["3 contextos", "1 agente", "2 agentes", "pronta"])
+        #expect(items.map(\.meta) == ["", "", "", "pronta"])
+        let picked = ContextTabs.tabs(paddock: p, bays: [b, a], terminals: ts, selected: .bay(b.id))
+        #expect(picked.map(\.meta) == ["", "", "", ""])
     }
 
     @Test func storedBayThatIsGoneFallsBackToTodos() {

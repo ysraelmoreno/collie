@@ -1,0 +1,852 @@
+[
+  {
+    "command": "variable.createCollection",
+    "params": {
+      "modes": [
+        "Light",
+        "Dark"
+      ],
+      "name": "CollieApp"
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/background",
+      "type": "color",
+      "values": {
+        "Dark": "#0E1326",
+        "Light": "#F3F4F1"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/surface",
+      "type": "color",
+      "values": {
+        "Dark": "#161C36",
+        "Light": "#FFFFFF"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/sunken",
+      "type": "color",
+      "values": {
+        "Dark": "#0B1020",
+        "Light": "#F7F7F5"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/raised",
+      "type": "color",
+      "values": {
+        "Dark": "#1B2340",
+        "Light": "#E3E7F7"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/text",
+      "type": "color",
+      "values": {
+        "Dark": "#E8ECF8",
+        "Light": "#15171C"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/textSecondary",
+      "type": "color",
+      "values": {
+        "Dark": "#B6BEDB",
+        "Light": "#2E323B"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/muted",
+      "type": "color",
+      "values": {
+        "Dark": "#8C95B8",
+        "Light": "#5C6270"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/accent",
+      "type": "color",
+      "values": {
+        "Dark": "#6EE7B7",
+        "Light": "#2448C9"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/onAccent",
+      "type": "color",
+      "values": {
+        "Dark": "#0E1326",
+        "Light": "#FFFFFF"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/border",
+      "type": "color",
+      "values": {
+        "Dark": "#262E52",
+        "Light": "#D9DBD5"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/borderSoft",
+      "type": "color",
+      "values": {
+        "Dark": "#1E2647",
+        "Light": "#E4E5E0"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "color/scrim",
+      "type": "color",
+      "values": {
+        "Dark": "#070A16",
+        "Light": "#C9CBC5"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "tier/neutral",
+      "type": "color",
+      "values": {
+        "Dark": "#8C95B8",
+        "Light": "#5C6270"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "tier/info",
+      "type": "color",
+      "values": {
+        "Dark": "#93A4FF",
+        "Light": "#6B3FC4"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "tier/attention",
+      "type": "color",
+      "values": {
+        "Dark": "#FFB86B",
+        "Light": "#A14A06"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "tier/danger",
+      "type": "color",
+      "values": {
+        "Dark": "#FF8A8A",
+        "Light": "#B42318"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "tier/accent",
+      "type": "color",
+      "values": {
+        "Dark": "#6EE7B7",
+        "Light": "#2448C9"
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/xxs",
+      "type": "number",
+      "values": {
+        "Dark": 2,
+        "Light": 2
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/xs",
+      "type": "number",
+      "values": {
+        "Dark": 4,
+        "Light": 4
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/s",
+      "type": "number",
+      "values": {
+        "Dark": 6,
+        "Light": 6
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/m",
+      "type": "number",
+      "values": {
+        "Dark": 8,
+        "Light": 8
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/ml",
+      "type": "number",
+      "values": {
+        "Dark": 10,
+        "Light": 10
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/l",
+      "type": "number",
+      "values": {
+        "Dark": 12,
+        "Light": 12
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/xl",
+      "type": "number",
+      "values": {
+        "Dark": 16,
+        "Light": 16
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "space/xxl",
+      "type": "number",
+      "values": {
+        "Dark": 20,
+        "Light": 20
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "radius/chip",
+      "type": "number",
+      "values": {
+        "Dark": 6,
+        "Light": 6
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "radius/row",
+      "type": "number",
+      "values": {
+        "Dark": 8,
+        "Light": 8
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "radius/control",
+      "type": "number",
+      "values": {
+        "Dark": 9,
+        "Light": 9
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "radius/field",
+      "type": "number",
+      "values": {
+        "Dark": 10,
+        "Light": 10
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "radius/card",
+      "type": "number",
+      "values": {
+        "Dark": 12,
+        "Light": 12
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "radius/panel",
+      "type": "number",
+      "values": {
+        "Dark": 14,
+        "Light": 14
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "stroke/hairline",
+      "type": "number",
+      "values": {
+        "Dark": 1,
+        "Light": 1
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "stroke/focus",
+      "type": "number",
+      "values": {
+        "Dark": 2,
+        "Light": 2
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "opacity/tint",
+      "type": "number",
+      "values": {
+        "Dark": 0.12,
+        "Light": 0.12
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "opacity/disabled",
+      "type": "number",
+      "values": {
+        "Dark": 0.45,
+        "Light": 0.45
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "opacity/pressed",
+      "type": "number",
+      "values": {
+        "Dark": 0.8,
+        "Light": 0.8
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "opacity/outline",
+      "type": "number",
+      "values": {
+        "Dark": 0.5,
+        "Light": 0.5
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/overline",
+      "type": "number",
+      "values": {
+        "Dark": 11,
+        "Light": 11
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/micro",
+      "type": "number",
+      "values": {
+        "Dark": 10,
+        "Light": 10
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/caption",
+      "type": "number",
+      "values": {
+        "Dark": 11,
+        "Light": 11
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/label",
+      "type": "number",
+      "values": {
+        "Dark": 11,
+        "Light": 11
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/mono",
+      "type": "number",
+      "values": {
+        "Dark": 12,
+        "Light": 12
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/footnote",
+      "type": "number",
+      "values": {
+        "Dark": 11,
+        "Light": 11
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/small",
+      "type": "number",
+      "values": {
+        "Dark": 12,
+        "Light": 12
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/body",
+      "type": "number",
+      "values": {
+        "Dark": 13,
+        "Light": 13
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/bodyStrong",
+      "type": "number",
+      "values": {
+        "Dark": 13,
+        "Light": 13
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/itemTitle",
+      "type": "number",
+      "values": {
+        "Dark": 14,
+        "Light": 14
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/title",
+      "type": "number",
+      "values": {
+        "Dark": 16,
+        "Light": 16
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "type/heading",
+      "type": "number",
+      "values": {
+        "Dark": 18,
+        "Light": 18
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "control/regular",
+      "type": "number",
+      "values": {
+        "Dark": 32,
+        "Light": 32
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "control/compact",
+      "type": "number",
+      "values": {
+        "Dark": 26,
+        "Light": 26
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/flat/blur",
+      "type": "number",
+      "values": {
+        "Dark": 0,
+        "Light": 0
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/flat/y",
+      "type": "number",
+      "values": {
+        "Dark": 0,
+        "Light": 0
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/flat/opacity",
+      "type": "number",
+      "values": {
+        "Dark": 0,
+        "Light": 0
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/raised/blur",
+      "type": "number",
+      "values": {
+        "Dark": 4,
+        "Light": 4
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/raised/y",
+      "type": "number",
+      "values": {
+        "Dark": 1,
+        "Light": 1
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/raised/opacity",
+      "type": "number",
+      "values": {
+        "Dark": 0.25,
+        "Light": 0.25
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/floating/blur",
+      "type": "number",
+      "values": {
+        "Dark": 16,
+        "Light": 16
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/floating/y",
+      "type": "number",
+      "values": {
+        "Dark": 6,
+        "Light": 6
+      }
+    }
+  },
+  {
+    "command": "variable.create",
+    "params": {
+      "collection": {
+        "$step": 0
+      },
+      "name": "elevation/floating/opacity",
+      "type": "number",
+      "values": {
+        "Dark": 0.4,
+        "Light": 0.4
+      }
+    }
+  }
+]

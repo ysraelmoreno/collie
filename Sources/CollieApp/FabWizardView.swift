@@ -238,7 +238,7 @@ struct FabWizardView: View {
                 note(tr("As tarefas entram por aqui e passam pelas etapas na ordem. Dentro de uma etapa, as ações também rodam em ordem; uma conferência pode devolver para uma ação anterior.",
                         "Tasks come in here and go through the stages in order. Inside a stage, actions also run in order; a check can send back to an earlier action."))
                 ForEach(model.stages, id: \.id) { stageCard($0) }
-                Button(tr("+ Adicionar etapa", "+ Add stage")) { model.addStage() }.buttonStyle(CollieButtonStyle(.secondary))
+                CollieButton(tr("Adicionar etapa", "Add stage"), icon: .new) { model.addStage() }
             }
         }
     }
@@ -256,9 +256,9 @@ struct FabWizardView: View {
                     .id("wip-\(id)-\(model.revision)").frame(width: 90)
             }
             HStack(spacing: 8) {
-                Button(tr("+ Criar time", "+ Create team")) { createTeam(in: id) }
-                Button("↑") { model.moveStage(id, by: -1) }.help(tr("subir etapa", "move stage up"))
-                Button("↓") { model.moveStage(id, by: 1) }.help(tr("descer etapa", "move stage down"))
+                CollieButton(tr("Criar time", "Create team"), icon: .new) { createTeam(in: id) }
+                CollieIconButton(.moveUp, help: tr("Subir etapa", "Move stage up"), kind: .secondary) { model.moveStage(id, by: -1) }
+                CollieIconButton(.moveDown, help: tr("Descer etapa", "Move stage down"), kind: .secondary) { model.moveStage(id, by: 1) }
                 Button(tr("Remover etapa", "Remove stage")) { model.removeStage(id) }
             }
             .buttonStyle(CollieButtonStyle(.secondary))

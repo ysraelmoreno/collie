@@ -14,42 +14,33 @@ struct FabRunView: View {
     private var mode: FabRunMode { model.run?.mode ?? .off }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(tr("EXECUÇÃO", "RUN")).font(.collieMono(11)).kerning(1.2).foregroundStyle(Color.collieMuted)
-                    .accessibilityAddTraits(.isHeader)
-                CollieTag(label(mode), tone: tone(mode))
-                if detail.hasNoLimit { CollieTag(tr("sem limite", "no limit"), tone: .danger) }
+        CollieCard {
+            CollieSection(tr("Execução", "Run"), trailing: {
+                CollieChip(label(mode), tier: tier(mode))
                 if let run = model.run, mode != .off {
-                    Text(verbatim: tr("hoje: \(run.daily)", "today: \(run.daily)")).font(.collieMono(11)).foregroundStyle(Color.collieMuted)
+                    Text(verbatim: tr("hoje: \(run.daily)", "today: \(run.daily)")).collieText(.caption).foregroundStyle(CollieRole.muted)
                 }
                 Spacer()
                 controls
+            }) {
+                if mode == .off { place }
+                if mode == .awaitingAllow {
+                    CollieBanner(.attention, tr("Aprove o cartão fab-run no app para a fábrica começar.",
+                                                "Approve the fab-run card in the app so the factory can start."))
+                }
+                if let e = model.run?.sourceError, !e.isEmpty {
+                    CollieBanner(.danger, tr("Erro da fonte", "Source error"), message: FabText.shown(e))
+                }
+                if model.needsPlace {
+                    CollieBanner(.attention, tr("Não há um Pastor deste projeto num cercado. Abra um Pastor num cercado do projeto e ligue de novo.",
+                                                "There is no Shepherd of this project in a paddock. Open a Shepherd in a project paddock and turn it on again."))
+                }
+                if let e = model.runError {
+                    CollieBanner(.danger, FabText.shown(e))
+                }
+                if let run = model.run, !run.items.isEmpty { items(run) }
             }
-            Text(tr("O fluxo é do projeto; os itens rodam em baias do cercado escolhido.", "The flow belongs to the project; the items run in bays of the chosen paddock."))
-                .font(.collieUI(12)).foregroundStyle(Color.collieMuted).fixedSize(horizontal: false, vertical: true)
-            if mode == .off { place }
-            if mode == .awaitingAllow {
-                Text(tr("Aprove o cartão fab-run no app para a fábrica começar.", "Approve the fab-run card in the app so the factory can start."))
-                    .font(.collieUI(12)).foregroundStyle(Color.collieAttention)
-            }
-            if let e = model.run?.sourceError, !e.isEmpty {
-                Text(verbatim: tr("Erro da fonte: ", "Source error: ") + FabText.shown(e)).font(.collieMono(11)).foregroundStyle(Color.collieDanger)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-            if model.needsPlace {
-                Text(tr("Não há um Pastor deste projeto num cercado. Abra um Pastor num cercado do projeto e ligue de novo.",
-                        "There is no Shepherd of this project in a paddock. Open a Shepherd in a project paddock and turn it on again."))
-                    .font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
-            }
-            if let e = model.runError {
-                Text(verbatim: FabText.shown(e)).font(.collieMono(11)).foregroundStyle(Color.collieDanger)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let run = model.run, !run.items.isEmpty { items(run) }
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.collieBorder, lineWidth: 1))
     }
 
     @ViewBuilder private var place: some View {
@@ -65,13 +56,16 @@ struct FabRunView: View {
                     }
                 }
                 .font(.collieUI(12)).fixedSize()
+                .help(tr("O fluxo é do projeto; os itens rodam em baias do cercado escolhido.",
+                         "The flow belongs to the project; the items run in bays of the chosen paddock."))
             }
             Spacer(minLength: 0)
-            Button(tr("Criar cercado para a fábrica", "Create paddock for the factory")) {
+            CollieButton(tr("Criar cercado", "Create paddock"), icon: .new) {
                 model.clearCreateError()
                 newName = FabModel.defaultPlaceName(for: detail.id)
             }
-            .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.creating || newName != nil)
+            .help(tr("Criar um cercado para a fábrica", "Create a paddock for the factory"))
+            .disabled(model.creating || newName != nil)
         }
         if newName != nil {
             HStack(spacing: 8) {
@@ -98,25 +92,32 @@ struct FabRunView: View {
     @ViewBuilder private var controls: some View {
         switch mode {
         case .off:
-            Button(tr("Ligar", "Turn on")) { Task { await model.startRun(detail.id, cwd: cwd) } }
-                .buttonStyle(CollieButtonStyle(.primary)).disabled(model.runBusy)
+            CollieButton(tr("Ligar", "Turn on"), icon: .turnOn, kind: .primary) { Task { await model.startRun(detail.id, cwd: cwd) } }
+                .disabled(model.runBusy)
         case .awaitingAllow:
-            Button(tr("Cancelar", "Cancel")) { Task { await model.stopRun(detail.id, cwd: cwd) } }
-                .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.runBusy)
+            CollieButton(tr("Cancelar", "Cancel"), icon: .close) { Task { await model.stopRun(detail.id, cwd: cwd) } }
+                .help(tr("Cancelar o pedido de Allow", "Cancel the Allow request"))
+                .disabled(model.runBusy)
         case .running:
-            Button(tr("Pausar", "Pause")) { Task { await model.pauseRun(detail.id, cwd: cwd) } }
-                .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.runBusy)
+            CollieIconButton(.pause, help: tr("Pausar a fábrica", "Pause the factory"), kind: .secondary) {
+                Task { await model.pauseRun(detail.id, cwd: cwd) }
+            }
+            .disabled(model.runBusy)
             stop
         case .paused:
-            Button(tr("Retomar", "Resume")) { Task { await model.resumeRun(detail.id, cwd: cwd) } }
-                .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.runBusy)
+            CollieIconButton(.resume, help: tr("Retomar a fábrica", "Resume the factory"), kind: .secondary) {
+                Task { await model.resumeRun(detail.id, cwd: cwd) }
+            }
+            .disabled(model.runBusy)
             stop
         }
     }
 
     private var stop: some View {
-        Button(tr("Parar", "Stop")) { Task { await model.stopRun(detail.id, cwd: cwd) } }
-            .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.runBusy)
+        CollieIconButton(.stop, help: tr("Parar a fábrica", "Stop the factory"), kind: .secondary) {
+            Task { await model.stopRun(detail.id, cwd: cwd) }
+        }
+        .disabled(model.runBusy)
     }
 
     private func items(_ run: FabRunStatus) -> some View {
@@ -136,7 +137,7 @@ struct FabRunView: View {
         VStack(alignment: .leading, spacing: 2) {
             Button { open = open == it.id ? nil : it.id } label: {
                 HStack(spacing: 6) {
-                    CollieTag(phase(it.phase), tone: phaseTone(it.phase))
+                    CollieChip(phase(it.phase), tier: phaseTier(it.phase))
                     Text(verbatim: FabText.shown(it.id, max: 60)).font(.collieMono(11)).foregroundStyle(Color.collieText).lineLimit(1)
                     if let n = it.note, !n.isEmpty {
                         Text(verbatim: FabText.shown(n, max: 120)).font(.collieMono(11)).foregroundStyle(Color.collieMuted).lineLimit(1)
@@ -163,12 +164,11 @@ struct FabRunView: View {
         }
     }
 
-    private func tone(_ m: FabRunMode) -> CollieTag.Tone {
+    private func tier(_ m: FabRunMode) -> CollieTier {
         switch m {
-        case .off: .neutral
+        case .off, .paused: .neutral
         case .awaitingAllow: .attention
-        case .running: .accent
-        case .paused: .secondary
+        case .running: .info
         }
     }
 
@@ -184,9 +184,9 @@ struct FabRunView: View {
         }
     }
 
-    private func phaseTone(_ p: FabRunPhase) -> CollieTag.Tone {
+    private func phaseTier(_ p: FabRunPhase) -> CollieTier {
         switch p {
-        case .running: .accent
+        case .running: .info
         case .failed: .danger
         case .blocked, .human: .attention
         case .waiting, .passed, .done: .neutral

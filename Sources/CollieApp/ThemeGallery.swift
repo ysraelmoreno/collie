@@ -226,12 +226,14 @@ struct ThemeCard: Identifiable, Equatable {
 struct ThemeGallery: View {
     @State private var model = ThemeGalleryModel.shared
     @State private var toDelete: ThemeCard?
+    @State private var components = false
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
+                Button(tr("Componentes…", "Components…")) { components = true }.buttonStyle(CollieButtonStyle(.quiet))
                 Spacer()
                 Button(tr("Importar…", "Import…")) { importPanel() }.buttonStyle(CollieButtonStyle(.secondary))
                 Button(tr("Mostrar no Finder", "Show in Finder")) { model.reveal() }.buttonStyle(CollieButtonStyle(.secondary))
@@ -244,6 +246,7 @@ struct ThemeGallery: View {
                 ThemeEditorView(id: e.id, theme: e.theme, gallery: model).id(e.id)
             }
         }
+        .sheet(isPresented: $components) { ComponentGallery() }
         .alert(tr("Tema", "Theme"), isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }

@@ -168,9 +168,10 @@ public struct FabGraphLayout {
             label = tr("Sua aprovação", "Your approval")
             summary = tr("espera o seu Allow", "waits for your Allow")
             tags.append(("Allow", .allow))
-        case .land:
+        case .land(let mode):
             label = tr("Entregar", "Deliver")
-            summary = tr("entrega na base", "lands on the base")
+            summary = mode == .pr ? tr("abre PR para a base", "opens a PR to the base") : tr("entrega na base", "lands on the base")
+            if mode == .pr { tags.append(("PR", .warning)) }
             if issues.contains(where: { $0.step == step.id && ($0.message.contains("só por juiz") || $0.message.contains("só juiz") || $0.message.contains("judge only")) }) {
                 tags.append((tr("só juiz", "judge only"), .warning))
             }

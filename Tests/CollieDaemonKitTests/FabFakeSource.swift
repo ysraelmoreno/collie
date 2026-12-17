@@ -17,6 +17,7 @@ actor FabFakeSource: FabSource {
     var listed = 0
     var claims: [String] = []
     var reports: [Report] = []
+    var notes: [String] = []
     var closes: [Close] = []
     nonisolated let lists = Arrivals()
     nonisolated let reported = Arrivals()
@@ -52,6 +53,12 @@ actor FabFakeSource: FabSource {
     }
 
     func report(_ item: FabItem, _ event: FabStatusEvent, word: String?) async throws {
+        reports.append(Report(id: item.id, event: event, word: word))
+        await reported.hit()
+    }
+
+    func report(_ item: FabItem, _ event: FabStatusEvent, word: String?, note: String) async throws {
+        notes.append(note)
         reports.append(Report(id: item.id, event: event, word: word))
         await reported.hit()
     }

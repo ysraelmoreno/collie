@@ -197,6 +197,9 @@ struct FabEditorView: View {
             ForEach(FabEditorModel.fields(of: step), id: \.self) { field in
                 CommitField(label: Self.label(field), value: FabEditorModel.value(field, of: step)) { model.set(field, of: step.id, to: $0) }
             }
+            if let mode = FabEditorModel.landMode(of: step) {
+                FabLandModePicker(mode: mode) { model.setLandMode($0, of: step.id) }
+            }
             if case .source = step.kind {
                 Toggle(tr("Aceitar sem filtro de autores", "Accept without an author filter"),
                        isOn: Binding(get: { FabEditorModel.unverified(step) }, set: { model.setUnverified($0, of: step.id) }))
@@ -328,5 +331,23 @@ private struct CommitField: View {
 
     private func flush() {
         if draft != shown { commit(draft) }
+    }
+}
+
+struct FabLandModePicker: View {
+    let mode: FabLandMode
+    let set: (FabLandMode) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(tr("Entrega", "Delivery"), selection: Binding(get: { mode }, set: { set($0) })) {
+                ForEach(FabLandMode.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text(mode.hint)
+                .font(.collieUI(11))
+                .foregroundStyle(mode == .pr ? Color.collieDanger : Color.collieMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

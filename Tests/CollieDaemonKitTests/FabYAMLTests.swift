@@ -66,7 +66,7 @@ private func failure(_ text: String) -> String? {
         #expect(doc.steps[3].onFail == FabFail(goto: "plan", max: .count(3), then: .human, reset: false))
         #expect(doc.steps[4].kind == .review(persona: "security", rounds: 3, until: "no-major"))
         #expect(doc.steps[4].onFail?.goto == "build")
-        #expect(doc.steps[5].kind == .land)
+        #expect(doc.steps[5].kind == .land(.merge))
         #expect(doc.steps[5].needs == ["review"])
         #expect(doc.steps[1].line == 11)
     }

@@ -102,6 +102,24 @@ extension FabStepKind {
     }
 }
 
+extension FabLandMode {
+    public var label: String {
+        switch self {
+        case .merge: tr("Mesclar", "Merge")
+        case .pr: tr("Abrir PR", "Open PR")
+        }
+    }
+
+    public var hint: String {
+        switch self {
+        case .merge: tr("Mescla na base se o pré-check da árvore e o factory.land da base passarem.",
+                        "Merges into the base if the tree precheck and the base's factory.land pass.")
+        case .pr: tr("Empurra só a branch da baia para o remoto do cercado e abre uma PR para a base; não mescla nada.",
+                     "Pushes only the bay's branch to the paddock's remote and opens a PR to the base; merges nothing.")
+        }
+    }
+}
+
 @MainActor public final class FabEditorModel: ObservableObject {
     public static let undoDepth = 100
 
@@ -178,6 +196,15 @@ extension FabStepKind {
 
     public func set(_ field: FabField, of id: String, to value: String) {
         update(step: id) { $0.kind = $0.kind.with(field, value) }
+    }
+
+    public func setLandMode(_ mode: FabLandMode, of id: String) {
+        apply { try $0.setLandMode(id, mode) }
+    }
+
+    public static func landMode(of step: FabStep) -> FabLandMode? {
+        if case .land(let m) = step.kind { return m }
+        return nil
     }
 
     public static func fields(of step: FabStep) -> [FabField] {

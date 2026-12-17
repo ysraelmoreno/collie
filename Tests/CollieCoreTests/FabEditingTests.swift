@@ -171,4 +171,19 @@ private func step(_ d: FabDoc, _ id: String) -> FabStep? { d.steps.first { $0.id
         let clamped = try d.moveLane("intake", by: -5)
         #expect(clamped.lanes.map(\.id) == ["intake", "dev", "qa"])
     }
+
+    @Test func trocaOModoDaEntrega() throws {
+        let d = FabDoc.template("feature")
+        #expect(d.landMode("ship") == .merge, "\(String(describing: d.landMode("ship")))")
+        let pr = try d.setLandMode("ship", .pr)
+        #expect(step(pr, "ship")?.kind == .land(.pr), "\(String(describing: step(pr, "ship")?.kind))")
+        #expect(pr.landMode("ship") == .pr && pr.chain() == d.chain(), "\(pr.steps.map(\.id))")
+        let back = try pr.setLandMode("ship", .merge)
+        #expect(back == d, "\(back.steps.map(\.id))")
+        let notLand = failure { try d.setLandMode("decide", .pr) }
+        #expect(notLand == .notLand("decide"), "\(String(describing: notLand))")
+        let missing = failure { try d.setLandMode("nada", .pr) }
+        #expect(missing == .unknownStep("nada"), "\(String(describing: missing))")
+        #expect(d.landMode("decide") == nil, "\(String(describing: d.landMode("decide")))")
+    }
 }

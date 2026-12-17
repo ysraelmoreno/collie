@@ -12,6 +12,7 @@ public enum FabEditError: Error, Equatable, Sendable {
     case sourceTakesNoNeeds
     case noOutput
     case cannotMove
+    case notLand(String)
 
     public var message: String {
         switch self {
@@ -26,6 +27,7 @@ public enum FabEditError: Error, Equatable, Sendable {
         case .sourceTakesNoNeeds: return tr("a fonte não recebe ligações", "a source takes no incoming links")
         case .noOutput: return tr("a entrega não tem saída", "land has no output")
         case .cannotMove: return tr("não dá para mover o passo para lá", "the step cannot move there")
+        case .notLand(let id): return tr("'\(id.prefix(40))' não é um passo de entrega", "'\(id.prefix(40))' is not a land step")
         }
     }
 }
@@ -53,7 +55,7 @@ public enum FabKindName: String, CaseIterable, Sendable, Equatable {
         case .decide: return .decide(check: nil, criterion: nil, judge: nil)
         case .review: return .review(persona: "security", rounds: 3, until: "no-major")
         case .human: return .human
-        case .land: return .land
+        case .land: return .land(.merge)
         }
     }
 }
@@ -178,6 +180,19 @@ extension FabDoc {
         return d
     }
 
+    public func setLandMode(_ id: String, _ mode: FabLandMode) throws(FabEditError) -> FabDoc {
+        guard let i = steps.firstIndex(where: { $0.id == id }) else { throw .unknownStep(id) }
+        guard case .land = steps[i].kind else { throw .notLand(id) }
+        var d = self
+        d.steps[i].kind = .land(mode)
+        return d
+    }
+
+    public func landMode(_ id: String) -> FabLandMode? {
+        guard case .land(let m)? = steps.first(where: { $0.id == id })?.kind else { return nil }
+        return m
+    }
+
     public func rename(step old: String, to new: String) throws(FabEditError) -> FabDoc {
         guard FabFormat.isName(new) else { throw .invalidName(new) }
         guard steps.contains(where: { $0.id == old }) else { throw .unknownStep(old) }
@@ -294,7 +309,7 @@ extension FabDoc {
         let review = FabStep(id: "review", needs: ["decide"],
                              kind: .review(persona: "security", rounds: isBug ? 2 : 3, until: "no-major"),
                              onFail: FabFail(goto: second, max: .count(2), then: .human))
-        let ship = FabStep(id: "ship", needs: ["review"], kind: .land)
+        let ship = FabStep(id: "ship", needs: ["review"], kind: .land(.merge))
         let title = isBug ? tr("Fábrica de correção de bugs", "Bug fix factory") : tr("Fábrica de features", "Feature factory")
         return FabDoc(
             name: title,

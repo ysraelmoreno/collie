@@ -64,6 +64,10 @@ public struct FabSourceSpec: Codable, Sendable, Equatable {
     }
 }
 
+public enum FabLandMode: String, Codable, Sendable, Equatable, CaseIterable {
+    case merge, pr
+}
+
 public enum FabStepKind: Codable, Sendable, Equatable {
     case source(FabSourceSpec)
     case task(agent: String, spec: String, scope: [String], check: String?, produces: String?, delegate: FabDelegate?)
@@ -71,7 +75,7 @@ public enum FabStepKind: Codable, Sendable, Equatable {
     case decide(check: String?, criterion: String?, judge: String?)
     case review(persona: String, rounds: Int, until: String)
     case human
-    case land
+    case land(FabLandMode)
 }
 
 public struct FabStep: Codable, Sendable, Equatable {

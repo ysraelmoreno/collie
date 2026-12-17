@@ -466,9 +466,9 @@ private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
         var steps = (0..<80).map { task($0) }
         steps.append(FabStep(id: "src", kind: .source(FabSourceSpec(provider: "github", server: nil, discover: nil, query: "", authors: [], unverified: false))))
         steps.append(FabStep(id: "j", needs: ["src"], kind: .decide(check: nil, criterion: "bom", judge: nil)))
-        steps.append(FabStep(id: "land-juiz", needs: ["j"], kind: .land))
+        steps.append(FabStep(id: "land-juiz", needs: ["j"], kind: .land(.merge)))
         steps.append(FabStep(id: "t", needs: ["src"], kind: .task(agent: "claude", spec: "x.md", scope: [], check: nil, produces: nil, delegate: nil)))
-        steps.append(FabStep(id: "land-nu", needs: ["t"], kind: .land))
+        steps.append(FabStep(id: "land-nu", needs: ["t"], kind: .land(.merge)))
         let text = FabAllowText.summary(FabDoc(name: String(repeating: "n", count: 500), steps: steps))
         #expect(text.count <= FabAllowText.limit, "\(text.count)")
         let reds = text.split(separator: "\n").filter { $0.hasPrefix(FabAllowText.mark) }
@@ -482,7 +482,7 @@ private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
             FabStep(id: "a", kind: .task(agent: "claude", spec: "x.md", scope: [], check: "true", produces: nil, delegate: nil)),
             FabStep(id: "b", needs: ["a"], kind: .task(agent: "claude", spec: "x.md", scope: [], check: "true", produces: nil, delegate: nil),
                     onFail: FabFail(goto: "a", max: .count(2))),
-            FabStep(id: "ship", needs: ["b"], kind: .land)])
+            FabStep(id: "ship", needs: ["b"], kind: .land(.merge))])
         let text = FabAllowText.summary(doc)
         #expect(!text.contains(FabAllowText.mark), "\(text)")
     }
@@ -499,7 +499,7 @@ private func appCard(_ d: Daemon, _ app: String) async -> AppCard? {
         var steps = (0..<80).map { i in
             FabStep(id: "s\(i)", kind: .task(agent: "claude", spec: "x.md", scope: [], check: nil, produces: nil, delegate: nil))
         }
-        steps.append(FabStep(id: "land-nu", needs: ["s0"], kind: .land))
+        steps.append(FabStep(id: "land-nu", needs: ["s0"], kind: .land(.merge)))
         let text = FabAllowText.summary(FabDoc(name: "n", steps: steps), place: (paddock: String(repeating: "c", count: 300), shepherd: "p"))
         #expect(text.count <= FabAllowText.limit, "\(text.count)")
         #expect(text.hasPrefix("Roda no cercado") || text.hasPrefix("Runs in paddock"), "\(text.prefix(40))")

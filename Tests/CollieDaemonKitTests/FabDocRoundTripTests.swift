@@ -28,7 +28,7 @@ import CollieCore
                          onFail: FabFail(goto: "s_1", max: .count(2), then: .defer, reset: true)),
                 FabStep(id: "true", needs: ["2nd"], kind: .review(persona: "sec", rounds: 4, until: "no-major")),
                 FabStep(id: "h", needs: ["true"], kind: .human),
-                FabStep(id: "l", needs: ["h"], kind: .land),
+                FabStep(id: "l", needs: ["h"], kind: .land(.merge)),
             ])
         #expect(try FabYAML.parse(doc.yaml()) == doc)
         #expect(try FabYAML.parse(doc.json()) == doc)

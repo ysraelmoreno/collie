@@ -7,7 +7,7 @@ private func task(_ id: String, needs: [String] = [], check: String? = nil, fail
 }
 
 private func land(_ id: String, needs: [String]) -> FabStep {
-    FabStep(id: id, needs: needs, kind: .land)
+    FabStep(id: id, needs: needs, kind: .land(.merge))
 }
 
 private func machine(_ steps: [FabStep], lanes: [FabLane] = [], budget: FabBudget = FabBudget()) -> FabMachine {

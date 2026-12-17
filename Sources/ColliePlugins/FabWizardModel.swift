@@ -495,6 +495,13 @@ public struct FabWizardDiscovery: Equatable, Sendable {
         return ""
     }
 
+    public func landMode(of id: String) -> FabLandMode? { doc.landMode(id) }
+
+    public func setLandMode(_ mode: FabLandMode, of id: String) {
+        do throws(FabEditError) { doc = try doc.setLandMode(id, mode); error = nil } catch { self.error = error.message }
+        revision += 1
+    }
+
     public func setFailGoto(_ goto: String?, of id: String) {
         let current = step(id)?.onFail
         let fail = goto.map { FabFail(goto: $0, max: current?.max ?? .unlimited, then: current?.then ?? .human, reset: current?.reset ?? false) }
@@ -621,7 +628,7 @@ public struct FabWizardDiscovery: Equatable, Sendable {
         case .decide: return tr("Conferir: comando e/ou critério em texto", "Check: a command and/or a text criterion")
         case .review: return tr("Revisar: um revisor independente avalia", "Review: an independent reviewer evaluates")
         case .human: return tr("Sua aprovação: espera você", "Your approval: waits for you")
-        case .land: return tr("Entregar: merge na base", "Ship: merge into the base")
+        case .land: return tr("Entregar: merge na base ou PR", "Ship: merge into the base or a PR")
         }
     }
 
@@ -662,8 +669,10 @@ public struct FabWizardDiscovery: Equatable, Sendable {
             return tr("revisão independente (\(who), até \(rounds) rodadas)", "independent review (\(who), up to \(rounds) rounds)")
         case .human:
             return tr("espera a sua aprovação", "waits for your approval")
-        case .land:
+        case .land(.merge):
             return tr("entrega na base (merge)", "ships to the base (merge)")
+        case .land(.pr):
+            return tr("abre uma PR para a base (sem merge)", "opens a PR to the base (no merge)")
         }
     }
 

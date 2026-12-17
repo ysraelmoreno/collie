@@ -149,11 +149,15 @@ actor FabFakeHost: FabHost {
 
     var landings: [LandOutcome] = []
     var landed = 0
+    var modes: [FabLandMode] = []
     func landing(_ o: [LandOutcome]) { landings = o }
 
-    func land(bay: BayRef, flow: String) async -> LandOutcome {
+    func land(bay: BayRef, flow: String, mode: FabLandMode) async -> LandOutcome {
         landed += 1
-        guard !landings.isEmpty else { return .landed(String(repeating: "a", count: 40)) }
+        modes.append(mode)
+        guard !landings.isEmpty else {
+            return mode == .pr ? .opened(url: "https://forge.example/acme/app/pull/1", remote: "origin") : .landed(String(repeating: "a", count: 40))
+        }
         return landings.removeFirst()
     }
 

@@ -34,7 +34,7 @@ private func example() -> FabDoc {
                      onFail: FabFail(goto: "plan", max: .count(3), then: .human)),
             FabStep(id: "review", needs: ["decide"], kind: .review(persona: "security", rounds: 3, until: "no-major"),
                      onFail: FabFail(goto: "build", max: .count(2), then: .human)),
-            FabStep(id: "ship", needs: ["review"], kind: .land),
+            FabStep(id: "ship", needs: ["review"], kind: .land(.merge)),
         ])
 }
 
@@ -91,7 +91,7 @@ private func example() -> FabDoc {
             FabStep(id: "d", kind: .decide(check: "x", criterion: nil, judge: nil)),
             FabStep(id: "r", kind: .review(persona: "p", rounds: 1, until: "no-major")),
             FabStep(id: "h", kind: .human),
-            FabStep(id: "l", kind: .land),
+            FabStep(id: "l", kind: .land(.merge)),
             FabStep(id: "e", kind: .expand(from: "a.json", agent: "x", max: .count(1), delegate: nil)),
             task("t"),
         ])
@@ -230,18 +230,18 @@ private func example() -> FabDoc {
     }
 
     @Test func landSoJuizOuSemCriterio() {
-        func land(_ middle: FabStep) -> FabDoc { doc([task("a"), middle, FabStep(id: "l", needs: [middle.id], kind: .land)]) }
+        func land(_ middle: FabStep) -> FabDoc { doc([task("a"), middle, FabStep(id: "l", needs: [middle.id], kind: .land(.merge))]) }
         let judge = land(FabStep(id: "d", needs: ["a"], kind: .decide(check: nil, criterion: "ok", judge: nil)))
         #expect(has(judge, .warning, "⚖", step: "l"))
         let review = land(FabStep(id: "r", needs: ["a"], kind: .review(persona: "p", rounds: 1, until: "no-major")))
         #expect(has(review, .warning, "⚖", step: "l"))
-        let nothing = doc([task("a"), FabStep(id: "l", needs: ["a"], kind: .land)])
+        let nothing = doc([task("a"), FabStep(id: "l", needs: ["a"], kind: .land(.merge))])
         #expect(has(nothing, .warning, "∅", step: "l"))
         let check = land(FabStep(id: "d", needs: ["a"], kind: .decide(check: "make", criterion: "ok", judge: nil)))
         #expect(!has(check, .warning, "land"))
         let human = land(FabStep(id: "h", needs: ["a"], kind: .human))
         #expect(!has(human, .warning, "land"))
-        let taskCheck = doc([task("a", check: "make"), FabStep(id: "l", needs: ["a"], kind: .land)])
+        let taskCheck = doc([task("a", check: "make"), FabStep(id: "l", needs: ["a"], kind: .land(.merge))])
         #expect(!has(taskCheck, .warning, "land"))
     }
 

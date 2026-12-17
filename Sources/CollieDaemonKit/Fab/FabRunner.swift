@@ -350,6 +350,16 @@ actor FabRunner {
         do { try await feed.source.report(item, event, word: word.word) } catch { await sourceFailed(flow, id, error) }
     }
 
+    static func prNote(url: String?, remote: String) -> String {
+        let head = tr("PR aberta no remoto \(FabIntake.clean(remote, max: 100))", "PR opened on remote \(FabIntake.clean(remote, max: 100))")
+        return head + (url.map { ": " + FabIntake.clean($0, max: 300) } ?? "")
+    }
+
+    func notePR(_ flow: String, _ id: String, _ text: String) async {
+        guard let feed = feeds[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id })?.item else { return }
+        do { try await feed.source.report(item, .done, word: words[flow + "\u{0}" + id]?[.done]?.word, note: text) } catch { await sourceFailed(flow, id, error) }
+    }
+
     func close(_ flow: String, _ id: String, _ result: FabCloseResult) async {
         guard let feed = feeds[flow], let item = await state.get(flow)?.items.first(where: { $0.id == id })?.item else { return }
         do { try await feed.source.close(item, result) } catch { await sourceFailed(flow, id, error) }
@@ -393,14 +403,27 @@ actor FabRunner {
             await log(flow, id, "land \(sid) without allow")
             return .blocked(tr("a fábrica está sem o Allow do fluxo: nada é entregue", "the factory has no flow Allow: nothing lands"))
         }
-        await log(flow, id, "land \(sid)" + (FabJudge.judgeOnly(doc, sid) ? " judge-only" : ""))
+        let mode = doc.landMode(sid) ?? .merge
+        await log(flow, id, "land \(sid)" + (mode == .pr ? " pr" : "") + (FabJudge.judgeOnly(doc, sid) ? " judge-only" : ""))
         var redo = 0
         while true {
-            switch await host.land(bay: bay, flow: flow) {
-            case .landed(let sha):
+            switch await host.land(bay: bay, flow: flow, mode: mode) {
+            case .landed(let sha) where mode == .merge:
                 failure = nil
                 await log(flow, id, "landed " + FabIntake.clean(sha, max: 64))
                 return .passed(sid)
+            case .opened(let url, let remote) where mode == .pr:
+                failure = nil
+                let text = Self.prNote(url: url, remote: remote)
+                await log(flow, id, "pr opened " + FabIntake.clean(url ?? remote, max: 300))
+                await edit(flow, id) { $0.note = text }
+                await notePR(flow, id, text)
+                return .passed(sid)
+            case .landed, .opened:
+                let why = tr("a entrega de '\(sid)' não combina com o modo \(mode.rawValue)", "the landing of '\(sid)' does not match mode \(mode.rawValue)")
+                failure = why
+                await log(flow, id, "land \(sid) mode mismatch")
+                return .failed(sid, why)
             case .redo where redo < Self.landRedo && !Task.isCancelled:
                 redo += 1
                 await log(flow, id, "land \(sid) redo")

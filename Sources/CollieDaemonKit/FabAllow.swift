@@ -54,9 +54,11 @@ extension CommandRouter {
             throw ProtocolError(code: .invalidArgs, message: tr("'\(starter.name)' não está num cercado com worktree git", "'\(starter.name)' is not in a paddock with a git worktree"))
         }
         let built = try await fabFeed(f.doc, cwd: root)
+        var remote: String?
+        if f.doc.steps.contains(where: { if case .land(.pr) = $0.kind { true } else { false } }) { remote = await fabPRRemote(paddock) }
         let card = AppCard(kind: .confirm, paddock: pid, paddockName: paddock.name, app: "fab-run",
                            name: tr("Fábrica de software", "Software factory"), base: nil,
-                           call: FabAllowText.summary(f.doc, commands: built?.shown ?? [], place: (paddock.name, starter.name)), by: nil)
+                           call: FabAllowText.summary(f.doc, commands: built?.shown ?? [], place: (paddock.name, starter.name), remote: remote), by: nil)
         fabCards[key] = card.id
         let cwd = root.path, doc = f.doc, source = f.text, sid = starter.id
         await fabState.update(key) { r in
@@ -168,7 +170,12 @@ enum FabAllowText {
         return lines + [tr("… e mais \(groups.count - 3) comando(s) fora do sandbox", "… and \(groups.count - 3) more command(s) outside the sandbox")]
     }
 
-    static func summary(_ doc: FabDoc, commands: [FabShownCommand] = [], place: (paddock: String, shepherd: String)? = nil) -> String {
+    static func prLine(_ steps: [String], remote: String?) -> String {
+        let r = remote.map { q($0, 40) } ?? tr("(nenhum remoto definido no cercado)", "(no remote set in the paddock)")
+        return tr("abre PR no remoto ", "opens a PR on remote ") + r + tr(" (push da branch da baia): ", " (pushes the bay's branch): ") + ids(steps)
+    }
+
+    static func summary(_ doc: FabDoc, commands: [FabShownCommand] = [], place: (paddock: String, shepherd: String)? = nil, remote: String? = nil) -> String {
         var info: [String] = []
         if let place {
             info.append(tr("Roda no cercado \(q(place.paddock, 40)) com o Pastor \(q(place.shepherd, 40)).",
@@ -176,7 +183,7 @@ enum FabAllowText {
         }
         info.append(tr("Ligar a fábrica ", "Turn on the factory ") + q(doc.name, 80) + tr(": \(doc.steps.count) passos.", ": \(doc.steps.count) steps."))
         var red: [String] = []
-        var noLimit: [String] = [], noAuthors: [String] = [], judgeOnly: [String] = [], noCheck: [String] = []
+        var noLimit: [String] = [], noAuthors: [String] = [], judgeOnly: [String] = [], noCheck: [String] = [], prs: [String] = []
         let byId = Dictionary(doc.steps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for s in doc.steps {
             let c: String
@@ -194,9 +201,11 @@ enum FabAllowText {
                 c = tr("revisão \(q(persona, 24)), \(rounds) rodada(s)", "review \(q(persona, 24)), \(rounds) round(s)")
             case .human:
                 c = tr("humano", "human")
-            case .land:
+            case .land(let mode):
                 let g = landGrade(s.id, byId)
-                c = g.strong ? "land" : (g.judge ? tr("land (só juiz)", "land (judge only)") : tr("land (sem conferência)", "land (no check)"))
+                c = (g.strong ? "land" : (g.judge ? tr("land (só juiz)", "land (judge only)") : tr("land (sem conferência)", "land (no check)")))
+                    + (mode == .pr ? tr(", abre PR", ", opens a PR") : "")
+                if mode == .pr { prs.append(s.id) }
                 if !g.strong { if g.judge { judgeOnly.append(s.id) } else { noCheck.append(s.id) } }
             }
             info.append("• " + q(s.id, 30) + " " + c)
@@ -229,6 +238,7 @@ enum FabAllowText {
         if !noLimit.isEmpty { red.append(tr("voltas sem limite: ", "loops with no limit: ") + ids(noLimit)) }
         if !noAuthors.isEmpty { red.append(tr("fonte sem filtro de autores: ", "source with no author filter: ") + ids(noAuthors)) }
         if !judgeOnly.isEmpty { red.append(tr("land só por juiz: ", "land by judge only: ") + ids(judgeOnly)) }
+        if !prs.isEmpty { red.append(prLine(prs, remote: remote)) }
         red += commandLines(commands)
         if !noCheck.isEmpty { red.append(tr("land sem conferência nem humano: ", "land with no check or human: ") + ids(noCheck)) }
         info.append(tr("Vale até ser parada; não é \"Sempre neste cercado\".", "Lasts until stopped; it is not \"Always in this paddock\"."))

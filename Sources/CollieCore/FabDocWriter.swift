@@ -112,7 +112,9 @@ extension FabDoc {
             m.append(("review", .map([("persona", .text(persona)), ("rounds", .literal(String(rounds))), ("until", .text(until))], inline: true)))
             failsToHuman = true
         case .human: m.append(("human", .word("allow")))
-        case .land: m.append(("land", .literal("true")))
+        case .land(let mode):
+            m.append(("land", .literal("true")))
+            if mode != .merge { m.append(("mode", .word(mode.rawValue))) }
         }
         if let f = s.onFail {
             var fail: [(String, Node)] = [("goto", .text(f.goto)), ("max", node(f.max)), ("then", .word(f.then.rawValue))]

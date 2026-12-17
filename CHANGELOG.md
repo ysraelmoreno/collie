@@ -6,6 +6,17 @@ Names in quotes are labels of the app in Portuguese.
 
 ## [Unreleased]
 
+### Added
+- **Software factory ("Fábrica de software"):** a flow of agents written as YAML or JSON in `<project>/.collie/factories/` (lanes, steps with `needs`, checks, an isolated judge, review rounds, your approval and `land`, and `on.fail` loops). Everything but `name` is optional: a missing budget, loop `max`, daily cap or delegation limit is a warning, never a refusal.
+- **Task intake:** a running factory pulls items from a source (`github`, `command`, `mcp` through the project's `.mcp.json`, or `folder`), filters them by `accept.authors` (or `unverified`) before any agent, hands each item to the agent only as an `item.md` file, runs it in its own bay and reports the status back from the engine, never from the agent. `fab.discover` and the "Descobrir" button list what the source offers.
+- **Delegation and `expand`:** `delegate: { workers, agents }` per step and `expand` turns a plan file (with `*` and `?` wildcards) into subtasks, both without a ceiling unless you set one.
+- **Screens and commands:** ⌘K "Fábrica de software…", a graph editor, a 4-screen assistant and the "Execução" panel; `fab.list|get|check|save|remove|start|status|stop|pause|resume|discover` and `item.note|block|ask` (an item's agent, only for its own item).
+- **Allow card for the factory (`fab-run`):** it shows the worst case of terminals and marks in red what has no limit, "só juiz" for a `land` decided by a judge alone and a source with no author filter; it lasts until you stop the factory and has no "Sempre neste cercado".
+- **Examples:** `Examples/factories/` has one factory per source, with a script for `command`, a `.mcp.json` for `mcp` and sample files for `folder`; a test reads each one and validates it.
+
+### Security
+- A factory never turns itself on and a Shepherd can't turn it on, stop it, approve or land for it; third-party item text is data, and source commands run outside the agent with a clean environment.
+
 ## [1.4.0] — 2026-12-16
 
 Codex and Cursor terminals now learn what Collie is from their first turn, and an ask to them ends when their turn does.

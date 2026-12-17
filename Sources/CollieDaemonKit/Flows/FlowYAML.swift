@@ -71,7 +71,7 @@ enum FlowYAML: YAMLReading {
     private static func limit(_ n: Node, star: Bool = false) throws(ProtocolError) -> FlowLimit {
         if absent(n) { return .unlimited }
         if let s = n.scalar {
-            if s.style == .plain, s.string == "unlimited" { return .unlimited }
+            if s.string == "unlimited" { return .unlimited }
             if star, s.string == "*" { return .unlimited }
         }
         return .count(try count(n))
@@ -115,7 +115,7 @@ enum FlowYAML: YAMLReading {
     private static func budget(_ node: Node) throws(ProtocolError) -> FlowBudget {
         if absent(node) { return FlowBudget() }
         if let s = node.scalar {
-            guard s.style == .plain, s.string == "unlimited" else {
+            guard s.string == "unlimited" else {
                 throw bad(node, tr("esperava unlimited ou {attempts, tokens, minutes, daily}", "expected unlimited or {attempts, tokens, minutes, daily}"))
             }
             return FlowBudget()
@@ -266,7 +266,7 @@ enum FlowYAML: YAMLReading {
         for (key, at, value) in try pairs(node) {
             guard key == "fail" else { throw unknown(key, at) }
             if let s = value.scalar {
-                guard s.style == .plain, s.string == "human" else {
+                guard s.string == "human" else {
                     throw bad(value, tr("esperava human ou {goto, max, then}", "expected human or {goto, max, then}"))
                 }
                 continue

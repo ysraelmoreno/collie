@@ -1,0 +1,206 @@
+import Foundation
+import CollieCore
+import CollieProtocol
+
+extension CommandRouter {
+    static func fabStatusJSON(_ run: FabRunState, pending: Bool) -> JSONValue {
+        let items = run.items.map { i -> JSONValue in
+            var o: [String: JSONValue] = ["id": .string(FabIntake.clean(i.id, max: 100)), "step": .string(FabIntake.clean(i.step, max: 100)),
+                                          "phase": .string(i.phase.rawValue)]
+            if let n = i.note { o["note"] = .string(FabIntake.clean(n, max: 300)) }
+            return .object(o)
+        }
+        return .object(["id": .string(run.flow), "status": .string(run.status.rawValue), "awaitingCard": .bool(pending), "items": .array(items)])
+    }
+
+    private func fabStarterShepherd(root: URL, named: String?) async throws -> TerminalRecord {
+        var found: TerminalRecord?
+        for t in ws.terminals where t.isShepherd && t.bayId == nil && t.paddockId != nil {
+            if let named {
+                guard t.name == named else { continue }
+            } else if try await projectRoot(of: t).path != root.path {
+                continue
+            }
+            found = t
+            break
+        }
+        guard let found else {
+            throw ProtocolError(code: .notShepherd, message: tr("nenhum Pastor deste projeto num cercado para iniciar a fábrica", "no Shepherd of this project in a paddock to start the factory"))
+        }
+        return found
+    }
+
+    func fabStart(_ f: RepoFab, root: URL, shepherd: String?) async throws -> JSONValue {
+        let id = f.id
+        let errors = f.issues.filter { $0.level == .error }
+        guard errors.isEmpty else {
+            throw ProtocolError(code: .invalidArgs, message: tr("o fluxo '\(id)' tem \(errors.count) erro(s); corrija antes de ligar", "flow '\(id)' has \(errors.count) error(s); fix them before turning it on"))
+        }
+        let current = await fabState.get(id)?.status
+        guard fabCards[id] == nil, current != .running else {
+            throw ProtocolError(code: .conflict, message: tr("a fábrica '\(id)' já está ligada ou esperando o Allow", "factory '\(id)' is already on or waiting for Allow"))
+        }
+        let starter = try await fabStarterShepherd(root: root, named: shepherd)
+        guard let pid = starter.paddockId, let paddock = ws.paddocks.first(where: { $0.id == pid }), !paddock.isFolder else {
+            throw ProtocolError(code: .invalidArgs, message: tr("'\(starter.name)' não está num cercado com worktree git", "'\(starter.name)' is not in a paddock with a git worktree"))
+        }
+        let card = AppCard(kind: .confirm, paddock: pid, paddockName: paddock.name, app: "fab-run",
+                           name: tr("Fábrica de software", "Software factory"), base: nil, call: FabAllowText.summary(f.doc), by: nil)
+        fabCards[id] = card.id
+        let cwd = root.path, doc = f.doc, source = f.text, sid = starter.id
+        await fabState.update(id) { r in
+            r.cwd = cwd
+            r.status = .awaitingAllow
+        }
+        let wait = config.loopCardWait
+        Task { [weak self] in
+            guard let self else { return }
+            let allowed = await self.confirmCard(card, wait: wait)
+            let withdrawn = await self.takeFabCard(id)
+            guard allowed, !withdrawn else {
+                if !withdrawn { await self.fabState.update(id) { if $0.status == .awaitingAllow { $0.status = .off } } }
+                return
+            }
+            let now = await FabFiles.list(root: root, home: self.sandboxHomeDir).flows.first(where: { $0.id == id })
+            guard now?.text == source else {
+                await self.fabState.update(id) { if $0.status == .awaitingAllow { $0.status = .off } }
+                return
+            }
+            await self.startFab(id, doc: doc, cwd: cwd, starter: sid)
+        }
+        return .object(["id": .string(id), "state": .string("awaiting approval"), "card": .string(card.id.uuidString.lowercased())])
+    }
+
+    private func takeFabCard(_ id: String) -> Bool { fabCards.removeValue(forKey: id) == nil }
+
+    func startFab(_ flow: String, doc: FabDoc, cwd: String, starter: UUID) async {
+        fabStarters[flow] = starter
+        await fabEngine().start(flow, doc: doc, cwd: cwd)
+    }
+
+    func fabStop(_ id: String) async throws -> JSONValue {
+        let card = fabCards.removeValue(forKey: id)
+        if let card {
+            appWaiters.removeValue(forKey: card)?.resume(returning: false)
+            await dropAppCard(card)
+        }
+        let status = await fabState.get(id)?.status
+        guard card != nil || (status != nil && status != .off) else {
+            throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está ligada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not on"))
+        }
+        await fabEngine().stop(id)
+        fabStarters.removeValue(forKey: id)
+        return .object(["state": .string(card != nil ? "cancelled" : "stopped")])
+    }
+}
+
+enum FabAllowText {
+    static let limit = 1500
+    static let mark = "⚠ "
+
+    private static func q(_ x: String, _ n: Int = 60) -> String {
+        "«" + FabIntake.clean(x, max: n).replacingOccurrences(of: "«", with: "‹").replacingOccurrences(of: "»", with: "›") + "»"
+    }
+
+    private static func ids(_ xs: [String]) -> String {
+        let shown = xs.prefix(4).map { q($0, 24) }.joined(separator: " ")
+        return xs.count > 4 ? shown + tr(" … e mais \(xs.count - 4)", " … and \(xs.count - 4) more") : shown
+    }
+
+    private static func checked(_ check: String?) -> String {
+        guard let check, !check.isEmpty else { return "" }
+        return tr(", confere \(q(check, 50))", ", checks \(q(check, 50))")
+    }
+
+    private static func landGrade(_ id: String, _ byId: [String: FabStep]) -> (strong: Bool, judge: Bool) {
+        var seen = Set<String>(), todo = byId[id]?.needs ?? [], strong = false, judge = false
+        while let n = todo.popLast() {
+            guard seen.insert(n).inserted, let s = byId[n] else { continue }
+            todo += s.needs
+            switch s.kind {
+            case .human: strong = true
+            case .task(_, _, _, let check?, _, _): if !check.isEmpty { strong = true }
+            case .decide(let check, let criterion, _):
+                if !(check ?? "").isEmpty { strong = true }
+                if !(criterion ?? "").isEmpty { judge = true }
+            case .review: judge = true
+            default: break
+            }
+        }
+        return (strong, judge)
+    }
+
+    static func summary(_ doc: FabDoc) -> String {
+        var info: [String] = [tr("Ligar a fábrica ", "Turn on the factory ") + q(doc.name, 80) + tr(": \(doc.steps.count) passos.", ": \(doc.steps.count) steps.")]
+        var red: [String] = []
+        var noLimit: [String] = [], noAuthors: [String] = [], judgeOnly: [String] = [], noCheck: [String] = []
+        let byId = Dictionary(doc.steps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for s in doc.steps {
+            let c: String
+            switch s.kind {
+            case .source(let provider, _, _, _, let authors, _):
+                c = tr("fonte \(q(provider, 20)), autores: ", "source \(q(provider, 20)), authors: ") + (authors.isEmpty ? tr("sem filtro", "no filter") : ids(authors))
+                if authors.isEmpty { noAuthors.append(s.id) }
+            case .task(let agent, _, _, let check, _, _):
+                c = tr("tarefa de \(q(agent, 20))", "task by \(q(agent, 20))") + checked(check)
+            case .expand(_, let agent, let max, _):
+                c = tr("expand por \(q(agent, 20))", "expand by \(q(agent, 20))") + (max == .unlimited ? tr(", sem limite", ", no limit") : "")
+            case .decide(let check, let criterion, _):
+                c = "decide" + checked(check) + ((criterion ?? "").isEmpty ? "" : tr(", juiz", ", judge"))
+            case .review(let persona, let rounds, _):
+                c = tr("revisão \(q(persona, 24)), \(rounds) rodada(s)", "review \(q(persona, 24)), \(rounds) round(s)")
+            case .human:
+                c = tr("humano", "human")
+            case .land:
+                let g = landGrade(s.id, byId)
+                c = g.strong ? "land" : (g.judge ? tr("land (só juiz)", "land (judge only)") : tr("land (sem conferência)", "land (no check)"))
+                if !g.strong { if g.judge { judgeOnly.append(s.id) } else { noCheck.append(s.id) } }
+            }
+            info.append("• " + q(s.id, 30) + " " + c)
+            if let f = s.onFail {
+                let max: String
+                switch f.max {
+                case .unlimited:
+                    max = tr("sem limite", "no limit")
+                    noLimit.append(s.id)
+                case .count(let n):
+                    max = "\(n)"
+                }
+                info.append("• " + q(s.id, 30) + tr(" volta a \(q(f.goto, 30)) (até \(max), depois \(f.then.rawValue))", " goes back to \(q(f.goto, 30)) (up to \(max), then \(f.then.rawValue))"))
+            }
+        }
+        let b = doc.budget
+        var budget: [String] = []
+        if let a = b.attempts { budget.append(tr("\(a) tentativas", "\(a) attempts")) }
+        if let t = b.tokens { budget.append("tokens " + q(t, 20)) }
+        if let m = b.minutes { budget.append("\(m) min") }
+        if budget.isEmpty { red.append(tr("sem orçamento (tentativas, tokens, minutos)", "no budget (attempts, tokens, minutes)")) } else {
+            info.append(tr("orçamento: ", "budget: ") + budget.joined(separator: ", "))
+        }
+        if doc.isContinuous {
+            if let d = b.daily, !d.isEmpty { info.append(tr("teto diário: ", "daily cap: ") + q(d, 30)) } else { red.append(tr("sem teto diário", "no daily cap")) }
+        }
+        if let n = FabValidator.worstCaseTerminals(doc) { info.append(tr("terminais no pior caso: \(n)", "worst-case terminals: \(n)")) } else {
+            red.append(tr("terminais no pior caso: sem teto", "worst-case terminals: no cap"))
+        }
+        if !noLimit.isEmpty { red.append(tr("voltas sem limite: ", "loops with no limit: ") + ids(noLimit)) }
+        if !noAuthors.isEmpty { red.append(tr("fonte sem filtro de autores: ", "source with no author filter: ") + ids(noAuthors)) }
+        if !judgeOnly.isEmpty { red.append(tr("land só por juiz: ", "land by judge only: ") + ids(judgeOnly)) }
+        if !noCheck.isEmpty { red.append(tr("land sem conferência nem humano: ", "land with no check or human: ") + ids(noCheck)) }
+        info.append(tr("Vale até ser parada; não é \"Sempre neste cercado\".", "Lasts until stopped; it is not \"Always in this paddock\"."))
+        let reds = red.map { mark + String($0.prefix(190)) }
+        var room = limit - reds.reduce(0) { $0 + $1.count + 1 } - 40
+        var kept: [String] = [], dropped = 0
+        for l in info {
+            let line = String(l.prefix(200))
+            if room >= line.count + 1 {
+                kept.append(line)
+                room -= line.count + 1
+            } else {
+                dropped += 1
+            }
+        }
+        if dropped > 0 { kept.append(tr("… e mais \(dropped)", "… and \(dropped) more")) }
+        return (kept + reds).joined(separator: "\n")
+    }
+}

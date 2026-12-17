@@ -515,6 +515,15 @@ struct AppCardView: View {
     @State private var busy = false
     @State private var error: String?
 
+    enum Extra: Equatable { case always, session }
+    static let fabWarning = "⚠ "
+
+    static func extraActions(_ card: AppCard) -> [Extra] {
+        if card.app == "work-loop" { return [.always] }
+        if card.app == "fab-run" { return [] }
+        return card.kind == .confirm && card.app != "network" ? [.session] : []
+    }
+
     var body: some View {
         let by = card.by.flatMap { id in client.terminals.first { $0.id == id }?.name }
         VStack(alignment: .leading, spacing: 6) {
@@ -531,6 +540,16 @@ struct AppCardView: View {
                     }
                 }
                 Text(tr("Sem resposta no prazo vale Negar, e a regra nunca liga.", "No answer in time counts as Deny, and the rule never turns on.")).font(.collieUI(11)).foregroundStyle(Color.collieMuted)
+            } else if card.kind == .confirm, card.app == "fab-run" {
+                Text(tr("Ligar a fábrica de software?", "Turn on the software factory?")).font(.collieUI(13, .semibold))
+                ForEach(Array((card.call ?? "").split(separator: "\n", omittingEmptySubsequences: true).enumerated()), id: \.offset) { _, line in
+                    let warn = line.hasPrefix(AppCardView.fabWarning)
+                    Text(verbatim: AccessCopy.shown(String(line)))
+                        .font(warn ? .collieUI(12, .semibold) : .collieUI(12))
+                        .foregroundStyle(warn ? Color.collieDanger : Color.collieText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let by { trTxt(Text("Pedido por \(Text(verbatim: by).italic())"), Text("Requested by \(Text(verbatim: by).italic())")).font(.collieUI(11)).foregroundStyle(Color.collieTextSecondary) }
             } else if card.kind == .confirm {
                 trTxt(Text("\(Text(verbatim: card.name).bold()) quer: \(Text(verbatim: AccessCopy.shown(card.call ?? "")).font(.collieMono(12)))"),
                       Text("\(Text(verbatim: card.name).bold()) wants: \(Text(verbatim: AccessCopy.shown(card.call ?? "")).font(.collieMono(12)))"))
@@ -567,10 +586,11 @@ struct AppCardView: View {
             HStack {
                 Spacer(minLength: 0)
                 Button(tr("Negar", "Deny")) { answer(false) }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small).disabled(busy)
-                if card.app == "work-loop" {   // a loop has no per-session permit: its lasting answer is the paddock's trust
+                let extras = AppCardView.extraActions(card)
+                if extras.contains(.always) {   // a loop has no per-session permit: its lasting answer is the paddock's trust
                     Button(tr("Sempre neste cercado", "Always in this paddock")) { answer(true, always: true) }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small).disabled(busy)
                         .help(AccessCopy.loopAlwaysHelp)
-                } else if card.kind == .confirm, card.app != "network" {
+                } else if extras.contains(.session) {
                     Button(tr("Permitir nesta sessão", "Allow this session")) { answer(true, session: true) }.buttonStyle(CollieButtonStyle(.quiet)).controlSize(.small).disabled(busy)
                         .help(AccessCopy.sessionHelp(card.name))
                 }

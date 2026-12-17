@@ -659,6 +659,18 @@ public enum Commands {
                              ParamSpec("discover", .string, help: "command: the discover command, split on spaces, no shell"),
                              ParamSpec("cwd", .string, required: true, help: "Project folder")],
                     timeoutSeconds: 60, exposedToMCP: false),
+        CommandSpec(name: "fab.start", summary: "Ask the owner to allow a flow to run: shows the Allow card, and only Allow turns the factory on (app only); returns {id, state, card}",
+                    params: [ParamSpec("id", .string, positional: true, required: true, help: "Flow id"),
+                             ParamSpec("cwd", .string, required: true, help: "Project folder"),
+                             ParamSpec("shepherd", .string, help: "The starter Shepherd's name (default: the project's Shepherd in a paddock)")],
+                    timeoutSeconds: 30, exposedToMCP: false),
+        CommandSpec(name: "fab.status", summary: "A flow's run: status and its items; returns {id, status, awaitingCard, items}",
+                    params: [ParamSpec("id", .string, positional: true, required: true, help: "Flow id"),
+                             ParamSpec("cwd", .string, help: "Project folder (the app only; a Shepherd reads its own)")],
+                    timeoutSeconds: 30, shepherdOnly: true),
+        CommandSpec(name: "fab.stop", summary: "Stop a flow, or withdraw its pending Allow card (app only); returns {state}",
+                    params: [ParamSpec("id", .string, positional: true, required: true, help: "Flow id")],
+                    timeoutSeconds: 30, exposedToMCP: false),
         // Lots: terminals grouped by effort (memory/board scope). Never reach: a Shepherd groups only itself and what it
         // reaches; any terminal may leave its own lot. Admin or terminal token; rules in LotCommands.
         CommandSpec(name: "lot.create", summary: "Create a lot (a group of terminals working on one effort)",

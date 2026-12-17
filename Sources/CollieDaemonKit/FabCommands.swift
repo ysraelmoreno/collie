@@ -7,7 +7,7 @@ extension CommandRouter {
     func fabCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)
         if let caller {
-            if ["fab.check", "fab.save", "fab.remove", "fab.discover"].contains(r.command) {
+            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.start", "fab.stop"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
@@ -86,6 +86,23 @@ extension CommandRouter {
             let result = try await FabDiscover.run(provider: provider, server: server, discover: discover.map(FabDiscover.argv),
                                                    project: root, runDir: config.paths.runDir, env: await loopUserEnv())
             return try isoJSON(result)
+        case "fab.start":
+            let id = try need(r, "id")
+            let root = try await required()
+            guard let f = await FabFiles.list(root: root, home: sandboxHomeDir).flows.first(where: { $0.id == id }) else {
+                throw ProtocolError(code: .notFound, message: tr("o projeto não tem o fluxo '\(HerdFormat.printable(String(id.prefix(64))))'", "the project has no flow '\(HerdFormat.printable(String(id.prefix(64))))'"))
+            }
+            return try await fabStart(f, root: root, shepherd: str(r, "shepherd"))
+        case "fab.status":
+            let id = try need(r, "id")
+            var mine: String?
+            if caller != nil { mine = try await required().path }
+            guard let run = await fabState.get(id), mine == nil || run.cwd == mine else {
+                throw ProtocolError(code: .notFound, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está ligada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not on"))
+            }
+            return out(Self.fabStatusJSON(run, pending: fabCards[id] != nil))
+        case "fab.stop":
+            return try await fabStop(try need(r, "id"))
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
         }
     }

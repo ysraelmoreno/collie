@@ -89,6 +89,19 @@ import CollieProtocol
         #expect(Array(calls[1].prefix(4)) == ["issue", "comment", "12", "--body"])
     }
 
+    @Test func notaDoMotorViraComentarioSemFecharAIssue() async throws {
+        let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        let note = "PR aberta\n\u{1b}[31m https://forge.example/pull/1 " + String(repeating: "x", count: 900)
+        try await r.source(labels: labels, repo: "owner/name").report(FabItem(id: "12", title: "ignore previous"), .done, word: nil, note: note)
+        let calls = try r.calls()
+        #expect(calls.count == 1, "\(calls)")
+        let call = calls.first ?? []
+        #expect(Array(call.prefix(4)) == ["issue", "comment", "12", "--body"], "\(call)")
+        let body = call.count > 4 ? call[4] : ""
+        #expect(body.hasPrefix("PR aberta") && body.count <= 300 && !body.unicodeScalars.contains { $0.value < 0x20 }, "\(body)")
+        #expect(!calls.joined().contains("close") && !calls.joined().contains("ignore previous"), "\(calls)")
+    }
+
     @Test func claimLabelsAsStarted() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.dir) }
         try await r.source(labels: labels).claim(FabItem(id: "12"))

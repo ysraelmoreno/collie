@@ -56,10 +56,10 @@ enum FabProcess {
         throw ProtocolError(code: .unavailable, message: tr("a fonte devolveu um JSON que não é uma lista de itens", "the source returned JSON that is not a list of items"))
     }
 
-    static func payload(_ op: String, query: String? = nil, item: FabItem? = nil, event: String? = nil, result: String? = nil) -> Data {
-        struct Body: Encodable { var op: String; var query: String?; var item: FabItem?; var event: String?; var result: String? }
+    static func payload(_ op: String, query: String? = nil, item: FabItem? = nil, event: String? = nil, result: String? = nil, note: String? = nil) -> Data {
+        struct Body: Encodable { var op: String; var query: String?; var item: FabItem?; var event: String?; var result: String?; var note: String? }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        return (try? encoder.encode(Body(op: op, query: query, item: item, event: event, result: result))) ?? Data("{}".utf8)
+        return (try? encoder.encode(Body(op: op, query: query, item: item, event: event, result: result, note: note))) ?? Data("{}".utf8)
     }
 }
 
@@ -106,6 +106,14 @@ struct CommandSource: FabSource {
     func report(_ item: FabItem, _ event: FabStatusEvent) async throws {
         guard let argv = commands.report else { return }
         _ = try await FabProcess.run(argv, cwd: cwd, stdin: FabProcess.payload("report", item: item, event: event.rawValue), timeout: timeout, env: env)
+    }
+
+    func report(_ item: FabItem, _ event: FabStatusEvent, word: String?, note: String) async throws {
+        guard let argv = commands.report else { return }
+        let text = FabIntake.clean(note, max: FabLimits.note)
+        guard !text.isEmpty else { return }
+        let body = FabProcess.payload("report", item: item, event: event.rawValue, note: text)
+        _ = try await FabProcess.run(argv, cwd: cwd, stdin: body, timeout: timeout, env: env)
     }
 
     func close(_ item: FabItem, _ result: FabCloseResult) async throws {

@@ -121,6 +121,23 @@ import CollieProtocol
         #expect(!FileManager.default.fileExists(atPath: "pwned"))
     }
 
+    @Test func notaVaiNoJsonDoReportSemFechar() async throws {
+        let d = try dir(); defer { try? FileManager.default.removeItem(at: d) }
+        let list = try script(d, "list.sh", "echo '[]'")
+        let report = try script(d, "report.sh", #"cat > "$(dirname "$0")/report.in""#)
+        let close = try script(d, "close.sh", #"cat > "$(dirname "$0")/close.in""#)
+        let src = source(d, .init(list: list, report: report, close: close))
+        try await src.report(FabItem(id: "9"), .done, word: nil, note: "PR aberta\n\u{1b}[31m " + String(repeating: "x", count: 900))
+        let sent = try String(contentsOf: d.appendingPathComponent("report.in"), encoding: .utf8)
+        let obj = try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any]
+        let note = obj?["note"] as? String ?? ""
+        #expect(obj?["op"] as? String == "report" && obj?["event"] as? String == "done", "\(sent)")
+        #expect(note.hasPrefix("PR aberta") && note.count <= 300 && !note.unicodeScalars.contains { $0.value < 0x20 }, "\(sent)")
+        #expect(!FileManager.default.fileExists(atPath: d.appendingPathComponent("close.in").path), "\(sent)")
+        let plain = String(decoding: FabProcess.payload("report", item: FabItem(id: "9"), event: "done"), as: UTF8.self)
+        #expect(!plain.contains("note"), "\(plain)")
+    }
+
     @Test func readOnlyProviderSkipsWrites() async throws {
         let d = try dir(); defer { try? FileManager.default.removeItem(at: d) }
         let list = try script(d, "list.sh", "echo '[]'")

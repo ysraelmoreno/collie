@@ -3,14 +3,23 @@ import CollieCore
 import CollieProtocol
 
 extension CommandRouter {
-    static func fabStatusJSON(_ run: FabRunState, pending: Bool) -> JSONValue {
+    static let fabStatusLogLines = 8
+
+    static func fabStatusJSON(_ run: FabRunState, pending: Bool, doc: FabDoc? = nil, now: Date = Date()) -> JSONValue {
         let items = run.items.map { i -> JSONValue in
             var o: [String: JSONValue] = ["id": .string(FabIntake.clean(i.id, max: 100)), "step": .string(FabIntake.clean(i.step, max: 100)),
                                           "phase": .string(i.phase.rawValue)]
             if let n = i.note { o["note"] = .string(FabIntake.clean(n, max: 300)) }
+            if let lane = doc.flatMap({ FabLanes.lane(of: i.step, FabExpand.doc($0, i.expanded)) }) ?? i.lane {
+                o["lane"] = .string(FabIntake.clean(lane, max: 100))
+            }
+            o["log"] = .array(i.events.suffix(fabStatusLogLines).map { .string(FabIntake.clean($0.text, max: 200)) })
             return .object(o)
         }
-        return .object(["id": .string(run.flow), "status": .string(run.status.rawValue), "awaitingCard": .bool(pending), "items": .array(items)])
+        var out: [String: JSONValue] = ["id": .string(run.flow), "status": .string(run.status.rawValue), "awaitingCard": .bool(pending),
+                                        "items": .array(items), "daily": .number(Double(run.daily[FabRunner.day(now)] ?? 0))]
+        if let e = run.sourceError.map({ FabIntake.clean($0, max: 300) }), !e.isEmpty { out["sourceError"] = .string(e) }
+        return .object(out)
     }
 
     private func fabStarterShepherd(root: URL, named: String?) async throws -> TerminalRecord {

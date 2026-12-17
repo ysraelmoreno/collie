@@ -166,6 +166,22 @@ private func ended(_ r: FabRunState) -> Bool {
         #expect(s.items[0].events.contains { $0.text == "stop: bay i1 kept" }, "\(s.items[0].events.map(\.text))")
     }
 
+    @Test func blockDuranteOPassoNaoViraHumano() async throws {
+        let r = await Rig(); defer { r.cleanup() }
+        let doc = FabDoc(name: "F", steps: [work("plan"), FabStep(id: "ok", needs: ["plan"], kind: .human)])
+        await r.host.answering([true], hold: true)
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "i1"))
+        await r.host.humansAsked.wait(for: 1)
+        await r.runner.block("f", "i1", "sem acesso")
+        let s = await r.settled("f") { run in
+            run.items.first.map { i in i.phase == .human || i.events.contains { $0.text.hasPrefix("finish kept") } } ?? false
+        }
+        let it = s.items[0]
+        #expect(it.phase == .blocked && it.note == "sem acesso", "\(it.phase) \(it.note ?? "nil") \(it.events.map { $0.text })")
+        #expect(it.events.contains { $0.text == "finish kept blocked" }, "\(it.events.map { $0.text })")
+    }
+
     @Test func stopEStartRapidoNaoApagaOHandleNovo() async throws {
         let r = await Rig(); defer { r.cleanup() }
         let doc = FabDoc(name: "F", steps: [work("plan")])

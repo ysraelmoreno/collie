@@ -283,19 +283,31 @@ actor FabRunner {
         switch cursor.phase {
         case .done:
             dropAsks(flow, item: id)
-            await edit(flow, id) { $0.phase = .done }
+            guard await settle(flow, id, .done) else { return }
             await host.closeBay(bay)
         case .failed:
             dropAsks(flow, item: id)
-            await edit(flow, id) { $0.phase = .failed }
+            guard await settle(flow, id, .failed) else { return }
             await host.closeBay(bay)
         case .deferred:
             dropAsks(flow, item: id)
-            await edit(flow, id) { $0.phase = .blocked }
+            guard await settle(flow, id, .blocked) else { return }
             await close(flow, id, .deferred)
         case .running:
-            await edit(flow, id) { $0.phase = .human }
+            _ = await settle(flow, id, .human)
         }
+    }
+
+    private func settle(_ flow: String, _ id: String, _ to: FabItemState.Phase) async -> Bool {
+        if Task.isCancelled {
+            await park(flow, id)
+        } else {
+            await edit(flow, id) { if $0.phase == .running { $0.phase = to } }
+        }
+        let now = await state.get(flow)?.items.first { $0.id == id }?.phase
+        if !Task.isCancelled, now == to { return true }
+        await log(flow, id, "finish kept " + (now?.rawValue ?? "gone"))
+        return false
     }
 
     private func save(_ flow: String, _ id: String, _ cursor: FabItemCursor, _ doc: FabDoc, _ failure: String?) async {

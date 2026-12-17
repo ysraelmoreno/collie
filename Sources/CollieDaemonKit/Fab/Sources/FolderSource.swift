@@ -6,6 +6,7 @@ import CollieProtocol
 struct FolderSource: FabSource {
     static let maxBytes = 256 * 1024
     static let subfolders = ["doing", "done", "failed"]
+    static let notes = "notes"
 
     let folder: URL
     let maxBytes: Int
@@ -48,6 +49,12 @@ struct FolderSource: FabSource {
         case .failed: try move(item.id, to: "failed")
         case .done: try move(item.id, to: "done")
         }
+    }
+
+    func report(_ item: FabItem, _ event: FabStatusEvent, word: String?, note: String) async throws {
+        let text = FabIntake.clean(note, max: FabLimits.note)
+        guard !text.isEmpty else { return }
+        try write(item.id, note: text)
     }
 
     func close(_ item: FabItem, _ result: FabCloseResult) async throws {
@@ -114,6 +121,28 @@ struct FolderSource: FabSource {
         guard rename(from.path, to.path) == 0 else {
             throw ProtocolError(code: .internal, message: tr("não foi possível mover o arquivo", "could not move the file"))
         }
+    }
+
+    private func write(_ id: String, note: String) throws(ProtocolError) {
+        guard !id.isEmpty, id != ".", id != "..", !id.contains("/"), !id.contains("\u{0}") else {
+            throw ProtocolError(code: .invalidArgs, message: tr("nome de arquivo inválido", "invalid file name"))
+        }
+        let dir = folder.appendingPathComponent(Self.notes)
+        var st = stat()
+        if lstat(dir.path, &st) != 0 {
+            guard mkdir(dir.path, 0o755) == 0 else {
+                throw ProtocolError(code: .internal, message: tr("não foi possível criar \(Self.notes)/", "could not create \(Self.notes)/"))
+            }
+        } else if (st.st_mode & S_IFMT) != S_IFDIR {
+            throw ProtocolError(code: .invalidArgs, message: tr("\(Self.notes) não é uma pasta", "\(Self.notes) is not a folder"))
+        }
+        let failed = ProtocolError(code: .internal, message: tr("não foi possível gravar a nota", "could not write the note"))
+        let fd = open(dir.appendingPathComponent(id + ".txt").path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o644)
+        guard fd >= 0 else { throw failed }
+        defer { Darwin.close(fd) }
+        let line = Data((note + "\n").utf8)
+        let ok = line.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) == $0.count }
+        guard ok else { throw failed }
     }
 
     private static func isDirectory(_ path: String) -> Bool {

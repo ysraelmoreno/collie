@@ -77,6 +77,20 @@ import CollieProtocol
         #expect(try await src.list(query: "").isEmpty)
     }
 
+    @Test func notaVaiParaOArquivoDeNotasSemMoverOItem() async throws {
+        let r = try rig(); defer { try? FileManager.default.removeItem(at: r.root) }
+        try r.put("a.md", "# A")
+        let src = try FolderSource(folder: "tasks", root: r.root)
+        try await src.report(FabItem(id: "a.md"), .done, word: nil, note: "PR aberta\n\u{1b}[31m " + String(repeating: "x", count: 900))
+        let text = (try? String(contentsOf: r.tasks.appendingPathComponent("notes/a.md.txt"), encoding: .utf8)) ?? ""
+        let line = text.split(separator: "\n").first.map(String.init) ?? ""
+        #expect(text.hasSuffix("\n") && line.hasPrefix("PR aberta") && line.count <= 300, "\(text)")
+        #expect(!line.unicodeScalars.contains { $0.value < 0x20 }, "\(line)")
+        #expect(r.exists("a.md") && !r.exists("done/a.md"), "\(text)")
+        let ids = try await src.list(query: "").map { $0.id }
+        #expect(ids == ["a.md"], "\(ids)")
+    }
+
     @Test func changedContentComesBackWithANewVersion() async throws {
         let r = try rig(); defer { try? FileManager.default.removeItem(at: r.root) }
         try r.put("a.md", "# first")

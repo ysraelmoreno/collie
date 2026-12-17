@@ -338,7 +338,12 @@ extension FabRunner {
     func block(_ flow: String, _ id: String, _ reason: String) async {
         let why = FabIntake.clean(reason, max: 500)
         guard let now = await current(flow, id), ![.done, .failed].contains(now.phase) else { return }
-        await edit(flow, id) { $0.phase = .blocked; $0.note = why }
+        await edit(flow, id) { s in
+            guard ![.done, .failed].contains(s.phase) else { return }
+            s.phase = .blocked
+            s.note = why
+        }
+        guard await current(flow, id)?.phase == .blocked else { return }
         await log(flow, id, "blocked: " + why)
         dropAsks(flow, item: id)
         tasks[flow]?[id]?.cancel()

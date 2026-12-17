@@ -48,16 +48,14 @@ struct FabEditorView: View {
 
     private var summary: String {
         let errors = model.issues.filter { $0.level == .error }.count
-        let warnings = model.issues.count - errors
-        return tr("\(model.doc.steps.count) passos · \(errors) erros · \(warnings) avisos",
-                  "\(model.doc.steps.count) steps · \(errors) errors · \(warnings) warnings")
+        return FabSheetCopy.editorSummary(steps: model.doc.steps.count, errors: errors, warnings: model.issues.count - errors)
     }
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Button(tr("Desfazer", "Undo")) { model.undo() }
+            CollieIconButton(.undo, help: tr("Desfazer (⌘Z)", "Undo (⌘Z)")) { model.undo() }
                 .keyboardShortcut("z", modifiers: .command).disabled(!model.canUndo || model.saving)
-            Button(tr("Refazer", "Redo")) { model.redo() }
+            CollieIconButton(.redo, help: tr("Refazer (⇧⌘Z)", "Redo (⇧⌘Z)")) { model.redo() }
                 .keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.canRedo || model.saving)
             Menu(tr("Adicionar ação", "Add action")) {
                 ForEach(FabKindName.allCases, id: \.self) { kind in
@@ -65,7 +63,7 @@ struct FabEditorView: View {
                 }
             }
             .disabled(model.doc.lanes.isEmpty || model.saving)
-            Button(tr("Nova etapa", "New lane")) { model.addLane() }.disabled(model.saving)
+            CollieButton(tr("Nova etapa", "New lane"), icon: .new) { model.addLane() }.disabled(model.saving)
             Button(tr("Cancelar", "Cancel")) { if model.isDirty { discarding = true } else { onClose(false) } }
                 .keyboardShortcut(.cancelAction).disabled(model.saving)
             Button(model.saving ? tr("Salvando…", "Saving…") : tr("Salvar", "Save")) { save() }
@@ -76,16 +74,12 @@ struct FabEditorView: View {
     }
 
     private var commentBanner: some View {
-        HStack(spacing: 10) {
-            Text(tr("O arquivo tem comentários. Salvar pelo editor reescreve o arquivo e os perde.",
-                    "The file has comments. Saving from the editor rewrites the file and drops them."))
-                .font(.collieUI(12)).foregroundStyle(Color.collieAttention).fixedSize(horizontal: false, vertical: true)
-            Spacer()
+        CollieBanner(.attention, tr("O arquivo tem comentários. Salvar pelo editor reescreve o arquivo e os perde.",
+                                    "The file has comments. Saving from the editor rewrites the file and drops them.")) {
             Button(tr("Reescrever sem comentários", "Rewrite without comments")) { model.confirmComments() }
                 .buttonStyle(CollieButtonStyle(.secondary))
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading).collieCard(highlight: .collieAttention)
-        .padding(.horizontal, 14).padding(.top, 8)
+        .padding(.horizontal, CollieSpace.xl).padding(.top, CollieSpace.m)
     }
 
     private func save() {

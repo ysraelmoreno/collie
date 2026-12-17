@@ -146,10 +146,7 @@ struct FabGraphView: View {
         let shape = RoundedRectangle(cornerRadius: 10)
         let lane = doc.lanes.first { $0.id == band.lane }
         let title = lane.map { FabText.shown($0.id, max: 40) } ?? tr("sem etapa", "no lane")
-        let detail: String = lane.map { lane in
-            let team = lane.herd.isEmpty ? tr("sem time", "no team") : FabText.shown(lane.herd, max: 40)
-            return team + " · " + tr("\(lane.wip) por vez", "\(lane.wip) at a time")
-        } ?? ""
+        let detail = lane.flatMap { FabSheetCopy.laneCaptions(doc)[$0.id] } ?? ""
         let target = dropTarget(plan) == band.lane && band.lane != nil
         return ZStack(alignment: .topLeading) {
             shape.fill(target ? Color.collieAccent.opacity(0.12) : Color.collieSurface.opacity(0.4))

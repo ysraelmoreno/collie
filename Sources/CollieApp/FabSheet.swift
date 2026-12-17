@@ -40,16 +40,15 @@ struct FabSheet: View {
 
     private var main: some View {
         VStack(spacing: 0) {
-            PanelHeader(tr("Fábrica de software", "Software factory"),
-                        subtitle: tr("fluxos de agentes em .collie/factories", "agent flows in .collie/factories")) {
-                Button(tr("Nova fábrica", "New factory")) { wizard = true }.buttonStyle(CollieButtonStyle(.secondary))
-                Button(tr("Fechar", "Close")) { dismiss() }.buttonStyle(CollieButtonStyle(.secondary)).keyboardShortcut(.cancelAction)
+            PanelHeader(tr("Fábrica de software", "Software factory")) {
+                CollieButton(tr("Nova fábrica", "New factory"), icon: .new) { wizard = true }
+                CollieIconButton(.close, help: tr("Fechar (esc)", "Close (esc)")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack(alignment: .top, spacing: 0) {
                 list
                 detail
             }
-            PanelFooter(model.error.map { FabText.shown($0) } ?? tr("\(model.items.count) fábricas", "\(model.items.count) factories"),
+            PanelFooter(FabSheetCopy.footer(count: model.items.count, error: model.error),
                         trailing: model.busy ? tr("aguarde…", "wait…") : nil)
         }
         .disabled(editor != nil)
@@ -111,22 +110,21 @@ struct FabSheet: View {
 
     private var list: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: CollieSpace.m) {
                 ForEach(model.items) { card($0) }
-                if model.items.isEmpty {
-                    Text(tr("Nenhuma fábrica em .collie/factories", "No factory in .collie/factories"))
-                        .font(.collieUI(13)).foregroundStyle(Color.collieMuted)
+                if model.items.isEmpty, model.error == nil, !model.busy {
+                    CollieEmptyState(symbol: "tray", CollieNoun.factory.none, message: ".collie/factories")
                 }
                 if !model.listWarnings.isEmpty {
-                    Text(tr("ARQUIVOS DE FORA", "FILES LEFT OUT")).font(.collieMono(11)).kerning(1.2).foregroundStyle(Color.collieAttention)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(Array(model.listWarnings.enumerated()), id: \.offset) { _, w in
-                        Text(verbatim: FabText.shown(w)).font(.collieMono(11)).foregroundStyle(Color.collieAttention).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                    CollieSection(tr("Arquivos de fora", "Files left out")) {
+                        ForEach(Array(model.listWarnings.enumerated()), id: \.offset) { _, w in
+                            Text(verbatim: FabText.shown(w)).collieText(.caption).foregroundStyle(CollieTier.attention.color)
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
-            .padding(14)
+            .padding(CollieSpace.l)
         }
         .frame(width: 260)
         .overlay(alignment: .trailing) { Rectangle().fill(Color.collieBorder).frame(width: 1) }
@@ -134,14 +132,13 @@ struct FabSheet: View {
 
     private func card(_ it: FabItem) -> some View {
         ChoiceCard(FabText.shown(it.name, max: 60),
-                   subtitle: tr("\(it.steps) passos · \(it.lanes) etapas", "\(it.steps) steps · \(it.lanes) lanes"),
+                   subtitle: FabSheetCopy.shape(steps: it.steps, lanes: it.lanes),
                    selected: selected == it.id, action: { Task { await pick(it.id) } }) {
-            HStack(spacing: 6) {
-                if it.continuous { CollieTag(tr("contínua", "continuous"), tone: .secondary) }
-                if it.running || (selected == it.id && (model.run?.mode ?? .off) != .off) { CollieTag(tr("ligada", "running"), tone: .accent) }
-                if model.selected?.id == it.id, model.selected?.hasNoLimit == true { CollieTag(tr("sem limite", "no limit"), tone: .danger) }
-                if it.errors > 0 { CollieTag(tr("\(it.errors) erros", "\(it.errors) errors"), tone: .danger) }
-                if it.warnings > 0 { CollieTag(tr("\(it.warnings) avisos", "\(it.warnings) warnings"), tone: .attention) }
+            HStack(spacing: CollieSpace.s) {
+                if it.continuous { CollieChip(tr("contínua", "continuous")) }
+                if it.running || (selected == it.id && (model.run?.mode ?? .off) != .off) { CollieChip(tr("ligada", "running"), tier: .info) }
+                if it.errors > 0 { CollieChip(CollieNoun.error.number(it.errors), tier: .danger) }
+                if it.warnings > 0 { CollieChip(CollieNoun.warning.number(it.warnings), tier: .attention) }
                 Spacer()
             }
         }
@@ -149,15 +146,13 @@ struct FabSheet: View {
 
     @ViewBuilder private var detail: some View {
         if let d = model.selected, d.id == selected {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text(verbatim: FabText.shown(d.doc.name, max: 80)).font(.collieUI(16, .semibold)).foregroundStyle(Color.collieText).lineLimit(1)
-                    if d.doc.isContinuous { CollieTag(tr("contínua", "continuous"), tone: .secondary) }
-                    if d.hasNoLimit { CollieTag(tr("sem limite", "no limit"), tone: .danger) }
+            VStack(alignment: .leading, spacing: CollieSpace.m) {
+                HStack(spacing: CollieSpace.m) {
+                    Text(verbatim: FabText.shown(d.doc.name, max: 80)).collieText(.title).foregroundStyle(CollieRole.text).lineLimit(1)
+                    if d.doc.isContinuous { CollieChip(tr("contínua", "continuous")) }
+                    if d.hasNoLimit { CollieChip(tr("sem limite", "no limit"), tier: .danger, help: FabSheetCopy.noLimitHelp, symbol: true) }
                     Spacer()
-                    Button(tr("Editar", "Edit")) { startEditing(d) }.buttonStyle(CollieButtonStyle(.secondary))
-                    Text(verbatim: tr("\(d.doc.steps.count) passos · \(d.doc.lanes.count) etapas", "\(d.doc.steps.count) steps · \(d.doc.lanes.count) lanes"))
-                        .font(.collieMono(12)).foregroundStyle(Color.collieMuted)
+                    CollieIconButton(.edit, help: tr("Editar a fábrica", "Edit the factory"), kind: .secondary) { startEditing(d) }
                 }
                 FabRunView(model: model, detail: d, cwd: cwd, repo: projectRoot)
                 FabGraphView(doc: d.doc, issues: d.issues).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -176,8 +171,10 @@ struct FabSheet: View {
         } else {
             VStack {
                 Spacer()
-                Text(selected == nil ? tr("Escolha uma fábrica", "Pick a factory") : tr("carregando…", "loading…"))
-                    .font(.collieUI(13)).foregroundStyle(Color.collieMuted)
+                if selected != nil || !model.items.isEmpty {
+                    Text(selected == nil ? tr("Escolha uma fábrica", "Pick a factory") : tr("carregando…", "loading…"))
+                        .collieText(.body).foregroundStyle(CollieRole.muted)
+                }
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -185,10 +182,8 @@ struct FabSheet: View {
     }
 
     private func terminals(_ d: FabDetail) -> some View {
-        let text = d.worstCaseTerminals.map { tr("No pior caso: \($0) terminais ao mesmo tempo", "Worst case: \($0) terminals at the same time") }
-            ?? tr("No pior caso: sem teto de terminais", "Worst case: no ceiling on terminals")
-        return Text(verbatim: text).font(.collieMono(12))
-            .foregroundStyle(d.worstCaseTerminals == nil ? Color.collieDanger : Color.collieTextSecondary)
+        let worst = FabSheetCopy.worstCase(d.worstCaseTerminals)
+        return CollieKeyValueRow(tr("Pior caso", "Worst case"), worst.text, tier: worst.tier)
     }
 
     private func issueList(_ issues: [FabIssue]) -> some View {

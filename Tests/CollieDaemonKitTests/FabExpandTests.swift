@@ -85,6 +85,14 @@ private func ended(_ r: FabRunState) -> Bool {
         return doc(planner(), s)
     }
 
+    @Test func expandSetsChildTitleFromPlan() throws {
+        let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        try put(dir, "plan-a.json", plan(task("a"), task("b")))
+        let d = doc(planner(), splitter())
+        let kids = try FabExpand.plan(d.steps[1], doc: d, dir: dir)
+        #expect(kids.map(\.step.title) == ["T a", "T b"])
+    }
+
     @Test func filhaHerdaVerifyEOnFail() throws {
         let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
         try put(dir, "plan-a.json", plan(task("a", extra: ",\"tests\":\"FooTests|BarTests\"")))

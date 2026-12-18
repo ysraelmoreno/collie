@@ -145,8 +145,10 @@ public struct FabStep: Codable, Sendable, Equatable {
     public var onFail: FabFail?
     public var verify: FabVerify?
     public var line: Int
-    public init(id: String, needs: [String] = [], kind: FabStepKind, onFail: FabFail? = nil, verify: FabVerify? = nil, line: Int = 0) {
-        self.id = id; self.needs = needs; self.kind = kind; self.onFail = onFail; self.verify = verify; self.line = line
+    /// The plan's name for an expanded subtask (never read from the YAML); the card shows it instead of the id.
+    public var title: String?
+    public init(id: String, needs: [String] = [], kind: FabStepKind, onFail: FabFail? = nil, verify: FabVerify? = nil, line: Int = 0, title: String? = nil) {
+        self.id = id; self.needs = needs; self.kind = kind; self.onFail = onFail; self.verify = verify; self.line = line; self.title = title
     }
 
     public static func == (a: FabStep, b: FabStep) -> Bool {

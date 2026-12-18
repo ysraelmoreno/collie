@@ -581,8 +581,9 @@ extension CommandRouter {
             if cursor?.passed.contains(s.id) == true { state = .passed }
             else if cursor?.skipped?.contains(s.id) == true { state = .skipped }
             else if cursor?.stage[s.id] != nil { state = .running }
+            else if (cursor?.runs[s.id] ?? 0) > 0 { state = .failed }
             else { state = .waiting }
-            return WorkStepLine(id: s.id, title: s.id, state: state)
+            return WorkStepLine(id: s.id, title: s.title ?? s.id, state: state)
         }
         var out: [WorkStepLine] = []
         for s in doc.steps {

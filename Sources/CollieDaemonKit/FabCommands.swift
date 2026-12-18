@@ -13,7 +13,7 @@ extension CommandRouter {
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
         }
         func project() async throws -> URL? {
-            if let caller { return try await fabHome(of: caller) }
+            if let caller { return try await projectRoot(of: caller) }   // a paddock's Shepherd: the paddock's own .collie/factories, as the app shows it
             return repoRoot(str(r, "cwd"))
         }
         func required() async throws -> URL {
@@ -144,12 +144,6 @@ extension CommandRouter {
     func fabKey(_ id: String, root: URL) async -> String { await fabState.adopt(cwd: root.path, flow: id) }
 
     static let fabAskLimit = 3
-
-    func fabHome(of t: TerminalRecord) async throws -> URL {
-        guard t.bayId == nil, let paddock = ws.paddocks.first(where: { $0.id == t.paddockId }), !paddock.isFolder,
-              let root = repoRoot(paddock.repoRoot) else { return try await projectRoot(of: t) }
-        return root
-    }
 
     func fabAsker(_ t: TerminalRecord, root: URL) async throws -> TerminalRecord {
         let item = await fabItemOf(t)

@@ -61,7 +61,7 @@ final class FakeHome {
         p.environment = ["HOME": (home ?? dir).path, "GIT_CONFIG_NOSYSTEM": "1", "PATH": "/usr/bin:/bin"]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try p.run(); p.waitUntilExit()
+        try p.run(); try waitBounded(p)
         guard p.terminationStatus == 0 else { throw ProtocolError(code: .internal, message: "git \(args) failed") }
     }
 

@@ -91,7 +91,7 @@ final class PinRig: @unchecked Sendable {
         let p = Process(); let out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git"); p.arguments = ["rev-parse", "HEAD"]
         p.currentDirectoryURL = f.paddock; p.standardOutput = out
-        try p.run(); p.waitUntilExit()
+        try p.run(); try waitBounded(p)
         return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
     func commit(_ file: String, _ text: String, in dir: URL) throws {

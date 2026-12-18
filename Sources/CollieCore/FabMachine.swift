@@ -19,6 +19,7 @@ public struct FabItemCursor: Codable, Sendable, Equatable {
     public var stage: [String: FabStage]
     public var runs: [String: Int]
     public var loops: [String: Int]
+    public var retries: [String: Int]?
     public var failures: Int
     public var minutes: Int
     public var lane: String?
@@ -45,7 +46,7 @@ public struct FabItemCursor: Codable, Sendable, Equatable {
 public enum FabEventIn: Sendable, Equatable {
     case passed(String)
     case routed(String, lane: String?)
-    case failed(String, String)
+    case failed(String, String, FabCause = .dev)
     case humanAllowed(String)
     case humanDenied
     case blocked(String)
@@ -127,7 +128,7 @@ public struct FabMachine: Sendable {
         case .humanAllowed(let id): allow(id, &c, &fx)
         case .passed(let id): pass(id, &c, &fx)
         case .routed(let id, let lane): route(id, lane, &c, &fx)
-        case .failed(let id, _): fail(id, &c, &fx)
+        case .failed(let id, _, let cause): fail(id, cause, &c, &fx)
         }
         return (c, fx)
     }
@@ -211,7 +212,7 @@ public struct FabMachine: Sendable {
             return
         }
         c.stage[id] = .run
-        fail(id, &c, &fx)
+        fail(id, .dev, &c, &fx)
         if c.phase == .running { settle(&c, &fx) }
     }
 
@@ -220,6 +221,10 @@ public struct FabMachine: Sendable {
         c.stage[id] = nil
         var next: FabStage?
         switch (s.kind, st) {
+        case (.task(_, _, _, let check, _, _), .run) where s.verify != nil:
+            let v = s.verify
+            if !(v?.check ?? check ?? "").isEmpty { next = .check } else if !(v?.judge ?? "").isEmpty { next = .judge }
+        case (.task, .check) where !(s.verify?.judge ?? "").isEmpty: next = .judge
         case (.task(_, _, _, let check?, _, _), .run) where !check.isEmpty: next = .check
         case (.decide(_, let criterion?, _), .check) where !criterion.isEmpty: next = .judge
         default: break
@@ -252,8 +257,27 @@ public struct FabMachine: Sendable {
         pass(id, &c, &fx)
     }
 
-    private func fail(_ id: String, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
+    private func exhausted(_ id: String, _ then: FabThen, _ reason: String, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
+        switch then {
+        case .human: askHuman(id, &c, &fx)
+        case .defer: deferItem(reason, &c, &fx)
+        case .stop: failItem(&c, &fx)
+        }
+    }
+
+    private func fail(_ id: String, _ cause: FabCause, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
         guard c.blocked == nil, let st = c.stage[id], st != .human, let s = byId[id] else { return }
+        if cause == .env, let r = s.onFail?.env {
+            c.stage[id] = nil
+            let n = (c.retries?[id] ?? 0) + 1
+            if n <= r.retry {
+                c.retries = (c.retries ?? [:]).merging([id: n]) { $1 }
+                begin(s, &c, &fx)
+            } else {
+                exhausted(id, r.then, "retries", &c, &fx)
+            }
+            return
+        }
         if case .source = s.kind {
             c.failures += 1
             if let limit = doc.budget.attempts, c.failures >= limit {
@@ -270,27 +294,39 @@ public struct FabMachine: Sendable {
             deferItem("attempts", &c, &fx)
             return
         }
-        guard let f = s.onFail, byId[f.goto] != nil else {
+        guard let f = s.onFail else {
             askHuman(id, &c, &fx)
             return
         }
-        let key = id + ">" + f.goto
+        let target = f.goto == FabFail.fabSelf ? id : f.goto
+        guard byId[target] != nil else {
+            askHuman(id, &c, &fx)
+            return
+        }
+        let key = id + ">" + target
         let n = (c.loops[key] ?? 0) + 1
         c.loops[key] = n
         if case .count(let limit) = f.max, n > limit {
-            switch f.then {
-            case .human: askHuman(id, &c, &fx)
-            case .defer: deferItem("loops", &c, &fx)
-            case .stop: failItem(&c, &fx)
+            guard let e = f.escalate, byId[e.goto] != nil else {
+                exhausted(id, f.then, "loops", &c, &fx)
+                return
             }
+            let ekey = id + ">>" + e.goto
+            let en = (c.loops[ekey] ?? 0) + 1
+            c.loops[ekey] = en
+            if case .count(let elimit) = e.max, en > elimit {
+                exhausted(id, f.then, "loops", &c, &fx)
+                return
+            }
+            loopBack(from: id, to: e.goto, reset: f.reset, &c, &fx)
             return
         }
-        loopBack(from: id, f, &c, &fx)
+        loopBack(from: id, to: target, reset: f.reset, &c, &fx)
     }
 
-    private func loopBack(from id: String, _ f: FabFail, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
-        var closure: Set<String> = [f.goto]
-        var queue = [f.goto]
+    private func loopBack(from id: String, to goto: String, reset: Bool, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
+        var closure: Set<String> = [goto]
+        var queue = [goto]
         while let n = queue.popLast() {
             for d in dependents[n] ?? [] {
                 if closure.insert(d).inserted { queue.append(d) }
@@ -302,8 +338,14 @@ public struct FabMachine: Sendable {
         }
         c.passed.subtract(closure)
         c.passed.formUnion(c.skipped ?? [])
-        if f.reset { fx.append(.resetWork(f.goto)) }
-        if let from = laneOf[id], let to = laneOf[f.goto], from != to, lanes[from]?.fail != nil {
+        let taken = id + ">" + goto
+        for sid in closure {
+            c.retries?[sid] = nil
+            let own = sid + ">" + sid
+            if own != taken { c.loops[own] = nil }
+        }
+        if reset { fx.append(.resetWork(goto)) }
+        if let from = laneOf[id], let to = laneOf[goto], from != to, lanes[from]?.fail != nil {
             emit(.failed, &c, &fx)
             c.lane = to
         }

@@ -11,13 +11,14 @@ struct BayRef: Codable, Sendable, Equatable {
 
 enum TaskOutcome: Sendable, Equatable {
     case passed
-    case failed(String)
+    case failed(String, FabCause = .dev)
     case blocked(String)
 }
 
 struct CheckOutcome: Sendable, Equatable {
     var passed: Bool
     var output: String
+    var timedOut = false
 }
 
 enum LandOutcome: Sendable, Equatable {
@@ -152,7 +153,7 @@ struct RouterFabHost: FabHost {
         do {
             let r = try await router.fabCheck(cmd, bay: bay, timeout: timeout)
             return CheckOutcome(passed: r.status == 0, output: r.stdout + r.stderr)
-        } catch { return CheckOutcome(passed: false, output: error.message) }
+        } catch { return CheckOutcome(passed: false, output: error.message, timedOut: error.code == .timeout) }
     }
 
     func closeBay(_ bay: BayRef) async { await router.fabCloseBay(bay) }
@@ -172,6 +173,7 @@ struct RouterFabHost: FabHost {
         }
         var preset: String?
         if case .decide(_, _, let agent?) = step.kind, !agent.isEmpty { preset = CommandRouter.fabPreset(agent) }
+        else if let agent = step.verify?.judge, !agent.isEmpty { preset = CommandRouter.fabPreset(agent) }
         return await FabJudge.judge(criterion: criterion, head: j.head, repo: j.repo, diff: j.diff, evidence: j.evidence, agent: j.agent,
                                     host: j.host, preset: preset)
     }
@@ -381,7 +383,20 @@ extension CommandRouter {
         }
         if t.state == .done { return .passed }
         let why = t.lastFailure ?? t.reason ?? w?.loop?.stopReason?.note ?? tr("a tarefa não terminou", "the task did not finish")
-        return .failed(FabIntake.clean(why, max: 2000))
+        return .failed(FabIntake.clean(why, max: 2000), Self.fabCause(w?.loop, task: task))
+    }
+
+    /// Why a task that did not pass failed: `env` when the loop stopped for time (budget spent), load or its own
+    /// environment (the starter gone, the daemon stopping or restarting, the model's usage limit), or when the task's
+    /// last turn ended by timeout (a turn past its limit, or its prompt not delivered even after the free retries: both
+    /// journal `turnEnded` with a `timeout…` detail). Anything else, a red check included, is `dev`.
+    static func fabCause(_ loop: WorkLoopState?, task: String) -> FabCause {
+        switch loop?.stopReason?.code {
+        case .budgetSpent?, .starterGone?, .cancelled?, .daemonRestart?, .usageLimit?: return .env
+        default: break
+        }
+        let last = loop?.events?.last { $0.kind == .turnEnded && ($0.task == nil || $0.task == task) }
+        return (last?.detail ?? "").hasPrefix("timeout") ? .env : .dev
     }
 
     func fabCheck(_ command: String, bay: BayRef, timeout: Duration) async throws(ProtocolError) -> ProcessResult {

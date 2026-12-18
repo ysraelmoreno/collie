@@ -9,6 +9,7 @@ struct FabPlanTask: Sendable, Equatable {
     var scope: [String]
     var needs: [String]
     var agent: String?
+    var tests: String?
 }
 
 struct FabExpandChild: Sendable, Equatable {
@@ -21,7 +22,14 @@ enum FabExpand {
     static let maxFileBytes = 262_144
     static let maxFiles = 64
     static let maxTasks = 500
-    static let keys: Set<String> = ["id", "title", "spec", "scope", "needs", "agent"]
+    static let keys: Set<String> = ["id", "title", "spec", "scope", "needs", "agent", "tests"]
+    static let testsPlaceholder = "{tests}"
+
+    static func validTests(_ s: String) -> Bool {
+        (1...200).contains(s.utf8.count) && s.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [95, 46, 124, 47, 45].contains($0)
+        }
+    }
 
     private static func refuse(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
 
@@ -177,7 +185,15 @@ enum FabExpand {
                 guard let s = a as? String else { throw bad("item \(n + 1): agent precisa ser texto", "entry \(n + 1): agent must be text") }
                 agent = s
             }
-            out.append(FabPlanTask(id: id, title: title, spec: spec, scope: scope, needs: try strings("needs") ?? [], agent: agent))
+            var tests: String?
+            if let t = o["tests"] {
+                guard let s = t as? String, validTests(s) else {
+                    throw bad("item \(n + 1): tests só aceita A-Z a-z 0-9 _ . | / - (até 200 caracteres)",
+                              "entry \(n + 1): tests only accepts A-Z a-z 0-9 _ . | / - (up to 200 characters)")
+                }
+                tests = s
+            }
+            out.append(FabPlanTask(id: id, title: title, spec: spec, scope: scope, needs: try strings("needs") ?? [], agent: agent, tests: tests))
         }
         return out
     }
@@ -262,15 +278,25 @@ enum FabExpand {
             for s in t.scope where !within(s, mother) {
                 throw refuse(tr("'\(id)': scope '\(FabIntake.clean(s, max: 100))' fora do scope da tarefa-mãe", "'\(id)': scope '\(FabIntake.clean(s, max: 100))' is outside the parent task's scope"))
             }
+            if t.tests == nil, (step.verify?.check ?? "").contains(testsPlaceholder) {
+                throw refuse(tr("'\(id)' precisa de tests (o verify.check usa {tests})", "'\(id)' needs tests (verify.check uses {tests})"))
+            }
         }
         try acyclic(tasks)
+        let f = step.onFail
+        let inherits = step.verify != nil || f?.env != nil || f?.escalate != nil || f?.goto == FabFail.fabSelf
         return tasks.map { t in
             let sid = childId(step.id, t.id)
             let file = "plan-\(sid).md"
             let text = "# " + FabIntake.clean(t.title, max: 200) + "\n\n" + FabIntake.cleanBody(t.spec) + "\n"
             let kind = FabStepKind.task(agent: t.agent ?? agent, spec: FabItemFile.folder + "/" + file, scope: t.scope.isEmpty ? mother : t.scope,
                                         check: nil, produces: nil, delegate: delegate)
-            return FabExpandChild(step: FabStep(id: sid, needs: [step.id] + t.needs.map { childId(step.id, $0) }, kind: kind, line: step.line),
+            var verify = step.verify
+            if let tests = t.tests, let check = verify?.check {
+                verify?.check = check.replacingOccurrences(of: testsPlaceholder, with: tests)
+            }
+            return FabExpandChild(step: FabStep(id: sid, needs: [step.id] + t.needs.map { childId(step.id, $0) }, kind: kind,
+                                                onFail: inherits ? step.onFail : nil, verify: verify, line: step.line),
                                   text: text, file: file)
         }
     }

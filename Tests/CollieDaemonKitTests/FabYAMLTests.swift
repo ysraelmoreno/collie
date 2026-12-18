@@ -41,6 +41,26 @@ steps:
     land: true
 """
 
+let fabVerifyYAML = """
+name: Verifica por subtarefa
+steps:
+  intake:
+    source: { provider: github, query: "label:ready-for-dev" }
+  plan:
+    needs: [intake]
+    agent: shepherd
+    spec: docs/plan-prompt.md
+    produces: plan.json
+  build:
+    needs: [plan]
+    expand: { from: plan.json, agent: claude, max: 6 }
+    verify: { check: "swift test --filter '{tests}'", judge: claude, spec: docs/fabrica/specs/verify.md }
+    on:
+      fail:
+        dev: { goto: self, max: 2, escalate: { goto: plan, max: 1 } }
+        env: { retry: 2, then: human }
+"""
+
 private func failure(_ text: String) -> String? {
     do { _ = try FabYAML.parse(text); return nil } catch { return error.message }
 }
@@ -233,6 +253,59 @@ private func failure(_ text: String) -> String? {
         #expect(doc.steps[1].onFail == nil)
         #expect(failure("name: x\nsteps:\n  b:\n    check: make\n    on:\n      fail: stop") != nil)
         #expect(failure("name: x\nsteps:\n  b:\n    check: make\n    on:\n      fail: { max: 2 }") != nil)
+    }
+
+    @Test func verifyEOnFailDividido() throws {
+        let doc = try FabYAML.parse(fabVerifyYAML)
+        let build = doc.steps[2]
+        #expect(build.verify == FabVerify(check: "swift test --filter '{tests}'", judge: "claude", spec: "docs/fabrica/specs/verify.md"))
+        let f = try #require(build.onFail)
+        #expect(f.goto == "self")
+        #expect(f.max == .count(2))
+        #expect(f.escalate == FabEscalate(goto: "plan", max: .count(1)))
+        #expect(f.env == FabRetry(retry: 2, then: .human))
+    }
+
+    @Test func onFailAntigoIgual() throws {
+        let doc = try FabYAML.parse("""
+        name: x
+        steps:
+          a: { agent: z, spec: s }
+          b:
+            needs: [a]
+            check: make
+            on: { fail: { goto: a, max: 3, then: human } }
+        """)
+        let f = try #require(doc.steps[1].onFail)
+        #expect(f == FabFail(goto: "a", max: .count(3), then: .human, reset: false))
+        #expect(f.env == nil && f.escalate == nil)
+    }
+
+    @Test func soEnv() throws {
+        let doc = try FabYAML.parse("""
+        name: x
+        steps:
+          a:
+            agent: z
+            spec: s
+            on: { fail: { env: { retry: 1 } } }
+        """)
+        let f = try #require(doc.steps[0].onFail)
+        #expect(f.goto == "")
+        #expect(f.env?.retry == 1)
+        #expect(f.env?.then == .human)
+    }
+
+    @Test func verifyChaveDesconhecida() {
+        let m = failure("""
+        name: x
+        steps:
+          a:
+            agent: z
+            spec: s
+            verify: { foo: 1 }
+        """)
+        #expect(m?.contains("unknown key") == true || m?.contains("chave desconhecida") == true, "\(m ?? "nil")")
     }
 
     @Test func maxTerminalsOpcional() throws {

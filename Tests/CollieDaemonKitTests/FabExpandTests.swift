@@ -79,6 +79,53 @@ private func ended(_ r: FabRunState) -> Bool {
         #expect(FabExpand.matches("plan-?.json", "plan-a.json") && !FabExpand.matches("plan-?.json", "plan-ab.json"))
     }
 
+    private func verifying() -> FabDoc {
+        var s = splitter(fail: FabFail(goto: "self", max: .count(2), env: FabRetry(retry: 2), escalate: FabEscalate(goto: "plan")))
+        s.verify = FabVerify(check: "swift test --filter '{tests}'", judge: "claude", spec: "docs/fabrica/specs/verify.md")
+        return doc(planner(), s)
+    }
+
+    @Test func filhaHerdaVerifyEOnFail() throws {
+        let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        try put(dir, "plan-a.json", plan(task("a", extra: ",\"tests\":\"FooTests|BarTests\"")))
+        let d = verifying()
+        let kid = try #require(try FabExpand.plan(d.steps[1], doc: d, dir: dir).first).step
+        #expect(kid.verify == FabVerify(check: "swift test --filter 'FooTests|BarTests'", judge: "claude", spec: "docs/fabrica/specs/verify.md"))
+        #expect(kid.onFail == d.steps[1].onFail && kid.onFail?.goto == "self")
+        #expect(d.steps[1].verify?.check == "swift test --filter '{tests}'")
+    }
+
+    @Test func testsComCaractereProibidoRecusaPlano() throws {
+        let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let d = verifying()
+        for bad in ["x'; rm -rf ~", "a b", "$(x)", String(repeating: "a", count: 201), ""] {
+            let json = String(data: try JSONSerialization.data(withJSONObject: [bad]), encoding: .utf8)!.dropFirst().dropLast()
+            try put(dir, "plan-a.json", plan(task("a", extra: ",\"tests\":\(json)")))
+            let e = refused { () throws(ProtocolError) in try FabExpand.plan(d.steps[1], doc: d, dir: dir) }
+            #expect(e?.message.contains("tests") == true, "\(bad.prefix(10)): \(e?.message ?? "nil")")
+        }
+        try put(dir, "plan-a.json", plan(task("a", extra: ",\"tests\":\"A_b.c|d/e-1\"")))
+        #expect((try? FabExpand.plan(d.steps[1], doc: d, dir: dir))?.count == 1)
+    }
+
+    @Test func semTestsComTemplateRecusa() throws {
+        let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        try put(dir, "plan-a.json", plan(task("a")))
+        let d = verifying()
+        let e = refused { () throws(ProtocolError) in try FabExpand.plan(d.steps[1], doc: d, dir: dir) }
+        #expect(e?.message.contains("'a' precisa de tests") == true || e?.message.contains("'a' needs tests") == true, "\(e?.message ?? "nil")")
+    }
+
+    @Test func semVerifyNadaMuda() throws {
+        let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        try put(dir, "plan-a.json", plan(task("a")))
+        let d = doc(planner(), splitter(fail: FabFail(goto: "plan", max: .count(2))))
+        let kid = try #require(try FabExpand.plan(d.steps[1], doc: d, dir: dir).first).step
+        #expect(kid.verify == nil && kid.onFail == nil)
+        guard case .task(_, _, _, let check, _, _) = kid.kind else { Issue.record("\(kid)"); return }
+        #expect(check == nil)
+    }
+
     @Test func expandRecusaBarraInicialEPontoPonto() throws {
         let dir = try folder(), outside = try folder()
         defer { try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: outside) }

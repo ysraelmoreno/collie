@@ -242,6 +242,28 @@ private let plan = FabStep(id: "plan", kind: .task(agent: "claude", spec: "plan.
         }
     }
 
+    @Test func tarefaQueEstourouTempoEEnv() {
+        func loop(stop: WorkLoopState.Stop.Code? = nil, events: [LoopEvent] = []) -> WorkLoopState {
+            var l = WorkLoopState(state: stop == nil ? .running : .stopped, tries: 1, timeout: 60, preset: nil, max: 1, budget: 60, tasks: ["t"], startedAt: Date())
+            l.stopReason = stop.map { WorkLoopState.Stop($0) }
+            l.events = events
+            return l
+        }
+        func turn(_ detail: String) -> LoopEvent { LoopEvent(kind: .turnEnded, task: "t", attempt: 1, detail: detail) }
+
+        for code in [WorkLoopState.Stop.Code.budgetSpent, .starterGone, .cancelled, .daemonRestart, .usageLimit] {
+            #expect(CommandRouter.fabCause(loop(stop: code), task: "t") == .env, "\(code)")
+        }
+        // a turn past its limit, or a prompt never delivered (both journal a `timeout…` detail), then a red check
+        #expect(CommandRouter.fabCause(loop(events: [turn("hook"), turn("timeout: turn limit")]), task: "t") == .env)
+        // a red check, a stop for another reason, no journal: the dev's
+        #expect(CommandRouter.fabCause(loop(events: [turn("timeout: x"), turn("hook")]), task: "t") == .dev)
+        #expect(CommandRouter.fabCause(loop(stop: .maxReached), task: "t") == .dev)
+        #expect(CommandRouter.fabCause(loop(stop: .gitFailed), task: "t") == .dev)
+        #expect(CommandRouter.fabCause(nil, task: "t") == .dev)
+        #expect(CommandRouter.fabCause(loop(), task: "t") == .dev)
+    }
+
     @Test func linhasNaOrdemDoFluxo() {
         func task(_ id: String) -> FabStep { FabStep(id: id, kind: .task(agent: "claude", spec: "p.md", scope: [], check: nil, produces: nil, delegate: nil)) }
         let doc = FabDoc(name: "F", steps: [

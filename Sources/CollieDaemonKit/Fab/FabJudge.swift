@@ -6,6 +6,7 @@ struct FabVerdict: Codable, Sendable, Equatable {
     var pass: Bool
     var reason: String
     var evidence: [String]
+    var cause: FabCause?
 
     static func fail(_ reason: String) -> FabVerdict {
         FabVerdict(pass: false, reason: FabIntake.clean(reason, max: FabJudge.maxReason), evidence: [])
@@ -22,6 +23,7 @@ enum FabJudge {
     static let defaultTimeout: Duration = .seconds(600)
     static let maxReason = 500, maxEvidence = 10, maxEvidenceChars = 400, quickDiffBytes = 12_000
     static let keys: Set<String> = ["nonce", "pass", "reason", "evidence"]
+    static let optionalKeys: Set<String> = ["cause"]
     static let quickName = "quick"
 
     static let generic = Persona(name: "revisor", model: nil, paths: ["**"], body: tr(
@@ -53,7 +55,9 @@ enum FabJudge {
             ReviewPrompt.openData(what, nonce) + "\n" + body + "\n" + ReviewPrompt.closeData(what, nonce)
         }
         let contract = #"{"nonce":"\#(nonce)","pass":true|false,"reason":"<"# + tr("uma frase", "one sentence") + #">","evidence":["<"#
-            + tr("arquivo:linha ou fato", "file:line or fact") + #">"]}"#
+            + tr("arquivo:linha ou fato", "file:line or fact") + #">"],"cause":"dev|env"}"#
+        let cause = tr("\"cause\": \"dev\" se o defeito é do código ou do spec não cumprido, \"env\" se veio de carga, tempo, rede, teste instável ou ferramenta",
+                       "\"cause\": \"dev\" if the defect is in the code or the unmet spec, \"env\" if it came from load, time, network, a flaky test or tooling")
         return [
             tr("Você é um juiz. Você só JULGA: não edite nenhum arquivo, não rode comando, não faça commit.",
                "You are a judge. You only JUDGE: do not edit any file, do not run any command, do not commit."),
@@ -76,6 +80,7 @@ enum FabJudge {
             tr("pass só é true quando o diff cumpre o critério. Na dúvida, false.", "pass is true only when the diff meets the criterion. When in doubt, false."),
             tr("Responda SÓ este JSON, sem texto depois, com \"nonce\":\"\(nonce)\":", "Answer ONLY this JSON, with no text after it, with \"nonce\":\"\(nonce)\":"),
             contract,
+            cause,
             tr("Escreva antes do JSON a linha do marcador abaixo, igual. Qualquer outra resposta conta como reprovação.",
                "Write the marker line below, identical, before the JSON. Any other answer counts as a fail."),
             ReviewPrompt.endMarker(nonce),
@@ -87,15 +92,22 @@ enum FabJudge {
         var pass: Bool
         var reason: String
         var evidence: [String]
+        var cause: String?
     }
 
     static func decode(_ data: Data, nonce: String) -> FabVerdict {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .fail(tr("JSON do veredito inválido", "invalid verdict JSON"))
         }
-        guard Set(object.keys) == keys else { return .fail(tr("veredito com chaves fora do contrato", "verdict keys outside the contract")) }
+        guard keys.isSubset(of: Set(object.keys)), Set(object.keys).isSubset(of: keys.union(optionalKeys)) else { return .fail(tr("veredito com chaves fora do contrato", "verdict keys outside the contract")) }
         guard let flag = object["pass"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
             return .fail(tr("pass não é booleano", "pass is not a boolean"))
+        }
+        var data = data
+        if let c = object["cause"], !(c is String) {   // a cause of the wrong type is no cause, not a refused verdict
+            var o = object
+            o["cause"] = nil
+            data = (try? JSONSerialization.data(withJSONObject: o)) ?? data
         }
         guard let raw = try? JSONDecoder().decode(Raw.self, from: data) else { return .fail(tr("veredito com tipos errados", "verdict with wrong types")) }
         guard raw.nonce == nonce else { return .fail("nonce") }
@@ -103,7 +115,8 @@ enum FabJudge {
             return .fail(tr("veredito acima dos limites", "verdict over the limits"))
         }
         return FabVerdict(pass: raw.pass, reason: FabIntake.clean(raw.reason, max: maxReason),
-                          evidence: raw.evidence.map { FabIntake.clean($0, max: maxEvidenceChars) })
+                          evidence: raw.evidence.map { FabIntake.clean($0, max: maxEvidenceChars) },
+                          cause: raw.cause.flatMap { FabCause(rawValue: $0) })
     }
 
     static func parse(_ text: String, nonce: String) -> FabVerdict {

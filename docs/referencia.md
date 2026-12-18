@@ -1374,9 +1374,9 @@ nenhuma é erro.
 
 | Tipo | Chaves | O que faz |
 |---|---|---|
-| tarefa | `agent`, `spec`, `scope`, `check`, `produces`, `delegate` | Um agente faz o trabalho. `spec` é o caminho do arquivo com o prompt, relativo à raiz do projeto (sem `/` inicial nem `..`), lido na baia do item: precisa estar no repositório; o Collie acrescenta ao fim onde está o item; `scope` lista as pastas que ele pode alterar (lista ou texto com vírgulas); `check` é o comando que prova que ficou pronto; `produces` é um arquivo relativo que o passo escreve na pasta da tarefa (aceita `*` e `?`). |
+| tarefa | `agent`, `spec`, `scope`, `check`, `produces`, `delegate`, `verify` | Um agente faz o trabalho. `spec` é o caminho do arquivo com o prompt, relativo à raiz do projeto (sem `/` inicial nem `..`), lido na baia do item: precisa estar no repositório; o Collie acrescenta ao fim onde está o item; `scope` lista as pastas que ele pode alterar (lista ou texto com vírgulas); `check` é o comando que prova que ficou pronto; `produces` é um arquivo relativo que o passo escreve na pasta da tarefa (aceita `*` e `?`). |
 | fonte | `source: { provider, query, accept, poll, claim, … }`, `triage` | De onde vêm os itens. Não recebe `needs`. A presença de uma fonte torna a fábrica contínua. Os campos de cada provedor estão em [Ingestão de tarefas](#ingestão-de-tarefas-a-fonte). |
-| dividir | `expand: { from, agent, max }`, `delegate` | Lê um plano (`from`, por exemplo `plan.json`) e cria uma tarefa por subtarefa. |
+| dividir | `expand: { from, agent, max }`, `delegate`, `verify` | Lê um plano (`from`, por exemplo `plan.json`) e cria uma tarefa por subtarefa. |
 | conferir | `check`, `criterion`, `judge` | `check` é um comando: sai 0 ou não (o critério mais forte). `criterion` é um texto em linguagem natural que um agente **juiz** avalia. Com os dois, o `check` roda primeiro e o juiz só é chamado se ele passar. `judge: quick` usa o juiz barato do Curador no lugar do agente isolado. |
 | revisar | `review: { persona, rounds, until }` | Rodadas de revisão por uma persona (`security`, por exemplo). `rounds` padrão 3; `until` padrão `no-major`. |
 | humano | `human: allow` | Para e pede a sua aprovação (cartão Permitir/Negar). |
@@ -1388,6 +1388,29 @@ passo anterior em `needs`; `max` limita as voltas; `then` (`human`, `defer` ou `
 estourar; `reset: true` devolve o worktree ao estado do início da execução (o padrão mantém o trabalho). `on: { fail: human }`
 e a ausência de `on.fail` valem o mesmo: falhou, chama você. Cada visita a um passo é uma tarefa nova, e o agente da
 volta recebe o motivo da falha num arquivo, nunca como prompt colado.
+
+**Falha por causa (`on.fail` com `dev` e `env`):** quando o passo tem `verify` (veja [Delegação e `expand`](#delegação-e-expand)),
+o `on.fail` pode separar a falha pela causa em vez de tratar tudo igual:
+
+```yaml
+on:
+  fail:
+    dev: { goto: self, max: 2, escalate: { goto: plan, max: 1 } }
+    env: { retry: 2, then: human }
+```
+
+- **`dev`** é a falha do trabalho: o código ou o spec da subtarefa não foram cumpridos. Aceita os campos de sempre
+  (`goto`, `max`, `then`, `reset`) mais `escalate`. `goto: self` refaz **só este passo**, com o motivo no arquivo; os
+  irmãos que já passaram não voltam. Estourado o `max`, `escalate: { goto, max }` sobe **uma vez** a um passo anterior
+  (o `plan`, por exemplo: o plano é que estava errado); `escalate.max` padrão é 1. Estourado também esse, vale o `then`.
+  Ao voltar ao passo anterior, as contagens de `retry` e de `self` dos passos refeitos recomeçam.
+- **`env`** é a falha do ambiente: carga, tempo esgotado, rede, teste instável, ferramenta. `retry: n` (de 1 a 5) refaz
+  o mesmo passo **sem contar** no `budget.attempts` nem nas voltas, e nunca refaz o plano; acabadas as `n`, vale o `then`
+  (padrão `human`). A contagem fica gravada no item e sobrevive a um reinício do daemon.
+- Dá para escrever só `env` (sem `dev`): a falha de trabalho, então, chama você. Sem `env`, toda falha vale como `dev`.
+  O formato antigo (`on: { fail: { goto, max, then } }`) continua valendo e se comporta como sempre.
+- O `goto: self` vale em qualquer posição; já o `goto` e o `escalate` precisam ser ancestrais em `needs`. Reordenar os
+  passos no editor mantém `self` e `env`, e desfaz só a parte que deixou de apontar para um passo anterior.
 
 **Tipos de passo e raízes:** só `task` e `source` podem ficar sem `needs`; `expand`, `check`/`criterion`, `review`,
 `human` e `land` precisam de entrada.
@@ -1609,6 +1632,38 @@ resposta, e acompanha por `fab.status`.
   segue ao passo seguinte quando todas passam. As subtarefas só podem ser tarefas (nunca `land`, `human` nem volta), o
   `scope` delas precisa caber no do passo e o agente delas precisa estar em `agents`. Plano inválido é **recusado inteiro**:
   nenhum filho é criado e o motivo volta pelo `on.fail`.
+- **`verify`** (em `task` e `expand`, nunca em `decide`, `review`, `human`, `land` nem `source`) confere e julga **cada
+  subtarefa assim que ela termina**, e não só o conjunto no fim:
+
+  ```yaml
+  build:
+    needs: [plan]
+    expand: { from: plan.json, agent: claude, max: 6 }
+    verify: { check: "swift test --filter '{tests}'", judge: claude, spec: docs/fabrica/specs/verify.md }
+    on:
+      fail:
+        dev: { goto: self, max: 2, escalate: { goto: plan, max: 1 } }
+        env: { retry: 2, then: human }
+  ```
+
+  - `check`: o comando que prova a subtarefa. No `expand`, `{tests}` é trocado pelo campo `tests` de cada subtarefa do
+    plano; ele já fica dentro das aspas simples do modelo.
+  - `judge`: o agente juiz que avalia a subtarefa depois do `check` e diz de quem foi a culpa. Precisa de `spec`.
+  - `spec`: o arquivo (relativo à raiz do projeto, lido na baia) com o critério do juiz, em vez do `criterion` de um
+    passo `decide`. O juiz recebe o diff da subtarefa e, quando o `check` falhou, a saída dele.
+  - Cada filha do `expand` herda o `verify` e o `on.fail` da mãe (com `goto: self` valendo para a própria filha). Sem
+    `verify` na mãe, nada muda: os filhos nascem como antes.
+  - `{tests}` numa `task` comum é aviso: só o `expand` o preenche.
+- **`tests` no `plan.json`:** cada subtarefa pode trazer `tests`, o filtro das suítes que a provam, por exemplo
+  `"FabMachineTests|FabYAMLTests"`. Só valem `A-Z a-z 0-9 _ . | / -`, até 200 caracteres; como o valor cai num comando de
+  shell, qualquer outro caractere **recusa o plano inteiro**. Se o `verify.check` usa `{tests}` e uma subtarefa vem sem
+  `tests`, o plano também é recusado ("precisa de tests").
+- **A causa da falha.** O juiz responde com `cause`: `dev` (o código ou o spec não cumprido) ou `env` (carga, tempo, rede,
+  teste instável, ferramenta). Resposta sem `cause`, ou com um valor que não seja um desses, conta como **`dev`**, a rota
+  conservadora. Contam como **`env`**, sem gastar uma rodada do juiz: um `check` estourado pelo tempo; o laço da tarefa
+  parado por tempo, por agente que sumiu (o Pastor, o daemon parando ou reiniciando) ou por limite de uso do modelo; e um
+  prompt que não chegou ao agente mesmo depois das repetições gratuitas. Falha de `check` comum (saiu diferente de 0) é
+  `dev`, a menos que o juiz do `verify` diga `env`.
 - **Curingas:** `from` e `produces` aceitam `*` e `?` (sem `**`), por exemplo `plan-*.json`, para vários planejadores.
   O motor lê todos os arquivos que combinam, **dentro da pasta da tarefa**, em ordem alfabética, valida cada um e junta as
   subtarefas; os `id` precisam ser únicos entre os arquivos, e `max` conta o total. Nenhum arquivo combinando = o `expand`

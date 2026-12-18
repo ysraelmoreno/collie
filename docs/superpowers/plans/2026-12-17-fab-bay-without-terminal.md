@@ -114,53 +114,15 @@ git add Sources/CollieDaemonKit/Fab/FabHost.swift Sources/CollieDaemonKit/WorkLo
 git commit -m "feat(fab): a factory bay opens no terminal; the starter Shepherd owns its work"
 ```
 
-### Task 3: The item's first task always delegates (independent of Tasks 1-2)
-
-Decision 6 (owner, 2026-12-17): the agent of an item's first task is always a Shepherd that can delegate to other terminals, without the YAML having to say so. Today delegation exists only with `delegate: { workers, agents }` on the step (`docs/referencia.md:1596`); the running `features.yaml` has none, so its `plan` agent cannot `summon`.
+### Task 3: Docs
 
 **Files:**
-- Modify: `Sources/CollieDaemonKit/Fab/FabYAML.swift` (`parse`, line 21: after the steps are built)
-- Modify: `Sources/CollieCore/FabDoc.swift` (new `FabDelegate.firstTaskDefault`)
-- Test: `Tests/CollieDaemonKitTests/FabYAMLTests.swift`
+- Modify: `docs/referencia.md:1315` (the sentence "cada item numa baia própria …")
 
-**Interfaces:**
-- Produces: `FabDelegate.firstTaskDefault: FabDelegate` = `FabDelegate(workers: .count(6), agents: [])` (6 = the `expand` ceiling and the manual `summon --shepherd` ceiling, so the Allow's worst case stays bounded).
-
-- [ ] **Step 1: Write the failing tests** in `FabYAMLTests.swift`:
-  - `primeiraTarefaDelegaPorPadrao`: a flow with `intake` (source) and `plan` (task, `needs: [intake]`, no `delegate`) → the parsed `plan` has `delegate == FabDelegate.firstTaskDefault`.
-  - `tarefaSemNeedsDelegaPorPadrao`: a task with no `needs` and no source → same default.
-  - `delegateDoYAMLVence`: `plan` with `delegate: { workers: 2, agents: [claude] }` → kept as written.
-  - `tarefaDepoisDeOutraNaoGanhaPadrao`: a task whose `needs` includes another task → `delegate == nil`.
-  - `piorCasoContaOsOperarios`: `FabValidator.worstCaseTerminals` of the first flow counts the 6 workers (compare with the same flow carrying `delegate: { workers: 6 }` explicitly: equal numbers).
-
-- [ ] **Step 2: Run them and see them fail**
-
-Run: `swift test --filter FabYAMLTests`
-Expected: the three default tests fail (`delegate == nil`).
-
-- [ ] **Step 3: Implement** in `FabYAML.parse`: a `.task` step whose `needs` are empty or name only `source` steps, with `delegate == nil`, gets `FabDelegate.firstTaskDefault`. Applied at parse, so the validator, the Allow's worst case and the runner all see it, and the app's editor writes it out on save.
-
-- [ ] **Step 4: Run them and the round trip**
-
-Run: `swift test --filter 'FabYAMLTests|FabDocRoundTripTests'`
-Expected: all pass.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add Sources/CollieDaemonKit/Fab/FabYAML.swift Sources/CollieCore/FabDoc.swift Tests/CollieDaemonKitTests/FabYAMLTests.swift
-git commit -m "feat(fab): an item's first task delegates by default"
-```
-
-### Task 4: Docs
-
-**Files:**
-- Modify: `docs/referencia.md:1315` (the sentence "cada item numa baia própria …") and `:1596` (`delegate`)
-
-- [ ] **Step 1:** After line 1315 add: a baia não tem terminal próprio; o Pastor que ligou a fábrica é o dono do trabalho de cada item e invoca os agentes dela; o andamento fica no `fab status` (History) e no ticket. In the `delegate` bullet add: a primeira tarefa do item (sem `needs`, ou só com a fonte) delega por padrão, com até 6 operários, quando o YAML não diz `delegate`.
+- [ ] **Step 1:** After line 1315 add: a baia não tem terminal próprio; o Pastor que ligou a fábrica é o dono do trabalho de cada item e invoca os agentes dela; o andamento fica no `fab status` (History) e no ticket.
 - [ ] **Step 2: Commit**
 
 ```bash
 git add docs/referencia.md
-git commit -m "docs(fab): bay without terminal; the first task delegates by default"
+git commit -m "docs(fab): a factory bay has no terminal of its own"
 ```

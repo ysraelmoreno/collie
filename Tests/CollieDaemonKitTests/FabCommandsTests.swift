@@ -97,6 +97,40 @@ private func asTerminal(_ p: Paths, _ t: (id: String, token: String), _ cmd: Str
         }
     }
 
+    // 72798c7e: the app lists a paddock's factories in `<paddock>/.collie/factories`; its Shepherd must read and write
+    // there too, never the main repo's folder.
+    @Test func pastorDeCercadoUsaAPastaDoCercado() async throws {
+        let repo = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try await withDaemon { d, p in
+            let boss = try await spawn(d, p, cwd: repo, shepherd: true)
+            let created = try await asTerminal(p, boss, "paddock.create", ["name": .string("feat")])
+            #expect(created.ok, "\(created)")
+            let paddock = repo.appendingPathComponent(".collie/paddocks/feat")
+            let r = try await admin(d, p, "admin.spawn", ["name": .string("S"), "preset": .string("shell"), "paddock": .string("feat"), "shepherd": .bool(true)])
+            guard case .string(let sid)? = obj(r)["id"] else { Issue.record("\(r)"); return }
+            let inPaddock = (id: sid, token: try await tokenOf(d, sid))
+
+            // the app saves into the paddock's folder (its cwd), as it lists it
+            let args: [String: JSONValue] = ["id": .string("novo"), "text": .string(flow("Novo")), "cwd": .string(paddock.path)]
+            #expect(try await admin(d, p, "fab.save", args).ok)
+            let fm = FileManager.default
+            #expect(fm.fileExists(atPath: paddock.appendingPathComponent(".collie/factories/novo.yaml").path))
+            #expect(!fm.fileExists(atPath: repo.appendingPathComponent(".collie/factories/novo.yaml").path))
+
+            // its Shepherd lists and reads that one
+            #expect(ids(try await asTerminal(p, inPaddock, "fab.list")) == ["novo"])
+            #expect(try await asTerminal(p, inPaddock, "fab.get", ["id": .string("novo")]).ok)
+
+            // a factory only in the main repo's folder is not the paddock Shepherd's
+            try fm.createDirectory(at: repo.appendingPathComponent(".collie/factories"), withIntermediateDirectories: true)
+            try Data(flow("Raiz").utf8).write(to: repo.appendingPathComponent(".collie/factories/raiz.yaml"))
+            #expect(ids(try await asTerminal(p, inPaddock, "fab.list")) == ["novo"])
+            let missing = try await asTerminal(p, inPaddock, "fab.get", ["id": .string("raiz")])
+            #expect(missing.error?.code == .notFound, "\(missing)")
+        }
+    }
+
     @Test func segredoNoTextoLimpoParaPastor() async throws {
         let dir = try project()
         defer { try? FileManager.default.removeItem(at: dir) }

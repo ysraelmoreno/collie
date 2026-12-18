@@ -171,6 +171,102 @@ private final class ScriptedCurator: CuratorRunner, @unchecked Sendable {
         }
     }
 
+    private func spec(_ d: Daemon, _ p: Paths, _ dir: URL, path: String) async throws -> Response {
+        try await admin(d, p, "fab.draft.spec", ["cwd": .string(dir.path), "path": .string(path), "step": .string("plan"), "request": .string("planeje")])
+    }
+
+    @Test func specRascunhoEscrito() async throws {
+        let dir = try project(); defer { try? FileManager.default.removeItem(at: dir) }
+        let fake = FakeCurator()
+        fake.output = CuratorOutput(json: .object(["markdown": .string("# Plan\n\nLeia item.md.\n")]))
+        try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
+            let r = try await spec(d, p, dir, path: "docs/fabrica/specs/novo.md")
+            #expect(r.ok && obj(r)["written"] == .bool(true) && obj(r)["path"] == .string("docs/fabrica/specs/novo.md"), "\(r)")
+            let text = try String(contentsOf: dir.appendingPathComponent("docs/fabrica/specs/novo.md"), encoding: .utf8)
+            #expect(text == "# Plan\n\nLeia item.md.\n")
+            #expect(fake.models == ["sonnet"] && (fake.inputs.first ?? "").contains("planeje"))
+        }
+    }
+
+    @Test func specNaoSobrescreve() async throws {
+        let dir = try project(); defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("docs/s.md")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("meu texto".utf8).write(to: file)
+        let fake = FakeCurator()
+        fake.output = CuratorOutput(json: .object(["markdown": .string("# outro")]))
+        try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
+            let r = try await spec(d, p, dir, path: "docs/s.md")
+            #expect(r.ok && obj(r)["written"] == .bool(false), "\(r)")
+            #expect(try String(contentsOf: file, encoding: .utf8) == "meu texto")
+            #expect(fake.calls == 0, "não gasta chamada num arquivo que já existe")
+        }
+    }
+
+    @Test func specCaminhoProibido() async throws {
+        let dir = try project(); defer { try? FileManager.default.removeItem(at: dir) }
+        let fake = FakeCurator()
+        fake.output = CuratorOutput(json: .object(["markdown": .string("# x")]))
+        try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
+            for bad in ["../x.md", "/abs.md", "docs/../../x.md", "docs/**/x.md", "docs/x.txt", "docs/", ""] {
+                let r = try await spec(d, p, dir, path: bad)
+                #expect(r.error?.code == .invalidArgs, "\(bad): \(r)")
+            }
+            #expect(fake.calls == 0)
+            #expect(!FileManager.default.fileExists(atPath: dir.deletingLastPathComponent().appendingPathComponent("x.md").path))
+        }
+    }
+
+    @Test func specPorLinkSimbolicoParaForaRecusa() async throws {
+        let dir = try project(); defer { try? FileManager.default.removeItem(at: dir) }
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("collie-out-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("docs"), withDestinationURL: outside)
+        let fake = FakeCurator()
+        fake.output = CuratorOutput(json: .object(["markdown": .string("# x")]))
+        try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
+            let r = try await spec(d, p, dir, path: "docs/x.md")
+            #expect(r.error?.code == .invalidArgs, "\(r)")
+            #expect(!FileManager.default.fileExists(atPath: outside.appendingPathComponent("x.md").path))
+        }
+    }
+
+    @Test func labelsSoGithub() async throws {
+        let dir = try project(); defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = dir.appendingPathComponent(".collie/factories")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(try example("folder-inbox.yaml").utf8).write(to: folder.appendingPathComponent("pasta.yaml"))
+        try await withDaemon { d, p in
+            let r = try await admin(d, p, "fab.labels.create", ["id": .string("pasta"), "cwd": .string(dir.path), "labels": .array([.string("zzz")])])
+            #expect(r.error?.code == .invalidArgs, "\(r)")
+            let none = try await admin(d, p, "fab.labels.create", ["id": .string("nada"), "cwd": .string(dir.path), "labels": .array([.string("zzz")])])
+            #expect(none.error?.code == .notFound, "\(none)")
+        }
+    }
+
+    @Test func labelsChamaGh() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("collie-gh-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gh = dir.appendingPathComponent("gh")
+        let script = """
+        #!/bin/sh
+        D="$(dirname "$0")"
+        for a in "$@"; do printf '%s\\n' "$a" >> "$D/calls.log"; done
+        printf '\\001\\n' >> "$D/calls.log"
+        if [ "$3" = "ja-existe" ]; then echo "label already exists" >&2; exit 1; fi
+        """
+        try Data((script + "\n").utf8).write(to: gh)
+        _ = chmod(gh.path, 0o755)
+        let src = GitHubSource(repo: "o/r", cwd: dir, gh: gh, env: ["PATH": "/usr/bin:/bin"])
+        let made = try await src.createLabels(["zzz", "ja-existe", "a,b", "zzz"])
+        #expect(made == ["zzz"])
+        let log = try String(contentsOf: dir.appendingPathComponent("calls.log"), encoding: .utf8)
+        let calls = log.components(separatedBy: "\u{1}\n").filter { !$0.isEmpty }.map { $0.components(separatedBy: "\n").filter { !$0.isEmpty } }
+        #expect(calls == [["label", "create", "zzz", "--repo", "o/r"], ["label", "create", "ja-existe", "--repo", "o/r"]])
+    }
+
     @Test func extraiSoUmaCerca() {
         #expect(FabDraft.extract("```yaml\na: 1\n```") == "a: 1")
         #expect(FabDraft.extract("a: 1") == "a: 1")

@@ -17,13 +17,43 @@ public enum FabThen: String, Codable, Sendable, Equatable {
     case human, `defer`, stop
 }
 
+public enum FabCause: String, Codable, Sendable, Equatable {
+    case dev, env
+}
+
+public struct FabVerify: Codable, Sendable, Equatable {
+    public var check: String?
+    public var judge: String?
+    public var spec: String?
+    public init(check: String? = nil, judge: String? = nil, spec: String? = nil) {
+        self.check = check; self.judge = judge; self.spec = spec
+    }
+}
+
+public struct FabRetry: Codable, Sendable, Equatable {
+    public var retry: Int
+    public var then: FabThen
+    public init(retry: Int, then: FabThen = .human) { self.retry = retry; self.then = then }
+}
+
+public struct FabEscalate: Codable, Sendable, Equatable {
+    public var goto: String
+    public var max: FabLimit
+    public init(goto: String, max: FabLimit = .count(1)) { self.goto = goto; self.max = max }
+}
+
 public struct FabFail: Codable, Sendable, Equatable {
+    public static let fabSelf = "self"
+
     public var goto: String
     public var max: FabLimit
     public var then: FabThen
     public var reset: Bool
-    public init(goto: String, max: FabLimit = .unlimited, then: FabThen = .human, reset: Bool = false) {
-        self.goto = goto; self.max = max; self.then = then; self.reset = reset
+    public var env: FabRetry?
+    public var escalate: FabEscalate?
+    public init(goto: String, max: FabLimit = .unlimited, then: FabThen = .human, reset: Bool = false,
+                env: FabRetry? = nil, escalate: FabEscalate? = nil) {
+        self.goto = goto; self.max = max; self.then = then; self.reset = reset; self.env = env; self.escalate = escalate
     }
 }
 
@@ -113,13 +143,14 @@ public struct FabStep: Codable, Sendable, Equatable {
     public var needs: [String]
     public var kind: FabStepKind
     public var onFail: FabFail?
+    public var verify: FabVerify?
     public var line: Int
-    public init(id: String, needs: [String] = [], kind: FabStepKind, onFail: FabFail? = nil, line: Int = 0) {
-        self.id = id; self.needs = needs; self.kind = kind; self.onFail = onFail; self.line = line
+    public init(id: String, needs: [String] = [], kind: FabStepKind, onFail: FabFail? = nil, verify: FabVerify? = nil, line: Int = 0) {
+        self.id = id; self.needs = needs; self.kind = kind; self.onFail = onFail; self.verify = verify; self.line = line
     }
 
     public static func == (a: FabStep, b: FabStep) -> Bool {
-        a.id == b.id && a.needs == b.needs && a.kind == b.kind && a.onFail == b.onFail
+        a.id == b.id && a.needs == b.needs && a.kind == b.kind && a.onFail == b.onFail && a.verify == b.verify
     }
 }
 

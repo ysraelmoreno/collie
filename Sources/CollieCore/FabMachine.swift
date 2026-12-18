@@ -45,7 +45,7 @@ public struct FabItemCursor: Codable, Sendable, Equatable {
 public enum FabEventIn: Sendable, Equatable {
     case passed(String)
     case routed(String, lane: String?)
-    case failed(String, String)
+    case failed(String, String, FabCause = .dev)
     case humanAllowed(String)
     case humanDenied
     case blocked(String)
@@ -127,7 +127,7 @@ public struct FabMachine: Sendable {
         case .humanAllowed(let id): allow(id, &c, &fx)
         case .passed(let id): pass(id, &c, &fx)
         case .routed(let id, let lane): route(id, lane, &c, &fx)
-        case .failed(let id, _): fail(id, &c, &fx)
+        case .failed(let id, _, _): fail(id, &c, &fx)
         }
         return (c, fx)
     }

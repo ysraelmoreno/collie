@@ -39,6 +39,51 @@ private func example() -> FabDoc {
 }
 
 @Suite struct FabValidatorTests {
+    private func verifyDoc(verify: FabVerify? = FabVerify(check: "t", judge: "claude", spec: "s"), fail: FabFail? = nil,
+                           kind: FabStepKind? = nil) -> FabDoc {
+        let build = FabStep(id: "build", needs: ["plan"],
+                            kind: kind ?? .expand(from: "plan.json", agent: "b", max: .count(3), delegate: nil), onFail: fail, verify: verify)
+        return doc([task("plan", produces: "plan.json"), build])
+    }
+
+    @Test func gotoSelfValido() {
+        let ok = FabFail(goto: "self", max: .count(2), env: FabRetry(retry: 2), escalate: FabEscalate(goto: "plan", max: .count(1)))
+        #expect(!FabValidator.validate(verifyDoc(fail: ok)).contains { $0.level == .error })
+        #expect(!FabValidator.validate(verifyDoc(fail: FabFail(goto: "", env: FabRetry(retry: 1)))).contains { $0.level == .error })
+
+        let notAncestor = FabFail(goto: "self", max: .count(2), escalate: FabEscalate(goto: "other"))
+        var d = verifyDoc(fail: notAncestor)
+        d.steps.append(task("other"))
+        #expect(has(d, .error, "escalate 'other'", step: "build"))
+
+        for n in [0, 6] {
+            #expect(has(verifyDoc(fail: FabFail(goto: "self", max: .count(2), env: FabRetry(retry: n))), .error, "env.retry", step: "build"))
+        }
+    }
+
+    @Test func verifySoEmTaskOuExpand() {
+        let v = FabVerify(check: "t")
+        let plan = task("plan", produces: "plan.json")
+        for kind in [FabStepKind.decide(check: "c", criterion: nil, judge: nil), .review(persona: "p", rounds: 1, until: "x"), .human, .land(.merge)] {
+            let d = doc([plan, FabStep(id: "x", needs: ["plan"], kind: kind, verify: v)])
+            #expect(has(d, .error, "verify", step: "x"))
+        }
+        let source = FabSourceSpec(provider: "github", query: "q")
+        #expect(has(doc([FabStep(id: "x", kind: .source(source), verify: v)]), .error, "verify", step: "x"))
+    }
+
+    @Test func verifyJudgeSemSpecEErro() {
+        #expect(has(verifyDoc(verify: FabVerify(check: "t", judge: "claude")), .error, "verify.judge", step: "build"))
+        #expect(!has(verifyDoc(verify: FabVerify(check: "t", judge: nil)), .error, "verify.judge"))
+    }
+
+    @Test func testsEmTarefaSimplesAvisa() {
+        let plain = FabStep(id: "t", needs: ["plan"], kind: .task(agent: "a", spec: "s", scope: [], check: nil, produces: nil, delegate: nil),
+                            verify: FabVerify(check: "swift test --filter '{tests}'"))
+        #expect(has(doc([task("plan"), plain]), .warning, "{tests}", step: "t"))
+        #expect(!has(verifyDoc(verify: FabVerify(check: "swift test --filter '{tests}'")), .warning, "{tests}"))
+    }
+
     @Test func exemploSemErros() {
         let issues = FabValidator.validate(example())
         #expect(!issues.contains { $0.level == .error })

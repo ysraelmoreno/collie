@@ -724,6 +724,22 @@ O juiz é um comando, nunca o alvo. Ao fim do turno do alvo (hook, `collie reply
   sem `--check` são recusados. Sem `--check`, o `ask` não muda.
 - ponytail: o nome do arquivo é achado por texto (palavras do comando); um script que o check alcança por outro não é visto.
 
+### Comando em segundo plano (agentes Claude)
+
+Um agente que encerra o turno com um comando rodando em segundo plano (o rodapé do Claude mostra `· N shell`) não fica
+esquecido; o daemon lê esse rodapé (só o último quadro) a cada 30 s.
+
+- **Em laço (passo de fábrica):** o turno não é julgado enquanto o comando roda. Quando ele termina, o agente recebe
+  `Seu comando em segundo plano terminou. Leia o resultado e continue a tarefa…` (até 3 vezes por turno) e só o fim desse
+  turno é julgado. O `timeout` do turno continua valendo. Comando ainda ali 20 min depois do fim do turno: o turno acaba
+  como `timeout: background shell idle`, falha de ambiente, e o passo é refeito sem contar tentativa.
+- **Fora de laço (agente ligado a um Pastor):** o comando termina e o agente segue ocioso 60 s depois: recebe o mesmo
+  aviso, uma vez. Ocioso 20 min com o comando rodando: recebe `Seu comando em segundo plano roda há 20 min…` e, 20 min
+  depois, de novo (no máximo 2 por episódio); com o 2º aviso o Pastor recebe
+  `[collie] <nome> está ocioso há <m> min com um comando em segundo plano (collie check <nome>)`, uma vez. Agente em
+  turno nunca é cutucado; agente dispensado ou terminal que sumiu é esquecido sem aviso.
+- Só agentes do preset `claude`; nos outros nada muda. Valores fixos, sem configuração.
+
 ## Sandbox dos terminais
 
 Todo terminal do Collie (agentes e shells) roda dentro de um sandbox do macOS (Seatbelt, `sandbox-exec`): um perfil por

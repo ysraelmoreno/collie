@@ -1027,6 +1027,7 @@ extension CommandRouter {
     func loopDismiss(_ id: UUID) async {
         if let t = ws.terminals.first(where: { $0.id == id }) { try? await remove(t) }
         loopReviewers.remove(id)
+        loopTerminalIds.remove(id)
     }
 
     /// F2 Z3b: `loopDismiss`, then what is left of the terminal's process group killed. Its PTY's process leads its own

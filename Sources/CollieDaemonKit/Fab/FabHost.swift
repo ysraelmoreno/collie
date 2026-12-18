@@ -259,8 +259,7 @@ extension CommandRouter {
         let p = try fabPlace(starter).paddock
         if let existing, let a = ws.bays.first(where: { $0.id == existing.id && $0.paddockId == p.id }), a.state != .descartado,
            FileManager.default.fileExists(atPath: a.path) {
-            let s = try await fabBayShepherd(a, paddock: p, existing: existing.starter)
-            return BayRef(id: a.id, name: a.name, path: a.path, starter: s)
+            return BayRef(id: a.id, name: a.name, path: a.path, starter: fabKeptStarter(a, existing: existing.starter) ?? starter)
         }
         let name = Self.fabBayName(flow: FabState.id(of: flow), item: item)
         if ws.bays.first(where: { $0.paddockId == p.id && $0.name == name }) == nil {
@@ -271,28 +270,13 @@ extension CommandRouter {
         guard let a = ws.bays.first(where: { $0.paddockId == p.id && $0.name == name }) else {
             throw ProtocolError(code: .internal, message: tr("a baia '\(name)' não ficou registrada", "bay '\(name)' was not recorded"))
         }
-        let s = try await fabBayShepherd(a, paddock: p, existing: nil)
-        return BayRef(id: a.id, name: a.name, path: a.path, starter: s)
+        return BayRef(id: a.id, name: a.name, path: a.path, starter: starter)
     }
 
-    private func fabBayShepherd(_ a: Bay, paddock p: Paddock, existing: UUID?) async throws(ProtocolError) -> UUID {
-        if let existing, let t = ws.terminals.first(where: { $0.id == existing }), t.bayId == a.id, t.isShepherd { return t.id }
-        if let t = ws.terminals.first(where: { $0.bayId == a.id && $0.isShepherd }) { return t.id }
-        let cwd = try Self.vetLane(URL(fileURLWithPath: a.path), paddock: p).path
-        let name = "p-" + a.name
-        guard !ws.terminals.contains(where: { $0.name.lowercased() == name }) else {
-            throw fabInvalid(tr("já existe um terminal '\(name)' fora da baia '\(a.name)'", "a terminal '\(name)' already exists outside bay '\(a.name)'"))
-        }
-        try reserve(name)
-        defer { launching.remove(name) }
-        var rec = TerminalRecord(id: UUID(), name: name, preset: .shell, command: nil, cwd: cwd, isShepherd: true, paddockId: p.id,
-                                 sandbox: .sandboxed, projectRoot: cwd)
-        rec.bayId = a.id
-        do {
-            _ = try await launch(rec)
-            try await ensurePaddock(of: rec)
-        } catch { throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)") }
-        return rec.id
+    /// A bay opened before bays had no terminal keeps the `p-<bay>` Shepherd it was born with, while it lives in the bay.
+    private func fabKeptStarter(_ a: Bay, existing: UUID?) -> UUID? {
+        guard let existing, ws.terminals.contains(where: { $0.id == existing && $0.bayId == a.id && $0.isShepherd }) else { return nil }
+        return existing
     }
 
     private func fabBay(_ bay: BayRef) throws(ProtocolError) -> (bay: Bay, paddock: Paddock, shepherd: UUID) {
@@ -300,7 +284,7 @@ extension CommandRouter {
               let p = ws.paddocks.first(where: { $0.id == a.paddockId }), !p.isFolder else {
             throw ProtocolError(code: .notFound, message: tr("a baia '\(bay.name)' não existe mais", "bay '\(bay.name)' is gone"))
         }
-        guard let s = bay.starter, ws.terminals.contains(where: { $0.id == s && $0.bayId == a.id && $0.isShepherd }) else {
+        guard let s = bay.starter, ws.terminals.contains(where: { $0.id == s && $0.isShepherd && ($0.bayId == a.id || $0.paddockId == a.paddockId) }) else {
             throw ProtocolError(code: .notShepherd, message: tr("a baia '\(bay.name)' está sem Pastor-iniciador", "bay '\(bay.name)' has no starter Shepherd"))
         }
         return (a, p, s)
@@ -348,8 +332,9 @@ extension CommandRouter {
         defer { if !started { loopContexts.remove(place.bay.id) } }
         let w: Work
         do {
-            if let old = try await work.active(terminal: place.shepherd) { try await work.close(old.id, by: "fab") }
-            w = try await work.start(title: "fab \(step.id)", terminal: place.shepherd, paddockId: place.paddock.id, branch: place.bay.branch, bayId: place.bay.id)
+            if let old = try await work.openFactoryWork(bay: place.bay.id) { try await work.close(old.id, by: "fab") }
+            w = try await work.start(title: "fab \(step.id)", terminal: place.shepherd, paddockId: place.paddock.id, branch: place.bay.branch,
+                                     bayId: place.bay.id, factory: true)
             let task = WorkTask(id: step.id, title: step.id, spec: specFile.path, check: check ?? "true", scope: scope.isEmpty ? nil : scope)
             let loop = WorkLoopState(state: .running, tries: 1, timeout: 3600, preset: Self.fabPreset(agent), max: 1,
                                      budget: Int(Self.loopBudgetDefault), tasks: [step.id], startedAt: Date())
@@ -364,6 +349,7 @@ extension CommandRouter {
         var host = RouterLoopHost(router: self, starter: place.shepherd, root: config.paths.root, work: w.id, paddock: place.paddock.id, dir: dir,
                                   sandbox: config.sandboxHome.map { (home: $0, shell: config.shell) }, bay: place.bay)
         if let loopCheckRunner { host.runCheck = loopCheckRunner }
+        host.quiet = true
         started = true
         return (w.id, dir, host)
     }

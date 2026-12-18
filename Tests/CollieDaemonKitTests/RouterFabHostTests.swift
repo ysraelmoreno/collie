@@ -37,24 +37,98 @@ private struct Pad {
 private let plan = FabStep(id: "plan", kind: .task(agent: "claude", spec: "plan.md", scope: ["src/**"], check: "test -f ok.txt", produces: nil, delegate: nil))
 
 @Suite(.serialized) struct RouterFabHostTests {
-    @Test func abreBaiaEPastorIniciador() async throws {
+    @Test func abreBaiaSemTerminal() async throws {
         try await withDaemon { d, p in
             let pad = try await Pad.make(d, p); defer { try? FileManager.default.removeItem(at: pad.repo) }
             let host = RouterFabHost(router: d.router, starter: pad.shepherd)
             let bay = try await host.openBay(item: FabItem(id: "12", title: "Título", body: "Corpo"), flow: "feature", existing: nil)
             let a = try #require(await d.router.ws.bays.first { $0.id == bay.id })
             #expect(a.path == bay.path && bay.name == CommandRouter.fabBayName(flow: "feature", item: "12"))
-            let starter = try #require(bay.starter)
-            let rec = try #require(await d.router.ws.terminals.first { $0.id == starter })
-            #expect(rec.isShepherd && rec.bayId == a.id && rec.paddockId == a.paddockId)
+            #expect(bay.starter == pad.shepherd)
+            let inBay = await d.router.ws.terminals.filter { $0.bayId == a.id }
+            #expect(inBay.isEmpty, "\(inBay.map(\.name))")
             let again = try await host.openBay(item: FabItem(id: "12"), flow: "feature", existing: bay)
             #expect(again == bay)
             let bays = await d.router.ws.bays.filter { $0.paddockId == a.paddockId }
             #expect(bays.count == 1)
             await host.closeBay(bay)
-            let alive = await d.router.ws.terminals.contains { $0.id == starter }
-            #expect(!alive)
+            let alive = await d.router.ws.terminals.contains { $0.id == pad.shepherd }
+            #expect(alive)
             #expect(FileManager.default.fileExists(atPath: bay.path))
+        }
+    }
+
+    @Test func baiaAntigaMantemPastorAntigo() async throws {
+        try await withDaemon { d, p in
+            let pad = try await Pad.make(d, p); defer { try? FileManager.default.removeItem(at: pad.repo) }
+            let host = RouterFabHost(router: d.router, starter: pad.shepherd)
+            let bay = try await host.openBay(item: FabItem(id: "5"), flow: "feature", existing: nil)
+            let a = try #require(await d.router.ws.bays.first { $0.id == bay.id })
+            var old = TerminalRecord(id: UUID(), name: "p-old", preset: .shell, command: nil, cwd: bay.path, isShepherd: true, paddockId: a.paddockId,
+                                     sandbox: .sandboxed, projectRoot: bay.path)
+            old.bayId = a.id
+            _ = try await d.router.launch(old)
+            let before = await d.router.ws.terminals.count
+            let legacy = BayRef(id: bay.id, name: bay.name, path: bay.path, starter: old.id)
+            let again = try await host.openBay(item: FabItem(id: "5"), flow: "feature", existing: legacy)
+            #expect(again.starter == old.id)
+            let after = await d.router.ws.terminals.count
+            #expect(after == before)
+            await host.closeBay(again)
+            let gone = await d.router.ws.terminals.contains { $0.id == old.id }
+            #expect(!gone)
+        }
+    }
+
+    @Test func doisItensEmParalelo() async throws {
+        try await withDaemon { d, p in
+            let pad = try await Pad.make(d, p); defer { try? FileManager.default.removeItem(at: pad.repo) }
+            let router = d.router
+            var host = RouterFabHost(router: router, starter: pad.shepherd)
+            host.runLoop = { work, dir in
+                try? await commit("ok.txt", "ok\n", in: dir)
+                try? await router.work.update(work) { $0.tasks[0].state = .done }
+            }
+            let one = try await host.openBay(item: FabItem(id: "1"), flow: "feature", existing: nil)
+            let two = try await host.openBay(item: FabItem(id: "2"), flow: "feature", existing: nil)
+            let h = host
+            async let a = h.runTask(plan, bay: one, spec: "plan.md", failure: nil)
+            async let b = h.runTask(plan, bay: two, spec: "plan.md", failure: nil)
+            let (ra, rb) = await (a, b)
+            #expect(ra == .passed && rb == .passed)
+            for bay in [one, two] {
+                let works = try await router.work.list(includeClosed: true).filter { $0.bayId == bay.id }
+                #expect(works.count == 1 && works.first?.closedAt != nil && works.first?.factory == true)
+            }
+        }
+    }
+
+    @Test func specDaBaiaLidaPeloPastorDoCercado() async throws {
+        try await withDaemon { d, p in
+            let pad = try await Pad.make(d, p); defer { try? FileManager.default.removeItem(at: pad.repo) }
+            let host = RouterFabHost(router: d.router, starter: pad.shepherd)
+            let bay = try await host.openBay(item: FabItem(id: "3"), flow: "feature", existing: nil)
+            let dir = URL(fileURLWithPath: bay.path)
+            let spec = try FabItemFile.write("o plano\n", "spec-plan.md", in: dir)
+            let read = await d.router.loopSpec(spec.path, starter: pad.shepherd, also: dir)
+            #expect(read == "o plano\n")
+            let without = await d.router.loopSpec(spec.path, starter: pad.shepherd)
+            #expect(without == nil)
+        }
+    }
+
+    @Test func avisosNaoVaoParaTerminal() async throws {
+        try await withDaemon { d, p in
+            let pad = try await Pad.make(d, p); defer { try? FileManager.default.removeItem(at: pad.repo) }
+            let a = try #require(await d.router.ws.paddocks.first)
+            let root = await d.router.config.paths.root
+            var host = RouterLoopHost(router: d.router, starter: pad.shepherd, root: root, work: UUID(), paddock: a.id,
+                                      dir: pad.dir, sandbox: nil)
+            host.quiet = true
+            await host.taskEnded("[collie] x")
+            await host.notifyOwner("[collie] y")
+            let queued = await d.router.asks.queued(pad.shepherd)
+            #expect(queued == 0)
         }
     }
 
@@ -122,7 +196,7 @@ private let plan = FabStep(id: "plan", kind: .task(agent: "claude", spec: "plan.
             let works = try await router.work.list(includeClosed: true).filter { $0.bayId == bay.id }
             #expect(works.count == 1)
             let w = try #require(works.first)
-            #expect(w.closedAt != nil && w.terminalId == bay.starter)
+            #expect(w.closedAt != nil && w.terminalId == pad.shepherd && w.factory == true)
             #expect(w.tasks.first?.check == "test -f ok.txt" && w.tasks.first?.scope == ["src/**"])
             #expect(w.tasks.first?.spec == dir.appendingPathComponent(".collie-fab/spec-plan.md").path)
             #expect(w.loop?.preset == "claude" && w.loop?.tries == 1)

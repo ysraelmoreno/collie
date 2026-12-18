@@ -715,6 +715,7 @@ extension CommandRouter {
     /// w3-10: a loop task's terminal (`MemoryService.noteLoopTerminal`), placed as its `searched` events are (its lot, its
     /// cwd's project): without it `memory stats --project`/`--lot` drops the `loopTask` and the task's pulls count 0.
     func noteLoopTerminal(_ id: UUID) async {
+        loopTerminalIds.insert(id)
         let cwd = ws.terminals.first { $0.id == id }?.cwd
         let project = if let cwd { await memory.repo(for: cwd).root?.path } else { String?.none }
         await memory.noteLoopTerminal(id, lot: ws.lot(of: id)?.id, project: project)

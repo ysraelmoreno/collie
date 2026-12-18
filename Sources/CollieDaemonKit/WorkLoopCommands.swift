@@ -1027,6 +1027,7 @@ extension CommandRouter {
     func loopDismiss(_ id: UUID) async {
         if let t = ws.terminals.first(where: { $0.id == id }) { try? await remove(t) }
         loopReviewers.remove(id)
+        loopTerminalIds.remove(id)
     }
 
     /// F2 Z3b: `loopDismiss`, then what is left of the terminal's process group killed. Its PTY's process leads its own
@@ -1264,6 +1265,7 @@ struct RouterLoopHost: LoopHost {
         guard let s = await router.asks.screen(terminal, quiet: .seconds(10)) else { return nil }
         return UsageLimit.detect(s.lines, quiet: s.quiet)
     }
+    func backgroundShells(_ terminal: UUID) async -> Int? { await router.asks.backgroundShells(terminal) }
     func screen(_ terminal: UUID) async -> [String]? { await router.asks.screen(terminal, quiet: .seconds(10))?.lines }
     func secrets() async -> Set<String> { await router.auth.secrets() }
     func tokens(_ terminal: UUID) async -> TokenCount? { await router.attemptTokens(terminal) }

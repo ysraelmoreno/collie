@@ -15,6 +15,8 @@ protocol LoopHost: Sendable {
     /// M5.3: the terminal sits in the model's usage-limit dialog, printing nothing (`UsageLimit.detect` on its screen):
     /// the dialog's text, short. nil: not in it. Read only, never typed into.
     func usageLimit(_ terminal: UUID) async -> String?
+    /// Background shells Claude's footer shows for `terminal` (`· 1 shell`). nil: gone, or not a Claude terminal.
+    func backgroundShells(_ terminal: UUID) async -> Int?
     /// P2: the last lines of the terminal's screen (what `usageLimit` reads), raw. nil: none. Read only.
     func screen(_ terminal: UUID) async -> [String]?
     /// C1 (P2-d): the daemon's live tokens (`AuthRegistry.secrets`), hidden in what of a screen goes to a note.
@@ -128,6 +130,7 @@ extension LoopHost {
     func anyoneWorking() async -> String? { await othersWorking() }
     func resubmitted(_ terminal: UUID) async -> Bool { false }
     func usageLimit(_ terminal: UUID) async -> String? { nil }
+    func backgroundShells(_ terminal: UUID) async -> Int? { 0 }
     func screen(_ terminal: UUID) async -> [String]? { nil }
     func secrets() async -> Set<String> { [] }
     func tokens(_ terminal: UUID) async -> TokenCount? { nil }
@@ -263,6 +266,8 @@ actor WorkLoop {
     let notices: LoopNotices
     /// P2: the wait before an attempt whose prompt was not delivered starts over with a new agent (the tests' zero).
     let promptRetryWait: Duration
+    /// A turn that ended with a background shell still running: how long that shell may stay before the turn is lost.
+    let shellStuck: Duration
     /// C5c: each pre-check's own ceiling (past it: red) and the pre-checks running now, by work (`work stop` cancels them).
     static let defaultPreCheckTimeout: Duration = .seconds(120)
     let preCheckTimeout: Duration
@@ -274,7 +279,8 @@ actor WorkLoop {
          othersWait: Duration = .seconds(300), events: (@Sendable (AttemptMachine.Effect) -> AttemptMachine.Event?)? = nil,
          lane: String? = nil, slot: Int? = nil, notices: LoopNotices = LoopNotices(), promptRetryWait: Duration = .seconds(20),
          stopGrace: Duration = WorkLoop.defaultStopGrace, preCheckTimeout: Duration = WorkLoop.defaultPreCheckTimeout,
-         stopClock: any Clock<Duration> = ContinuousClock()) {
+         stopClock: any Clock<Duration> = ContinuousClock(), shellStuck: Duration = WorkLoop.shellStuck) {
+        self.shellStuck = shellStuck
         self.stopGrace = stopGrace; self.preCheckTimeout = preCheckTimeout; self.stopClock = stopClock
         self.store = store; self.host = host; self.poll = poll; self.checkTimeout = checkTimeout; self.othersWait = othersWait
         self.events = events; self.lane = lane; self.slot = slot; self.notices = notices; self.promptRetryWait = promptRetryWait
@@ -1151,8 +1157,38 @@ actor WorkLoop {
     /// `host.ask` as the machine's event. M5.3: every `poll` meanwhile the agent's screen is read; one stuck in the
     /// usage-limit dialog ends the turn now (the ask is dropped, nothing is typed) instead of at its timeout.
     /// C5a: a forced stop of `id` ends the turn too (the attempt's interpreter turns it into `stopForced`).
-    private func talk(_ agent: UUID, _ prompt: String, _ timeout: Duration, work id: UUID) async -> AttemptMachine.Event {
-        let host = host, poll = poll
+    /// An agent that ended its turn while a background shell runs is not judged: the loop waits for the shell, then tells
+    /// the agent to carry on. Polled every `shellPollMax` at most; fixed values, no config.
+    static let shellPollMax: Duration = .seconds(30), shellStuck: Duration = .seconds(1200)
+    static let shellReasks = 3
+    static var shellDonePrompt: String {
+        tr("Seu comando em segundo plano terminou. Leia o resultado e continue a tarefa; não encerre o turno esperando aviso.",
+           "Your background command finished. Read its result and carry on; do not end the turn waiting for a notice.")
+    }
+    static let shellTimeoutDetail = "timeout: background shell idle"
+
+    /// The turn after `source` ended: while the footer shows a shell, wait (never past the turn's `deadline`, nor
+    /// `stuck` since the turn ended); when it ends, ask the agent to continue, up to `shellReasks` times. nil: cancelled.
+    static func settleShells(_ agent: UUID, first source: AskResult.Source, host: any LoopHost, poll: Duration, stuck: Duration,
+                             timeout: Duration, since start: ContinuousClock.Instant) async throws(ProtocolError) -> AttemptMachine.Event? {
+        var source = source, reasks = 0
+        let deadline = start.advanced(by: timeout)
+        while (await host.backgroundShells(agent) ?? 0) > 0, reasks < shellReasks {
+            let ended = ContinuousClock.now
+            while (await host.backgroundShells(agent) ?? 0) > 0 {
+                if Task.isCancelled { return nil }
+                let now = ContinuousClock.now
+                if now - ended >= stuck || now >= deadline { return .turnTimedOut(shellTimeoutDetail) }
+                await nap(Swift.min(poll, shellPollMax))
+            }
+            reasks += 1
+            source = try await host.ask(agent, prompt: shellDonePrompt, timeout: max(.seconds(1), ContinuousClock.now.duration(to: deadline)))
+        }
+        return .turnEnded(source: source)
+    }
+
+    func talk(_ agent: UUID, _ prompt: String, _ timeout: Duration, work id: UUID) async -> AttemptMachine.Event {
+        let host = host, poll = poll, stuck = shellStuck
         if forcing.contains(id) { return .turnFailed(tr("stop forçado", "forced stop")) }
         return await withTaskGroup(of: AttemptMachine.Event?.self) { g in
             g.addTask { [weak self] in
@@ -1163,7 +1199,11 @@ actor WorkLoop {
                 return nil
             }
             g.addTask {
-                do throws(ProtocolError) { return .turnEnded(source: try await host.ask(agent, prompt: prompt, timeout: timeout)) }
+                do throws(ProtocolError) {
+                    let start = ContinuousClock.now
+                    let source = try await host.ask(agent, prompt: prompt, timeout: timeout)
+                    return try await Self.settleShells(agent, first: source, host: host, poll: poll, stuck: stuck, timeout: timeout, since: start)
+                }
                 // P2/P3: never reached the agent (a timeout before it, or an Enter that never took) / its reply timed out after it did
                 catch where AskCoordinator.promptNotDelivered(error) { return .promptNotDelivered(error.message, load: Self.loadAverage()) }
                 catch where error.code == .timeout { return .turnTimedOut(error.message) }

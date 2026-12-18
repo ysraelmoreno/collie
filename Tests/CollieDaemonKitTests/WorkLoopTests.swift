@@ -95,6 +95,17 @@ actor LoopFakeHost: LoopHost {
         patches = URL(fileURLWithPath: "/tmp/collie-loop-patches-\(UUID().uuidString.prefix(8))")
     }
     func set(_ name: String, _ s: LoopScript) { scripts[name] = s }
+    /// Background shells by agent name: each `backgroundShells` call takes the next count; none left: 0 (no shell).
+    /// `shellReasks`: the `shellDonePrompt` asks an agent got; `registerTerminal` makes a terminal for a test to talk to.
+    var shellCounts: [String: [Int]] = [:], shellReasks: [String: Int] = [:]
+    func setShells(_ name: String, _ counts: [Int]) { shellCounts[name] = counts }
+    func registerTerminal(_ name: String) -> UUID { let id = UUID(); names[id] = name; return id }
+    func backgroundShells(_ terminal: UUID) async -> Int? {
+        let name = names[terminal] ?? "?"
+        guard var q = shellCounts[name], !q.isEmpty else { return 0 }
+        let n = q.removeFirst(); shellCounts[name] = q
+        return n
+    }
     /// ma2 4e: each `memoryVerdict`, as "<agent name> <firstTryPassed>", in order.
     var verdicts: [String] = []
     func memoryVerdict(_ agent: UUID, firstTryPassed: Bool) async { verdicts.append("\(names[agent] ?? "?") \(firstTryPassed)") }
@@ -245,6 +256,8 @@ actor LoopFakeHost: LoopHost {
     }
     func ask(_ terminal: UUID, prompt: String, timeout: Duration) async throws(ProtocolError) -> AskResult.Source {
         let name = names[terminal]!, s = scripts[name] ?? LoopScript()
+        // a background shell ended: the loop's re-ask is not the attempt's prompt either
+        if prompt == WorkLoop.shellDonePrompt { shellReasks[name, default: 0] += 1; return s.nudgedSource ?? s.source }
         // M2.1: a nudge is not the attempt's prompt: `prompts` keeps that one, `nudges` every nudge (name, text, timeout)
         if prompt == WorkLoop.nudgePrompt {
             nudges.append((name, prompt, timeout))
@@ -415,7 +428,8 @@ struct LoopRig {
     let repo: URL, storeDir: URL, store: WorkStore, host: LoopFakeHost, loop: WorkLoop, work: UUID
     init(_ tasks: [WorkTask], tries: Int = 3, max: Int? = nil, budget: Int? = nil, gate: String? = nil, precheck: String? = nil, escalate: [String]? = nil,
          checkTimeout: Duration = .seconds(30), othersWait: Duration = .milliseconds(50), noticeWindow: TimeInterval = 0,
-         stopGrace: Duration = WorkLoop.defaultStopGrace, stopClock: any Clock<Duration> = ContinuousClock()) async throws {
+         stopGrace: Duration = WorkLoop.defaultStopGrace, stopClock: any Clock<Duration> = ContinuousClock(),
+         shellStuck: Duration = WorkLoop.shellStuck) async throws {
         repo = try await makeRepo()
         storeDir = URL(fileURLWithPath: "/tmp/collie-loop-\(UUID().uuidString.prefix(8))")
         store = WorkStore(dir: storeDir)
@@ -429,7 +443,7 @@ struct LoopRig {
         try FileManager.default.createDirectory(at: host.root, withIntermediateDirectories: true)   // a daemon's root exists
         // M5.1: no window by default (every notice goes as it did before grouping); a test of the grouping passes 60
         loop = WorkLoop(store: store, host: host, poll: .milliseconds(10), checkTimeout: checkTimeout, othersWait: othersWait,
-                        notices: LoopNotices(window: noticeWindow), promptRetryWait: .zero, stopGrace: stopGrace, stopClock: stopClock)
+                        notices: LoopNotices(window: noticeWindow), promptRetryWait: .zero, stopGrace: stopGrace, stopClock: stopClock, shellStuck: shellStuck)
     }
     func run() async -> WorkLoopState.State { await loop.run(work: work, dir: repo) }
     func get() async throws -> Work { try #require(try await store.get(work)) }

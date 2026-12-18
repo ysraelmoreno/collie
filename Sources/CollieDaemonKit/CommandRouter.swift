@@ -43,6 +43,11 @@ actor CommandRouter {
     var openRequests: [UUID: Int] = [:], ownWaits: [UUID: [UUID: OwnWait]] = [:]
     /// F2 R4: the loops' reviewer terminals, alive: never counted as someone working in the paddock (`loopOthersWorking`).
     var loopReviewers: Set<UUID> = []
+    /// The loops' attempt agents, alive (`noteLoopTerminal`): `WorkLoop.talk` waits for their background shells, so
+    /// `IdleWatch` leaves them alone.
+    var loopTerminalIds: Set<UUID> = []
+    /// Leashed agents idle on a background shell (see `IdleWatch`), looked at every `IdleWatch.pollEvery`.
+    var idleWatch = IdleWatch()
     /// Set by `Daemon.stop` before it kills the terminals: those exits keep `running`.
     var stopping = false
     /// Resumed terminals whose agent hasn't told its session yet.
@@ -408,6 +413,13 @@ actor CommandRouter {
         }
         self.ws.terminalSandbox = nil
         me.router = self
+        Task {   // a leashed agent idle on a background shell is woken (`IdleWatch`); ends with the router
+            while !Task.isCancelled {
+                await WorkLoop.nap(IdleWatch.pollEvery)
+                guard let router = me.router else { return }
+                await router.idleWatchTick()
+            }
+        }
         let approvals = asks.approvalEvents
         Task { for await e in approvals { await me.router?.approvalChanged(e); await me.router?.remoteApproval(e) } }
         Task {   // remote API events, in order; terminal events also recompute the paddocks' statuses
@@ -854,6 +866,28 @@ actor CommandRouter {
         where s.isShepherd && s.id != asker && Self.isAgent(s) {
             turnNotices[s.id, default: []].append(line)
             if turnNotices[s.id]?.count == 1 { Task { await flushTurnNotices(s.id) } }
+        }
+    }
+
+    /// One look at every leashed Claude agent (summoned, no custom command): the footer's background shells, and whether
+    /// it is in a turn. What `IdleWatch` answers is typed to the agent (once it is quiet) or told to its Shepherd.
+    func idleWatchTick() async {
+        if stopping { return }
+        var seen: [IdleWatch.Seen] = []
+        for t in ws.terminals where t.summonedBy != nil && t.preset == .claude && t.command == nil {
+            guard let shells = await asks.backgroundShells(t.id) else { continue }
+            seen.append(.init(id: t.id, working: await targetBusy(t.id), shells: shells,
+                              inLoop: loopTerminalIds.contains(t.id) || loopReviewers.contains(t.id)))
+        }
+        for action in idleWatch.tick(now: .now, agents: seen) {
+            switch action {
+            case .nudgeDone(let id): try? await asks.inject(to: id, prompt: WorkLoop.shellDonePrompt, afterQuiet: true)
+            case .nudgeStuck(let id): try? await asks.inject(to: id, prompt: IdleWatch.stuckPrompt, afterQuiet: true)
+            case .tellShepherd(let id, let minutes):
+                guard let me = ws.terminals.first(where: { $0.id == id }), let boss = me.summonedBy else { continue }
+                turnNotices[boss, default: []].append(IdleWatch.shepherdLine(name: me.name, minutes: minutes))
+                if turnNotices[boss]?.count == 1 { Task { await flushTurnNotices(boss) } }
+            }
         }
     }
 

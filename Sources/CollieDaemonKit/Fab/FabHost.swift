@@ -39,6 +39,8 @@ protocol FabHost: Sendable {
     func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool
     func land(bay: BayRef, flow: String, mode: FabLandMode) async -> LandOutcome
     func liveTerminals(flow: String) async -> Int?
+    /// A step of the item in `bay` settled: its work's step list may have moved.
+    func stepsChanged(_ bay: BayRef) async
 }
 
 extension FabHost {
@@ -51,6 +53,7 @@ extension FabHost {
     func askHuman(step: String, summary: String, flow: String, bay: BayRef) async -> Bool { false }
     func land(bay: BayRef, flow: String, mode: FabLandMode) async -> LandOutcome { .blocked(tr("este host não entrega", "this host lands nothing")) }
     func liveTerminals(flow: String) async -> Int? { nil }
+    func stepsChanged(_ bay: BayRef) async {}
 }
 
 extension FabHost {
@@ -153,6 +156,8 @@ struct RouterFabHost: FabHost {
     }
 
     func closeBay(_ bay: BayRef) async { await router.fabCloseBay(bay) }
+
+    func stepsChanged(_ bay: BayRef) async { await router.fabRefreshSteps(bay) }
 
     func now() -> Date { Date() }
 
@@ -332,13 +337,18 @@ extension CommandRouter {
         defer { if !started { loopContexts.remove(place.bay.id) } }
         let w: Work
         do {
-            if let old = try await work.openFactoryWork(bay: place.bay.id) { try await work.close(old.id, by: "fab") }
-            w = try await work.start(title: "fab \(step.id)", terminal: place.shepherd, paddockId: place.paddock.id, branch: place.bay.branch,
-                                     bayId: place.bay.id, factory: true)
+            // one work per item: kept open between steps, its single task and loop replaced by this step's
+            if let open = try await work.openFactoryWork(bay: place.bay.id) {
+                w = open
+            } else {
+                w = try await work.start(title: "fab \(place.bay.name)", terminal: place.shepherd, paddockId: place.paddock.id, branch: place.bay.branch,
+                                         bayId: place.bay.id, factory: true)
+            }
             let task = WorkTask(id: step.id, title: step.id, spec: specFile.path, check: check ?? "true", scope: scope.isEmpty ? nil : scope)
             let loop = WorkLoopState(state: .running, tries: 1, timeout: 3600, preset: Self.fabPreset(agent), max: 1,
                                      budget: Int(Self.loopBudgetDefault), tasks: [step.id], startedAt: Date())
-            try await work.update(w.id) { $0.tasks = [task]; $0.loop = loop }
+            let lines = await fabLines(bay: place.bay.id) ?? [WorkStepLine(id: step.id, title: step.id, state: .running)]
+            try await work.update(w.id) { $0.tasks = [task]; $0.loop = loop; $0.fabSteps = lines }
         } catch { throw (error as? ProtocolError) ?? ProtocolError(code: .internal, message: "\(error)") }
         if config.sandboxHome != nil {
             do { _ = try prepareLoopSandbox(w.id, paddock: place.paddock, bay: place.bay) } catch {
@@ -359,7 +369,13 @@ extension CommandRouter {
         loopContexts.remove(bay.id)
         SandboxLaunch.remove(id, root: config.paths.root)
         let w = try? await work.get(id)
-        try? await work.close(id, by: "fab")
+        // the item's work stays open for its next step: only the loop ends (`closeBay` closes the work)
+        let done = w?.tasks.first(where: { $0.id == task })?.state == .done
+        let lines = await fabLines(bay: bay.id)
+        try? await work.update(id) { w in
+            if w.loop?.state == .running { w.loop?.state = done ? .finished : .stopped }
+            if let lines { w.fabSteps = lines }
+        }
         guard let t = w?.tasks.first(where: { $0.id == task }) else {
             return .failed(tr("o trabalho da tarefa sumiu", "the task's work is gone"))
         }
@@ -526,7 +542,43 @@ extension CommandRouter {
         return .blocked(tr("a entrega não terminou", "the landing did not finish"))
     }
 
+    /// The item's step list as its run keeps it now (nil: no run holds an item in this bay).
+    func fabLines(bay: UUID) async -> [WorkStepLine]? {
+        guard let runner = fabRunner else { return nil }
+        for (key, run) in await fabState.entries() {
+            guard let item = run.items.first(where: { $0.bayId == bay }), let doc = await runner.doc(key) else { continue }
+            return Self.fabStepLines(doc: doc, cursor: item.cursor, expanded: item.expanded)
+        }
+        return nil
+    }
+
+    /// The item's open factory work gets the step list as the run has it (the runner calls it after each step settles).
+    func fabRefreshSteps(_ bay: BayRef) async {
+        guard let lines = await fabLines(bay: bay.id), let open = try? await work.openFactoryWork(bay: bay.id) else { return }
+        try? await work.update(open.id) { $0.fabSteps = lines }
+    }
+
+    /// Every step of the flow in document order, with its state; the source step is left out, an `expand` is replaced by
+    /// its children once expanded.
+    static func fabStepLines(doc: FabDoc, cursor: FabItemCursor?, expanded: [String: [FabStep]]?) -> [WorkStepLine] {
+        func line(_ s: FabStep) -> WorkStepLine {
+            let state: WorkStepLine.State
+            if cursor?.passed.contains(s.id) == true { state = .passed }
+            else if cursor?.skipped?.contains(s.id) == true { state = .skipped }
+            else if cursor?.stage[s.id] != nil { state = .running }
+            else { state = .waiting }
+            return WorkStepLine(id: s.id, title: s.id, state: state)
+        }
+        var out: [WorkStepLine] = []
+        for s in doc.steps {
+            if case .source = s.kind { continue }
+            if case .expand = s.kind, let kids = expanded?[s.id], !kids.isEmpty { out += kids.map(line) } else { out.append(line(s)) }
+        }
+        return out
+    }
+
     func fabCloseBay(_ bay: BayRef) async {
+        if let open = try? await work.openFactoryWork(bay: bay.id) { try? await work.close(open.id, by: "fab") }
         await fabDropWorkers(bay)
         if let s = bay.starter, ws.terminals.contains(where: { $0.id == s && $0.bayId == bay.id }) { await loopDismiss(s) }
         SandboxLaunch.remove(bay.id, root: config.paths.root)

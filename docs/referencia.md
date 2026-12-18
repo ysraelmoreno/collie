@@ -1557,6 +1557,7 @@ desliga, pausa nem retoma, e nunca liga sem o seu Allow.
 | `fab.status <id>` | `{id, status, awaitingCard, items}`; cada item traz `id`, `step`, `phase` (`waiting`, `running`, `passed`, `failed`, `blocked`, `human`, `done`) e uma nota. |
 | `fab.stop <id>` | Desliga (cancela o que está em andamento) ou retira o cartão que ainda esperava resposta. |
 | `fab.pause <id>` / `fab.resume <id>` | Pausa: não pega item novo e deixa os em curso terminarem. Retomar volta a puxar. |
+| `fab.item.retry <id> --item … [--cwd …]` | Tenta de novo um item parado (`blocked` ou `failed`, como o adiado por orçamento ou parada); a resposta é `{item, phase}`. Mantém as etapas que já passaram e zera orçamento de minutos, falhas e voltas; sem baia, começa do primeiro passo. Item `running` ou `done` é recusado. Com a fábrica pausada ou desligada o item vai para `waiting` e roda quando ela rodar. É do app e do Pastor do projeto; o botão **Tentar de novo** aparece na linha do item parado. O cartão do laço mostra a etapa que rodou e não passou como **falhou**, e a subtarefa pelo título do plano (sem título, pelo id). |
 | `item.note`, `item.block`, `item.ask` | O canal do agente de um item (veja abaixo). |
 
 **`item.*` — o canal do agente.** Um agente de item só fala do **próprio** item (o terminal mapeado a ele; o app e os

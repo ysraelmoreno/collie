@@ -296,7 +296,8 @@ enum FabExpand {
                 verify?.check = check.replacingOccurrences(of: testsPlaceholder, with: tests)
             }
             return FabExpandChild(step: FabStep(id: sid, needs: [step.id] + t.needs.map { childId(step.id, $0) }, kind: kind,
-                                                onFail: inherits ? step.onFail : nil, verify: verify, line: step.line),
+                                                onFail: inherits ? step.onFail : nil, verify: verify, line: step.line,
+                                                title: FabIntake.clean(t.title, max: 120)),
                                   text: text, file: file)
         }
     }

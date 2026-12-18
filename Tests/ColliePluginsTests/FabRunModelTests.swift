@@ -105,6 +105,17 @@ private func statusJSON(mode: String = "running", extra: [String: JSONValue] = [
         #expect(cmds == ["fab.pause", "fab.resume", "fab.stop"], "\(cmds)")
     }
 
+    @Test func retrySendsItemAndRefreshes() async {
+        let (m, f) = make()
+        await f.set(status: statusJSON())
+        await m.retry(item: "14", flow: "f1", cwd: "/c")
+        let cmds = await f.commands()
+        #expect(cmds == ["fab.item.retry", "fab.status"], "\(cmds)")
+        let args = await f.last("fab.item.retry")
+        #expect(args == ["id": .string("f1"), "item": .string("14"), "cwd": .string("/c")])
+        #expect(!m.runBusy)
+    }
+
     @Test func falhaDoComandoMostraErroEAindaAtualiza() async {
         let (m, f) = make()
         await f.set(status: nil, failWith: ProtocolError(code: .conflict, message: "já ligada"))

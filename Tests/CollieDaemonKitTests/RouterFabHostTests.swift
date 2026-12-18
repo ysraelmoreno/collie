@@ -286,6 +286,50 @@ private let plan = FabStep(id: "plan", kind: .task(agent: "claude", spec: "plan.
         #expect(CommandRouter.fabStepLines(doc: doc, cursor: nil, expanded: nil).map(\.id) == ["plan", "build", "decide", "review", "ship"])
     }
 
+    private func twoStepDoc() -> (FabDoc, [FabStep]) {
+        func task(_ id: String, title: String? = nil) -> FabStep {
+            FabStep(id: id, kind: .task(agent: "claude", spec: "p.md", scope: [], check: nil, produces: nil, delegate: nil), title: title)
+        }
+        let doc = FabDoc(name: "F", steps: [
+            task("plan"), FabStep(id: "build", kind: .expand(from: "plan", agent: "claude", max: .unlimited, delegate: nil)),
+        ])
+        return (doc, [task("build.a", title: "Modelo do card"), task("build.b")])
+    }
+
+    @Test func stepThatRanAndIsNotRunningIsFailed() {
+        let (doc, kids) = twoStepDoc()
+        var cursor = FabItemCursor(item: "1")
+        cursor.passed = ["plan"]
+        cursor.runs = ["build.a": 1]
+        let lines = CommandRouter.fabStepLines(doc: doc, cursor: cursor, expanded: ["build": kids])
+        #expect(lines.map(\.state) == [.passed, .failed, .waiting])
+    }
+
+    @Test func stepRunningAgainAfterFailIsRunning() {
+        let (doc, kids) = twoStepDoc()
+        var cursor = FabItemCursor(item: "1")
+        cursor.runs = ["build.a": 2]
+        cursor.stage = ["build.a": .run]
+        let lines = CommandRouter.fabStepLines(doc: doc, cursor: cursor, expanded: ["build": kids])
+        #expect(lines.first { $0.id == "build.a" }?.state == .running)
+    }
+
+    @Test func childLineUsesPlanTitle() {
+        let (doc, kids) = twoStepDoc()
+        let lines = CommandRouter.fabStepLines(doc: doc, cursor: nil, expanded: ["build": kids])
+        #expect(lines.first { $0.id == "build.a" }?.title == "Modelo do card")
+    }
+
+    @Test func childWithoutTitleFallsBackToId() throws {
+        let (doc, kids) = twoStepDoc()
+        var json = try JSONEncoder().encode(kids.map { var k = $0; k.title = nil; return k })
+        json = Data(String(decoding: json, as: UTF8.self).replacingOccurrences(of: "\"title\":null,", with: "").utf8)
+        let old = try JSONDecoder().decode([FabStep].self, from: json)
+        #expect(old.allSatisfy { $0.title == nil })
+        let lines = CommandRouter.fabStepLines(doc: doc, cursor: nil, expanded: ["build": old])
+        #expect(lines.first { $0.id == "build.a" }?.title == "build.a")
+    }
+
     /// A running factory flow with one item in `bay`, its cursor at `plan` (what the runner keeps), for the host's step list.
     private func run(_ d: Daemon, _ pad: Pad, _ bay: BayRef) async {
         let doc = FabDoc(name: "F", steps: [

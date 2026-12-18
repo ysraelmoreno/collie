@@ -133,6 +133,24 @@ public struct FabMachine: Sendable {
         return (c, fx)
     }
 
+    /// Puts a deferred or failed item back to work: `passed`, `skipped` and `runs` stay; stages, the budget spent, loops and
+    /// retries reset. nil for an item that is running or done.
+    public func retry(_ cursor: FabItemCursor) -> (FabItemCursor, [FabEffect])? {
+        guard cursor.phase == .deferred || cursor.phase == .failed else { return nil }
+        var c = cursor
+        var fx: [FabEffect] = []
+        c.phase = .running
+        c.stage = [:]
+        c.blocked = nil
+        c.minutes = 0
+        c.failures = 0
+        c.loops = [:]
+        c.retries = nil
+        if c.status != .inProgress { emit(.inProgress, &c, &fx) }
+        advance(&c, &fx)
+        return (c, fx)
+    }
+
     private func emit(_ e: FabStatusEvent, _ c: inout FabItemCursor, _ fx: inout [FabEffect]) {
         c.status = e
         fx.append(.setStatus(e))

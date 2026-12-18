@@ -141,6 +141,15 @@ extension CommandRouter {
                 throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está pausada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not paused"))
             }
             return .object(["state": .string(FabRunState.Status.running.rawValue)])
+        case "fab.item.retry":
+            let id = try need(r, "id"), item = try need(r, "item")
+            if caller != nil { _ = try await required() }
+            let key = try await target(id)
+            guard await fabEngine().retry(key, item) else {
+                let shown = HerdFormat.printable(String(item.prefix(64)))
+                throw ProtocolError(code: .invalidArgs, message: tr("o item '\(shown)' não está parado", "item '\(shown)' is not stuck"))
+            }
+            return .object(["item": .string(item), "phase": .string(FabItemState.Phase.waiting.rawValue)])
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
         }
     }

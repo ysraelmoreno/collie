@@ -153,6 +153,10 @@ public struct FabWizardDiscovery: Equatable, Sendable {
     /// A draft that removes steps waits here for `adoptPending` / `declinePending`; the doc stays as it was.
     @Published public private(set) var pending: FabDraftDiff?
     @Published public private(set) var missing = FabDraftMissing()
+    /// Pieces being created right now (a spec path, or "labels"): their buttons wait.
+    @Published public private(set) var creating: Set<String> = []
+    /// What the last "Falta" action did, for the owner to read.
+    @Published public private(set) var notice: String?
     private var pendingDoc: FabDoc?
 
     private let call: PanelHostContext.Call
@@ -575,7 +579,9 @@ public struct FabWizardDiscovery: Equatable, Sendable {
             return
         }
         setHerdChoices(herds.items.map(\.herdID))
+        let named = doc.lanes.first { $0.id == lane }?.herd
         setLane(.herd, item.herdID, of: lane)
+        if let named, !doc.lanes.contains(where: { $0.herd == named }) { missing.herds.removeAll { $0 == named } }
         revision += 1
     }
 
@@ -614,7 +620,7 @@ public struct FabWizardDiscovery: Equatable, Sendable {
         var args: [String: JSONValue] = ["request": .string(request), "cwd": .string(cwd)]
         if doc != FabDoc.template(template.rawValue) { args["current"] = .string(doc.yaml()) }
         if let d = discovery, d.provider == "github" { args["labels"] = .array(d.labels.map(JSONValue.string)) }
-        pending = nil; pendingDoc = nil
+        pending = nil; pendingDoc = nil; notice = nil
         let reply: JSONValue
         do throws(ProtocolError) { reply = try await call("fab.draft", args) } catch {
             self.error = error.message
@@ -657,6 +663,47 @@ public struct FabWizardDiscovery: Equatable, Sendable {
     public func cancelDraft() async {
         guard drafting else { return }
         _ = try? await call("fab.draft.cancel", [:])
+    }
+
+    /// Writes a markdown draft of a missing spec (never over an existing file). It stays uncommitted: say so in `notice`.
+    public func createSpec(_ path: String) async {
+        guard !creating.contains(path) else { return }
+        let step = doc.steps.first { s in
+            switch s.kind {
+            case .task(_, let spec, _, _, _, _): return spec == path
+            case .source(let src): return src.triage?.spec == path
+            default: return false
+            }
+        }?.id ?? "spec"
+        creating.insert(path)
+        defer { creating.remove(path) }
+        do throws(ProtocolError) {
+            let v = try await call("fab.draft.spec", ["cwd": .string(cwd), "path": .string(path), "step": .string(step),
+                                                      "request": .string(turns.last?.mine ?? path)])
+            missing.specs.removeAll { $0 == path }
+            error = nil
+            if case .object(let o) = v, o["written"] == .bool(false) {
+                notice = tr("\(path) já existe: não foi alterado.", "\(path) already exists: left as it is.")
+            } else {
+                notice = tr("Rascunho escrito em \(path). Faça commit antes de ligar: a baia só vê arquivos commitados.",
+                            "Draft written to \(path). Commit it before turning on: a bay only sees committed files.")
+            }
+        } catch { self.error = error.message }
+    }
+
+    /// Creates the missing labels on the source repo (GitHub only; the flow is not saved yet, so by provider and repo).
+    public func createLabels(_ names: [String]) async {
+        guard source.provider == "github", !names.isEmpty, !creating.contains("labels") else { return }
+        creating.insert("labels")
+        defer { creating.remove("labels") }
+        var args: [String: JSONValue] = ["cwd": .string(cwd), "provider": .string("github"), "labels": .array(names.map(JSONValue.string))]
+        if case .source(let src)? = doc.steps.first(where: Self.isSource)?.kind, let repo = src.repo { args["repo"] = .string(repo) }
+        do throws(ProtocolError) {
+            _ = try await call("fab.labels.create", args)
+            missing.labels.removeAll { names.contains($0) }
+            error = nil
+            notice = tr("Rótulos criados no GitHub.", "Labels created on GitHub.")
+        } catch { self.error = error.message }
     }
 
     private func adopt(_ drafted: FabDoc) {

@@ -260,9 +260,9 @@ extension CommandRouter {
         return .object(["path": .string(path), "written": .bool(true)])
     }
 
-    /// `fab.labels.create {id, cwd, labels}` → `{created}`: `gh label create` on the repo of the flow's source (github only).
+    /// `fab.labels.create {cwd, labels, id? | provider?, repo?}` → `{created}`: `gh label create` on the repo of the flow `id`'s
+    /// source (github only) or, for a flow not saved yet (the assistant's), on `repo` (nil: the project's remote) with `provider: github`.
     func fabLabelsCreate(_ r: Request) async throws -> JSONValue {
-        let id = try need(r, "id")
         guard let root = repoRoot(str(r, "cwd")) else {
             throw ProtocolError(code: .invalidArgs, message: tr("'fab.labels.create' pede a pasta do projeto (cwd)", "'fab.labels.create' needs the project folder (cwd)"))
         }
@@ -271,16 +271,23 @@ extension CommandRouter {
         }
         let labels = GitHubSource.names(a.compactMap { if case .string(let s) = $0 { s } else { nil } })
         guard !labels.isEmpty else { throw ProtocolError(code: .invalidArgs, message: tr("nenhum rótulo válido", "no valid label")) }
-        guard let f = await FabFiles.list(root: root, home: sandboxHomeDir).flows.first(where: { $0.id == id }) else {
-            throw ProtocolError(code: .notFound, message: tr("o projeto não tem o fluxo '\(HerdFormat.printable(String(id.prefix(64))))'", "the project has no flow '\(HerdFormat.printable(String(id.prefix(64))))'"))
+        let onlyGithub = ProtocolError(code: .invalidArgs, message: tr("só uma fonte github tem rótulos para criar", "only a github source has labels to create"))
+        let provider: String, repo: String?
+        if let id = str(r, "id"), !id.isEmpty {
+            guard let f = await FabFiles.list(root: root, home: sandboxHomeDir).flows.first(where: { $0.id == id }) else {
+                throw ProtocolError(code: .notFound, message: tr("o projeto não tem o fluxo '\(HerdFormat.printable(String(id.prefix(64))))'", "the project has no flow '\(HerdFormat.printable(String(id.prefix(64))))'"))
+            }
+            guard let spec = FabFeedBuilder.spec(f.doc) else { throw onlyGithub }
+            provider = spec.provider; repo = spec.repo
+        } else {
+            guard let p = str(r, "provider") else { throw ProtocolError(code: .invalidArgs, message: tr("'fab.labels.create' pede id ou provider", "'fab.labels.create' needs id or provider")) }
+            provider = p; repo = str(r, "repo").flatMap { $0.isEmpty ? nil : $0 }
         }
-        guard let spec = FabFeedBuilder.spec(f.doc), spec.provider == "github" else {
-            throw ProtocolError(code: .invalidArgs, message: tr("só uma fonte github tem rótulos para criar", "only a github source has labels to create"))
-        }
-        if let repo = spec.repo, !FabValidator.isRepo(repo) {
+        guard provider == "github" else { throw onlyGithub }
+        if let repo, !FabValidator.isRepo(repo) {
             throw ProtocolError(code: .invalidArgs, message: tr("repo inválido: use dono/nome", "invalid repo: use owner/name"))
         }
-        let made = try await GitHubSource(repo: spec.repo, cwd: root, env: await loopUserEnv()).createLabels(labels)
+        let made = try await GitHubSource(repo: repo, cwd: root, env: await loopUserEnv()).createLabels(labels)
         return .object(["created": .array(made.map(JSONValue.string))])
     }
 

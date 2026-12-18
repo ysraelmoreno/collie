@@ -47,7 +47,7 @@ import Foundation
             "fab.discover": (["id", "provider", "server", "discover", "cwd"], ["cwd"], true),
             "fab.draft": (["request", "cwd", "current", "labels"], ["request", "cwd"], true), "fab.draft.cancel": ([], [], true),
             "fab.draft.spec": (["cwd", "path", "step", "request"], ["cwd", "path", "step", "request"], true),
-            "fab.labels.create": (["id", "cwd", "labels"], ["id", "cwd", "labels"], true),
+            "fab.labels.create": (["id", "cwd", "labels", "provider", "repo"], ["cwd", "labels"], true),
         ]
         for (name, want) in wanted {
             let spec = try #require(Commands.spec(name), "\(name)")

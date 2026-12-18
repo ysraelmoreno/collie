@@ -242,6 +242,14 @@ private final class ScriptedCurator: CuratorRunner, @unchecked Sendable {
             #expect(r.error?.code == .invalidArgs, "\(r)")
             let none = try await admin(d, p, "fab.labels.create", ["id": .string("nada"), "cwd": .string(dir.path), "labels": .array([.string("zzz")])])
             #expect(none.error?.code == .notFound, "\(none)")
+            // a flow not saved yet: by provider, github only
+            let args: [String: JSONValue] = ["cwd": .string(dir.path), "labels": .array([.string("zzz")])]
+            let unsaved = try await admin(d, p, "fab.labels.create", args.merging(["provider": .string("folder")]) { a, _ in a })
+            #expect(unsaved.error?.code == .invalidArgs, "\(unsaved)")
+            let neither = try await admin(d, p, "fab.labels.create", args)
+            #expect(neither.error?.code == .invalidArgs, "\(neither)")
+            let badRepo = try await admin(d, p, "fab.labels.create", args.merging(["provider": .string("github"), "repo": .string("-x/..")]) { a, _ in a })
+            #expect(badRepo.error?.code == .invalidArgs, "\(badRepo)")
         }
     }
 

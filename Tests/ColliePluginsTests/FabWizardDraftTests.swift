@@ -21,6 +21,12 @@ private actor Daemon {
             if let fail { throw ProtocolError(code: .invalidArgs, message: fail) }
             return reply
         case "fab.discover": return discover
+        case "fab.draft.spec":
+            if let fail { throw ProtocolError(code: .invalidArgs, message: fail) }
+            return .object(["path": a["path"] ?? .null, "written": .bool(true)])
+        case "fab.labels.create":
+            if let fail { throw ProtocolError(code: .invalidArgs, message: fail) }
+            return .object(["created": a["labels"] ?? .array([])])
         default: return .object([:])
         }
     }
@@ -135,6 +141,46 @@ private func answer(_ doc: FabDoc, summary: String = "feito", missing: [String: 
         let (m, d) = make()
         await m.describe("   ")
         #expect(await d.count("fab.draft") == 0 && m.turns.isEmpty)
+    }
+
+    @Test func especFaltandoViraRascunho() async throws {
+        let (m, d) = make()
+        var drafted = m.doc
+        let i = try #require(drafted.steps.firstIndex { if case .task = $0.kind { true } else { false } })
+        if case .task(let agent, _, let scope, let check, let produces, let delegate) = drafted.steps[i].kind {
+            drafted.steps[i].kind = .task(agent: agent, spec: "docs/x/nova.md", scope: scope, check: check, produces: produces, delegate: delegate)
+        }
+        let id = drafted.steps[i].id
+        await d.set(reply: try answer(drafted, missing: ["specs": ["docs/x/nova.md"]]))
+        await m.describe("crie a spec")
+        #expect(m.missing.specs == ["docs/x/nova.md"])
+        await m.createSpec("docs/x/nova.md")
+        let sent = await d.last("fab.draft.spec")
+        #expect(sent?["path"] == .string("docs/x/nova.md") && sent?["step"] == .string(id) && sent?["request"] == .string("crie a spec"))
+        #expect(m.missing.specs.isEmpty && m.notice?.contains("commit") == true && m.error == nil && m.creating.isEmpty)
+    }
+
+    @Test func rotulosFaltandoSoNoGithub() async throws {
+        let (m, d) = make()
+        await d.set(reply: try answer(m.doc, missing: ["labels": ["zzz", "yyy"]]))
+        await m.describe("x")
+        await m.createLabels(m.missing.labels)
+        let sent = await d.last("fab.labels.create")
+        #expect(sent?["provider"] == .string("github") && sent?["labels"] == .array([.string("zzz"), .string("yyy")]))
+        #expect(m.missing.labels.isEmpty && m.error == nil)
+        m.setProvider(.folder)
+        let calls = await d.count("fab.labels.create")
+        await m.createLabels(["outro"])
+        #expect(await d.count("fab.labels.create") == calls, "fonte que não é github não chama")
+    }
+
+    @Test func falhaAoCriarMantemAFalta() async throws {
+        let (m, d) = make()
+        await d.set(reply: try answer(m.doc, missing: ["labels": ["zzz"]]))
+        await m.describe("x")
+        await d.set(fail: "gh sem login")
+        await m.createLabels(["zzz"])
+        #expect(m.missing.labels == ["zzz"] && m.error == "gh sem login")
     }
 
     @Test func cancelarSoQuandoRascunhando() async {

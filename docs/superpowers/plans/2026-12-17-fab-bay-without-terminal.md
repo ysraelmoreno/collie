@@ -114,7 +114,86 @@ git add Sources/CollieDaemonKit/Fab/FabHost.swift Sources/CollieDaemonKit/WorkLo
 git commit -m "feat(fab): a factory bay opens no terminal; the starter Shepherd owns its work"
 ```
 
-### Task 3: Docs
+### Task 3: The item's work carries the whole step list and stays open between steps
+
+Decision 6 (owner, 2026-12-17): the loop card of a factory item shows the item's complete list (every step, the `expand` children included, with its state), and it is not replaced each time a task ends. Today each step opens a new `Work` with one task, so the card says `0/1` and is swapped per step (`LoopFloat.make`, keyed by the work's id).
+
+**Files:**
+- Modify: `Sources/CollieCore/Work.swift` (new `WorkStepLine`, `Work.fabSteps`)
+- Modify: `Sources/CollieDaemonKit/Fab/FabHost.swift` (`fabPrepareTask`, `fabTaskEnded`, `closeBay`)
+- Modify: `Sources/CollieDaemonKit/Fab/FabRunner.swift` (where the cursor advances: refresh the line list after each step settles)
+- Test: `Tests/CollieDaemonKitTests/RouterFabHostTests.swift`
+
+**Interfaces:**
+- Consumes: `Work.factory`, `WorkStore.openFactoryWork(bay:)` (Task 1); the starter-owned work (Task 2).
+- Produces: `public struct WorkStepLine: Codable, Sendable, Equatable { public var id: String; public var title: String; public var state: State }` with `public enum State: String, Codable, Sendable { case waiting, running, passed, failed, skipped }`; `Work.fabSteps: [WorkStepLine]?`; `CommandRouter.fabStepLines(doc: FabDoc, cursor: FabItemCursor?, expanded: [String: [FabStep]]?) -> [WorkStepLine]` (pure, static).
+
+- [ ] **Step 1: Write the failing tests**
+  - `linhasNaOrdemDoFluxo` (pure, `fabStepLines`): doc `intake(source) → plan → build(expand) → decide → review → ship`, `expanded["build"] = [build.a, build.b]`, cursor with `passed = [intake, plan, build.a]`, `stage[build.b] = running` → ids `[plan, build.a, build.b, decide, review, ship]` (the source step is left out; an `expand` is replaced by its children once expanded, shown as itself before), states `[passed, passed, running, waiting, waiting, waiting]`; a step in `cursor.skipped` is `skipped`.
+  - `trabalhoDoItemTemAListaInteira`: through `RouterFabHost.runTask` as in `tarefaPassaPelaConferencia`, the item's open factory work has `fabSteps` with the running step `running`.
+  - `trabalhoFicaAbertoEntreEtapas`: after `runTask` returns `.passed`, `openFactoryWork(bay:)` is still that work (not closed), its `loop` no longer running; a second `runTask` on the same bay reuses **the same work id** (its single task replaced by the new step) instead of opening another.
+  - `baiaFechadaFechaOTrabalho`: `closeBay(bay)` closes the open factory work of that bay.
+
+- [ ] **Step 2: Run them and see them fail**
+
+Run: `swift test --filter RouterFabHostTests`
+Expected: compile errors (`fabStepLines`, `fabSteps`), then the work id differs between steps.
+
+- [ ] **Step 3: Implement**
+  - `fabStepLines`: walk `doc.steps` in document order; skip `source` steps; an `expand` with `expanded[id]` yields its children in plan order; state from `cursor.passed`, `cursor.skipped`, `cursor.stage` (running/failed), else `waiting`. Title = the step id (an expand child: its `FabPlanTask.title` when known, else id).
+  - `fabPrepareTask`: if `openFactoryWork(bay:)` exists, reuse it: replace `tasks` with the new step's single task, set a fresh `loop`, refresh `fabSteps`; else start one (`factory: true`). No close here.
+  - `fabTaskEnded`: do not close the work; set its loop to ended and refresh `fabSteps`.
+  - After each step settles in `FabRunner`, refresh `fabSteps` of the bay's open factory work (decide, review, expand and land run with no loop, and the card must still move).
+  - `closeBay`: close the bay's open factory work.
+
+- [ ] **Step 4: Run them and the suites Task 2 touched**
+
+Run: `swift test --filter 'RouterFabHostTests|FabDelegationTests|WorkStoreFactoryTests'`
+Expected: all pass.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add Sources/CollieCore/Work.swift Sources/CollieDaemonKit/Fab/FabHost.swift Sources/CollieDaemonKit/Fab/FabRunner.swift Tests/CollieDaemonKitTests/RouterFabHostTests.swift
+git commit -m "feat(fab): one work per item, carrying the item's whole step list"
+```
+
+### Task 4: One loop card per factory item, with the whole list, in the item's bay
+
+**Files:**
+- Modify: `Sources/CollieApp/LoopFloat.swift` (`make(works:terminals:context:)`, `item(_:_:)`)
+- Test: `Tests/CollieAppTests/LoopFloatTests.swift`
+
+**Interfaces:**
+- Consumes: `Work.factory`, `Work.fabSteps`, `WorkStepLine` (Task 3).
+
+- [ ] **Step 1: Write the failing tests**
+  - `fabricaMostraListaInteira`: a `Work` with `factory: true`, `fabSteps` of 6 lines (2 passed, 1 running, 3 waiting) and a loop → one `Item` with `tasks.count == 6`, `done == 2`, `total == 6`, `current` = the running line's title.
+  - `fabricaSemLacoAindaAparece`: same work with its loop ended → still one `Item` (phase "aguardando a próxima etapa" / "waiting for the next step"), not nil.
+  - `cartaoNaoTrocaEntreEtapas`: two `make` calls with the same work id and different `fabSteps` → same `Item.id`.
+  - `ancoraNoAgenteDaBaia`: owner (`terminalId`) is a terminal outside the bay; a terminal with `bayId == work.bayId` exists → `anchor` = that bay terminal; none → `anchor == nil` (corner of the bay's board), never the outside owner.
+  - `trabalhoComumInalterado`: a work without `factory` behaves as before (rows from its tasks, nil without a running loop).
+
+- [ ] **Step 2: Run them and see them fail**
+
+Run: `swift test --filter LoopFloat`
+Expected: the factory tests fail; `trabalhoComumInalterado` passes.
+
+- [ ] **Step 3: Implement** in `LoopFloat.item`: when `w.factory == true` and `w.fabSteps` is set, build rows from `fabSteps` (map `WorkStepLine.State` to the row states the float already draws), keep the item while the work is open even with no running loop, and anchor to a terminal of `w.bayId` (the running agent first) instead of the owner. Other works: unchanged.
+
+- [ ] **Step 4: Run them**
+
+Run: `swift test --filter LoopFloat`
+Expected: all pass.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add Sources/CollieApp/LoopFloat.swift Tests/CollieAppTests/LoopFloatTests.swift
+git commit -m "feat(app): a factory item's loop card lists every step and stays in its bay"
+```
+
+### Task 5: Docs
 
 **Files:**
 - Modify: `docs/referencia.md:1315` (the sentence "cada item numa baia própria …")

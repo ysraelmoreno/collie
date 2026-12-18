@@ -1096,10 +1096,11 @@ extension CommandRouter {
         ws.terminals.first { $0.id == id }.map { $0.sandbox != .sandboxed || $0.startMode == .open } ?? false
     }
 
-    /// The spec, read again at the attempt: a regular file (no symlink, one link) still inside the starter's project.
-    func loopSpec(_ path: String, starter: UUID) async -> String? {
+    /// The spec, read again at the attempt: a regular file (no symlink, one link) still inside the starter's project
+    /// or, for a factory item, inside `also` (its bay: outside the starter's paddock folder).
+    func loopSpec(_ path: String, starter: UUID, also: URL? = nil) async -> String? {
         guard let t = ws.terminals.first(where: { $0.id == starter }), let root = try? await projectRoot(of: t),
-              let data = try? Self.readBodyFile(path, allowed: { ProjectRoot.contains($0, root: root) }) else { return nil }
+              let data = try? Self.readBodyFile(path, allowed: { f in ProjectRoot.contains(f, root: root) || (also.map { ProjectRoot.contains(f, root: $0) } ?? false) }) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
 }
@@ -1164,6 +1165,9 @@ struct RouterLoopHost: LoopHost {
     var laneRunner: LaneGit = RouterLoopHost.loopGit
     /// w3-1: the bay whose loop this is (`dir` its worktree); nil: the paddock's loop.
     var bay: Bay? = nil
+    /// A factory task's host: its end and its notices are not typed into the starter's terminal (the runner logs each
+    /// step to the item; the item's history and ticket are the record).
+    var quiet = false
     /// w3-9: what runs each check's process, inside its slot (a test's fake records when it starts and its timeout).
     var runCheck: CheckRunner = { c, d, p, e, t async throws(ProtocolError) in try await RouterLoopHost.runCheck(c, in: d, profile: p, env: e, timeout: t) }
     /// w3-9: the host's clock (`now`); a test's is logical.
@@ -1174,7 +1178,7 @@ struct RouterLoopHost: LoopHost {
     /// This host for one lane of the loop: cheap, one per lane.
     func forLane(_ lane: Lane) -> RouterLoopHost {
         RouterLoopHost(router: router, starter: starter, root: root, work: work, paddock: paddock, dir: lane.path, sandbox: sandbox, lane: lane,
-                       bay: bay, runCheck: runCheck, clock: clock)
+                       bay: bay, quiet: quiet, runCheck: runCheck, clock: clock)
     }
 
     /// M3.5: the lane's host, its profile made first. Without a terminal sandbox there is none to make, and `profile`
@@ -1272,7 +1276,7 @@ struct RouterLoopHost: LoopHost {
     func namesTaken() async -> Set<String> { await router.loopNamesTaken() }
     func dismiss(_ terminal: UUID) async { await router.loopDismiss(terminal) }
     func dismissReaping(_ terminal: UUID) async { await router.loopDismissReaping(terminal) }
-    func taskEnded(_ line: String) async { try? await router.asks.inject(to: starter, prompt: line, afterQuiet: true) }
+    func taskEnded(_ line: String) async { if quiet { return }; try? await router.asks.inject(to: starter, prompt: line, afterQuiet: true) }
     func memoryVerdict(_ agent: UUID, firstTryPassed: Bool) async { await router.memory.settleParked(agent, firstTryPassed: firstTryPassed) }
     /// w3-2: a bay's loop never auto-lands on the base: its host is no factory paddock, and its `land` refuses.
     func factoryPaddock() async -> Bool { bay == nil ? await router.loopFactory(paddock) : false }
@@ -1280,7 +1284,7 @@ struct RouterLoopHost: LoopHost {
         if bay != nil { throw ProtocolError(code: .unavailable, message: tr("o landing da baia chega na onda 4", "a bay's landing comes in wave 4")) }
         return try await router.loopLand(paddock, mode: mode, message: message, base: base)
     }
-    func notifyOwner(_ line: String) async { await router.hub.emit(.notify(starter, message: String(line.prefix(2000)))) }
+    func notifyOwner(_ line: String) async { if quiet { return }; await router.hub.emit(.notify(starter, message: String(line.prefix(2000)))) }
     /// C3a: read at the paddock's HEAD, never from the tree the agent edits.
     func doctorRefusal() async -> String? { await FactoryDoctorReader.headRefusal(dir: dir) }
     func autoLands() async -> [Date] { await router.loopAutoLands(paddock) }
@@ -1380,7 +1384,7 @@ struct RouterLoopHost: LoopHost {
         return try await BoundedProcess.run(executable: URL(fileURLWithPath: bash[0]), args: Array(bash.dropFirst()), in: dir, env: env, timeout: timeout)
     }
 
-    func readSpec(_ path: String) async -> String? { await router.loopSpec(path, starter: starter) }
+    func readSpec(_ path: String) async -> String? { await router.loopSpec(path, starter: starter, also: dir) }
     func exists(_ path: String, in dir: URL) async -> Bool {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: dir.appendingPathComponent(path).path, isDirectory: &isDir) && !isDir.boolValue

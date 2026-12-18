@@ -157,7 +157,7 @@ private func record(_ d: Daemon, _ name: String) async -> TerminalRecord? {
             #expect(r.ok, "\(r)")
             await d.router.fabDropWorkers(it.bay)
             let left = await d.router.ws.terminals.filter { $0.bayId == it.bay.id }.map(\.id)
-            #expect(left == [it.starter], "\(left)")
+            #expect(left.isEmpty, "\(left)")
         }
     }
 

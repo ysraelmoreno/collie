@@ -89,6 +89,19 @@ struct GitHubSource: FabSource {
         _ = try await run(args + (try repoArgs()))
     }
 
+    /// `gh label create` for each valid name, in order; the ones that already exist are skipped. Returns the ones created.
+    func createLabels(_ names: [String]) async throws(ProtocolError) -> [String] {
+        var created: [String] = []
+        for name in Self.names(names) where !name.hasPrefix("-") {   // a leading "-" would be read as a gh flag
+            do { _ = try await run(["label", "create", name] + (try repoArgs())) } catch {
+                if error.message.lowercased().contains("already exists") { continue }
+                throw error
+            }
+            created.append(name)
+        }
+        return created
+    }
+
     static func names(_ list: [String]) -> [String] {
         var seen = Set<String>()
         return list.filter { FabValidator.isLabel($0) && seen.insert($0).inserted }

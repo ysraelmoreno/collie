@@ -338,6 +338,10 @@ private func ask(_ p: Paths, _ t: Term, _ extra: [String: JSONValue] = [:]) asyn
         try await withDaemon { d, p in
             let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
             let elsewhere = try await makeRepo(); defer { try? FileManager.default.removeItem(at: elsewhere) }
+            // The starter is a Shepherd inside paddock "feat": it reads that paddock's own .collie/factories, not the repo root's.
+            let inPaddock = rig.repo.appendingPathComponent(".collie/paddocks/feat/.collie/factories")
+            try FileManager.default.createDirectory(at: inPaddock, withIntermediateDirectories: true)
+            try Data(flowText.utf8).write(to: inPaddock.appendingPathComponent("entrega.yaml"))
             let r = try await ask(p, rig.starter, ["cwd": .string(elsewhere.path), "shepherd": .string("M")])
             #expect(r.ok, "\(r)")
             guard case .object(let o)? = r.result else { Issue.record("\(r)"); return }

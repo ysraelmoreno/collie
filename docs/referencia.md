@@ -1314,6 +1314,11 @@ Uma fábrica é um fluxo de agentes escrito num arquivo: etapas, ações em orde
 aprovação sua e entrega. Ligada, ela puxa tarefas de uma fonte (GitHub, um comando, um servidor MCP ou uma pasta), roda
 cada item numa baia própria e devolve o andamento à fonte. Exemplos prontos em `Examples/factories/`.
 
+A baia não tem terminal próprio: o Pastor que ligou a fábrica é o dono do trabalho de cada item e invoca os agentes
+dela. Cada item é um trabalho só, do começo ao fim, com a lista inteira de etapas (as subtarefas do `expand`
+incluídas); o cartão do laço mostra essa lista e não é trocado a cada etapa. O andamento fica no `fab status`
+(History) e no ticket.
+
 Não confunda com o "cercado-fábrica" (`Paddock.factory`, "Fábrica…" na paleta): aquele é o cercado com regras de land.
 Aqui o nome na tela é **Fábrica de software** e os comandos são `fab.*` e `item.*`.
 

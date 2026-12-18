@@ -319,6 +319,8 @@ actor FabRunner {
             s.loops = cursor.loops
             s.failure = failure
         }
+        // decide, review, expand and land run with no loop: the item's card still has to move
+        if let bay = await state.get(flow)?.items.first(where: { $0.id == id })?.bay { await host.stepsChanged(bay) }
     }
 
     static func resume(_ c: FabItemCursor, _ doc: FabDoc) -> [FabEffect] {

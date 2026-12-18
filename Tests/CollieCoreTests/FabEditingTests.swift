@@ -93,6 +93,36 @@ private func step(_ d: FabDoc, _ id: String) -> FabStep? { d.steps.first { $0.id
         #expect(n.lanes[2].steps == ["build", "review", "ship"])
     }
 
+    @Test func moverMantemSelfEnvSozinhoEEscalateValido() throws {
+        func moved(_ fail: FabFail?) throws -> FabFail? {
+            var d = FabDoc.template("feature")
+            let i = try #require(d.steps.firstIndex { $0.id == "build" })
+            d.steps[i].onFail = fail
+            // plan passes behind build: a goto "plan" no longer points to an earlier step
+            return step(try d.move(step: "plan", by: 1), "build")?.onFail
+        }
+        let env = FabRetry(retry: 2, then: .stop)
+
+        // goto self stays valid; an escalate to a step that is no longer earlier falls alone
+        let selfFail = FabFail(goto: "self", max: .count(2), env: env, escalate: FabEscalate(goto: "plan"))
+        #expect(try moved(selfFail) == FabFail(goto: "self", max: .count(2), env: env))
+        // an escalate that still points earlier stays
+        let kept = FabFail(goto: "self", max: .count(2), escalate: FabEscalate(goto: "intake"))
+        #expect(try moved(kept) == kept)
+        // env alone (empty goto) stays untouched
+        let envOnly = FabFail(goto: "", env: env)
+        #expect(try moved(envOnly) == envOnly)
+        // the dev route falls, env stays, escalate goes with the dev route
+        let dev = FabFail(goto: "plan", max: .count(3), then: .stop, env: env, escalate: FabEscalate(goto: "intake"))
+        #expect(try moved(dev) == FabFail(goto: "", max: .count(3), then: .stop, env: env))
+        // nothing left: no onFail (the old case: a plain goto that stops being earlier)
+        #expect(try moved(FabFail(goto: "plan", max: .count(3))) == nil)
+        #expect(try moved(FabFail(goto: "plan", escalate: FabEscalate(goto: "intake"))) == nil)
+        // a plain goto that is still earlier stays
+        let plain = FabFail(goto: "intake", max: .count(3))
+        #expect(try moved(plain) == plain)
+    }
+
     @Test func connectRecusaCiclo() throws {
         let d = FabDoc.template("feature")
         #expect(failure { try d.connect(from: "decide", to: "plan") } == .cycle)

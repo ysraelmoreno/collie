@@ -107,9 +107,13 @@ public struct FabWizardDiscovery: Equatable, Sendable {
     public var tools: [String]
     public var statuses: [String]
     public var suggested: [String: String]
+    /// The source repo's labels (github); also part of `statuses`.
+    public var labels: [String]
 
-    public init(provider: String, fields: [String] = [], tools: [String] = [], statuses: [String] = [], suggested: [String: String] = [:]) {
+    public init(provider: String, fields: [String] = [], tools: [String] = [], statuses: [String] = [], suggested: [String: String] = [:],
+                labels: [String] = []) {
         self.provider = provider; self.fields = fields; self.tools = tools; self.statuses = statuses; self.suggested = suggested
+        self.labels = labels
     }
 
     static func decode(_ v: JSONValue, provider: String) -> FabWizardDiscovery? {
@@ -129,7 +133,7 @@ public struct FabWizardDiscovery: Equatable, Sendable {
             for (k, val) in s { if case .string(let name) = val { suggested[k] = name } }
         }
         return FabWizardDiscovery(provider: provider, fields: strings("fields"), tools: strings("tools"),
-                                  statuses: strings("statuses") + strings("labels"), suggested: suggested)
+                                  statuses: strings("statuses") + strings("labels"), suggested: suggested, labels: strings("labels"))
     }
 }
 
@@ -144,6 +148,12 @@ public struct FabWizardDiscovery: Equatable, Sendable {
     @Published public private(set) var saving = false
     @Published public private(set) var savedId: String?
     @Published public private(set) var herdChoices: [String] = []
+    @Published public private(set) var turns: [FabDraftTurn] = []
+    @Published public private(set) var drafting = false
+    /// A draft that removes steps waits here for `adoptPending` / `declinePending`; the doc stays as it was.
+    @Published public private(set) var pending: FabDraftDiff?
+    @Published public private(set) var missing = FabDraftMissing()
+    private var pendingDoc: FabDoc?
 
     private let call: PanelHostContext.Call
     private let cwd: String
@@ -592,6 +602,69 @@ public struct FabWizardDiscovery: Equatable, Sendable {
             guard run == discoverRun else { return }
             self.error = error.message
         }
+    }
+
+    /// One message of the describe conversation: sends the request and the current doc (as the writer prints it, so hand
+    /// edits count) to `fab.draft`. A reply that removes steps waits in `pending`; any other is adopted at once.
+    public func describe(_ text: String) async {
+        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty, !drafting else { return }
+        drafting = true
+        defer { drafting = false }
+        var args: [String: JSONValue] = ["request": .string(request), "cwd": .string(cwd)]
+        if doc != FabDoc.template(template.rawValue) { args["current"] = .string(doc.yaml()) }
+        if let d = discovery, d.provider == "github" { args["labels"] = .array(d.labels.map(JSONValue.string)) }
+        pending = nil; pendingDoc = nil
+        let reply: JSONValue
+        do throws(ProtocolError) { reply = try await call("fab.draft", args) } catch {
+            self.error = error.message
+            return
+        }
+        guard case .object(let o) = reply else { error = tr("resposta do assistente inválida", "invalid assistant reply"); return }
+        func string(_ k: String) -> String? { if case .string(let s)? = o[k], !s.isEmpty { s } else { nil } }
+        func strings(_ v: JSONValue?) -> [String] {
+            guard case .array(let a)? = v else { return [] }
+            return a.compactMap { if case .string(let s) = $0 { s } else { nil } }
+        }
+        if let q = string("question"), o["doc"] == nil {
+            turns.append(FabDraftTurn(mine: request, reply: q, question: true))
+            error = nil
+            return
+        }
+        guard let raw = o["doc"], let data = try? JSONEncoder().encode(raw), let drafted = try? JSONDecoder().decode(FabDoc.self, from: data) else {
+            error = tr("resposta do assistente inválida", "invalid assistant reply"); return
+        }
+        var found = FabDraftMissing()
+        if case .object(let m)? = o["missing"] {
+            found = FabDraftMissing(herds: strings(m["herds"]), specs: strings(m["specs"]), personas: strings(m["personas"]), labels: strings(m["labels"]))
+        }
+        let diff = FabDraftDiff.make(old: doc, new: drafted)
+        turns.append(FabDraftTurn(mine: request, reply: string("summary") ?? "", diff: diff))
+        missing = found
+        error = nil
+        if diff.removed.isEmpty { adopt(drafted) } else { pending = diff; pendingDoc = drafted }
+    }
+
+    public func adoptPending() {
+        guard let d = pendingDoc else { return }
+        pending = nil; pendingDoc = nil
+        adopt(d)
+    }
+
+    public func declinePending() { pending = nil; pendingDoc = nil }
+
+    /// Ends the draft in flight: `describe` then returns with the daemon's "cancelled" as `error`.
+    public func cancelDraft() async {
+        guard drafting else { return }
+        _ = try? await call("fab.draft.cancel", [:])
+    }
+
+    private func adopt(_ drafted: FabDoc) {
+        doc = drafted
+        revision += 1
+        var ids = herdChoices
+        for l in drafted.lanes where !l.herd.isEmpty && !ids.contains(l.herd) { ids.append(l.herd) }
+        herdChoices = ids
     }
 
     public func saveAndOpen() async {

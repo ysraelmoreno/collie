@@ -113,6 +113,7 @@ actor FabFakeHost: FabHost {
     nonisolated func now() -> Date { wall.now }
     var verdicts: [String: [FabVerdict]] = [:]
     var judged: [String] = []
+    var criteria: [String] = []
     func verdict(_ step: String, _ v: [FabVerdict]) { verdicts[step] = v }
     private func nextVerdict(_ step: String) -> FabVerdict {
         guard var queue = verdicts[step], !queue.isEmpty else { return FabVerdict(pass: true, reason: "ok", evidence: []) }
@@ -123,6 +124,7 @@ actor FabFakeHost: FabHost {
 
     func judge(_ step: FabStep, criterion: String, quick: Bool, bay: BayRef) async -> FabVerdict {
         judged.append("judge \(step.id)" + (quick ? " quick" : ""))
+        criteria.append(criterion)
         return nextVerdict(step.id)
     }
 

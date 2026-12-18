@@ -77,6 +77,76 @@ private func ended(_ r: FabRunState) -> Bool {
         #expect(given == [nil, nil, "compile error", nil])
     }
 
+    private func verified(_ verify: FabVerify, env: Int = 2) -> FabDoc {
+        let t = FabStep(id: "t", kind: .task(agent: "claude", spec: "t.md", scope: [], check: nil, produces: nil, delegate: nil),
+                        onFail: FabFail(goto: "self", max: .count(2), then: .human, env: FabRetry(retry: env)), verify: verify)
+        return FabDoc(name: "F", steps: [t])
+    }
+
+    private func writeSpec(_ text: String, item: String) throws {
+        let dir = URL(fileURLWithPath: "/tmp/fab-fake-\(item)/docs")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: dir.appendingPathComponent("v.md"))
+    }
+
+    @Test func julgamentoDaTarefaUsaSpecDoVerify() async throws {
+        try writeSpec("CRITERIO-DO-VERIFY", item: "iv1")
+        defer { try? FileManager.default.removeItem(atPath: "/tmp/fab-fake-iv1") }
+        let doc = verified(FabVerify(judge: "claude", spec: "docs/v.md"))
+        let envFail = FabVerdict(pass: false, reason: "carga", evidence: [], cause: .env)
+        let r = await Rig(); defer { r.cleanup() }
+        await r.host.verdict("t", [envFail, FabVerdict(pass: false, reason: "bug", evidence: []), FabVerdict(pass: true, reason: "ok", evidence: [])])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "iv1"))
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .done)
+        #expect(await r.host.criteria.count == 3)
+        #expect(await r.host.criteria.allSatisfy { $0.contains("CRITERIO-DO-VERIFY") })
+        let c = try #require(s.items[0].cursor)
+        #expect(c.retries?["t"] == nil && c.failures == 1, "retries \(String(describing: c.retries)) failures \(c.failures)")
+        #expect(await r.host.tasks == ["iv1/t", "iv1/t", "iv1/t"])
+    }
+
+    @Test func checkFalhoPedeCausaAoJuiz() async throws {
+        try writeSpec("SPEC", item: "iv2")
+        defer { try? FileManager.default.removeItem(atPath: "/tmp/fab-fake-iv2") }
+        let doc = verified(FabVerify(check: "chk", judge: "claude", spec: "docs/v.md"))
+        let r = await Rig(); defer { r.cleanup() }
+        await r.host.checking("chk", [CheckOutcome(passed: false, output: "SAIDA-VERMELHA")])
+        await r.host.verdict("t", [FabVerdict(pass: false, reason: "flaky", evidence: [], cause: .env)])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "iv2"))
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .done)
+        let criteria = await r.host.criteria
+        #expect(criteria.count == 2 && criteria[0].contains("SAIDA-VERMELHA") && criteria[0].contains("SPEC"), "\(criteria)")
+        let c = try #require(s.items[0].cursor)
+        #expect(c.failures == 0 && c.retries?["t"] == 1)
+    }
+
+    @Test func checkEstouradoEEnvSemJuiz() async throws {
+        try writeSpec("SPEC", item: "iv3")
+        defer { try? FileManager.default.removeItem(atPath: "/tmp/fab-fake-iv3") }
+        let doc = verified(FabVerify(check: "chk", judge: nil, spec: "docs/v.md"))
+        let r = await Rig(); defer { r.cleanup() }
+        await r.host.checking("chk", [CheckOutcome(passed: false, output: "morto", timedOut: true)])
+        await r.runner.start("f", doc: doc, cwd: "/p")
+        await r.runner.add("f", FabItem(id: "iv3"))
+        let s = await r.settled("f", ended)
+        #expect(s.items[0].phase == .done)
+        #expect(await r.host.judged.isEmpty)
+        let c = try #require(s.items[0].cursor)
+        #expect(c.failures == 0 && c.retries?["t"] == 1)
+
+        let withJudge = verified(FabVerify(check: "chk", judge: "claude", spec: "docs/v.md"))
+        let r2 = await Rig(); defer { r2.cleanup() }
+        await r2.host.checking("chk", [CheckOutcome(passed: false, output: "morto", timedOut: true)])
+        await r2.runner.start("g", doc: withJudge, cwd: "/p")
+        await r2.runner.add("g", FabItem(id: "iv4"))
+        _ = await r2.settled("g", ended)
+        #expect(await r2.host.judged == ["judge t"], "the judge runs only for the passing check's verdict")
+    }
+
     @Test func itemsEmParaleloRespeitamWip() async throws {
         let r = await Rig(); defer { r.cleanup() }
         let doc = FabDoc(name: "F", lanes: [FabLane(id: "dev", wip: 2, steps: ["plan"])], steps: [work("plan")])

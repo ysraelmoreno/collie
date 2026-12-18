@@ -59,6 +59,23 @@ actor FabRunner {
         await schedule(flow)
     }
 
+    /// Puts a stuck (`blocked`) or `failed` item back in the queue. The cursor is reset by `drive` when the item runs
+    /// (`FabMachine.retry`: passed steps kept, budget and loops spent reset), so it also works while the flow is off or paused.
+    func retry(_ flow: String, _ id: String) async -> Bool {
+        guard let run = await state.get(flow), let item = run.items.first(where: { $0.id == id }),
+              item.phase == .blocked || item.phase == .failed else { return false }
+        let at = host.now()
+        dropAsks(flow, item: id)
+        await edit(flow, id) {
+            $0.phase = .waiting
+            $0.note = nil
+            $0.failure = nil
+            $0.events.append(FabEvent(at: at, text: "retry"))
+        }
+        if run.status == .running { await schedule(flow) }
+        return true
+    }
+
     func stop(_ flow: String) async {
         let live = tasks[flow] ?? [:]
         tasks[flow] = nil
@@ -241,8 +258,9 @@ actor FabRunner {
         var cursor: FabItemCursor
         var queue: [FabEffect]
         if let c = item.cursor {
-            cursor = c
-            queue = Self.resume(c, doc)
+            // a deferred or failed cursor on a waiting item only comes from `retry`
+            cursor = machine.retry(c)?.0 ?? c
+            queue = Self.resume(cursor, doc)
         } else {
             (cursor, queue) = machine.start(item: FabItemInput(id: id))
             words[flow + "\u{0}" + id] = FabLanes.words(queue, before: nil, after: cursor, doc)

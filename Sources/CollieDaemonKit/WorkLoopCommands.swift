@@ -1264,6 +1264,7 @@ struct RouterLoopHost: LoopHost {
         guard let s = await router.asks.screen(terminal, quiet: .seconds(10)) else { return nil }
         return UsageLimit.detect(s.lines, quiet: s.quiet)
     }
+    func backgroundShells(_ terminal: UUID) async -> Int? { await router.asks.backgroundShells(terminal) }
     func screen(_ terminal: UUID) async -> [String]? { await router.asks.screen(terminal, quiet: .seconds(10))?.lines }
     func secrets() async -> Set<String> { await router.auth.secrets() }
     func tokens(_ terminal: UUID) async -> TokenCount? { await router.attemptTokens(terminal) }

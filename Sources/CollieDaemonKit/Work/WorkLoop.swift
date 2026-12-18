@@ -15,6 +15,8 @@ protocol LoopHost: Sendable {
     /// M5.3: the terminal sits in the model's usage-limit dialog, printing nothing (`UsageLimit.detect` on its screen):
     /// the dialog's text, short. nil: not in it. Read only, never typed into.
     func usageLimit(_ terminal: UUID) async -> String?
+    /// Background shells Claude's footer shows for `terminal` (`· 1 shell`). nil: gone, or not a Claude terminal.
+    func backgroundShells(_ terminal: UUID) async -> Int?
     /// P2: the last lines of the terminal's screen (what `usageLimit` reads), raw. nil: none. Read only.
     func screen(_ terminal: UUID) async -> [String]?
     /// C1 (P2-d): the daemon's live tokens (`AuthRegistry.secrets`), hidden in what of a screen goes to a note.
@@ -128,6 +130,7 @@ extension LoopHost {
     func anyoneWorking() async -> String? { await othersWorking() }
     func resubmitted(_ terminal: UUID) async -> Bool { false }
     func usageLimit(_ terminal: UUID) async -> String? { nil }
+    func backgroundShells(_ terminal: UUID) async -> Int? { 0 }
     func screen(_ terminal: UUID) async -> [String]? { nil }
     func secrets() async -> Set<String> { [] }
     func tokens(_ terminal: UUID) async -> TokenCount? { nil }

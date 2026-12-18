@@ -7,7 +7,7 @@ extension CommandRouter {
     func fabCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)
         if let caller {
-            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.stop", "fab.pause", "fab.resume"].contains(r.command) {
+            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.draft", "fab.draft.cancel", "fab.stop", "fab.pause", "fab.resume"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
@@ -101,6 +101,8 @@ extension CommandRouter {
             let result = try await FabDiscover.run(provider: provider, server: server, discover: discover.map(FabDiscover.argv),
                                                    project: root, runDir: config.paths.runDir, env: await loopUserEnv())
             return try isoJSON(result)
+        case "fab.draft": return try await fabDraft(r)
+        case "fab.draft.cancel": await curator.cancelAsk(); return .object([:])
         case "fab.start":
             let id = try need(r, "id")
             let root = try await required()

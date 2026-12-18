@@ -583,6 +583,8 @@ public struct Work: Codable, Sendable, Equatable {
     /// Opened by a factory (fab) for one item's bay: never its terminal's "active work". nil: not (also every work
     /// written before this field).
     public var factory: Bool?
+    /// A factory item's whole step list with each step's state (the loop card shows it). nil: not a factory work.
+    public var fabSteps: [WorkStepLine]?
     /// The loop's context: the bay, else the paddock, else nil.
     public var contextId: UUID? { bayId ?? paddockId }
     public init(id: UUID = UUID(), title: String, terminalId: UUID, paddockId: UUID? = nil, branch: String? = nil, openedAt: Date = Date(),
@@ -593,7 +595,7 @@ public struct Work: Codable, Sendable, Equatable {
         self.openedAt = openedAt; self.closedAt = closedAt; self.closedBy = closedBy
         self.tasks = tasks; self.jobs = jobs; self.notes = notes; self.commits = commits
     }
-    private enum CodingKeys: String, CodingKey { case id, title, terminalId, paddockId, branch, openedAt, closedAt, closedBy, tasks, jobs, notes, commits, capturedAt, capturedCommit, askedAt, proposedAt, proposedCommit, lotId, loop, version, prd, plan, bayId, factory }
+    private enum CodingKeys: String, CodingKey { case id, title, terminalId, paddockId, branch, openedAt, closedAt, closedBy, tasks, jobs, notes, commits, capturedAt, capturedCommit, askedAt, proposedAt, proposedCommit, lotId, loop, version, prd, plan, bayId, factory, fabSteps }
     private enum Legacy: String, CodingKey { case floorId }   // before the herding vocabulary
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -617,7 +619,17 @@ public struct Work: Codable, Sendable, Equatable {
         plan = (try? c.decodeIfPresent(WorkPlan.self, forKey: .plan)) ?? nil
         bayId = BayLegacy.decode(UUID.self, c, .bayId, d)   // w3-1: unreadable = the paddock's; b1: or the old key
         factory = (try? c.decodeIfPresent(Bool.self, forKey: .factory)) ?? nil
+        fabSteps = (try? c.decodeIfPresent([WorkStepLine].self, forKey: .fabSteps)) ?? nil
     }
+}
+
+/// One line of a factory item's step list (`Work.fabSteps`).
+public struct WorkStepLine: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable { case waiting, running, passed, failed, skipped }
+    public var id: String
+    public var title: String
+    public var state: State
+    public init(id: String, title: String, state: State) { self.id = id; self.title = title; self.state = state }
 }
 
 /// F5: a PRD kept for a work: the markdown the owner's CLI read, immutable in the work's own folder

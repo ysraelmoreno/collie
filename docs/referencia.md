@@ -1552,6 +1552,21 @@ o item nem dispensa um `check`: "pronto" é decisão do motor.
   não passar**); **Limites e ligar** (resumo, terminais no pior caso, limites opcionais, **Abrir no editor visual** e
   **Ligar fábrica…**). À direita, **Seu fluxo** desenha a fábrica em tempo real. O assistente grava o mesmo arquivo do
   editor, mas só edita fluxos **em sequência**; com ramificações ele avisa e oferece o editor.
+- **Descrever em texto** (no assistente: o painel no topo da tela **Começar** e o botão **Descrever** nas outras): você
+  escreve o que a fábrica deve fazer e uma chamada do Curador (o mesmo modelo e a mesma chamada única, sem ferramentas, do
+  Ask Collie; comando `fab.draft`, só do app) devolve o YAML do fluxo. Ela recebe o seu pedido, o fluxo atual (o texto que o
+  editor gera, com as suas edições à mão), os times, as specs (`docs/**/*.md` com "spec" no caminho), as personas, os
+  provedores, os fluxos já salvos e os rótulos que a descoberta já trouxe; tudo isso é dado, nunca instrução. O YAML passa
+  pelo mesmo leitor e validador do editor (uma segunda tentativa com o erro de leitura se o primeiro falhar); só então
+  preenche o assistente, e cada mensagem seguinte revisa o fluxo atual. O pedido vai até 4000 caracteres. Se o pedido for
+  vago, o assistente só pergunta. Um rascunho que **tira** passos espera o seu **Aplicar** (ou **Manter o atual**); os
+  demais entram direto, com as etiquetas do que foi acrescentado, removido e mudado. **Ele nunca salva nem liga nada**:
+  salvar e **Ligar fábrica…** (o Allow) continuam seus.
+  - **Falta:** o que o rascunho cita e o projeto não tem é listado. Um time abre o editor de times; um rótulo é criado no
+    repositório da fonte com `gh label create` (só GitHub; `fab.labels.create`, ao seu clique); uma spec vira um
+    rascunho em markdown no caminho citado (`fab.draft.spec`), sem sobrescrever arquivo que já exista e só com caminho
+    relativo, `.md`, sem `..` nem `**`. **Faça commit da spec antes de ligar:** a baia só enxerga arquivos commitados. Uma
+    persona ausente só é avisada: crie o arquivo em `docs/fabrica/personas/`.
 - **Painel Execução:** os itens da fábrica ligada, cada um com a etapa, o passo e a fase atuais, o que já passou e o que
   está esperando você; mostra se a fábrica está ligada, pausada ou esperando o Allow, e tem **Pausar**, **Retomar** e
   **Desligar**.

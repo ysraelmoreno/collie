@@ -4,6 +4,5 @@ import Foundation
 public enum ContextSwitches {
     public static func state(project: ProjectWorkConfig?) -> Bool { project?.context?.state ?? false }
     public static func budget(project: ProjectWorkConfig?) -> Bool { project?.context?.budget ?? false }
-    /// M3 turns this into `project?.context?.packet ?? false` when it adds the field.
-    public static func packet(project: ProjectWorkConfig?) -> Bool { false }
+    public static func packet(project: ProjectWorkConfig?) -> Bool { project?.context?.packet ?? false }
 }

@@ -53,6 +53,7 @@ final class MemoryIndex {
             CREATE VIRTUAL TABLE IF NOT EXISTS chunk_terms_fts USING fts5(terms, tokenize='unicode61 remove_diacritics 2');
             CREATE TABLE IF NOT EXISTS chunk_vecs(id INTEGER PRIMARY KEY, lang TEXT NOT NULL, v BLOB NOT NULL);
             CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(heading, body, source, tokenize='unicode61 remove_diacritics 2');
+            CREATE TABLE IF NOT EXISTS chunk_stamps(source TEXT PRIMARY KEY, stamp TEXT NOT NULL);
             """)
         // v4 is the `readsMigrated` marker (mg3): the reads counted while injection called noteRead (before ma1) gave
         // old memories a frozen ×2; they start over once. lastReadAt and missingSince stay; the markdown files are not touched.
@@ -458,16 +459,34 @@ final class MemoryIndex {
         return n
     }
 
+    /// `UnifiedIndex`: the stamp (what the source looked like when indexed) of every source starting with `prefix`.
+    func chunkStamps(prefix: String) -> [String: String] {
+        var out: [String: String] = [:]
+        try? query("SELECT source, stamp FROM chunk_stamps WHERE substr(source, 1, ?) = ?", [prefix.count, prefix]) { out[text($0, 0)] = text($0, 1) }
+        return out
+    }
+
+    func setChunkStamp(source: String, _ stamp: String) {
+        try? query("INSERT OR REPLACE INTO chunk_stamps(source, stamp) VALUES(?, ?)", [source, stamp]) { _ in }
+    }
+
+    /// Every chunk and the stamp of `source` go.
+    func dropChunks(source: String) throws {
+        try replaceChunks(source: source, paddock: nil, [])
+        try query("DELETE FROM chunk_stamps WHERE source = ?", [source]) { _ in }
+    }
+
     /// Quoted words OR-joined; no column filter (the chunk tables have no `path`, unlike `ftsQuery`).
     static func ftsWords(_ text: String) -> String? {
         let t = ftsTerms(text)
         return t.isEmpty ? nil : t.map { "\"\($0)\"" }.joined(separator: " OR ")
     }
 
-    /// The documents a paddock sees (untagged ones and its own), sorted.
+    /// The documents a paddock sees (untagged ones and its own), sorted. Only the dev's documents: `UnifiedIndex`'s sources are not listed.
     func chunkSources(paddock: String?) -> [String] {
         var out: [String] = []
-        try? query("SELECT DISTINCT source FROM chunks WHERE paddock IS NULL OR paddock = ? ORDER BY source", [paddock]) { out.append(text($0, 0)) }
+        let f = UnifiedIndex.filter(kinds: [.doc], source: nil, column: "source")
+        try? query("SELECT DISTINCT source FROM chunks WHERE (paddock IS NULL OR paddock = ?)\(f.sql) ORDER BY source", [paddock] + f.args) { out.append(text($0, 0)) }
         return out
     }
 
@@ -476,7 +495,8 @@ final class MemoryIndex {
 
     func missingChunkVectors(limit: Int) -> [(id: Int, text: String)] {
         var out: [(id: Int, text: String)] = []
-        try? query("SELECT c.rowid, c.heading, c.body FROM chunks c LEFT JOIN chunk_vecs v ON v.id = c.rowid WHERE v.id IS NULL LIMIT ?", [limit]) { row in
+        let f = UnifiedIndex.filter(kinds: [.doc], source: nil, column: "c.source")   // the lexical-only sources need no vector
+        try? query("SELECT c.rowid, c.heading, c.body FROM chunks c LEFT JOIN chunk_vecs v ON v.id = c.rowid WHERE v.id IS NULL\(f.sql) LIMIT ?", f.args + [limit]) { row in
             out.append((Int(sqlite3_column_int64(row, 0)), Self.chunkVectorText(text(row, 1), text(row, 2))))
         }
         return out
@@ -500,19 +520,21 @@ final class MemoryIndex {
     /// also brings chunks no word matched (cosine ≥ `vectorMin`), any other language only re-ranks the word hits.
     /// `matched`: how many of the query's words the chunk contains (callers gate on it).
     /// ponytail: brute-force cosine over the store's chunk vectors, like `candidates`.
-    func searchChunks(_ query: String, vector: (lang: String, vector: [Float])? = nil, paddock: String?, limit: Int) -> [ChunkHit] {
-        let match = Self.ftsWords(query)
+    /// `kinds`: which sources (default: the dev's documents only, as before `UnifiedIndex`; nil: all); `only`: one source.
+    func searchChunks(_ query: String, vector: (lang: String, vector: [Float])? = nil, paddock: String?, limit: Int,
+                      kinds: Set<UnifiedIndex.Kind>? = [.doc], source only: String? = nil) -> [ChunkHit] {
+        let match = Self.ftsWords(query), f = UnifiedIndex.filter(kinds: kinds, source: only, column: "c.source")
         guard limit > 0, match != nil || vector != nil else { return [] }
         var cand: [Int: (b: Double, cos: Double?)] = [:]
         if let match {
             try? self.query("""
                 SELECT c.rowid, -bm25(chunks_fts) FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid
-                WHERE chunks_fts MATCH ? AND (c.paddock IS NULL OR c.paddock = ?) ORDER BY 2 DESC LIMIT 50
-                """, [match, paddock]) { cand[Int(sqlite3_column_int64($0, 0))] = (sqlite3_column_double($0, 1), nil) }
+                WHERE chunks_fts MATCH ? AND (c.paddock IS NULL OR c.paddock = ?)\(f.sql) ORDER BY 2 DESC LIMIT 50
+                """, [match, paddock] + f.args) { cand[Int(sqlite3_column_int64($0, 0))] = (sqlite3_column_double($0, 1), nil) }
             try? self.query("""
                 SELECT c.rowid, -bm25(chunk_terms_fts) FROM chunk_terms_fts JOIN chunks c ON c.rowid = chunk_terms_fts.rowid
-                WHERE chunk_terms_fts MATCH ? AND (c.paddock IS NULL OR c.paddock = ?) ORDER BY 2 DESC LIMIT 50
-                """, [match, paddock]) { row in
+                WHERE chunk_terms_fts MATCH ? AND (c.paddock IS NULL OR c.paddock = ?)\(f.sql) ORDER BY 2 DESC LIMIT 50
+                """, [match, paddock] + f.args) { row in
                 let id = Int(sqlite3_column_int64(row, 0))
                 cand[id] = ((cand[id]?.b ?? 0) + sqlite3_column_double(row, 1), nil)   // a hit in both counts more
             }
@@ -523,8 +545,8 @@ final class MemoryIndex {
             var x = [Double](repeating: 0, count: q.count)
             try? self.query("""
                 SELECT v.id, v.v FROM chunk_vecs v JOIN chunks c ON c.rowid = v.id
-                WHERE v.lang = ? AND (c.paddock IS NULL OR c.paddock = ?)
-                """, [vector.lang, paddock]) { row in
+                WHERE v.lang = ? AND (c.paddock IS NULL OR c.paddock = ?)\(f.sql)
+                """, [vector.lang, paddock] + f.args) { row in
                 let id = Int(sqlite3_column_int64(row, 0))
                 guard qn > 0, vectorOnly || cand[id] != nil, let p = sqlite3_column_blob(row, 1) else { return }
                 let n = Int(sqlite3_column_bytes(row, 1)) / MemoryLayout<Float>.size

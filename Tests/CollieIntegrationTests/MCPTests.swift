@@ -144,6 +144,7 @@ private func lines(_ s: String) -> [[String: Any]] {
         "work_handoff",
         "state_set",
         "state_show",
+        "report",
         "lot_leave",
         "lot_list",
         "lot_get",

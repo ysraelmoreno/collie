@@ -7,11 +7,13 @@ public struct ContextConfig: Sendable, Equatable {
     public var state: Bool = false
     /// M1: per-channel injection budgets and output wrapping (`ContextBudget`).
     public var budget: Bool = false
+    /// M3: the loop's prompt is the task packet; `report` is open to loop workers.
+    public var packet: Bool = false
 
-    /// Keys the parser accepts (booleans). `packet` is reserved: accepted and ignored until M3 adds the field.
+    /// Keys the parser accepts (booleans).
     public static let keys: Set<String> = ["state", "budget", "packet"]
 
-    public init(state: Bool = false, budget: Bool = false) { self.state = state; self.budget = budget }
+    public init(state: Bool = false, budget: Bool = false, packet: Bool = false) { self.state = state; self.budget = budget; self.packet = packet }
 
     /// Strict: a non-object, a non-boolean value or an unknown key is an error.
     static func parse(_ v: Any) throws(ProjectWorkConfig.ConfigError) -> ContextConfig {
@@ -23,6 +25,7 @@ public struct ContextConfig: Sendable, Equatable {
             else { throw .wrongType(key: "context.\(k)", expected: tr("true ou false", "true or false")) }
             if k == "state" { c.state = n.boolValue }
             if k == "budget" { c.budget = n.boolValue }
+            if k == "packet" { c.packet = n.boolValue }
         }
         return c
     }

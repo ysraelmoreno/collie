@@ -37,7 +37,9 @@ public struct MemoryRef: Codable, Equatable, Sendable {
 /// C7: one line of `<root>/attempts/<work id>.jsonl`.
 public struct AttemptRecord: Codable, Equatable, Sendable {
     public static let failureMax = 200
-    public var work: UUID; public var task: UUID; public var attempt: Int; public var agent: String
+    public var work: UUID
+    public var task: String              // `WorkTask.id`, a String (contract, item 17)
+    public var attempt: Int; public var agent: String
     public var outcome: String           // done | failed | deferred | rotated
     public var failure: String?          // ≤ 200 B, clean
     public var stateRef: String?         // path of the AgentState written at the end
@@ -48,7 +50,7 @@ public struct AttemptRecord: Codable, Equatable, Sendable {
     public var store: String?            // repo / store
     public var model: String?            // e.g. "composer-2.5": per-model measurement (contract rev. 2)
     public var startedAt: Date; public var endedAt: Date
-    public init(work: UUID, task: UUID, attempt: Int, agent: String, outcome: String, failure: String? = nil, stateRef: String? = nil,
+    public init(work: UUID, task: String, attempt: Int, agent: String, outcome: String, failure: String? = nil, stateRef: String? = nil,
                 tokensIn: Int? = nil, packet: String? = nil, packetTokens: Int? = nil, injected: [String]? = nil, store: String? = nil,
                 model: String? = nil, startedAt: Date, endedAt: Date) {
         self.work = work; self.task = task; self.attempt = attempt; self.agent = agent; self.outcome = outcome
@@ -59,6 +61,7 @@ public struct AttemptRecord: Codable, Equatable, Sendable {
     public func clamped(clean: @escaping ContextBudget.Cleaner) -> AttemptRecord {
         var r = self
         r.failure = failure.map { ContextBudget.field($0, Self.failureMax, clean) }
+        if Outcome(rawValue: outcome) == nil { r.outcome = Outcome.failed.rawValue }   // task 5: only C7's four outcomes
         return r
     }
 }

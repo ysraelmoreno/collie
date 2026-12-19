@@ -120,6 +120,17 @@ protocol LoopHost: Sendable {
     /// Context layer, module 2: where the work's `AgentState` lives when the project's `context.state` is on; nil: off
     /// (the default, `StateRecorder.swift`), the loop writes and injects no state.
     func stateStore() async -> StateStore?
+    /// Context layer, module 3 (C7): where every attempt's `AttemptRecord` goes, with or without `context.packet`; nil
+    /// (the tests' fakes): nothing is written (`AttemptLog.swift`).
+    func attemptLog() async -> AttemptLog?
+    /// Module 3 (C7 `store`): the `RepoMemory.key` of the loop's repository; nil: unknown.
+    func memoryStoreKey() async -> String?
+    /// Module 3 (C6): the project's `context.packet`, read once per attempt; false (the default): today's prompt, byte for byte.
+    func packetEnabled() async -> Bool
+    /// Module 3: the memories the task's packet names (`PacketMemories`); none: the section is left out.
+    func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef]
+    /// Module 3: the worker's own report of an attempt (`collie report`, task 2); nil: none (D4: an invitation).
+    func priorReport(work: UUID, task: String, attempt: Int) async -> WorkerReport?
 }
 
 extension LoopHost {
@@ -557,6 +568,10 @@ actor WorkLoop {
         var patched: Bool?
         /// M5.4: the agent's counts, read at the dismiss: the `agentDismissed` event carries them.
         var tokens: TokenCount?
+        /// Module 3 (C7): the same counts, kept for the attempt's record after the event took `tokens`.
+        var spent: TokenCount?
+        /// Module 3 (C7): the packet the attempt's prompt was (`TaskPacket.marker`), its tokens and the memories it gave; nil: today's prompt.
+        var packet: (mark: String, tokens: Int, injected: [String])?
         /// F2 V2 (f2fix9): the agent started open (`startedOpen`), read at the dismiss: what the review's `plantedConfig` goes by.
         var agentOpen = false
         /// The journal's events not yet written, oldest first, and the phase to show (`.some(nil)`: none): `record`.
@@ -634,7 +649,7 @@ actor WorkLoop {
                 var detail = detail
                 if kind == .agentSummoned, let m = r.loop.escalation(attempt: n) { detail = (detail ?? "") + " [\(m.preset):\(m.model)]" }   // C3
                 var e = entry(kind, task: task.id, attempt: n, detail: kind == .discarded && r.patched == false ? Self.noPatch : detail)
-                if kind == .agentDismissed { e.tokens = r.tokens; r.tokens = nil }
+                if kind == .agentDismissed { e.tokens = r.tokens; r.spent = r.tokens; r.tokens = nil }
                 r.pending.append(e)
             }
             if kind == .verdict { r.at = host.now() }   // the verdict's time: before any wait for another terminal
@@ -664,7 +679,7 @@ actor WorkLoop {
             var map: String?
             for m in Self.featureMaps where map == nil { if await host.exists(m, in: dir) { map = m } }
             let state = await recordState(id, task: task.id)   // module 2: nil while `context.state` is off
-            let prompt = Self.prompt(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: dir, notes: notes, gate: r.loop.gate, map: map, state: state)
+            let prompt = await attemptPrompt(&r, spec: spec, notes: notes, map: map, state: state)
             let turn = Swift.min(r.loop.timeout, await left(id, r.loop, since: r.started))   // the budget bounds the turn too
             // C1 (P2-b): from now, not from the attempt's start: a retried attempt's turn is what the budget has left
             r.deadline = host.now() + Double(turn); r.turnAt = host.now()
@@ -982,6 +997,7 @@ actor WorkLoop {
             }
             let found = evidence
             if let agent = r.agent { await host.memoryVerdict(agent, firstTryPassed: n == 1) }   // ma2 4e: the check passed
+            await logAttempt(r, .done, failure: nil)   // module 3: a lane's too, its check passed (integration is the lane's)
             // M3.5: in a lane the task is `done` only once integrated: what passed waits for `WorkLoopLanes`
             if lane != nil {
                 passed = Passed(task: task, name: name, n: n, tries: r.loop.tries, at: at, evidence: found, before: before, judged: judged, head: head, dir: dir)
@@ -1018,6 +1034,7 @@ actor WorkLoop {
                 Self.forget(&x, task.id)
             }
             await recordState(id, task: task.id, failure: StateRecorder.failure(task, attempt: n, tries: r.loop.tries, reason: LotBoards.scrub(reason)))
+            await logAttempt(r, last ? .deferred : .failed, failure: LotBoards.scrub(reason))
             if last { await reportEnd(id, task.id) }
         }
         return nil
@@ -1032,6 +1049,40 @@ actor WorkLoop {
         let now = host.now(), derived = StateRecorder.state(from: w, taskId: task, memories: [], now: now)
         if !states.update(work: id, now: now, { $0 = StateRecorder.merge($0, derived, failure: failure) }) { memoryLog("state: not written") }
         return states.load(work: id)
+    }
+
+    /// Context layer, module 3, task 11: the attempt's prompt. `context.packet` off (the default): `prompt`, exactly as
+    /// before. On: the task packet (`PacketBuilder`), its mark kept for the attempt's record and one note with its size;
+    /// a packet over its budget (the goal and the check alone pass it) falls back to `prompt`, with a note saying so.
+    private func attemptPrompt(_ r: inout Run, spec: String?, notes: [WorkNote], map: String?, state: AgentState?) async -> String {
+        let task = r.task, n = r.n, today = Self.prompt(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: r.dir, notes: notes,
+                                                         gate: r.loop.gate, map: map, state: state)
+        guard await host.packetEnabled() else { return today }
+        let id = r.work.id, prior = await host.attemptLog()?.last(work: id, task: task.id)
+        let report = if let prior { await host.priorReport(work: id, task: task.id, attempt: prior.attempt) } else { WorkerReport?.none }
+        let c = PacketBuilder.build(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: r.dir, notes: notes, gate: r.loop.gate, map: map,
+                                    state: state, memories: await host.packetMemories(task, header: PacketBuilder.header(spec)), prior: prior, report: report)
+        let fits = c.tokens <= ContextBudget.limit(.packet), at = host.now()
+        let text = fits ? "[loop] " + PacketBuilder.line(c)
+            : "[loop] " + tr("context: packet recuado (\(c.tokens) tok acima de \(ContextBudget.limit(.packet)))", "context: packet fell back (\(c.tokens) tok over \(ContextBudget.limit(.packet)))")
+        await record(id, &r) { $0.notes.append(WorkNote(at: at, text: text)) }
+        guard fits else { return today }
+        r.packet = (TaskPacket.marker(c.text), c.tokens, c.injected)
+        return c.text
+    }
+
+    /// Context layer, module 3, task 6 (C7): the attempt's record, appended at its end whatever `context.packet` says (module
+    /// 4 reads it). A host with no log (the tests' fakes) or a failed write: nothing more than a log line, never the loop held.
+    private func logAttempt(_ r: Run, _ outcome: AttemptRecord.Outcome, failure: String?) async {
+        guard let log = await host.attemptLog() else { return }
+        let e = r.loop.escalation(attempt: r.n), t = r.spent, now = host.now()
+        let record = AttemptRecord(
+            work: r.work.id, task: r.task.id, attempt: r.n, agent: e?.preset ?? r.loop.preset ?? "default", outcome: outcome.rawValue,
+            failure: failure, stateRef: await host.stateStore()?.file(work: r.work.id).path,
+            tokensIn: t.map { $0.input + $0.cacheWrite + $0.cacheRead }, packet: r.packet?.mark, packetTokens: r.packet?.tokens,
+            injected: r.packet?.injected, store: await host.memoryStoreKey(), model: e?.model ?? r.loop.model ?? t?.model,
+            startedAt: r.started, endedAt: now)
+        if !log.append(record, now: now) { memoryLog("attempts: not written") }
     }
 
     /// What an approved task is left as (the loop's own write, and a lane's once it is integrated).
@@ -1509,6 +1560,11 @@ actor WorkLoop {
         return r.isEmpty ? nil : r.joined(separator: "; ")
     }
 
+    /// The commit rule, a fixed line of every attempt's prompt (and of the packet's rules).
+    static var commitRule: String {
+        tr("Faça commit assim que código e testes estiverem escritos, ANTES de rodar build ou teste: sem commit novo a tarefa não conta. Se depois corrigir algo, faça outro commit. Não deixe arquivo modificado sem commit.",
+           "Commit as soon as code and tests are written, BEFORE running a build or a test: without a new commit the task does not count. If you fix something afterwards, make another commit. Do not leave a modified file uncommitted.")
+    }
     /// M10.2: the turn's rules, fixed lines of every attempt's prompt.
     static var turnRule: String { tr("Rode build e testes em primeiro plano; não encerre o turno com comando em segundo plano nem monitor pendente.", "Run builds and tests in the foreground; do not end the turn with a command in the background or a pending monitor.") }
     static var buildRule: String { tr("`swift build` não compila os testes: use `swift build --build-tests` ou `swift test --filter`.", "`swift build` does not compile the tests: use `swift build --build-tests` or `swift test --filter`.") }
@@ -1522,9 +1578,7 @@ actor WorkLoop {
             tr("Tarefa \"\(task.title)\", tentativa \(attempt) de \(tries), num laço autônomo: ninguém vai responder perguntas, então decida e registre a decisão no commit.",
                "Task \"\(task.title)\", attempt \(attempt) of \(tries), in an autonomous loop: nobody will answer questions, so decide and record the decision in the commit."),
             tr("Trabalhe só em \(dir.path). Faça só esta tarefa. Não faça push nem land.", "Work only in \(dir.path). Do only this task. Do not push or land."),
-            tr("Faça commit assim que código e testes estiverem escritos, ANTES de rodar build ou teste: sem commit novo a tarefa não conta. Se depois corrigir algo, faça outro commit. Não deixe arquivo modificado sem commit.",
-               "Commit as soon as code and tests are written, BEFORE running a build or a test: without a new commit the task does not count. If you fix something afterwards, make another commit. Do not leave a modified file uncommitted."),
-            turnRule, buildRule,
+            commitRule, turnRule, buildRule,
             tr("Depois do seu turno, o laço roda este comando em \(dir.path) e só ele decide se a tarefa passou:",
                "After your turn, the loop runs this command in \(dir.path) and only it decides whether the task passed:"),
             task.check ?? "",

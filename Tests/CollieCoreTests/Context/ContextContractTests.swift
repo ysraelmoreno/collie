@@ -164,11 +164,11 @@ private let ident: ContextBudget.Cleaner = { s, _ in s }
         #expect(c.line?.utf8.count == 160 && c.title.utf8.count == 160)
     }
     @Test func attemptRecordCodableAndCaps() throws {
-        let a = AttemptRecord(work: UUID(), task: UUID(), attempt: 2, agent: "claude", outcome: "rotated", failure: "f", stateRef: "/p",
+        let a = AttemptRecord(work: UUID(), task: "t1", attempt: 2, agent: "claude", outcome: "rotated", failure: "f", stateRef: "/p",
                               tokensIn: 10, packet: "pk", packetTokens: 3, injected: ["abcd1234"], store: "repo",
                               startedAt: t0, endedAt: Date(timeIntervalSince1970: 1_800_000_005))
         #expect(try roundTrip(a) == a)
-        let minimal = AttemptRecord(work: UUID(), task: UUID(), attempt: 1, agent: "x", outcome: "done", startedAt: t0, endedAt: t0)
+        let minimal = AttemptRecord(work: UUID(), task: "t1", attempt: 1, agent: "x", outcome: "done", startedAt: t0, endedAt: t0)
         let back = try roundTrip(minimal)
         #expect(back == minimal && back.packet == nil && back.injected == nil && back.store == nil && back.tokensIn == nil)
         var f = minimal; f.failure = big(300)

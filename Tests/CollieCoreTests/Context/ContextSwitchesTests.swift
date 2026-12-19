@@ -40,7 +40,7 @@ private func error(_ s: String) -> ProjectWorkConfig.ConfigError? { if case .fai
         let c = try #require(config(#"{"context":{"budget":true,"packet":true}}"#))
         #expect(!ContextSwitches.state(project: c))
         #expect(ContextSwitches.budget(project: c))    // M1 owns the field now
-        #expect(!ContextSwitches.packet(project: c))   // reserved until M3 adds the field
+        #expect(ContextSwitches.packet(project: c))   // M3 added the field
         if case .success(let ok) = parse(#"{"context":{"budget":false,"packet":false,"state":true}}"#) { #expect(ok.warnings.isEmpty) }
     }
 

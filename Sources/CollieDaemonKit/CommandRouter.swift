@@ -547,6 +547,9 @@ actor CommandRouter {
             if req.command.hasPrefix("state.") {   // the caller's active work's AgentState (M2), behind context.state
                 return Response(id: req.id, ok: true, result: try await stateCommand(req, peer: peer))
             }
+            if req.command == "report" {   // a loop worker's report of its own attempt (M3), behind context.packet
+                return Response(id: req.id, ok: true, result: try await reportCommand(req, peer: peer))
+            }
             if req.command.hasPrefix("memory.") {   // admin or terminal; admin-only ones checked in memoryCommand
                 let out = try await memoryCommand(req, peer: peer)
                 if !Self.memoryReads.contains(req.command) { await refreshSkills() }   // a procedure may have changed

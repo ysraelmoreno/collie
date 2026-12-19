@@ -134,6 +134,38 @@ extension CommandRouter {
 
         case "memory.doc-search":
             let query = try need(r, "query"), limit = Int(try num(r, "limit", max: 20) ?? 5)
+            if let raw = str(r, "kind") {   // the unified index (context.packet); without --kind nothing below changes
+                let kinds = try Set(raw.split(separator: ",").map { k throws(ProtocolError) -> UnifiedIndex.Kind in
+                    guard let v = UnifiedIndex.Kind(rawValue: k.trimmingCharacters(in: .whitespaces)) else { throw invalid("kind must be doc|spec|attempt|memory") }
+                    return v
+                })
+                let extras = kinds.subtracting([.doc])
+                if !extras.isEmpty {
+                    let root = caller.map { URL(fileURLWithPath: $0.projectRoot ?? $0.cwd) } ?? project.root
+                    guard let root, case .loaded(let data) = WorkConfigFile.read(root: root), case .success(let ok) = ProjectWorkConfig.parse(data),
+                          ContextSwitches.packet(project: ok.config) else { return .array([]) }   // off: nothing is indexed, nothing found
+                    let attempts = extras.contains(.attempt) ? UnifiedIndex.attempts(root: config.paths.root) : []
+                    for s in stores {
+                        let specs = s.root.map { UnifiedIndex.specFiles(root: $0) } ?? []
+                        _ = try? await s.run { m in
+                            guard let ix = m.index() else { return }
+                            try UnifiedIndex.sync(ix, kinds: extras, specs: specs, attempts: attempts, memories: m.store.all().records,
+                                                  storeKey: s.key, lot: s.lotId)
+                        }
+                    }
+                }
+                let source = str(r, "source"), full = flag(r, "full")
+                var hits: [UnifiedIndex.Hit] = []
+                for s in stores {
+                    hits += (try? await s.run { m in
+                        m.index().map { UnifiedIndex.search($0, query: query, kinds: kinds, source: source, paddock: paddockName, limit: limit, full: full) } ?? []
+                    }) ?? []
+                }
+                return .array(hits.sorted { $0.score > $1.score }.prefix(limit).map {
+                    .object(["source": .string($0.source), "kind": .string($0.kind.rawValue), "heading": .string($0.heading), "text": .string($0.text),
+                             "ref": .string($0.ref), "score": .number($0.score)])
+                })
+            }
             let vector = await memory.embed(query)
             var found: [MemoryIndex.ChunkHit] = []
             for s in stores {

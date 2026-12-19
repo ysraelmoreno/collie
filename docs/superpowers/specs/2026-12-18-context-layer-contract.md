@@ -163,6 +163,7 @@ public struct AttemptRecord: Codable, Sendable {
 14. **C2 e `--json`.** O CLI manda `json: true` nos params do comando; o daemon, vendo isso, não embrulha. O MCP repassa `truncated` e `ref` como campos explícitos. É protocolo novo, de dono M1.
 15. **Posse, acréscimos.** `ContextConfig.swift`: M2 (cria) → M1 → M3, uma linha cada, em ondas distintas. M3 na onda 2 também em `MemoryCommands.swift`, `Memory/MemoryIndex.swift`, `CollieProtocol/Commands.swift` e `ShepherdCommands.swift`.
 16. **Corpo × revisões.** Onde o corpo e as Revisões 1 e 2 divergem, valem as revisões.
+17. **C7 `task: String`** (M3, tarefa 5): `WorkTask.id` é `String` (o id do agente, ex. `"a"`), não `UUID`; `AttemptRecord.task` segue o tipo real. `AttemptRecord.Outcome` fecha os quatro desfechos (outro vira `failed` no `clamped`); `AttemptRecord.line()`/`lines(_:)` são o formato JSONL único; `TaskPacket.marker(_:)` (8 hex, FNV-1a) é o valor de `packet`.
 
 ### Decisões (2026-12-18, o dono mandou seguir as recomendações)
 

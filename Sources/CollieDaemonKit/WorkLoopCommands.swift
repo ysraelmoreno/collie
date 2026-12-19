@@ -153,6 +153,7 @@ extension CommandRouter {
                                  spent: 0, tasks: open.map(\.id), gate: gate, startedAt: Date(), parallel: parallel, notify: notify, precheck: precheck,
                                  review: review.on ? true : nil, personas: review.personas, reviewerModel: review.reviewerModel,
                                  escalate: escalate)
+        Self.loopContext(&loop, fileConfig)
         var warning = file.warning
         // B1: the profile asks for a review the flag turned off: the card and the trusted notice say so
         let profileReviewOff = factory != nil && file.reviewPresent && noReview
@@ -287,6 +288,13 @@ extension CommandRouter {
             case .failure(let e): return (nil, ignored(e.message), nil, false)
             }
         }
+    }
+
+    /// Fix plan L1: the `context` switches of the config `work run` already read at the base, carried on the loop: the
+    /// loop never reads the file again (no git in a tree an agent wrote). Off stays absent, so an off loop is as before.
+    static func loopContext(_ loop: inout WorkLoopState, _ config: ProjectWorkConfig?) {
+        loop.contextState = ContextSwitches.state(project: config) ? true : nil
+        loop.contextPacket = ContextSwitches.packet(project: config) ? true : nil
     }
 
     private static func runReply(_ o: [String: JSONValue], _ warning: String?) -> JSONValue {

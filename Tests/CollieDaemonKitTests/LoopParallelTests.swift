@@ -74,6 +74,10 @@ private actor ParCore {
 /// A host without PTYs that has lanes: scripted agents, real git and a real check, in the paddock's worktree or in one lane.
 private struct ParHost: LoopHost {
     let core: ParCore, clock: Clock, dir: URL
+    /// Fix plan L2: where the attempt log and the state go (the context layer on); nil: neither, as before.
+    var logRoot: URL? = nil
+    func attemptLog() async -> AttemptLog? { logRoot.map { AttemptLog(root: $0) } }
+    func stateStore() async -> StateStore? { logRoot.map { StateStore(root: $0) } }
     func summon(name: String, for work: Work, loop: WorkLoopState) async throws(ProtocolError) -> UUID { await core.summon(name, dir) }
     func ask(_ terminal: UUID, prompt: String, timeout: Duration) async throws(ProtocolError) -> AskResult.Source { await core.ask(terminal, prompt, timeout) }
     func working(_ terminal: UUID) async -> Bool { false }
@@ -91,7 +95,7 @@ private struct ParHost: LoopHost {
     func now() -> Date { clock.now }
     func laneHost(_ lane: Lane) async throws(ProtocolError) -> any LoopHost {
         await core.laneMade(lane)
-        return ParHost(core: core, clock: clock, dir: lane.path)
+        return ParHost(core: core, clock: clock, dir: lane.path, logRoot: logRoot)
     }
     func laneGone(_ lane: Lane) async { await core.laneGone(lane) }
 }
@@ -99,7 +103,7 @@ private struct ParHost: LoopHost {
 /// A repo (the paddock's worktree), a store with a work whose loop asks for `parallel`, the host with lanes and the loop.
 private struct ParRig {
     let repo: URL, storeDir: URL, store: WorkStore, core = ParCore(), clock = Clock(), loop: WorkLoop, work: UUID, base: String
-    init(_ tasks: [WorkTask], parallel: Int = 2, tries: Int = 3, max: Int? = nil, budget: Int? = nil, gate: String? = nil) async throws {
+    init(_ tasks: [WorkTask], parallel: Int = 2, tries: Int = 3, max: Int? = nil, budget: Int? = nil, gate: String? = nil, logRoot: URL? = nil) async throws {
         repo = try await makeRepo()
         base = try await git(repo, "rev-parse", "HEAD")
         storeDir = URL(fileURLWithPath: "/tmp/collie-par-\(UUID().uuidString.prefix(8))")
@@ -110,7 +114,7 @@ private struct ParRig {
             $0.loop = WorkLoopState(tries: tries, timeout: 60, max: max, budget: budget, tasks: tasks.map(\.id), gate: gate, parallel: parallel)
         }
         work = w.id
-        loop = WorkLoop(store: store, host: ParHost(core: core, clock: clock, dir: repo), poll: .milliseconds(10),
+        loop = WorkLoop(store: store, host: ParHost(core: core, clock: clock, dir: repo, logRoot: logRoot), poll: .milliseconds(10),
                         checkTimeout: .seconds(30), othersWait: .milliseconds(50))
     }
     func run() async -> WorkLoopState.State { await loop.run(work: work, dir: repo) }
@@ -418,6 +422,30 @@ private func shape(_ w: Work, _ rig: LoopRig) async -> [String] {
         #expect(FileManager.default.fileExists(atPath: patch.path), "what the undone attempt committed is kept as a patch")
         let status = try await git(r.repo, "status", "--porcelain", "--untracked-files=no"), left = try await r.lanesLeft()
         #expect(status.isEmpty && left.isEmpty)
+    }
+
+    /// Fix plan L2: a lane's attempt is logged once integration said what it was: the merge that conflicted is a
+    /// failure in the log and in the state, never a `done`; every task integrated is in the state's done.
+    @Test func aLaneLogsItsAttemptAfterTheIntegration() async throws {
+        let root = URL(fileURLWithPath: "/tmp/collie-par-log-\(UUID().uuidString.prefix(8))"); defer { try? FileManager.default.removeItem(at: root) }
+        let r = try await ParRig([ptask("a", "grep -q A f.txt || test -f a2.txt", scope: ["a.txt"]),
+                                  ptask("b", "grep -q B f.txt || test -f b2.txt", scope: ["b.txt"])], logRoot: root); defer { r.cleanup() }
+        let both = Arrivals()
+        for (id, letter) in [("a", "A"), ("b", "B")] {
+            await r.core.set("w-task-\(id)-t1") { d in await both.hit(); await both.wait(for: 2); try await commit("f.txt", "\(letter)\n", in: d) }
+            await r.core.set("w-task-\(id)-t2") { d in try await commit("\(id)2.txt", "again\n", in: d) }
+        }
+        #expect(await r.run() == .finished)
+        let w = try await r.get()
+        let loser = try #require(w.tasks.first { $0.tries == 2 }), winner = try #require(w.tasks.first { $0.tries == 1 })
+        let log = AttemptLog(root: root)
+        #expect(log.all(work: r.work).filter { $0.task == loser.id }.map(\.outcome) == ["failed", "done"])
+        #expect(log.all(work: r.work).filter { $0.task == winner.id }.map(\.outcome) == ["done"])
+        #expect(log.all(work: r.work).first { $0.task == loser.id }?.failure?.contains("merge conflict") == true)
+        let s = try #require(StateStore(root: root).load(work: r.work))
+        #expect(s.failed.count == 1 && s.failed[0].why.contains("merge conflict"))
+        #expect(s.done.count == 2, "\(s.done)")
+        #expect(s.next.isEmpty, "nothing left open")
     }
 
     @Test func theNewFieldsAreOptionalAndTolerant() throws {

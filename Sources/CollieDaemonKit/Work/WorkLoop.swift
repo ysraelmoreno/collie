@@ -127,7 +127,7 @@ protocol LoopHost: Sendable {
     func attemptLog() async -> AttemptLog?
     /// Module 3 (C7 `store`): the `RepoMemory.key` of the loop's repository; nil: unknown.
     func memoryStoreKey() async -> String?
-    /// Module 3 (C6): the project's `context.packet`, read once per attempt; false (the default): today's prompt, byte for byte.
+    /// Module 3 (C6): the project's `context.packet` as `work run` read it (fix plan L1); false (the default): today's prompt, byte for byte.
     func packetEnabled() async -> Bool
     /// Module 3: the memories the task's packet names (`PacketMemories`); none: the section is left out.
     func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef]
@@ -655,7 +655,11 @@ actor WorkLoop {
                 var detail = detail
                 if kind == .agentSummoned, let m = r.loop.escalation(attempt: n) { detail = (detail ?? "") + " [\(m.preset):\(m.model)]" }   // C3
                 var e = entry(kind, task: task.id, attempt: n, detail: kind == .discarded && r.patched == false ? Self.noPatch : detail)
-                if kind == .agentDismissed { e.tokens = r.tokens; r.spent = r.tokens; r.tokens = nil }
+                if kind == .agentDismissed {
+                    e.tokens = r.tokens
+                    if let t = r.tokens { r.spent = (r.spent ?? TokenCount()) + t }   // L6: a prompt retry's agents add up
+                    r.tokens = nil
+                }
                 r.pending.append(e)
             }
             if kind == .verdict { r.at = host.now() }   // the verdict's time: before any wait for another terminal
@@ -684,7 +688,8 @@ actor WorkLoop {
             let notes = r.work.notes.filter { $0.text.hasPrefix("[loop \(task.id)] ") }   // its own failures, by id
             var map: String?
             for m in Self.featureMaps where map == nil { if await host.exists(m, in: dir) { map = m } }
-            let state = await recordState(id, task: task.id)   // module 2: nil while `context.state` is off
+            // module 2: nil while `context.state` is off; S5: only this task's failures, no other task to start
+            let state = await recordState(id, task: task.id)?.forTask(task.title)
             let prompt = await attemptPrompt(&r, spec: spec, notes: notes, map: map, state: state)
             let turn = Swift.min(r.loop.timeout, await left(id, r.loop, since: r.started))   // the budget bounds the turn too
             // C1 (P2-b): from now, not from the attempt's start: a retried attempt's turn is what the budget has left
@@ -1003,13 +1008,15 @@ actor WorkLoop {
             }
             let found = evidence
             if let agent = r.agent { await host.memoryVerdict(agent, firstTryPassed: n == 1) }   // ma2 4e: the check passed
-            await logAttempt(r, .done, failure: nil)   // module 3: a lane's too, its check passed (integration is the lane's)
-            // M3.5: in a lane the task is `done` only once integrated: what passed waits for `WorkLoopLanes`
+            // M3.5: in a lane the task is `done` only once integrated: what passed waits for `WorkLoopLanes`, and so does
+            // its attempt's record (L2: `finish`, `refuse` or nothing for `release`)
             if lane != nil {
-                passed = Passed(task: task, name: name, n: n, tries: r.loop.tries, at: at, evidence: found, before: before, judged: judged, head: head, dir: dir)
+                passed = Passed(task: task, name: name, n: n, tries: r.loop.tries, at: at, evidence: found, before: before, judged: judged, head: head, dir: dir,
+                                record: await attemptRecord(r, .done, failure: nil))
                 await record(id, &r)
                 return nil
             }
+            await logAttempt(r, .done, failure: nil)   // module 3
             await record(id, &r) { Self.markDone(&$0, task.id, n: n, at: at, evidence: found, job: name, head: head) }
             await recordState(id, task: task.id)
             await reportEnd(id, task.id)
@@ -1050,7 +1057,7 @@ actor WorkLoop {
     /// appended) and returned. `context.state` off (`stateStore` nil) or no work: nil, nothing written. A failed write
     /// only logs: it never holds the loop.
     @discardableResult
-    private func recordState(_ id: UUID, task: String, failure: AgentState.Failure? = nil) async -> AgentState? {
+    func recordState(_ id: UUID, task: String, failure: AgentState.Failure? = nil) async -> AgentState? {
         guard let states = await host.stateStore(), let w = try? await store.get(id) else { return nil }
         let now = host.now(), derived = StateRecorder.state(from: w, taskId: task, memories: [], now: now)
         if !states.update(work: id, now: now, { $0 = StateRecorder.merge($0, derived, failure: failure) }) { memoryLog("state: not written") }
@@ -1061,6 +1068,7 @@ actor WorkLoop {
     /// before. On: the task packet (`PacketBuilder`), its mark kept for the attempt's record and one note with its size;
     /// a packet over its budget (the goal and the check alone pass it) falls back to `prompt`, with a note saying so.
     private func attemptPrompt(_ r: inout Run, spec: String?, notes: [WorkNote], map: String?, state: AgentState?) async -> String {
+        r.packet = nil   // L6: a retried ask that falls back carries no earlier packet
         let task = r.task, n = r.n, today = Self.prompt(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: r.dir, notes: notes,
                                                          gate: r.loop.gate, map: map, state: state)
         guard await host.packetEnabled() else { return today }
@@ -1068,10 +1076,11 @@ actor WorkLoop {
         let report = if let prior { await host.priorReport(work: id, task: task.id, attempt: prior.attempt) } else { WorkerReport?.none }
         let c = PacketBuilder.build(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: r.dir, notes: notes, gate: r.loop.gate, map: map,
                                     state: state, memories: await host.packetMemories(task, header: PacketBuilder.header(spec)), prior: prior, report: report)
-        let fits = c.tokens <= ContextBudget.limit(.packet), at = host.now()
-        let text = fits ? "[loop] " + PacketBuilder.line(c)
-            : "[loop] " + tr("context: packet recuado (\(c.tokens) tok acima de \(ContextBudget.limit(.packet)))", "context: packet fell back (\(c.tokens) tok over \(ContextBudget.limit(.packet)))")
-        await record(id, &r) { $0.notes.append(WorkNote(at: at, text: text)) }
+        let fits = c.tokens <= ContextBudget.limit(.packet)
+        let text = fits ? PacketBuilder.line(c)
+            : tr("context: packet recuado (\(c.tokens) tok acima de \(ContextBudget.limit(.packet)))", "context: packet fell back (\(c.tokens) tok over \(ContextBudget.limit(.packet)))")
+        // L7: on the journal (written with the attempt's next write), never a note: notes are capped and feed the prompt
+        r.pending.append(entry(.contextPacket, task: task.id, attempt: n, detail: text))
         guard fits else { return today }
         r.packet = (TaskPacket.marker(c.text), c.tokens, c.injected)
         return c.text
@@ -1080,15 +1089,25 @@ actor WorkLoop {
     /// Context layer, module 3, task 6 (C7): the attempt's record, appended at its end whatever `context.packet` says (module
     /// 4 reads it). A host with no log (the tests' fakes) or a failed write: nothing more than a log line, never the loop held.
     private func logAttempt(_ r: Run, _ outcome: AttemptRecord.Outcome, failure: String?) async {
-        guard let log = await host.attemptLog() else { return }
+        await appendAttempt(await attemptRecord(r, outcome, failure: failure))
+    }
+
+    /// The attempt's record as of now; nil: the host keeps no log.
+    private func attemptRecord(_ r: Run, _ outcome: AttemptRecord.Outcome, failure: String?) async -> AttemptRecord? {
+        guard await host.attemptLog() != nil else { return nil }
         let e = r.loop.escalation(attempt: r.n), t = r.spent, now = host.now()
-        let record = AttemptRecord(
+        return AttemptRecord(
             work: r.work.id, task: r.task.id, attempt: r.n, agent: e?.preset ?? r.loop.preset ?? "default", outcome: outcome.rawValue,
             failure: failure, stateRef: await host.stateStore()?.file(work: r.work.id).path,
             tokensIn: t.map { $0.input + $0.cacheWrite + $0.cacheRead }, packet: r.packet?.mark, packetTokens: r.packet?.tokens,
             injected: r.packet?.injected, store: await host.memoryStoreKey(), model: e?.model ?? r.loop.model ?? t?.model,
             startedAt: r.started, endedAt: now)
-        if !log.append(record, now: now) { memoryLog("attempts: not written") }
+    }
+
+    /// `record` appended to the host's log; a failed write only logs.
+    func appendAttempt(_ record: AttemptRecord?) async {
+        guard let record, let log = await host.attemptLog() else { return }
+        if !log.append(record, now: host.now()) { memoryLog("attempts: not written") }
     }
 
     /// What an approved task is left as (the loop's own write, and a lane's once it is integrated).

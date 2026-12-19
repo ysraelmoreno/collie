@@ -42,8 +42,12 @@ extension LoopHost {
 }
 
 extension RouterLoopHost {
-    /// `context.state` of the `collie-work.json` committed at the loop's worktree HEAD (what the loop reads), at `<root>/state`.
+    /// `context.state` as `work run` read it (`WorkLoopState.contextState`), at `<root>/state`. Fix plan L1: never the
+    /// file again, so no git runs here, in a worktree or a lane an agent just wrote.
     func stateStore() async -> StateStore? {
-        ContextSwitches.state(project: await CommandRouter.loopFileDefaults(dir).config) ? StateStore(root: root) : nil
+        await loopState()?.contextState == true ? StateStore(root: root) : nil
     }
+
+    /// The work's loop as stored (no git); nil: no such work or no loop.
+    func loopState() async -> WorkLoopState? { (try? await router.work.get(work))?.loop }
 }

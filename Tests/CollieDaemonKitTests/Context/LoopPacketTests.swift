@@ -87,7 +87,10 @@ private func logged(_ r: LoopRig, packet: Bool = false) -> () -> Void {
         let all = AttemptLog(root: r.host.root).all(work: r.work)
         #expect(all.map(\.packet) == [TaskPacket.marker(p1), TaskPacket.marker(p2)])
         #expect(all.allSatisfy { $0.injected == ["abcd1234"] && ($0.packetTokens ?? 0) > 0 })
-        #expect(try await r.get().notes.filter { $0.text.hasPrefix("[loop] context: packet ") }.count == 2)
+        // L7: the size goes on the journal, never in a note (notes are capped and feed the next prompt)
+        let w = try await r.get()
+        #expect(w.notes.allSatisfy { !$0.text.contains("context: packet") })
+        #expect((w.loop?.events ?? []).filter { $0.kind == .contextPacket && $0.detail?.hasPrefix("context: packet ") == true }.map(\.attempt) == [1, 2])
     }
 
     // task 11 (c): a packet over its budget falls back to today's prompt, with a note
@@ -98,7 +101,9 @@ private func logged(_ r: LoopRig, packet: Bool = false) -> () -> Void {
         await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("x.txt", "x\n", in: $0) }))
         #expect(await r.run() == .finished)
         #expect(await r.host.prompts["w-task-a-t1"] == WorkLoop.prompt(task: t, spec: nil, attempt: 1, tries: 1, dir: r.repo, notes: []))
-        #expect(try await r.get().notes.contains { $0.text.contains("context: packet") && ($0.text.contains("fell back") || $0.text.contains("recuado")) })
+        let w = try await r.get()
+        #expect(w.notes.allSatisfy { !$0.text.contains("context: packet") })
+        #expect((w.loop?.events ?? []).contains { $0.kind == .contextPacket && ($0.detail?.contains("fell back") == true || $0.detail?.contains("recuado") == true) })
         #expect(AttemptLog(root: r.host.root).all(work: r.work).first?.packet == nil)
     }
 }

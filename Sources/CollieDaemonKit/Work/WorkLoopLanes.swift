@@ -36,6 +36,8 @@ extension WorkLoop {
         let task: WorkTask, name: String, n: Int, tries: Int, at: Date, evidence: TaskEvidence
         /// The lane's base and the commit that was judged, in the lane `dir`; `head`: the short sha of `judged`.
         let before: String, judged: String, head: String, dir: URL
+        /// Fix plan L2: the attempt's record (`done`), logged only once the integration says what it was; nil: no log.
+        var record: AttemptRecord? = nil
     }
 
     /// The parallel loop: how it ended and why (nil: it finished). `run` writes the end, as for the sequential path.
@@ -334,6 +336,8 @@ extension WorkLoop {
             Self.markDone(&x, p.task.id, n: p.n, at: p.at, evidence: p.evidence, job: p.name, head: p.head)
             x.record(e)
         }
+        await appendAttempt(p.record)
+        await recordState(id, task: p.task.id)
         await reportEnd(id, p.task.id)
     }
 
@@ -358,6 +362,10 @@ extension WorkLoop {
             Self.endJob(&x, p.name, reason, at: at)
             x.record(e)
         }
+        // L2: the attempt counted and failed (or deferred the task): so says its record, and the state
+        let why = LotBoards.scrub(reason)
+        await appendAttempt(p.record.map { var r = $0; r.outcome = (last ? AttemptRecord.Outcome.deferred : .failed).rawValue; r.failure = why; return r })
+        await recordState(id, task: task.id, failure: StateRecorder.failure(task, attempt: p.n, tries: p.tries, reason: why))
         if last { await reportEnd(id, task.id) }
     }
 

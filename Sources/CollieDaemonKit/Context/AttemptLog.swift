@@ -72,5 +72,5 @@ extension LoopHost {
 extension RouterLoopHost {
     /// Always, at `<root>/attempts` (C7: the record is additive, `context.packet` only changes the prompt).
     func attemptLog() async -> AttemptLog? { AttemptLog(root: root) }
-    func memoryStoreKey() async -> String? { await router.memory.repo(for: dir.path).key }
+    func memoryStoreKey() async -> String? { await router.memory.repo(for: await memoryCwd()).key }
 }

@@ -197,6 +197,9 @@ public struct LoopEvent: Codable, Sendable, Equatable {
         /// C6, `--auto-land`: the land's gate and its local CI started / finished (detail: `exit n em s s`, `timeout em s s`
         /// or `não rodou`).
         case landGateStarted, landGateFinished, landCiStarted, landCiFinished
+        /// Context layer, module 3: the attempt's prompt was a task packet (detail: `PacketBuilder.line`) or fell back to
+        /// today's prompt (detail: why). On the journal, never a work note (notes are capped and feed the next prompt).
+        case contextPacket
         public init(from d: Decoder) throws { self = Kind(rawValue: try d.singleValueContainer().decode(String.self)) ?? .unknown }
     }
     public static let detailMax = 200
@@ -415,6 +418,9 @@ public struct WorkLoopState: Codable, Sendable, Equatable {
     /// The loop's journal, oldest first: a ring of the `eventsMax` newest (`record`). nil: none yet, or a loop written
     /// before the journal existed. A new `work run` is a new `WorkLoopState`: it starts empty.
     public var events: [LoopEvent]?
+    /// Context layer: the project's `context.state` / `context.packet`, read once by `work run` from the committed
+    /// `collie-work.json` it already parsed, never again mid-loop (no git in a tree an agent wrote). nil: off.
+    public var contextState: Bool?, contextPacket: Bool?
     public static let eventsMax = 100
     /// M6.4: the ring while the work is closed under its running loop: the summary written when the loop ends keeps
     /// up to `WorkArchive.timelineMax` of them, and twice that lets it count what it cut (`truncated`).

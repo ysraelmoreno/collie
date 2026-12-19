@@ -45,10 +45,19 @@ extension LoopHost {
 }
 
 extension RouterLoopHost {
-    /// `context.packet` of the `collie-work.json` committed at the loop's worktree HEAD (what the loop reads), once per attempt.
-    func packetEnabled() async -> Bool { ContextSwitches.packet(project: await CommandRouter.loopFileDefaults(dir).config) }
+    /// `context.packet` as `work run` read it (`WorkLoopState.contextPacket`); fix plan L1: no git, never the file again.
+    func packetEnabled() async -> Bool { await loopState()?.contextPacket == true }
     func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef] {
-        await router.memory.packetMemories(cwd: dir.path, paddock: await router.loopPaddockName(paddock), focus: PacketMemories.focus(task, header: header))
+        await router.memory.packetMemories(cwd: await memoryCwd(), paddock: await router.loopPaddockName(paddock), focus: PacketMemories.focus(task, header: header))
+    }
+    /// Where the loop's memory is keyed (`MemoryService.repo(for:)`): the loop's own worktree; a lane's is the bay's or
+    /// the paddock's it came from, never the lane worktree (codex lane note).
+    func memoryCwd() async -> String {
+        Self.memoryCwd(dir: dir, lane: lane, bayPath: bay?.path, paddockPath: lane == nil ? nil : await router.loopPaddockPath(paddock))
+    }
+    static func memoryCwd(dir: URL, lane: Lane?, bayPath: String?, paddockPath: String?) -> String {
+        guard let lane else { return dir.path }
+        return bayPath ?? paddockPath ?? lane.repoRoot.path
     }
     func priorReport(work: UUID, task: String, attempt: Int) async -> WorkerReport? {
         ReportStore(root: root).load(work: work, task: task, attempt: attempt)
@@ -58,4 +67,6 @@ extension RouterLoopHost {
 extension CommandRouter {
     /// The paddock's name (what a paddock-scoped memory is matched by); nil: gone.
     func loopPaddockName(_ id: UUID) -> String? { ws.paddocks.first { $0.id == id }?.name }
+    /// The paddock's worktree; nil: gone.
+    func loopPaddockPath(_ id: UUID) -> String? { ws.paddocks.first { $0.id == id }?.path }
 }

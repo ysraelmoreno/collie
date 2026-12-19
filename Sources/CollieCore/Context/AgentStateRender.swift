@@ -42,6 +42,18 @@ public extension AgentState {
         }
     }
 
+    /// Fix plan S5: the state as an attempt at the task titled `title` sees it: only that task's failures (the loop's
+    /// `what` is "<title>, attempt n/t") and no `next` (another task, maybe in another lane: never to start). The store,
+    /// the handoff and the advice keep the whole state.
+    /// ponytail: a title the store's clamp cut or cleaned no longer matches, and its failures drop out; the prompt
+    /// still carries the newest note in full. Match by task id once `Failure` carries one.
+    func forTask(_ title: String) -> AgentState {
+        var s = self
+        s.failed = failed.filter { $0.what.hasPrefix(title + ", ") }
+        s.next = ""
+        return s
+    }
+
     /// One line with nothing hidden: control and newline characters become spaces, format characters are dropped.
     static func plain(_ x: String) -> String {
         String(String.UnicodeScalarView(x.unicodeScalars.filter { $0.properties.generalCategory != .format }.map { sc in

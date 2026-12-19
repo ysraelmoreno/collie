@@ -171,7 +171,7 @@ public struct AttemptRecord: Codable, Sendable {
 - **D2 — decidido.** Chaves por projeto (item 7), para comparar com e sem a camada.
 - **D3 — decidido (escolha do agente).** `--json` nunca é embrulhado: quem pede JSON recebe a saída inteira, como hoje. O envelope C2 vale para texto (CLI) e MCP; no MCP, o resultado embrulhado leva `truncated: true` e `ref` em campos explícitos, sem mudar o tipo do array existente.
 - **D4 — decidido.** `report` é convite; o daemon monta o `WorkerReport` sem ele.
-- **D5 — adiado.** Evento da linha `sonho`: `.created` ou `.proposed`, decide no spec do M4.
+- **D5 — decidido (escolha do agente, sem o dono).** A linha `sonho` do digest não emite evento de memória na proposta; o `.created` já sai quando o dono aceita no painel "Revisar", pelo fluxo atual. Nenhum `Kind` novo em `MemoryEvent`, e `memory stats` não conta proposta como "aprendido".
 
 ## Fora do contrato
 

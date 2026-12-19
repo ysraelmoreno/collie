@@ -149,7 +149,7 @@ extension CommandRouter {
     func consolidate(_ store: RepoMemory, now: Date = Date()) async {
         markConsolidated(store, at: now)
         await curator.pruneFailed(now: now)   // ma4 2a: each cycle, not only at load or on a new failure
-        if store.root != nil { await ingestReviews(repo: store); await detectProcedures(store) }
+        if store.root != nil { await ingestReviews(repo: store); await detectProcedures(store); await dreamIfDue(store, now: now) }
         let scores = await memory.scores.all()
         // never archived cold or for a low score: a stored longTerm (contested too: it keeps its standing until the verdict) and
         // any memory contested now (its flags cut its score; only a verdict, or the user, settles it)

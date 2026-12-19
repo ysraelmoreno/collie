@@ -279,7 +279,7 @@ private func candidate(_ e: inout LifecycleEntry) {
     }
 
     @Test func priorityOrderCorrectionThenContestedThenPromotion() async throws {
-        let order: [CuratorJobKind] = [.correction, .verifyContested, .verifyPromotion, .proposals, .pitfall, .conversation, .consolidate, .procedure, .docTerms]
+        let order: [CuratorJobKind] = [.correction, .verifyContested, .verifyPromotion, .proposals, .pitfall, .conversation, .consolidate, .procedure, .docTerms, .dream]
         #expect(CuratorJobKind.allCases == order)
         #expect(CuratorJobKind(rawValue: "proposals") == .proposals && CuratorJobKind(rawValue: "docTerms") == .docTerms)
         let fake = FakeCurator(), trace = Trace()

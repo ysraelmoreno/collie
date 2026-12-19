@@ -640,6 +640,10 @@ extension CommandRouter {
                 return p
             }
             if flag(r, "noCap") { await curator.setCap(nil) } else if let n = try num(r, "cap", max: 10_000) { await curator.setCap(Int(n)) }
+            if let d = str(r, "dream") {
+                guard ["on", "off"].contains(d) else { throw invalid("'dream' must be on|off") }
+                await curator.setDream(d == "on")
+            }
             if let p = try provider("consent") { await curator.consent(p) }   // the sheet was accepted: before the switch
             if let p = try provider("provider") { try await curator.setProvider(p, model: str(r, "model")) }
             var extra: [String: JSONValue] = [:]
@@ -662,6 +666,10 @@ extension CommandRouter {
             guard case .object(var o) = try isoJSON(await curator.status()) else { throw ProtocolError(code: .internal, message: "curator status") }
             o.merge(extra) { _, new in new }
             return .object(o)
+
+        case "memory.dream":   // --dry-run: any terminal, its own repo (read only); a pass now: admin only
+            if !flag(r, "dryRun"), caller != nil { throw ProtocolError(code: .unauthorized, message: "'memory.dream' without --dry-run is admin-only") }
+            return try await dreamCommand(r, repo: repo, now: Date())
 
         case "memory.purge":
             let n = try await repo.run { m -> Int in

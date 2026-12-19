@@ -117,3 +117,22 @@ Limites: 18 tarefas, 4 laços, todas de fim de novembro; nada de dezembro (os wo
 ## Como usar
 
 Antes de ligar qualquer chave (`context.budget`, `context.state`, `context.packet`, `context.dream`), repetir os mesmos comandos depois de ≥ 14 dias com o código do módulo instalado e comparar as linhas acima. Ponto fraco declarado: as linhas de laço (18 tarefas) e de repetição (1 caso) são amostras minúsculas; sem a medição por tentativa de M3 não dá para afirmar queda. As linhas de tokens injetados por sessão e de cobertura têm amostra de milhares e já servem.
+
+## Leitura do registro de tentativas (M3 Tarefa 12)
+
+Cada fim de tentativa do laço grava uma linha em `<root>/attempts/<work id>.jsonl` (C7), com a chave `context.packet` ligada ou não. Braço: `packet == null` é o prompt de hoje; senão, `packet` é o marcador do pacote (8 hex) e `packetTokens` a estimativa `bytes ÷ 4`. `tokensIn` é `input + cacheWrite + cacheRead` do transcrito do agente (nulo sem transcrito legível). A nota `[loop] context: packet N tok (… cortada, K mem)` do trabalho diz, por tentativa, que seções o pacote cortou; `context: packet recuado` marca o recuo para o prompt de hoje.
+
+```sh
+# por braço, agente e modelo: tentativas, tarefas, tarefas feitas na 1ª tentativa, média de tokensIn e de packetTokens
+cat "<root>"/attempts/*.jsonl | jq -s '
+  group_by([(.packet != null), .agent, (.model // "?")]) | map({
+    packet: (.[0].packet != null), agent: .[0].agent, model: (.[0].model // "?"),
+    attempts: length,
+    tasks: (map([.work, .task]) | unique | length),
+    firstTry: (map(select(.attempt == 1 and .outcome == "done")) | length),
+    tokensIn: ((map(.tokensIn // empty) | add // 0) / ((map(.tokensIn // empty) | length) | if . == 0 then 1 else . end)),
+    packetTokens: ((map(.packetTokens // empty) | add // 0) / ((map(.packetTokens // empty) | length) | if . == 0 then 1 else . end))
+  })'
+```
+
+Critério de ligar `context.packet` (plano M3): ≥ 20 tarefas em cada braço, tarefas na 1ª tentativa não piores e `tokensIn` por tentativa menor com o pacote.

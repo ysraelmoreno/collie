@@ -143,3 +143,4 @@ File and type names, the exact short-id format, the scrub of reasons, how the co
 - Contested memories stay injected with a tag, not removed, so one confused agent cannot hide a good memory.
 - Proposals become provisional instead of expiring.
 - Lines carry an 8-hex id. Cursor and Codex excluded.
+- Origin `sonho` (2026-12-19, context layer module 4, `docs/superpowers/plans/2026-12-18-context-m4-dreaming.md`): the `dream` curator job writes `proposed` records with `origin` starting `sonho` (pitfall or procedure, from repeated attempt failures or repeated done steps), plus a `sonho` line in the digest with Undo. It changes no tier and archives nothing: the owner approves in Review (then the normal lifecycle applies, `provisional` first) or discards (it does not come back). Per-user switch, off by default.

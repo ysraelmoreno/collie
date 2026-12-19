@@ -3,9 +3,9 @@ import CollieCore
 import CollieProtocol
 
 /// In priority order: a correction runs first, then the re-check of a contested memory, the promotion gate, proposals,
-/// pitfalls, conversations, consolidation, noticed procedures. Raw values are on disk (queued jobs): never rename one.
+/// pitfalls, conversations, consolidation, noticed procedures, document terms, then the dream (last: lowest priority). Raw values are on disk (queued jobs): never rename one.
 enum CuratorJobKind: String, Codable, Sendable, CaseIterable {
-    case correction, verifyContested, verifyPromotion, proposals, pitfall, conversation, consolidate, procedure, docTerms
+    case correction, verifyContested, verifyPromotion, proposals, pitfall, conversation, consolidate, procedure, docTerms, dream
     var priority: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
@@ -105,6 +105,8 @@ actor Curator {
         static let providers: Set = ["claude", "cursor"]
         /// Jobs a day; nil (missing, or of a wrong type): no cap, the default. 0: off.
         var cap: Int?
+        /// Module 4 (context layer, rev. 1 item 7): per user, next to the cap. Off unless set; an older file reads `false`.
+        var dream = false
         var model = "haiku"
         var provider = "claude"
         /// Provider → model (`""` or missing: the provider's default).
@@ -116,7 +118,7 @@ actor Curator {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             func field<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? fallback }
-            cap = (try? c.decodeIfPresent(Int.self, forKey: .cap)) ?? nil; model = field(.model, model); models = field(.models, models); consented = field(.consented, consented)
+            cap = (try? c.decodeIfPresent(Int.self, forKey: .cap)) ?? nil; dream = field(.dream, dream); model = field(.model, model); models = field(.models, models); consented = field(.consented, consented)
             let p = field(.provider, provider)
             provider = Self.providers.contains(p) ? p : "claude"
         }
@@ -402,6 +404,16 @@ actor Curator {
         }
         return out
     }
+
+    /// Module 4: the per-user `dream` switch (off by default; with it off nothing reads attempts and no curator call is made).
+    var dreamEnabled: Bool { config.dream }
+    func setDream(_ on: Bool) {
+        config.dream = on
+        write(config, to: dir.appendingPathComponent("config.json"))
+    }
+
+    /// Jobs waiting (the dream schedule backs off when the queue is busy).
+    var queuedCount: Int { jobs.count }
 
     /// nil: no daily cap.
     func setCap(_ n: Int?) {

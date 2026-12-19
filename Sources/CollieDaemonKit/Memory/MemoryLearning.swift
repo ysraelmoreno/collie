@@ -203,6 +203,7 @@ extension CommandRouter {
         case .pitfall: "review"
         case .consolidate: "consolidation"
         case .docTerms: "docs"
+        case .dream: "dream"
         case .verifyContested, .verifyPromotion: "verify"
         }
         let r = try await MemoryEventLog.$source.withValue(source) { () async throws -> CuratorJobResult in
@@ -214,6 +215,7 @@ extension CommandRouter {
             case .consolidate: try await runConsolidateJob(job, call: call, inputMax: inputMax)
             case .procedure: try await runProcedureJob(job, call: call)
             case .docTerms: try await runDocTermsJob(job, call: call)
+            case .dream: try await runDreamJob(job, call: call)
             case .verifyContested, .verifyPromotion: try await runVerifyJob(job, call: call)
             }
         }
@@ -315,6 +317,7 @@ extension CommandRouter {
         case .procedure: throw ProtocolError(code: .internal, message: "curator: a procedure job writes a proposal itself")
         case .conversation: throw ProtocolError(code: .internal, message: "curator: a conversation job writes new records itself")
         case .docTerms: throw ProtocolError(code: .internal, message: "curator: a docTerms job writes search terms itself")
+        case .dream: throw ProtocolError(code: .internal, message: "curator: a dream job writes a proposal itself")
         case .consolidate:
             let p = try consolidatePayload(job)
             return LearningContext(family: p.family, lot: p.lot, lotName: p.lotName, root: p.root, name: nil, quote: nil, proposal: nil)

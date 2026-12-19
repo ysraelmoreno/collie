@@ -115,6 +115,7 @@ private func lines(_ s: String) -> [[String: Any]] {
         "memory_supersede",
         "memory_enforce",
         "memory_flag",
+        "memory_dream",
         "device_list",
         "device_flow",
         "device_run",

@@ -6,7 +6,7 @@ import CollieProtocol
 struct DigestEntry: Codable, Sendable, Identifiable, Equatable {
     var id: UUID
     var at: Date
-    var action: String   // aprendido|aposentado|mesclado|ativado|descartado|promovida|ask|confirmar
+    var action: String   // aprendido|aposentado|mesclado|ativado|descartado|promovida|ask|confirmar|sonho
     var title: String
     var reason: String
     var store: String    // RepoMemory.key
@@ -50,6 +50,7 @@ struct MemoryDigest {
         case "descartado": .retracted
         case "promovida": .promoted
         case "ask", "confirmar": .asked
+        case "sonho": nil   // D5: a dream proposal is no event; `.created` fires when the owner accepts it in Review
         default: nil
         }
     }

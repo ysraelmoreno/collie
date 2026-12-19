@@ -1,0 +1,50 @@
+# Context layer watch, round 2 (issue #26), bundle from main a432eae6, 2026-12-19
+
+Watcher `ctx-watch2`, read only, from the `collie` paddock. Sources: the `collie` CLI and MCP only. Round 1:
+`2026-12-19-context-watch.md` (P1-P6). Contract D6-D9: `specs/2026-12-18-context-layer-contract.md`.
+
+Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:39:50, after `a432eae6`
+(17:24:07, FIX-E). `collie --version` still does not exist (`unknown command: --version`), build inferred from mtime.
+
+## Rounds
+
+| Round | Time (-03) | What changed |
+|---|---|---|
+| 1 | 18:30-18:40 | P1-P6 rechecked; loop approved by the owner (Collie Main screen: "Aprovação recebida. O laço roda agora", 6:32 PM); probe not visible from this paddock (P7), asked Collie Main for a leash or relay (ask `01d1a2a3`) |
+
+## Checks
+
+| # | Check | Expected | Observed | Verdict |
+|---|---|---|---|---|
+| P1 | `memory stats` has `context` block | wraps, bytes, gets, tokens by channel x agent x model, rotations | `context`: entries 57, wraps 5 (`check` 5), bytesIn 979 976 → bytesOut 108 686, `gets {}`, `readBack 0`, `rotations {}`, budgetDrops 0, `injectedTokens` keyed `channel·agent·model` | OK (keys `…·claude·?`: model unknown for 9 230 commandOutput + 9 210 memory + 3 280 orientation tokens, see P9) |
+| P2 | `result get --layer full --bytes a:b` pages a big output completely | pages tile the text | `check 'Collie Main' --lines 3000` → `r-0a242545`; full layer 58 766 B; `--bytes 1:5880` → "bytes 1-5880 of 58766; next: --bytes 5881:11760"; next page "bytes 5881-11761 …; next: --bytes 11762:17641" | OK (page start can split a UTF-8 char: page 2 begins `��`, P8) |
+| P3 | `check --lines` changes output | N lines | `--lines 10` → 11 lines / 123 B; `--lines 200` → 183 lines / 6 001 B; omission line counts bytes ("20 lines omitted (168 bytes)") | OK (spinner fragments still one per line, P10) |
+| P4 | `memory dream --dry-run` accepted | gate numbers | accepted, 1.3 s; gate FAILED: 0 days, 0 attempts, 0 works, 0 failures; "Dry run: nothing was queued" | OK |
+| P5 | `memory stats --since 24h` < 30 s, 3 runs | < 30 s | 16.7 s, 3.2 s, 2.2 s (round 1: timeout, 26 s, 23 s) | OK |
+| P6 | MCP `state_show` wording after D9 | no per-project key | "Your work's state: goal, decisions, … Always on" | OK |
+| 1 | Attempt prompt carries goal/check/rules; attempt 2 of B carries the reason | packet + failure reason | not visible (P7) | PENDING |
+| 2 | Packet sections, `contextPacket` size, minimal fallback | journal event | not visible (P7) | PENDING |
+| 3 | Rotation checked/skipped | `contextRotation` counters | `memory stats.context.rotations {}` (24h) | PENDING (empty so far) |
+| 4 | Cost: attempts/task, tokens/task, time/attempt | vs 77.8% first try, ~1.3 attempts | not visible (P7); `work usage` in this paddock: last 3 closed works "tokens: no number" | PENDING |
+
+## Problems
+
+7. **P7, the watcher cannot see the probe loop (major for this watch).** `ctx-probe` is its own paddock;
+   from the `collie` paddock `collie list --all` and MCP `list {all}` show only this paddock's terminals,
+   `work status --all` → "No active work", `work status --terminal probe-shepherd` → "Terminal 'probe-shepherd' not
+   found", `check probe-shepherd` → "No connection". `--all` means "every work you can see", and a sibling paddock
+   is not seen. A watcher from the factory paddock cannot watch a probe in a throwaway paddock without a leash.
+   Fix (setup): leash the attempt terminals to the watcher or start the watcher inside `ctx-probe`.
+8. **P8, `--bytes` page start can split a multibyte character (minor).** Page 2 of `r-0a242545` begins `��`;
+   the end is extended to a char boundary (11 761 for an asked 11 760) but the start is not snapped back.
+   Fix: snap `a` down to the char start too (or report `a` as the snapped value).
+9. **P9, model is `?` on most injected tokens (minor).** `commandOutput·claude·?` 9 230, `memory·claude·?` 9 210,
+   `orientation·claude·?` 3 280 vs 2 047/2 048 with a model. Per-model comparison (the weak-agent question) needs it.
+10. **P10, PTY noise still fills `check` (minor-major for cost).** The full layer of `r-0a242545` (58 766 B) is mostly
+    spinner and redraw debris on their own lines: `✶`, `✳`, `✢`, `Spinning…`, `Channeling…`, `15s · ↓ 798 t kens)`,
+    single letters (`✢ C n`). CheckText drops whole spinner frames but not these fragments. The tail of a 200-line
+    `check` is ~25 lines of this.
+11. **P11, `check --screen` output has NUL bytes (minor).** Saved output of `check 'Collie Main' --screen` has NULs in
+    the first 8 KB; tools treat it as binary.
+12. **P12, `work usage` has no numbers for today's works (minor, maybe pre-existing).** `ctx-fix-e`, `release-notes`,
+    `ctx-native-1`: "tokens: no number".

@@ -57,7 +57,7 @@ private final class Rig: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         p.arguments = ["-C", dir.path, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + args
         p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        try p.run(); p.waitUntilExit()
+        try p.run(); try waitBounded(p)
         let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         #expect(p.terminationStatus == 0, "git \(args)")
         return out
@@ -75,7 +75,7 @@ private final class Rig: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         p.arguments = ["-C", f.paddock.path, "symbolic-ref", "-q", "--short", "HEAD"]
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        try p.run(); p.waitUntilExit()
+        try p.run(); try waitBounded(p)
         guard p.terminationStatus == 0 else { return nil }
         return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }

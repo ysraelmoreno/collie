@@ -288,11 +288,37 @@ public enum FabValidator {
             }
 
             if let f = s.onFail {
-                if byId[f.goto] == nil { error(id, "\(id): goto '\(f.goto)' não existe", "\(id): goto '\(f.goto)' does not exist") }
-                else if !ancestors(id).contains(f.goto) {
-                    error(id, "\(id): goto '\(f.goto)' precisa ser ancestral em needs", "\(id): goto '\(f.goto)' must be an ancestor in needs")
+                if f.goto == FabFail.fabSelf {
+                    if f.max == .unlimited { warn(id, "\(id): volta (on.fail) sem max: roda até passar", "\(id): on.fail without max: runs until it passes") }
+                } else if !f.goto.isEmpty || f.env == nil {
+                    if byId[f.goto] == nil { error(id, "\(id): goto '\(f.goto)' não existe", "\(id): goto '\(f.goto)' does not exist") }
+                    else if !ancestors(id).contains(f.goto) {
+                        error(id, "\(id): goto '\(f.goto)' precisa ser ancestral em needs", "\(id): goto '\(f.goto)' must be an ancestor in needs")
+                    }
+                    if f.max == .unlimited { warn(id, "\(id): volta (on.fail) sem max: roda até passar", "\(id): on.fail without max: runs until it passes") }
                 }
-                if f.max == .unlimited { warn(id, "\(id): volta (on.fail) sem max: roda até passar", "\(id): on.fail without max: runs until it passes") }
+                if let e = f.escalate {
+                    if byId[e.goto] == nil { error(id, "\(id): escalate '\(e.goto)' não existe", "\(id): escalate '\(e.goto)' does not exist") }
+                    else if !ancestors(id).contains(e.goto) {
+                        error(id, "\(id): escalate '\(e.goto)' precisa ser ancestral em needs", "\(id): escalate '\(e.goto)' must be an ancestor in needs")
+                    }
+                }
+                if let r = f.env, !(1...5).contains(r.retry) {
+                    error(id, "\(id): env.retry deve ficar entre 1 e 5", "\(id): env.retry must be between 1 and 5")
+                }
+            }
+
+            if let v = s.verify {
+                switch s.kind {
+                case .task, .expand: break
+                default: error(id, "\(id): verify só vale em task ou expand", "\(id): verify only applies to a task or an expand")
+                }
+                if let judge = v.judge, !judge.isEmpty, (v.spec ?? "").isEmpty {
+                    error(id, "\(id): verify.judge precisa de spec", "\(id): verify.judge needs a spec")
+                }
+                if case .task = s.kind, (v.check ?? "").contains("{tests}") {
+                    warn(id, "\(id): {tests} só é preenchido nas subtarefas de um expand", "\(id): {tests} is only filled in the subtasks of an expand")
+                }
             }
 
             if !doc.lanes.isEmpty && laneOf[id] == nil { warn(id, "\(id): fora de qualquer etapa [lanes]", "\(id): outside every lane [lanes]") }

@@ -55,14 +55,19 @@ actor WorkStore {
         return out.sorted { ($0.archive.closedAt ?? .distantPast, $0.written) > ($1.archive.closedAt ?? .distantPast, $1.written) }.map(\.archive)
     }
 
-    func active(terminal: UUID) async throws -> Work? { try await load().first { $0.terminalId == terminal && $0.closedAt == nil } }
+    /// The terminal's own open work: a factory's work for one of its bays (`factory == true`) never counts.
+    func active(terminal: UUID) async throws -> Work? { try await load().first { $0.terminalId == terminal && $0.closedAt == nil && $0.factory != true } }
+    /// The open work a factory started for bay `bay`.
+    func openFactoryWork(bay: UUID) async throws -> Work? { try await load().first { $0.factory == true && $0.bayId == bay && $0.closedAt == nil } }
     func list(includeClosed: Bool) async throws -> [Work] { try await load().filter { includeClosed || $0.closedAt == nil } }
     func get(_ id: UUID) async throws -> Work? { try await load().first { $0.id == id } }
 
-    func start(title: String, terminal: UUID, paddockId: UUID?, branch: String?, bayId: UUID? = nil) async throws -> Work {
-        let w = Work(title: title, terminalId: terminal, paddockId: paddockId, branch: branch, bayId: bayId)
+    func start(title: String, terminal: UUID, paddockId: UUID?, branch: String?, bayId: UUID? = nil, factory: Bool = false) async throws -> Work {
+        let w = Work(title: title, terminalId: terminal, paddockId: paddockId, branch: branch, bayId: bayId, factory: factory ? true : nil)
         try await mutate { list in
-            if let a = list.first(where: { $0.terminalId == terminal && $0.closedAt == nil }) {
+            // a factory work only meets another of the same terminal and bay; a normal one only meets normal ones
+            if let a = list.first(where: { $0.terminalId == terminal && $0.closedAt == nil
+                && (factory ? ($0.factory == true && $0.bayId == bayId) : $0.factory != true) }) {
                 throw ProtocolError(code: .invalidArgs, message: "work already open: \(a.title)")
             }
             list.append(w)

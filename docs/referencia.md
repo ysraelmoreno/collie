@@ -724,6 +724,22 @@ O juiz é um comando, nunca o alvo. Ao fim do turno do alvo (hook, `collie reply
   sem `--check` são recusados. Sem `--check`, o `ask` não muda.
 - ponytail: o nome do arquivo é achado por texto (palavras do comando); um script que o check alcança por outro não é visto.
 
+### Comando em segundo plano (agentes Claude)
+
+Um agente que encerra o turno com um comando rodando em segundo plano (o rodapé do Claude mostra `· N shell`) não fica
+esquecido; o daemon lê esse rodapé (só o último quadro) a cada 30 s.
+
+- **Em laço (passo de fábrica):** o turno não é julgado enquanto o comando roda. Quando ele termina, o agente recebe
+  `Seu comando em segundo plano terminou. Leia o resultado e continue a tarefa…` (até 3 vezes por turno) e só o fim desse
+  turno é julgado. O `timeout` do turno continua valendo. Comando ainda ali 20 min depois do fim do turno: o turno acaba
+  como `timeout: background shell idle`, falha de ambiente, e o passo é refeito sem contar tentativa.
+- **Fora de laço (agente ligado a um Pastor):** o comando termina e o agente segue ocioso 60 s depois: recebe o mesmo
+  aviso, uma vez. Ocioso 20 min com o comando rodando: recebe `Seu comando em segundo plano roda há 20 min…` e, 20 min
+  depois, de novo (no máximo 2 por episódio); com o 2º aviso o Pastor recebe
+  `[collie] <nome> está ocioso há <m> min com um comando em segundo plano (collie check <nome>)`, uma vez. Agente em
+  turno nunca é cutucado; agente dispensado ou terminal que sumiu é esquecido sem aviso.
+- Só agentes do preset `claude`; nos outros nada muda. Valores fixos, sem configuração.
+
 ## Sandbox dos terminais
 
 Todo terminal do Collie (agentes e shells) roda dentro de um sandbox do macOS (Seatbelt, `sandbox-exec`): um perfil por
@@ -1314,6 +1330,11 @@ Uma fábrica é um fluxo de agentes escrito num arquivo: etapas, ações em orde
 aprovação sua e entrega. Ligada, ela puxa tarefas de uma fonte (GitHub, um comando, um servidor MCP ou uma pasta), roda
 cada item numa baia própria e devolve o andamento à fonte. Exemplos prontos em `Examples/factories/`.
 
+A baia não tem terminal próprio: o Pastor que ligou a fábrica é o dono do trabalho de cada item e invoca os agentes
+dela. Cada item é um trabalho só, do começo ao fim, com a lista inteira de etapas (as subtarefas do `expand`
+incluídas); o cartão do laço mostra essa lista e não é trocado a cada etapa. O andamento fica no `fab status`
+(History) e no ticket.
+
 Não confunda com o "cercado-fábrica" (`Paddock.factory`, "Fábrica…" na paleta): aquele é o cercado com regras de land.
 Aqui o nome na tela é **Fábrica de software** e os comandos são `fab.*` e `item.*`.
 
@@ -1369,9 +1390,9 @@ nenhuma é erro.
 
 | Tipo | Chaves | O que faz |
 |---|---|---|
-| tarefa | `agent`, `spec`, `scope`, `check`, `produces`, `delegate` | Um agente faz o trabalho. `spec` é o caminho do arquivo com o prompt, relativo à raiz do projeto (sem `/` inicial nem `..`), lido na baia do item: precisa estar no repositório; o Collie acrescenta ao fim onde está o item; `scope` lista as pastas que ele pode alterar (lista ou texto com vírgulas); `check` é o comando que prova que ficou pronto; `produces` é um arquivo relativo que o passo escreve na pasta da tarefa (aceita `*` e `?`). |
+| tarefa | `agent`, `spec`, `scope`, `check`, `produces`, `delegate`, `verify` | Um agente faz o trabalho. `spec` é o caminho do arquivo com o prompt, relativo à raiz do projeto (sem `/` inicial nem `..`), lido na baia do item: precisa estar no repositório; o Collie acrescenta ao fim onde está o item; `scope` lista as pastas que ele pode alterar (lista ou texto com vírgulas); `check` é o comando que prova que ficou pronto; `produces` é um arquivo relativo que o passo escreve na pasta da tarefa (aceita `*` e `?`). |
 | fonte | `source: { provider, query, accept, poll, claim, … }`, `triage` | De onde vêm os itens. Não recebe `needs`. A presença de uma fonte torna a fábrica contínua. Os campos de cada provedor estão em [Ingestão de tarefas](#ingestão-de-tarefas-a-fonte). |
-| dividir | `expand: { from, agent, max }`, `delegate` | Lê um plano (`from`, por exemplo `plan.json`) e cria uma tarefa por subtarefa. |
+| dividir | `expand: { from, agent, max }`, `delegate`, `verify` | Lê um plano (`from`, por exemplo `plan.json`) e cria uma tarefa por subtarefa. |
 | conferir | `check`, `criterion`, `judge` | `check` é um comando: sai 0 ou não (o critério mais forte). `criterion` é um texto em linguagem natural que um agente **juiz** avalia. Com os dois, o `check` roda primeiro e o juiz só é chamado se ele passar. `judge: quick` usa o juiz barato do Curador no lugar do agente isolado. |
 | revisar | `review: { persona, rounds, until }` | Rodadas de revisão por uma persona (`security`, por exemplo). `rounds` padrão 3; `until` padrão `no-major`. |
 | humano | `human: allow` | Para e pede a sua aprovação (cartão Permitir/Negar). |
@@ -1383,6 +1404,29 @@ passo anterior em `needs`; `max` limita as voltas; `then` (`human`, `defer` ou `
 estourar; `reset: true` devolve o worktree ao estado do início da execução (o padrão mantém o trabalho). `on: { fail: human }`
 e a ausência de `on.fail` valem o mesmo: falhou, chama você. Cada visita a um passo é uma tarefa nova, e o agente da
 volta recebe o motivo da falha num arquivo, nunca como prompt colado.
+
+**Falha por causa (`on.fail` com `dev` e `env`):** quando o passo tem `verify` (veja [Delegação e `expand`](#delegação-e-expand)),
+o `on.fail` pode separar a falha pela causa em vez de tratar tudo igual:
+
+```yaml
+on:
+  fail:
+    dev: { goto: self, max: 2, escalate: { goto: plan, max: 1 } }
+    env: { retry: 2, then: human }
+```
+
+- **`dev`** é a falha do trabalho: o código ou o spec da subtarefa não foram cumpridos. Aceita os campos de sempre
+  (`goto`, `max`, `then`, `reset`) mais `escalate`. `goto: self` refaz **só este passo**, com o motivo no arquivo; os
+  irmãos que já passaram não voltam. Estourado o `max`, `escalate: { goto, max }` sobe **uma vez** a um passo anterior
+  (o `plan`, por exemplo: o plano é que estava errado); `escalate.max` padrão é 1. Estourado também esse, vale o `then`.
+  Ao voltar ao passo anterior, as contagens de `retry` e de `self` dos passos refeitos recomeçam.
+- **`env`** é a falha do ambiente: carga, tempo esgotado, rede, teste instável, ferramenta. `retry: n` (de 1 a 5) refaz
+  o mesmo passo **sem contar** no `budget.attempts` nem nas voltas, e nunca refaz o plano; acabadas as `n`, vale o `then`
+  (padrão `human`). A contagem fica gravada no item e sobrevive a um reinício do daemon.
+- Dá para escrever só `env` (sem `dev`): a falha de trabalho, então, chama você. Sem `env`, toda falha vale como `dev`.
+  O formato antigo (`on: { fail: { goto, max, then } }`) continua valendo e se comporta como sempre.
+- O `goto: self` vale em qualquer posição; já o `goto` e o `escalate` precisam ser ancestrais em `needs`. Reordenar os
+  passos no editor mantém `self` e `env`, e desfaz só a parte que deixou de apontar para um passo anterior.
 
 **Tipos de passo e raízes:** só `task` e `source` podem ficar sem `needs`; `expand`, `check`/`criterion`, `review`,
 `human` e `land` precisam de entrada.
@@ -1529,6 +1573,7 @@ desliga, pausa nem retoma, e nunca liga sem o seu Allow.
 | `fab.status <id>` | `{id, status, awaitingCard, items}`; cada item traz `id`, `step`, `phase` (`waiting`, `running`, `passed`, `failed`, `blocked`, `human`, `done`) e uma nota. |
 | `fab.stop <id>` | Desliga (cancela o que está em andamento) ou retira o cartão que ainda esperava resposta. |
 | `fab.pause <id>` / `fab.resume <id>` | Pausa: não pega item novo e deixa os em curso terminarem. Retomar volta a puxar. |
+| `fab.item.retry <id> --item … [--cwd …]` | Tenta de novo um item parado (`blocked` ou `failed`, como o adiado por orçamento ou parada); a resposta é `{item, phase}`. Mantém as etapas que já passaram e zera orçamento de minutos, falhas e voltas; sem baia, começa do primeiro passo. Item `running` ou `done` é recusado. Com a fábrica pausada ou desligada o item vai para `waiting` e roda quando ela rodar. É do app e do Pastor do projeto; o botão **Tentar de novo** aparece na linha do item parado. O cartão do laço mostra a etapa que rodou e não passou como **falhou**, e a subtarefa pelo título do plano (sem título, pelo id). |
 | `item.note`, `item.block`, `item.ask` | O canal do agente de um item (veja abaixo). |
 
 **`item.*` — o canal do agente.** Um agente de item só fala do **próprio** item (o terminal mapeado a ele; o app e os
@@ -1552,6 +1597,21 @@ o item nem dispensa um `check`: "pronto" é decisão do motor.
   não passar**); **Limites e ligar** (resumo, terminais no pior caso, limites opcionais, **Abrir no editor visual** e
   **Ligar fábrica…**). À direita, **Seu fluxo** desenha a fábrica em tempo real. O assistente grava o mesmo arquivo do
   editor, mas só edita fluxos **em sequência**; com ramificações ele avisa e oferece o editor.
+- **Descrever em texto** (no assistente: o painel no topo da tela **Começar** e o botão **Descrever** nas outras): você
+  escreve o que a fábrica deve fazer e uma chamada do Curador (o mesmo modelo e a mesma chamada única, sem ferramentas, do
+  Ask Collie; comando `fab.draft`, só do app) devolve o YAML do fluxo. Ela recebe o seu pedido, o fluxo atual (o texto que o
+  editor gera, com as suas edições à mão), os times, as specs (`docs/**/*.md` com "spec" no caminho), as personas, os
+  provedores, os fluxos já salvos e os rótulos que a descoberta já trouxe; tudo isso é dado, nunca instrução. O YAML passa
+  pelo mesmo leitor e validador do editor (uma segunda tentativa com o erro de leitura se o primeiro falhar); só então
+  preenche o assistente, e cada mensagem seguinte revisa o fluxo atual. O pedido vai até 4000 caracteres. Se o pedido for
+  vago, o assistente só pergunta. Um rascunho que **tira** passos espera o seu **Aplicar** (ou **Manter o atual**); os
+  demais entram direto, com as etiquetas do que foi acrescentado, removido e mudado. **Ele nunca salva nem liga nada**:
+  salvar e **Ligar fábrica…** (o Allow) continuam seus.
+  - **Falta:** o que o rascunho cita e o projeto não tem é listado. Um time abre o editor de times; um rótulo é criado no
+    repositório da fonte com `gh label create` (só GitHub; `fab.labels.create`, ao seu clique); uma spec vira um
+    rascunho em markdown no caminho citado (`fab.draft.spec`), sem sobrescrever arquivo que já exista e só com caminho
+    relativo, `.md`, sem `..` nem `**`. **Faça commit da spec antes de ligar:** a baia só enxerga arquivos commitados. Uma
+    persona ausente só é avisada: crie o arquivo em `docs/fabrica/personas/`.
 - **Painel Execução:** os itens da fábrica ligada, cada um com a etapa, o passo e a fase atuais, o que já passou e o que
   está esperando você; mostra se a fábrica está ligada, pausada ou esperando o Allow, e tem **Pausar**, **Retomar** e
   **Desligar**.
@@ -1604,6 +1664,38 @@ resposta, e acompanha por `fab.status`.
   segue ao passo seguinte quando todas passam. As subtarefas só podem ser tarefas (nunca `land`, `human` nem volta), o
   `scope` delas precisa caber no do passo e o agente delas precisa estar em `agents`. Plano inválido é **recusado inteiro**:
   nenhum filho é criado e o motivo volta pelo `on.fail`.
+- **`verify`** (em `task` e `expand`, nunca em `decide`, `review`, `human`, `land` nem `source`) confere e julga **cada
+  subtarefa assim que ela termina**, e não só o conjunto no fim:
+
+  ```yaml
+  build:
+    needs: [plan]
+    expand: { from: plan.json, agent: claude, max: 6 }
+    verify: { check: "swift test --filter '{tests}'", judge: claude, spec: docs/fabrica/specs/verify.md }
+    on:
+      fail:
+        dev: { goto: self, max: 2, escalate: { goto: plan, max: 1 } }
+        env: { retry: 2, then: human }
+  ```
+
+  - `check`: o comando que prova a subtarefa. No `expand`, `{tests}` é trocado pelo campo `tests` de cada subtarefa do
+    plano; ele já fica dentro das aspas simples do modelo.
+  - `judge`: o agente juiz que avalia a subtarefa depois do `check` e diz de quem foi a culpa. Precisa de `spec`.
+  - `spec`: o arquivo (relativo à raiz do projeto, lido na baia) com o critério do juiz, em vez do `criterion` de um
+    passo `decide`. O juiz recebe o diff da subtarefa e, quando o `check` falhou, a saída dele.
+  - Cada filha do `expand` herda o `verify` e o `on.fail` da mãe (com `goto: self` valendo para a própria filha). Sem
+    `verify` na mãe, nada muda: os filhos nascem como antes.
+  - `{tests}` numa `task` comum é aviso: só o `expand` o preenche.
+- **`tests` no `plan.json`:** cada subtarefa pode trazer `tests`, o filtro das suítes que a provam, por exemplo
+  `"FabMachineTests|FabYAMLTests"`. Só valem `A-Z a-z 0-9 _ . | / -`, até 200 caracteres; como o valor cai num comando de
+  shell, qualquer outro caractere **recusa o plano inteiro**. Se o `verify.check` usa `{tests}` e uma subtarefa vem sem
+  `tests`, o plano também é recusado ("precisa de tests").
+- **A causa da falha.** O juiz responde com `cause`: `dev` (o código ou o spec não cumprido) ou `env` (carga, tempo, rede,
+  teste instável, ferramenta). Resposta sem `cause`, ou com um valor que não seja um desses, conta como **`dev`**, a rota
+  conservadora. Contam como **`env`**, sem gastar uma rodada do juiz: um `check` estourado pelo tempo; o laço da tarefa
+  parado por tempo, por agente que sumiu (o Pastor, o daemon parando ou reiniciando) ou por limite de uso do modelo; e um
+  prompt que não chegou ao agente mesmo depois das repetições gratuitas. Falha de `check` comum (saiu diferente de 0) é
+  `dev`, a menos que o juiz do `verify` diga `env`.
 - **Curingas:** `from` e `produces` aceitam `*` e `?` (sem `**`), por exemplo `plan-*.json`, para vários planejadores.
   O motor lê todos os arquivos que combinam, **dentro da pasta da tarefa**, em ordem alfabética, valida cada um e junta as
   subtarefas; os `id` precisam ser únicos entre os arquivos, e `max` conta o total. Nenhum arquivo combinando = o `expand`

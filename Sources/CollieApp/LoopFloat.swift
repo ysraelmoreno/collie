@@ -64,7 +64,35 @@ enum LoopFloat {
         make(works: work.map { [$0] } ?? [], terminals: terminals, context: .todos)
     }
 
+    /// A factory item's card: every step of the item (`Work.fabSteps`), kept while the work is open even between steps,
+    /// anchored to an agent of the item's bay (the running one first), never to the owner outside it.
+    private static func factoryItem(_ w: Work, _ steps: [WorkStepLine], _ terminals: [TerminalRecord]) -> Item? {
+        guard w.closedAt == nil else { return nil }
+        let tries = w.loop?.tries ?? 1
+        let rows = steps.map { s -> LoopSection.TaskRow in
+            let state: LoopSection.State = switch s.state {
+            case .passed: .done
+            case .running: .running
+            case .waiting: .open
+            case .failed, .skipped: .deferred
+            }
+            return LoopSection.TaskRow(id: s.id, title: s.title, state: state, tries: 0, max: tries)
+        }
+        let running = rows.first { $0.state == .running }
+        let inBay = terminals.filter { w.bayId != nil && $0.bayId == w.bayId }
+        let live = Set(inBay.map(\.id))
+        let agent = w.jobs.last { $0.kind == .loop && $0.terminal.map(live.contains) == true }?.terminal
+        let anchor = agent ?? inBay.first?.id
+        let phase = w.loop.flatMap { $0.state == .running ? LoopCard.make(work: w, paddock: w.paddockId)?.phase : nil }
+            ?? tr("aguardando a próxima etapa", "waiting for the next step")
+        return Item(id: w.id, anchor: anchor, owner: terminals.first { $0.id == w.terminalId }?.name, title: w.title,
+                    done: rows.filter { $0.state == .done }.count, total: rows.count, current: running?.title, currentId: running?.id,
+                    attempt: w.loop.flatMap { $0.state == .running ? $0.attempt : nil }, tries: tries, phase: phase,
+                    tasks: rows.map { TaskLine(row: $0) })
+    }
+
     private static func item(_ w: Work, _ terminals: [TerminalRecord]) -> Item? {
+        if w.factory == true, let steps = w.fabSteps { return factoryItem(w, steps, terminals) }
         guard let loop = w.loop, let card = LoopCard.make(work: w, paddock: w.paddockId) else { return nil }
         let rows = LoopSection.make(work: w, paddock: w.paddockId).rows
         let running = rows.first { $0.state == .running }

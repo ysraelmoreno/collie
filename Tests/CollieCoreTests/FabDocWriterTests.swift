@@ -30,6 +30,23 @@ import Foundation
         #expect(fail["goto"] as? String == "a" && fail["then"] as? String == "stop" && fail["reset"] as? Bool == true)
     }
 
+    @Test func escreveVerifyEDividido() throws {
+        var d = doc()
+        d.steps[1].verify = FabVerify(check: "swift test --filter '{tests}'", judge: "claude", spec: "docs/v.md")
+        d.steps[1].onFail = FabFail(goto: "self", max: .count(2), then: .human,
+                                    env: FabRetry(retry: 2, then: .stop), escalate: FabEscalate(goto: "a", max: .count(1)))
+        let y = d.yaml()
+        #expect(y.contains("verify: { check: \"swift test --filter '{tests}'\", judge: \"claude\", spec: \"docs/v.md\" }"))
+        #expect(y.contains("dev: { goto: \"self\", max: 2, then: human, escalate: { goto: \"a\", max: 1 } }"))
+        #expect(y.contains("env: { retry: 2, then: stop }"))
+
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(d.json().utf8)) as? [String: Any])
+        let b = try #require((object["steps"] as? [String: Any])?["b"] as? [String: Any])
+        let fail = try #require((b["on"] as? [String: Any])?["fail"] as? [String: Any])
+        #expect((fail["env"] as? [String: Any])?["retry"] as? Int == 2)
+        #expect((fail["dev"] as? [String: Any])?["goto"] as? String == "self")
+    }
+
     @Test func textoComDoisPontosEAspasEscapado() {
         let y = doc().yaml()
         #expect(y.contains("name: \"a: \\\"b\\\" #c\""))

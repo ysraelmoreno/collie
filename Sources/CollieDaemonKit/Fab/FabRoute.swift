@@ -115,10 +115,10 @@ extension FabRunner {
         let squad = await crew(for: sid, doc, flow)
         switch await host.runTask(squad?.applied(to: step) ?? step, bay: bay, spec: triage.spec, failure: failure, team: squad) {
         case .passed: break
-        case .failed(let why):
+        case .failed(let why, let cause):
             failure = String(why.suffix(Self.failureMax))
             await log(flow, id, "triage \(sid) failed")
-            return .failed(sid, failure ?? "")
+            return .failed(sid, failure ?? "", cause)
         case .blocked(let why):
             await log(flow, id, "triage \(sid) blocked")
             return .blocked(String(why.suffix(Self.failureMax)))

@@ -68,3 +68,61 @@ private func work(state: WorkLoopState.State = .running) -> Work {
         #expect(LoopFloat.frame(node: right, side: .left, size: s, viewport: vp).maxX == 600)
     }
 }
+
+private let bay = UUID()
+
+private func line(_ id: String, _ state: WorkStepLine.State) -> WorkStepLine { WorkStepLine(id: id, title: id.uppercased(), state: state) }
+
+/// A factory item's work: 6 steps (2 passed, 1 running, 3 waiting), its owner (the starter Shepherd) outside the bay.
+private func factoryWork(ended: Bool = false, steps: [WorkStepLine]? = nil) -> Work {
+    var w = Work(title: "Item 7", terminalId: owner, paddockId: pad, tasks: [WorkTask(id: "build.b", title: "B")], bayId: bay, factory: true)
+    w.fabSteps = steps ?? [line("plan", .passed), line("build.a", .passed), line("build.b", .running),
+                           line("decide", .waiting), line("review", .waiting), line("ship", .waiting)]
+    var l = WorkLoopState(state: ended ? .finished : .running, task: "build.b", attempt: 1, tries: 3)
+    l.show(.agent)
+    w.loop = l
+    return w
+}
+
+@MainActor @Suite(.appPT) struct LoopFloatFactoryTests {
+    @Test func fabricaMostraListaInteira() throws {
+        let i = try #require(LoopFloat.make(work: factoryWork(), terminals: []).first)
+        #expect(i.tasks.count == 6 && i.done == 2 && i.total == 6)
+        #expect(i.current == "BUILD.B")
+        #expect(i.tasks.map(\.mark) == ["✔", "✔", "●", "◌", "◌", "◌"])
+    }
+
+    @Test func fabricaSemLacoAindaAparece() throws {
+        let items = LoopFloat.make(work: factoryWork(ended: true), terminals: [])
+        let i = try #require(items.first)
+        #expect(items.count == 1 && i.tasks.count == 6)
+        #expect(i.phase == "aguardando a próxima etapa")
+        #expect(i.current == "BUILD.B")
+    }
+
+    @Test func cartaoNaoTrocaEntreEtapas() throws {
+        var w = factoryWork()
+        let a = try #require(LoopFloat.make(work: w, terminals: []).first)
+        w.fabSteps = [line("plan", .passed), line("build.a", .passed), line("build.b", .passed),
+                      line("decide", .running), line("review", .waiting), line("ship", .waiting)]
+        let b = try #require(LoopFloat.make(work: w, terminals: []).first)
+        #expect(a.id == b.id && a.id == w.id)
+        #expect(b.done == 3)
+    }
+
+    @Test func ancoraNoAgenteDaBaia() throws {
+        var inBay = term(UUID(), "agente")
+        inBay.bayId = bay
+        let outside = term(owner, "pastor")
+        let i = try #require(LoopFloat.make(work: factoryWork(), terminals: [outside, inBay]).first)
+        #expect(i.anchor == inBay.id)
+        let j = try #require(LoopFloat.make(work: factoryWork(), terminals: [outside]).first)
+        #expect(j.anchor == nil)
+    }
+
+    @Test func trabalhoComumInalterado() throws {
+        let i = try #require(LoopFloat.make(work: work(), terminals: [term(owner, "pastor")]).first)
+        #expect(i.tasks.count == 5 && i.progressText == "2/5")
+        #expect(LoopFloat.make(work: work(state: .finished), terminals: []).isEmpty)
+    }
+}

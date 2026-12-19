@@ -14,6 +14,18 @@ import CollieCore
         #expect(try FabYAML.parse(doc.json()) == doc)
     }
 
+    @Test func verifyEDividoIdaEVolta() throws {
+        let doc = try FabYAML.parse(fabVerifyYAML)
+        #expect(doc.steps[2].verify != nil && doc.steps[2].onFail?.env != nil && doc.steps[2].onFail?.escalate != nil)
+        #expect(try FabYAML.parse(doc.yaml()) == doc)
+        #expect(try FabYAML.parse(doc.json()) == doc)
+
+        var onlyEnv = doc
+        onlyEnv.steps[2].onFail = FabFail(goto: "", env: FabRetry(retry: 3, then: .defer))
+        #expect(try FabYAML.parse(onlyEnv.yaml()) == onlyEnv)
+        #expect(try FabYAML.parse(onlyEnv.json()) == onlyEnv)
+    }
+
     @Test func textoDificilSobrevive() throws {
         let doc = FabDoc(
             name: "Ação \"nova\" 🐑: # x",

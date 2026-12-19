@@ -222,6 +222,11 @@ public extension FabDetail {
     public func resumeRun(_ id: String, cwd: String) async { await act("fab.resume", id, cwd) }
     public func stopRun(_ id: String, cwd: String) async { await act("fab.stop", id, cwd) }
 
+    /// Puts a stuck (blocked or failed) item back in the queue; the run keeps its passed steps.
+    public func retry(item: String, flow id: String, cwd: String) async {
+        await act("fab.item.retry", id, cwd, ["item": .string(item)])
+    }
+
     private func act(_ command: String, _ id: String, _ cwd: String, _ extra: [String: JSONValue] = [:]) async {
         guard !runBusy else { return }
         runBusy = true

@@ -110,6 +110,22 @@ private struct RunRig {
 private let no = FabVerdict(pass: false, reason: "falta teste", evidence: ["a.swift:3"])
 
 @Suite(.serialized) struct FabJudgeTests {
+    @Test func vereditoComCausa() {
+        func verdict(_ extra: String) -> FabVerdict {
+            FabJudge.decode(Data("{\"nonce\":\"n\",\"pass\":false,\"reason\":\"r\",\"evidence\":[]\(extra)}".utf8), nonce: "n")
+        }
+        #expect(verdict(",\"cause\":\"env\"").cause == .env)
+        #expect(verdict(",\"cause\":\"dev\"").cause == .dev)
+        #expect(verdict("").cause == nil)
+        let unknown = verdict(",\"cause\":\"x\"")
+        #expect(unknown.cause == nil && unknown.reason == "r", "\(unknown)")
+        let typed = verdict(",\"cause\":5")
+        #expect(typed.cause == nil && typed.reason == "r", "\(typed)")
+        #expect(FabJudge.decode(Data("{\"nonce\":\"n\",\"pass\":false,\"reason\":\"r\",\"evidence\":[],\"foo\":1}".utf8), nonce: "n").reason != "r")
+        let p = FabJudge.prompt(criterion: "c", diff: "d", evidence: "e", nonce: "n", snapshot: "/s")
+        #expect(p.contains("\"cause\""))
+    }
+
     @Test func aprovaComVereditoValido() async throws {
         let r = try await JudgeRig(); defer { r.cleanup() }
         let (v, host) = await r.judge(.text { answer($0, verdictJSON(nonce(of: $0), pass: true, reason: "cumpre")) })

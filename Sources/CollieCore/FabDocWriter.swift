@@ -126,10 +126,27 @@ extension FabDoc {
             m.append(("land", .literal("true")))
             if mode != .merge { m.append(("mode", .word(mode.rawValue))) }
         }
+        if let v = s.verify {
+            var verify: [(String, Node)] = []
+            if let c = v.check { verify.append(("check", .text(c))) }
+            if let j = v.judge { verify.append(("judge", .text(j))) }
+            if let sp = v.spec { verify.append(("spec", .text(sp))) }
+            m.append(("verify", .map(verify, inline: true)))
+        }
         if let f = s.onFail {
             var fail: [(String, Node)] = [("goto", .text(f.goto)), ("max", node(f.max)), ("then", .word(f.then.rawValue))]
             if f.reset { fail.append(("reset", .literal("true"))) }
-            m.append(("on", .map([("fail", .map(fail, inline: true))], inline: false)))
+            if f.env != nil || f.escalate != nil {
+                var split: [(String, Node)] = []
+                if !f.goto.isEmpty {
+                    if let e = f.escalate { fail.append(("escalate", .map([("goto", .text(e.goto)), ("max", node(e.max))], inline: true))) }
+                    split.append(("dev", .map(fail, inline: true)))
+                }
+                if let r = f.env { split.append(("env", .map([("retry", .literal(String(r.retry))), ("then", .word(r.then.rawValue))], inline: true))) }
+                m.append(("on", .map([("fail", .map(split, inline: true))], inline: false)))
+            } else {
+                m.append(("on", .map([("fail", .map(fail, inline: true))], inline: false)))
+            }
         } else if failsToHuman {
             m.append(("on", .map([("fail", .word("human"))], inline: false)))
         }

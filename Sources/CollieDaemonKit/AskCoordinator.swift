@@ -1187,6 +1187,21 @@ public actor AskCoordinator {
         return lines[bar].contains(cursorWorking)
     }
 
+    /// Claude Code's footer counts its background shells (`· 1 shell`, `2 shells`). Only the latest frame counts (last 10
+    /// non-empty lines, same window as `cursorIsWorking`): the largest number found, 0 for none.
+    static func backgroundShells(_ lines: [String]) -> Int {
+        let found = lines.suffix(10).flatMap { line in
+            line.matches(of: /(\d+) shells?\b/).compactMap { Int($0.1) }
+        }
+        return found.max() ?? 0
+    }
+
+    /// The background shells in a Claude terminal's footer. nil: the terminal is gone or not a Claude TUI.
+    func backgroundShells(_ terminal: UUID) -> Int? {
+        guard let t = targets[terminal], t.claudeTUI else { return nil }
+        return Self.backgroundShells(ApprovalTracker.lines(t.scrollback, 10))
+    }
+
     private func pollIdle(_ to: UUID, _ id: UUID) -> Bool {
         guard let t = targets[to], let (cur, mark) = t.inflight, cur == id, !t.hookCapable else { return false }
         guard t.scrollback.mark() > mark, let last = t.process.lastOutputAt,

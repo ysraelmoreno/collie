@@ -218,6 +218,98 @@ private let input = FabItemInput(id: "i1")
         #expect(fx == [.review("r", 2)])
     }
 
+    @Test func envRepeteSemContar() {
+        let m = machine([task("a", fail: FabFail(goto: "", env: FabRetry(retry: 2)))])
+        var (c, fx) = m.start(item: input)
+        (c, fx) = m.step(c, .failed("a", "x", .env))
+        #expect(fx == [.runTask("a")])
+        #expect(c.failures == 0 && c.retries?["a"] == 1)
+        (c, fx) = m.step(c, .failed("a", "x", .env))
+        #expect(fx == [.runTask("a")])
+        (c, fx) = m.step(c, .failed("a", "x", .env))
+        #expect(fx == [.setStatus(.needsHuman), .askHuman("a")])
+        #expect(c.failures == 0)
+    }
+
+    @Test func envSemConfigValeComoDev() {
+        let m = machine([task("a"), task("b", needs: ["a"], fail: FabFail(goto: "a", max: .count(2)))])
+        var (c, fx) = m.start(item: input)
+        (c, fx) = m.step(c, .passed("a"))
+        (c, fx) = m.step(c, .failed("b", "x", .env))
+        #expect(fx == [.runTask("a")])
+        #expect(c.failures == 1)
+    }
+
+    private func build() -> FabMachine {
+        let fail = FabFail(goto: "self", max: .count(2), then: .human, escalate: FabEscalate(goto: "plan", max: .count(1)))
+        return machine([task("plan"), task("build.a", needs: ["plan"], fail: fail), task("build.b", needs: ["plan"], fail: fail),
+                        task("decide", needs: ["build.a", "build.b"])])
+    }
+
+    @Test func devGotoSelfRefazSoAFilha() {
+        let m = build()
+        var (c, fx) = m.start(item: input)
+        (c, fx) = m.step(c, .passed("plan"))
+        (c, fx) = m.step(c, .passed("build.b"))
+        (c, fx) = m.step(c, .failed("build.a", "x"))
+        #expect(fx == [.runTask("build.a")])
+        #expect(c.passed.contains("build.b"))
+    }
+
+    @Test func devEstouraEEscala() {
+        let m = build()
+        var (c, fx) = m.start(item: input)
+        (c, fx) = m.step(c, .passed("plan"))
+        (c, fx) = m.step(c, .passed("build.b"))
+        (c, fx) = m.step(c, .failed("build.a", "x"))
+        (c, fx) = m.step(c, .failed("build.a", "x"))
+        (c, fx) = m.step(c, .failed("build.a", "x"))
+        #expect(fx.contains(.runTask("plan")))
+        #expect(!c.passed.contains("build.b"))
+        (c, fx) = m.step(c, .passed("plan"))
+        for _ in 0..<2 { (c, fx) = m.step(c, .failed("build.a", "x")) }
+        #expect(fx == [.runTask("build.a")] || fx.contains(.runTask("build.a")))
+        (c, fx) = m.step(c, .failed("build.a", "x"))
+        #expect(fx == [.setStatus(.needsHuman), .askHuman("build.a")])
+    }
+
+    @Test func voltaLimpaRetries() {
+        let fail = FabFail(goto: "self", max: .count(1), env: FabRetry(retry: 3), escalate: FabEscalate(goto: "plan"))
+        let m = machine([task("plan"), task("build.a", needs: ["plan"], fail: fail)])
+        var (c, fx) = m.start(item: input)
+        (c, fx) = m.step(c, .passed("plan"))
+        (c, fx) = m.step(c, .failed("build.a", "x", .env))
+        #expect(c.retries?["build.a"] == 1)
+        (c, fx) = m.step(c, .failed("build.a", "x"))
+        (c, fx) = m.step(c, .failed("build.a", "x"))
+        #expect(fx.contains(.runTask("plan")))
+        #expect(c.retries?["build.a"] == nil)
+        #expect(c.loops["build.a>build.a"] == nil)
+    }
+
+    @Test func tarefaComVerifyChecaEJulga() {
+        var t = task("t")
+        t.verify = FabVerify(check: "t", judge: "claude", spec: "s")
+        let m = machine([t])
+        var (c, fx) = m.start(item: input)
+        (c, fx) = m.step(c, .passed("t"))
+        #expect(fx == [.check("t")])
+        (c, fx) = m.step(c, .passed("t"))
+        #expect(fx == [.judge("t")])
+        (c, fx) = m.step(c, .passed("t"))
+        #expect(fx == [.setStatus(.done), .finish(.done)])
+    }
+
+    @Test func cursorAntigoSemRetries() throws {
+        let m = machine([task("a")])
+        let (c, _) = m.start(item: input)
+        let data = try JSONEncoder().encode(c)
+        var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["retries"] = nil
+        let old = try JSONDecoder().decode(FabItemCursor.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(old.retries == nil)
+    }
+
     @Test func humanoEBloqueio() {
         let human = FabStep(id: "h", needs: ["a"], kind: .human)
         let m = machine([task("a"), human])

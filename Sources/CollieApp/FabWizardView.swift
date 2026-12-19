@@ -13,6 +13,8 @@ struct FabWizardView: View {
     @State private var editor: HerdEditorModel?
     @State private var teamLane = ""
     @State private var opened: String?
+    /// The describe panel as the right column (on the start screen it is part of the screen).
+    @State private var describing = false
 
     init(cwd: String, existing: [String], call: @escaping PanelHostContext.Call, onClose: @escaping (_ savedId: String?) -> Void) {
         self.cwd = cwd; self.onClose = onClose
@@ -62,8 +64,15 @@ struct FabWizardView: View {
                     }
                 }
                 .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                flow.frame(width: 300)
-                    .overlay(alignment: .leading) { Rectangle().fill(Color.collieBorder).frame(width: 1) }
+                Group {
+                    if describing && model.screen != .start {
+                        ScrollView { FabDraftPanel(model: model, onCreateHerd: createDraftTeam).padding(10) }
+                    } else {
+                        flow
+                    }
+                }
+                .frame(width: 300)
+                .overlay(alignment: .leading) { Rectangle().fill(Color.collieBorder).frame(width: 1) }
             }
             footer
         }
@@ -99,6 +108,10 @@ struct FabWizardView: View {
                 Text(verbatim: model.error.map { FabText.shown($0) } ?? "").font(.collieUI(12)).foregroundStyle(Color.collieDanger)
                     .lineLimit(2).textSelection(.enabled)
                 Spacer()
+                if model.screen != .start {
+                    Button(describing ? tr("Ver o fluxo", "Show the flow") : tr("Descrever", "Describe")) { describing.toggle() }
+                        .disabled(model.saving)
+                }
                 Button(tr("Fechar assistente", "Close assistant")) { onClose(nil) }.keyboardShortcut(.cancelAction).disabled(model.saving)
                 if model.screen != .start {
                     Button(tr("Voltar", "Back")) { model.back() }.disabled(model.saving)
@@ -134,8 +147,16 @@ struct FabWizardView: View {
 
     // MARK: 1. start
 
+    /// The herd a draft names and the project lacks: the team editor opens for the first lane that uses it.
+    private func createDraftTeam(_ herd: String) {
+        guard let lane = model.doc.lanes.first(where: { $0.herd == herd }) else { return }
+        createTeam(in: lane.id)
+    }
+
     private var startScreen: some View {
         VStack(alignment: .leading, spacing: 12) {
+            FabDraftPanel(model: model, onCreateHerd: createDraftTeam)
+            caption(tr("Ou comece de um modelo", "Or start from a template"))
             WizardField(tr("Nome da fábrica", "Factory name"), initial: model.name, placeholder: tr("ex.: Fábrica de features", "e.g. Feature factory")) { model.setName($0) }
                 .id("name-\(model.revision)")
             caption(tr("Modelo", "Template"))

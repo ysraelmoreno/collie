@@ -338,6 +338,10 @@ private func ask(_ p: Paths, _ t: Term, _ extra: [String: JSONValue] = [:]) asyn
         try await withDaemon { d, p in
             let rig = try await Rig.make(d, p); defer { try? FileManager.default.removeItem(at: rig.repo) }
             let elsewhere = try await makeRepo(); defer { try? FileManager.default.removeItem(at: elsewhere) }
+            // The starter is a Shepherd inside paddock "feat": it reads that paddock's own .collie/factories, not the repo root's.
+            let inPaddock = rig.repo.appendingPathComponent(".collie/paddocks/feat/.collie/factories")
+            try FileManager.default.createDirectory(at: inPaddock, withIntermediateDirectories: true)
+            try Data(flowText.utf8).write(to: inPaddock.appendingPathComponent("entrega.yaml"))
             let r = try await ask(p, rig.starter, ["cwd": .string(elsewhere.path), "shepherd": .string("M")])
             #expect(r.ok, "\(r)")
             guard case .object(let o)? = r.result else { Issue.record("\(r)"); return }
@@ -348,7 +352,10 @@ private func ask(_ p: Paths, _ t: Term, _ extra: [String: JSONValue] = [:]) asyn
             let first = text.split(separator: "\n").first.map(String.init) ?? ""
             #expect(first.hasPrefix(FabAllowText.mark) && first.contains(tr("pedido por um agente", "requested by an agent")) && first.contains("«\(rig.name)»"), "\(text)")
             #expect(text.contains("«Entrega»"), "\(text)")
-            let key = try await rig.key(d)
+            // The run is keyed by the starter's project root (its paddock), not the repo root.
+            let record = try #require(await d.router.ws.terminals.first { $0.id == rig.starter.id })
+            let paddockRoot = try await d.router.projectRoot(of: record)
+            let key = await d.router.fabKey("entrega", root: paddockRoot)
             let mine = await d.router.fabCards[key]
             #expect(mine == c.id, "\(String(describing: mine))")
             let seen = try await asTerminal(p, rig.starter, "fab.status", ["id": .string("entrega")])
@@ -367,7 +374,7 @@ private func ask(_ p: Paths, _ t: Term, _ extra: [String: JSONValue] = [:]) asyn
             await reaches(d, key) { $0?.status == .running }
             let starter = await d.router.fabStarter(key)
             #expect(starter == rig.starter.id)
-            let stop = try await rig.call(d, p, "fab.stop")
+            let stop = try await admin(d, p, "fab.stop", ["id": .string("entrega"), "cwd": .string(paddockRoot.path)])
             #expect(stop.ok, "\(stop)")
             await reaches(d, key) { $0?.status == .off }
         }

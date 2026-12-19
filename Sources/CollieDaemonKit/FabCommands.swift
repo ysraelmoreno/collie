@@ -7,13 +7,13 @@ extension CommandRouter {
     func fabCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)
         if let caller {
-            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.stop", "fab.pause", "fab.resume"].contains(r.command) {
+            if ["fab.check", "fab.save", "fab.remove", "fab.discover", "fab.draft", "fab.draft.cancel", "fab.draft.spec", "fab.labels.create", "fab.stop", "fab.pause", "fab.resume"].contains(r.command) {
                 throw ProtocolError(code: .unauthorized, message: tr("'\(r.command)' é só do app", "'\(r.command)' is app-only"))
             }
             guard caller.isShepherd else { throw ProtocolError(code: .notShepherd, message: tr("'\(r.command)' é só para Pastores", "'\(r.command)' is for Shepherds only")) }
         }
         func project() async throws -> URL? {
-            if let caller { return try await fabHome(of: caller) }
+            if let caller { return try await projectRoot(of: caller) }   // a paddock's Shepherd: the paddock's own .collie/factories, as the app shows it
             return repoRoot(str(r, "cwd"))
         }
         func required() async throws -> URL {
@@ -101,6 +101,10 @@ extension CommandRouter {
             let result = try await FabDiscover.run(provider: provider, server: server, discover: discover.map(FabDiscover.argv),
                                                    project: root, runDir: config.paths.runDir, env: await loopUserEnv())
             return try isoJSON(result)
+        case "fab.draft": return try await fabDraft(r)
+        case "fab.draft.cancel": await curator.cancelAsk(); return .object([:])
+        case "fab.draft.spec": return try await fabDraftSpec(r)
+        case "fab.labels.create": return try await fabLabelsCreate(r)
         case "fab.start":
             let id = try need(r, "id")
             let root = try await required()
@@ -137,6 +141,15 @@ extension CommandRouter {
                 throw ProtocolError(code: .invalidArgs, message: tr("a fábrica '\(HerdFormat.printable(String(id.prefix(64))))' não está pausada", "factory '\(HerdFormat.printable(String(id.prefix(64))))' is not paused"))
             }
             return .object(["state": .string(FabRunState.Status.running.rawValue)])
+        case "fab.item.retry":
+            let id = try need(r, "id"), item = try need(r, "item")
+            if caller != nil { _ = try await required() }
+            let key = try await target(id)
+            guard await fabEngine().retry(key, item) else {
+                let shown = HerdFormat.printable(String(item.prefix(64)))
+                throw ProtocolError(code: .invalidArgs, message: tr("o item '\(shown)' não está parado", "item '\(shown)' is not stuck"))
+            }
+            return .object(["item": .string(item), "phase": .string(FabItemState.Phase.waiting.rawValue)])
         default: throw ProtocolError(code: .internal, message: tr("'\(r.command)' ainda não existe", "'\(r.command)' does not exist yet"))
         }
     }
@@ -144,12 +157,6 @@ extension CommandRouter {
     func fabKey(_ id: String, root: URL) async -> String { await fabState.adopt(cwd: root.path, flow: id) }
 
     static let fabAskLimit = 3
-
-    func fabHome(of t: TerminalRecord) async throws -> URL {
-        guard t.bayId == nil, let paddock = ws.paddocks.first(where: { $0.id == t.paddockId }), !paddock.isFolder,
-              let root = repoRoot(paddock.repoRoot) else { return try await projectRoot(of: t) }
-        return root
-    }
 
     func fabAsker(_ t: TerminalRecord, root: URL) async throws -> TerminalRecord {
         let item = await fabItemOf(t)

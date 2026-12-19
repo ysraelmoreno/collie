@@ -370,7 +370,15 @@ extension FabDoc {
         for (i, id) in order.enumerated() {
             guard var s = byId[id] else { continue }
             s.needs = i == 0 ? [] : [order[i - 1]]
-            if let f = s.onFail, (pos[f.goto] ?? Int.max) >= i { s.onFail = nil }
+            if var f = s.onFail {
+                func earlier(_ target: String) -> Bool { (pos[target] ?? Int.max) < i }
+                if let e = f.escalate, !earlier(e.goto) { f.escalate = nil }
+                if !f.goto.isEmpty, f.goto != FabFail.fabSelf, !earlier(f.goto) {
+                    f.goto = ""
+                    f.escalate = nil
+                }
+                s.onFail = f.goto.isEmpty && f.env == nil ? nil : f
+            }
             d.steps.append(s)
         }
         if order.count > 1, let last = order.last, case .land? = byId[last]?.kind, let prev = laneOf[order[order.count - 2]] {

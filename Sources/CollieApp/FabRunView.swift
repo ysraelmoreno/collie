@@ -146,6 +146,10 @@ struct FabRunView: View {
                 }
             }
             .buttonStyle(.plain)
+            if it.phase == .blocked || it.phase == .failed {
+                Button(tr("Tentar de novo", "Retry")) { Task { await model.retry(item: it.id, flow: detail.id, cwd: cwd) } }
+                    .buttonStyle(CollieButtonStyle(.secondary)).disabled(model.runBusy)
+            }
             if open == it.id {
                 let lines = it.log.suffix(8).map { FabText.shown($0, max: 200) }
                 Text(verbatim: lines.isEmpty ? tr("sem log ainda", "no log yet") : lines.joined(separator: "\n"))

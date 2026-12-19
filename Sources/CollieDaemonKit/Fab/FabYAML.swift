@@ -9,8 +9,8 @@ enum FabYAML: YAMLReading {
     private static let commonKeys: Set<String> = ["needs", "on"]
     private static let allowed: [String: Set<String>] = [
         "source": ["source", "triage"],
-        "task": ["agent", "spec", "scope", "check", "produces", "delegate"],
-        "expand": ["expand", "delegate"],
+        "task": ["agent", "spec", "scope", "check", "produces", "delegate", "verify"],
+        "expand": ["expand", "delegate", "verify"],
         "decide": ["check", "criterion", "judge"],
         "review": ["review"],
         "human": ["human"],
@@ -198,7 +198,23 @@ enum FabYAML: YAMLReading {
         }
         var fail: FabFail?
         if let on = f["on"] { fail = try onClause(on) }
-        return FabStep(id: id, needs: try list(f, "needs"), kind: kind, onFail: fail, line: at.mark?.line ?? 0)
+        var verify: FabVerify?
+        if let v = f["verify"] { verify = try verifyClause(v) }
+        return FabStep(id: id, needs: try list(f, "needs"), kind: kind, onFail: fail, verify: verify, line: at.mark?.line ?? 0)
+    }
+
+    private static func verifyClause(_ node: Node) throws(ProtocolError) -> FabVerify? {
+        if absent(node) { return nil }
+        var v = FabVerify()
+        for (key, at, value) in try pairs(node) {
+            switch key {
+            case "check": v.check = try optionalText(value)
+            case "judge": v.judge = try optionalText(value)
+            case "spec": v.spec = try optionalText(value)
+            default: throw unknown(key, at)
+            }
+        }
+        return v
     }
 
     private static func landMode(_ node: Node?) throws(ProtocolError) -> FabLandMode {
@@ -339,22 +355,71 @@ enum FabYAML: YAMLReading {
                 }
                 continue
             }
-            var fail = FabFail(goto: "")
-            var hasGoto = false
-            for (k, a, v) in try pairs(value) {
-                switch k {
-                case "goto": fail.goto = try text(v); hasGoto = true
-                case "max": fail.max = try limit(v)
-                case "then":
-                    guard let then = FabThen(rawValue: try text(v)) else { throw bad(v, tr("then: human, defer ou stop", "then: human, defer or stop")) }
-                    fail.then = then
-                case "reset": fail.reset = try bool(v)
-                default: throw unknown(k, a)
+            let entries = try pairs(value)
+            if entries.contains(where: { $0.key == "dev" || $0.key == "env" }) {
+                var fail = FabFail(goto: "")
+                for (k, a, v) in entries {
+                    switch k {
+                    case "dev": try devRoute(v, into: &fail)
+                    case "env": fail.env = try retryClause(v)
+                    default: throw unknown(k, a)
+                    }
                 }
+                result = fail
+                continue
             }
-            guard hasGoto else { throw bad(value, tr("falta 'goto'", "missing 'goto'")) }
+            var fail = FabFail(goto: "")
+            try devRoute(value, into: &fail)
             result = fail
         }
         return result
+    }
+
+    private static func thenValue(_ v: Node) throws(ProtocolError) -> FabThen {
+        guard let then = FabThen(rawValue: try text(v)) else { throw bad(v, tr("then: human, defer ou stop", "then: human, defer or stop")) }
+        return then
+    }
+
+    private static func devRoute(_ node: Node, into fail: inout FabFail) throws(ProtocolError) {
+        var hasGoto = false
+        for (k, a, v) in try pairs(node) {
+            switch k {
+            case "goto": fail.goto = try text(v); hasGoto = true
+            case "max": fail.max = try limit(v)
+            case "then": fail.then = try thenValue(v)
+            case "reset": fail.reset = try bool(v)
+            case "escalate": fail.escalate = try escalateClause(v)
+            default: throw unknown(k, a)
+            }
+        }
+        guard hasGoto else { throw bad(node, tr("falta 'goto'", "missing 'goto'")) }
+    }
+
+    private static func escalateClause(_ node: Node) throws(ProtocolError) -> FabEscalate {
+        var e = FabEscalate(goto: "")
+        var hasGoto = false
+        for (k, a, v) in try pairs(node) {
+            switch k {
+            case "goto": e.goto = try text(v); hasGoto = true
+            case "max": e.max = try limit(v)
+            default: throw unknown(k, a)
+            }
+        }
+        guard hasGoto else { throw bad(node, tr("falta 'goto'", "missing 'goto'")) }
+        return e
+    }
+
+    private static func retryClause(_ node: Node) throws(ProtocolError) -> FabRetry {
+        var r = FabRetry(retry: 0)
+        var hasRetry = false
+        for (k, a, v) in try pairs(node) {
+            switch k {
+            case "retry": r.retry = try integer(v); hasRetry = true
+            case "then": r.then = try thenValue(v)
+            default: throw unknown(k, a)
+            }
+        }
+        guard hasRetry else { throw bad(node, tr("falta 'retry'", "missing 'retry'")) }
+        return r
     }
 }

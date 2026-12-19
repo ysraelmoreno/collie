@@ -1280,10 +1280,11 @@ resume cada tentativa do laço. Faz parte do `collied`, sempre ligado em todo pr
 `collie-work.json`** (uma chave `context` antiga é ignorada). O único freio é de emergência e fica fora do seu repositório:
 inicie o `collied` com `COLLIE_CONTEXT=off` no ambiente (lido uma vez no start; reinicie o daemon para mudar).
 
-- **`collie result get <r-…> [--layer index|summary|full] [--lines a:b]`.** Uma leitura de um terminal de cercado que passa
+- **`collie result get <r-…> [--layer index|summary|full] [--lines a:b | --bytes a:b]`.** Uma leitura de um terminal de cercado que passa
   do orçamento (`lot board`, `check` e outras) chega como resumo e um rodapé `collie result get r-…`; o texto inteiro fica
-  guardado no daemon. `index` lista as linhas, `summary` (padrão) é o resumo, `full` é o texto (com `--lines`, até 400
-  linhas por chamada; no `check`, o resumo é o fim da saída). Vale só no cercado que guardou e, para leituras que dependem
+  guardado no daemon. `index` lista as linhas-âncora, cada uma com seus bytes (`[a:b] linha`, prontos para
+  `--layer full --bytes a:b`), `summary` (padrão) é o resumo, `full` é o texto (com `--lines`, até 400 linhas por chamada;
+  com `--bytes`, um trecho por bytes, para uma linha longa demais; no `check`, o resumo é o fim da saída). Vale só no cercado que guardou e, para leituras que dependem
   de quem pergunta (`check`, quadro de lote), só para quem pediu; guarda 7 dias ou 200 resultados por cercado. `--json`
   nunca é cortado, e o app nunca recebe o corte.
 - **`collie state show` / `collie state set`.** O estado do seu trabalho ativo: objetivo, decisões, feito, falhas, próximo

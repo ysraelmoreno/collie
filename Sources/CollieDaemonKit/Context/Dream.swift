@@ -159,8 +159,8 @@ extension CommandRouter {
     /// dream --now`) skips only the "≥ 10 new attempts" door: never the engine, the gate, the day or the caps. Returns the jobs
     /// queued. The curator's own cap and priority still apply.
     @discardableResult
-    func dreamIfDue(_ store: RepoMemory, now: Date = Date(), ignoreNewAttempts: Bool = false, engineOn: Bool = ContextEngine.enabled) async -> Int {
-        guard store.root != nil, engineOn, await curator.queuedCount < Curator.queueMax / 4 else { return 0 }
+    func dreamIfDue(_ store: RepoMemory, now: Date = Date(), ignoreNewAttempts: Bool = false, engineOn: Bool? = nil) async -> Int {
+        guard store.root != nil, engineOn ?? config.contextEngine, await curator.queuedCount < Curator.queueMax / 4 else { return 0 }
         let day = Self.dreamDay(now), start = dreamMarks()
         let room = start.day == day ? DreamLimits.jobsPerDay - start.today : DreamLimits.jobsPerDay
         let last = start.last[store.key]

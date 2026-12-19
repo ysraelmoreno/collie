@@ -176,7 +176,8 @@ private let paths: [Path] = [
         Step(.usageLimit("You've hit your limit · resets 3pm"), .finished, limited("You've hit your limit · resets 3pm")),
     ]),
     Path(name: "usage limit during the nudge's turn: the same", steps: Array(turn.prefix(3)) + [
-        Step(.waitExpired, .turn, [.nudge]),
+        Step(.waitExpired, .waitingCommit, [.checkRotation]),
+        Step(.rotationChecked(false), .turn, [.nudge]),
         Step(.usageLimit("limit"), .finished, limited("limit")),
     ]),
 ]

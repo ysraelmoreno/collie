@@ -15,10 +15,10 @@ private func task(_ id: String, _ check: String) -> WorkTask { WorkTask(id: id, 
         await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))
         #expect(await r.run() == .finished)
         let ev = try await r.get().loop?.events ?? []
-        #expect(ev.map(\.kind) == [.attemptStarted, .agentSummoned, .turnEnded, .commitSeen, .agentDismissed, .checkStarted, .checkFinished, .verdict],
-                "\(ev.map(\.kind.rawValue))")
+        #expect(ev.map(\.kind) == [.attemptStarted, .agentSummoned, .contextPacket, .turnEnded, .commitSeen, .agentDismissed, .checkStarted, .checkFinished,
+                                   .verdict], "\(ev.map(\.kind.rawValue))")
         #expect(ev.allSatisfy { $0.task == "a" && $0.attempt == 1 })
-        #expect(ev[1].detail == "w-task-a-t1" && ev[6].detail == "exit 0" && ev[7].detail == "passou")
+        #expect(ev[1].detail == "w-task-a-t1" && ev[7].detail == "exit 0" && ev[8].detail == "passou")
         #expect(zip(ev, ev.dropFirst()).allSatisfy { $0.at <= $1.at })
     }
 
@@ -27,9 +27,9 @@ private func task(_ id: String, _ check: String) -> WorkTask { WorkTask(id: id, 
         await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))
         #expect(await r.run() == .finished)
         let ev = try await r.get().loop?.events ?? []
-        #expect(ev.map(\.kind) == [.attemptStarted, .agentSummoned, .turnEnded, .commitSeen, .agentDismissed, .checkStarted, .checkFinished,
-                                   .gateStarted, .gateFinished, .verdict], "\(ev.map(\.kind.rawValue))")
-        #expect(ev[8].detail == "exit 0")
+        #expect(ev.map(\.kind) == [.attemptStarted, .agentSummoned, .contextPacket, .turnEnded, .commitSeen, .agentDismissed, .checkStarted,
+                                   .checkFinished, .gateStarted, .gateFinished, .verdict], "\(ev.map(\.kind.rawValue))")
+        #expect(ev[9].detail == "exit 0")
     }
 
     @Test func aFailedCheckLeavesTheReasonAndTheDiscard() async throws {

@@ -89,8 +89,9 @@ import CollieCore
         #expect(note.text.contains("linha-1\n") && note.text.contains("linha-150\n") && note.text.contains("linha-300"), "\(note.text.prefix(300))")
         #expect(!note.text.contains("ghp_abcdefgh123456") && note.text.contains("[hidden]"))
         #expect(w.loop?.events?.contains { $0.kind == .acceptFailed && $0.detail == "exit 3" } == true)
-        // the next attempt's prompt carries what failed
-        #expect((await r.host.prompts["w-task-a-t2"] ?? "").contains("linha-1\n"))
+        // the next attempt's packet carries what failed, its head and its tail (on one line: the packet cleans agent text)
+        let p2 = await r.host.prompts["w-task-a-t2"] ?? ""
+        #expect(p2.contains("linha-1 ") && p2.contains("linha-300"), "\(p2)")
     }
 
     @Test func theOutputIsBoundedHeadAndTail() {
@@ -173,9 +174,11 @@ import CollieCore
         let whole = try String(contentsOf: file, encoding: .utf8)
         #expect(whole.contains("linha-2500\n") && whole.hasPrefix("INICIO") && whole.hasSuffix("FIM"))
         #expect(notes[0].text.contains(file.path))
-        // the third attempt's prompt: two notes of ~3000 characters, at most 4000 of them together
+        // D7: the third attempt's packet carries the newest note only (the older failures are in the state), cut to its
+        // head and tail
         let prompt = await r.host.prompts["w-task-a-t3"] ?? ""
-        #expect(prompt.components(separatedBy: WorkLoop.acceptMark).count - 1 == 2)
+        #expect(prompt.components(separatedBy: WorkLoop.acceptMark.trimmingCharacters(in: .newlines)).count - 1 == 1, "\(prompt)")
+        #expect(prompt.contains("INICIO") && prompt.contains("FIM"), "\(prompt)")
         let sum = WorkLoop.promptNotes(Array(notes.prefix(2))).compactMap { t in t.range(of: WorkLoop.acceptMark).map { t[$0.upperBound...].count } }.reduce(0, +)
         #expect(sum <= WorkLoop.acceptPromptChars, "\(sum)")
         #expect(prompt.contains("FIM"))

@@ -66,7 +66,8 @@ extension AttemptMachineTests {
     }
 
     @Test func aNudgesPromptNotDeliveredDoesNotRedo() {
-        let (s, fx) = feed(state(), [.started, .summoned(agent), .turnEnded(source: .hook), .waitExpired, .promptNotDelivered(lost, load: 1)])
+        let (s, fx) = feed(state(), [.started, .summoned(agent), .turnEnded(source: .hook), .waitExpired, .rotationChecked(false),
+                                    .promptNotDelivered(lost, load: 1)])
         #expect(s.nudged && s.phase == .waitingCommit && s.agent == agent && s.promptRetries == 0)
         #expect(fx == [.journal(.turnEnded, "timeout: " + lost), .lookForCommit])
     }

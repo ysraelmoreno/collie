@@ -1,10 +1,10 @@
 import Foundation
 import CollieCore
 
-/// Module 3, task 10: the daemon side of the task packet. Gathers what `TaskPacket.build` needs (the loop's own rules,
+/// Module 3, task 10 (D7): the daemon side of the task packet, the loop's one prompt composer. Gathers what `TaskPacket.build` needs (the loop's own rules,
 /// the previous attempt's record, report and failure note, the work's state, the memories) and calls it. Stateless.
 enum PacketBuilder {
-    /// The loop's fixed lines (the same as today's prompt), the feature map's and the memory search's.
+    /// The loop's fixed lines (commit, turn and build rules), the feature map's and the memory search's.
     static func rules(task: WorkTask, spec: String?, map: String?) -> [String] {
         var out = [WorkLoop.commitRule, WorkLoop.turnRule, WorkLoop.buildRule]
         if let map { out.append(tr("O mapa de funcionalidades do projeto está em \(map): use os nomes dele.", "The project's feature map is at \(map): use its names.")) }
@@ -12,21 +12,33 @@ enum PacketBuilder {
         return out
     }
 
-    /// The spec's first line when it is a Markdown header (what `TaskMemoryTerms` reads, as today's prompt does).
+    /// The spec's first line when it is a Markdown header (what `TaskMemoryTerms` reads).
     static func header(_ spec: String?) -> String? {
         spec?.split(separator: "\n", maxSplits: 1).first.flatMap { $0.hasPrefix("#") ? String($0) : nil }
     }
 
     /// The slice (`SliceScope`, tasks 3-4): the scope block, and the spec's section naming the task in place of the whole
     /// spec when there is one (else the whole spec, cut to what is left).
-    static func build(task: WorkTask, spec: String?, attempt: Int, tries: Int, dir: URL, notes: [WorkNote], gate: String?, map: String?,
-                      state: AgentState?, memories: [MemoryRef], prior: AttemptRecord?, report: WorkerReport?,
+    static func build(task: WorkTask, spec: String?, attempt: Int, tries: Int, dir: URL, notes: [WorkNote], gate: String? = nil, map: String? = nil,
+                      state: AgentState? = nil, memories: [MemoryRef] = [], prior: AttemptRecord? = nil, report: WorkerReport? = nil,
                       budget: Int = ContextBudget.limit(.packet)) -> TaskPacket.Composed {
         let slice = SliceScope.slice(task: task, spec: spec, gate: gate)
         return TaskPacket.build(task: task, spec: slice.spec.isEmpty ? spec : slice.spec, attempt: attempt, tries: tries, state: state,
                                 memories: memories, priorAttempt: prior, budget: budget, dir: dir.path, gate: gate,
                                 rules: rules(task: task, spec: spec, map: map), slice: SliceScope.render(slice, enabled: true),
-                                prior: .init(report: report, note: notes.last.map { WorkLoop.promptNotes([$0]).joined() }), clean: StateStore.clean)
+                                prior: .init(report: report, note: notes.last.map { note(WorkLoop.promptNotes([$0]).joined()) }), clean: StateStore.clean)
+    }
+
+    /// What the packet keeps of a note: its tail of `TaskPacket`'s 1200 B (ponytail: that value; it is internal to CollieCore).
+    static let noteMax = 1200
+
+    /// C4a in the packet: an acceptance note past `noteMax` keeps its head and its tail (the packet alone would keep only the
+    /// tail and lose where the output starts). Any other note goes as it is.
+    static func note(_ n: String) -> String {
+        guard n.utf8.count > noteMax, let r = WorkLoop.acceptMarks.lazy.compactMap({ n.range(of: $0) }).first else { return n }
+        let head = String(n[..<r.upperBound]), out = Array(n[r.upperBound...].utf8), gap = "\n…\n"
+        let half = Swift.max(0, (noteMax - head.utf8.count - gap.utf8.count) / 2 - 4)   // 4: room for a split character's U+FFFD
+        return head + String(decoding: out.prefix(half), as: UTF8.self) + gap + String(decoding: out.suffix(half), as: UTF8.self)
     }
 
     /// Task 12: the journal's compact line, e.g. `context: packet 2140 tok (spec cut, 3 mem)`.
@@ -38,17 +50,16 @@ enum PacketBuilder {
 }
 
 extension LoopHost {
-    /// The tests' fakes: the switch off, no memories, no report.
-    func packetEnabled() async -> Bool { false }
+    /// The tests' fakes: no memories, no report.
     func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef] { [] }
     func priorReport(work: UUID, task: String, attempt: Int) async -> WorkerReport? { nil }
 }
 
 extension RouterLoopHost {
-    /// `context.packet` as `work run` read it (`WorkLoopState.contextPacket`); fix plan L1: no git, never the file again.
-    func packetEnabled() async -> Bool { await loopState()?.contextPacket == true }
+    /// D9: none with the engine off.
     func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef] {
-        await router.memory.packetMemories(cwd: await memoryCwd(), paddock: await router.loopPaddockName(paddock), focus: PacketMemories.focus(task, header: header))
+        guard engine else { return [] }
+        return await router.memory.packetMemories(cwd: await memoryCwd(), paddock: await router.loopPaddockName(paddock), focus: PacketMemories.focus(task, header: header))
     }
     /// Where the loop's memory is keyed (`MemoryService.repo(for:)`): the loop's own worktree; a lane's is the bay's or
     /// the paddock's it came from, never the lane worktree (codex lane note).
@@ -60,7 +71,8 @@ extension RouterLoopHost {
         return bayPath ?? paddockPath ?? lane.repoRoot.path
     }
     func priorReport(work: UUID, task: String, attempt: Int) async -> WorkerReport? {
-        ReportStore(root: root).load(work: work, task: task, attempt: attempt)
+        guard engine else { return nil }
+        return ReportStore(root: root).load(work: work, task: task, attempt: attempt)
     }
 }
 

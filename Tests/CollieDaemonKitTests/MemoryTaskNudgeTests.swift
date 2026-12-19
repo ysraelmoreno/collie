@@ -53,7 +53,7 @@ import CollieCore
     // MARK: the loop prompt's line
 
     private func prompt(_ t: WorkTask, spec: String? = nil) -> String {
-        WorkLoop.prompt(task: t, spec: spec, attempt: 1, tries: 3, dir: URL(fileURLWithPath: "/tmp/w"), notes: [])
+        PacketBuilder.build(task: t, spec: spec, attempt: 1, tries: 3, dir: URL(fileURLWithPath: "/tmp/w"), notes: []).text
     }
 
     @Test func loopLinePresentWithTermsAbsentWithout() {

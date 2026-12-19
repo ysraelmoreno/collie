@@ -64,7 +64,7 @@ private func task(_ id: String, _ check: String) -> WorkTask { WorkTask(id: id, 
     }
 
     @Test func theOrderOfTheEventsIsTheSame() async throws {
-        let head: [Kind] = [.attemptStarted, .agentSummoned, .turnEnded, .commitSeen, .agentDismissed, .checkStarted, .checkFinished]
+        let head: [Kind] = [.attemptStarted, .agentSummoned, .contextPacket, .turnEnded, .commitSeen, .agentDismissed, .checkStarted, .checkFinished]
         for gate in [String?.none, "true"] {
             let r = try await LoopRig([task("a", "test -f done.txt")], gate: gate); defer { r.cleanup() }
             await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))

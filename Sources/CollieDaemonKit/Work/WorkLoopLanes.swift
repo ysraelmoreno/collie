@@ -336,8 +336,7 @@ extension WorkLoop {
             Self.markDone(&x, p.task.id, n: p.n, at: p.at, evidence: p.evidence, job: p.name, head: p.head)
             x.record(e)
         }
-        await appendAttempt(p.record)
-        await recordState(id, task: p.task.id)
+        await endAttempt(id, p.task, n: p.n, tries: p.tries, record: p.record, failure: nil)
         await reportEnd(id, p.task.id)
     }
 
@@ -364,8 +363,8 @@ extension WorkLoop {
         }
         // L2: the attempt counted and failed (or deferred the task): so says its record, and the state
         let why = LotBoards.scrub(reason)
-        await appendAttempt(p.record.map { var r = $0; r.outcome = (last ? AttemptRecord.Outcome.deferred : .failed).rawValue; r.failure = why; return r })
-        await recordState(id, task: task.id, failure: StateRecorder.failure(task, attempt: p.n, tries: p.tries, reason: why))
+        await endAttempt(id, task, n: p.n, tries: p.tries,
+                         record: p.record.map { var r = $0; r.outcome = (last ? AttemptRecord.Outcome.deferred : .failed).rawValue; r.failure = why; return r }, failure: why)
         if last { await reportEnd(id, task.id) }
     }
 

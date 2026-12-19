@@ -23,7 +23,7 @@ private let hook = Step(.turnEnded(source: .hook), .waitingCommit, [.journal(.tu
 private let toCheck: [M.Effect] = [.dismiss, .journal(.agentDismissed, nil), .measureFacts]
 private let seen = Step(.commitSeen("c1"), .waitingCommit, [.journal(.commitSeen, "c1")] + toCheck)
 /// A turn that ended by hook with no new commit: the nudge goes.
-private let nudged: [Step] = summoned + [hook, Step(.waitExpired, .turn, [.nudge])]
+private let nudged: [Step] = summoned + [hook, Step(.waitExpired, .waitingCommit, [.checkRotation]), Step(.rotationChecked(false), .turn, [.nudge])]
 
 private struct Path: Sendable, CustomTestStringConvertible {
     let name: String, steps: [Step]

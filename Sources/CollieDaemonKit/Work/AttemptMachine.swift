@@ -30,6 +30,8 @@ enum AttemptMachine {
         case usageLimit(String)
         /// A new commit is there (its short hash, for the journal) / there is none.
         case commitSeen(String?), waitExpired
+        /// D8: `checkRotation`'s answer: true, the agent's state was written and it is to be replaced (`loopRotation`).
+        case rotationChecked(Bool)
         /// M10.2: the pre-check ran with the agent still there (`status` nil: timed out or could not run; a failure
         /// either way). `tail`: the end of its output, what the agent is told when it failed.
         case precheckDone(status: Int32?, tail: String)
@@ -76,6 +78,8 @@ enum AttemptMachine {
         case promptRetry(String)
         /// `waitForCommit` waits for a commit first (an `.idle` end); both then look once: `commitSeen` or `waitExpired`.
         case waitForCommit, lookForCommit
+        /// D8: before the nudge, whether the agent's context asks for a rotation: `rotationChecked`.
+        case checkRotation
         case dismiss
         /// Cancelled, closed, starter gone? Else the tree's facts (`measured`).
         case measureFacts
@@ -110,7 +114,7 @@ enum AttemptMachine {
         /// Carrying it out answers with an event.
         var answers: Bool {
             switch self {
-            case .summon, .ask, .nudge, .precheckNudge, .runPrecheck, .waitForCommit, .lookForCommit, .measureFacts, .runCheck, .guardGate, .runGate, .guardAccept, .runAccept, .awaitOthers, .settle, .runReview, .decide: true
+            case .summon, .ask, .nudge, .precheckNudge, .runPrecheck, .waitForCommit, .lookForCommit, .checkRotation, .measureFacts, .runCheck, .guardGate, .runGate, .guardAccept, .runAccept, .awaitOthers, .settle, .runReview, .decide: true
             case .dismiss, .show, .promptRetry, .discard, .markDone, .adoptionFailed, .markOpenOrDeferred, .uncount, .reopen, .note, .journal, .stopLoop, .fault: false
             }
         }
@@ -237,9 +241,17 @@ enum AttemptMachine {
         // M2.1: a hook is a frail sign that the work is over (a question, a permission dialog, a compaction): with no
         // commit the agent is nudged once, in the same attempt; `.idle` already waits for the commit, a timeout has no
         // time left and a failed ask has no one to tell
+        // D8: first, whether the agent is to rotate (the state stays until the answer)
         case (.waitingCommit, .waitExpired) where s.agent != nil && s.nudgeable:
+            return (s, [.checkRotation])
+        case (.waitingCommit, .rotationChecked(false)) where s.agent != nil && s.nudgeable:
             s.nudgeable = false; s.nudged = true; s.phase = .turn
             return (s, [.nudge])
+        // D8: rotated (its state already written): the same attempt with a fresh agent, as a prompt retry but free (no
+        // retry used, no failure, no new attempt); the next `ask` carries the saved state in the packet
+        case (.waitingCommit, .rotationChecked(true)) where s.agent != nil:
+            s.agent = nil; s.phase = .summoning; s.nudgeable = false; s.nudged = false
+            return (s, [.journal(.rotated, nil), .dismiss, .journal(.agentDismissed, nil), .summon])
         // `.turn`: the nudge did not go
         case (.waitingCommit, .waitExpired) where s.agent != nil, (.turn, .waitExpired) where s.agent != nil && (s.nudged || s.prechecked):
             s.agent = nil; s.phase = .waitingCommit

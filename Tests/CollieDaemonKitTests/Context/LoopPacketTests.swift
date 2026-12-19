@@ -10,21 +10,20 @@ let attemptLogRoots = Mutex<Set<String>>([])
 extension LoopFakeHost {
     func attemptLog() async -> AttemptLog? { attemptLogRoots.withLock { $0.contains(root.path) } ? AttemptLog(root: root) : nil }
     func memoryStoreKey() async -> String? { attemptLogRoots.withLock { $0.contains(root.path) } ? "store-key" : nil }
-    /// `context.packet`: on for the roots registered in `packetOnRoots`, with one fixed memory.
-    func packetEnabled() async -> Bool { packetOnRoots.withLock { $0.contains(root.path) } }
+    /// One fixed memory for the roots registered in `packetMemoryRoots`; none for every other fake.
     func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef] {
-        packetOnRoots.withLock { $0.contains(root.path) } ? [MemoryRef(id8: "abcd1234", kind: .pitfall, title: "run the check first", line: "body line")] : []
+        packetMemoryRoots.withLock { $0.contains(root.path) } ? [MemoryRef(id8: "abcd1234", kind: .pitfall, title: "run the check first", line: "body line")] : []
     }
 }
-let packetOnRoots = Mutex<Set<String>>([])
+let packetMemoryRoots = Mutex<Set<String>>([])
 
 private func task(_ id: String, _ check: String) -> WorkTask { WorkTask(id: id, title: "Task \(id)", check: check) }
-private func logged(_ r: LoopRig, packet: Bool = false) -> () -> Void {
+private func logged(_ r: LoopRig, memories: Bool = false) -> () -> Void {
     attemptLogRoots.withLock { _ = $0.insert(r.host.root.path) }
-    if packet { packetOnRoots.withLock { _ = $0.insert(r.host.root.path) } }
+    if memories { packetMemoryRoots.withLock { _ = $0.insert(r.host.root.path) } }
     return {
         attemptLogRoots.withLock { _ = $0.remove(r.host.root.path) }
-        packetOnRoots.withLock { _ = $0.remove(r.host.root.path) }
+        packetMemoryRoots.withLock { _ = $0.remove(r.host.root.path) }
     }
 }
 
@@ -38,7 +37,8 @@ private func logged(_ r: LoopRig, packet: Bool = false) -> () -> Void {
         #expect(await r.run() == .finished)
         let all = AttemptLog(root: r.host.root).all(work: r.work)
         #expect(all.map(\.attempt) == [1, 2] && all.map(\.outcome) == ["failed", "done"])
-        #expect(all.allSatisfy { $0.task == "a" && $0.work == r.work && $0.store == "store-key" && $0.packet == nil && $0.stateRef == nil })
+        #expect(all.allSatisfy { $0.task == "a" && $0.work == r.work && $0.store == "store-key" && $0.packet != nil })
+        #expect(all.allSatisfy { $0.stateRef == StateStore(root: r.host.root).file(work: r.work).path })
         #expect(all[0].failure?.contains("check failed") == true && all[1].failure == nil)
         #expect(all.allSatisfy { $0.endedAt >= $0.startedAt })
     }
@@ -58,23 +58,11 @@ private func logged(_ r: LoopRig, packet: Bool = false) -> () -> Void {
         #expect(!FileManager.default.fileExists(atPath: r.host.root.appendingPathComponent("attempts").path))
     }
 
-    // task 11 (a): off, the prompt sent is today's, byte for byte
-    @Test func switchOffSendsTodaysPrompt() async throws {
-        let t = task("a", "test -f done.txt")
-        let r = try await LoopRig([t], tries: 2); defer { r.cleanup() }
-        let off = logged(r); defer { off() }
-        await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))
-        #expect(await r.run() == .finished)
-        let sent = try #require(await r.host.prompts["w-task-a-t1"])
-        #expect(sent == WorkLoop.prompt(task: t, spec: nil, attempt: 1, tries: 2, dir: r.repo, notes: []))
-        #expect(AttemptLog(root: r.host.root).all(work: r.work).first?.packet == nil)
-        #expect(try await r.get().notes.allSatisfy { !$0.text.contains("context: packet") })
-    }
-
-    // task 11 (b) and (d): on, the packet carries the check, fits, is recorded, and attempt 2 carries attempt 1's failure
-    @Test func switchOnSendsThePacket() async throws {
+    // task 11 (b) and (d), D7: the packet is the prompt: it carries the check, fits, is recorded, and attempt 2 carries
+    // attempt 1's failure
+    @Test func everyAttemptSendsThePacket() async throws {
         let r = try await LoopRig([task("a", "test -f done.txt")], tries: 2); defer { r.cleanup() }
-        let off = logged(r, packet: true); defer { off() }
+        let off = logged(r, memories: true); defer { off() }
         await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("wrong.txt", "bad\n", in: $0) }))
         await r.host.set("w-task-a-t2", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))
         #expect(await r.run() == .finished)
@@ -93,17 +81,20 @@ private func logged(_ r: LoopRig, packet: Bool = false) -> () -> Void {
         #expect((w.loop?.events ?? []).filter { $0.kind == .contextPacket && $0.detail?.hasPrefix("context: packet ") == true }.map(\.attempt) == [1, 2])
     }
 
-    // task 11 (c): a packet over its budget falls back to today's prompt, with a note
-    @Test func overBudgetFallsBack() async throws {
+    // task 11 (c), D7: a packet whose fixed sections pass the budget is sent anyway, in its minimal body (goal, check,
+    // rules): no other prompt, the journal says so
+    @Test func overBudgetSendsTheMinimalPacket() async throws {
         let t = task("a", "true # " + String(repeating: "x", count: 13_000))
         let r = try await LoopRig([t], tries: 1); defer { r.cleanup() }
-        let off = logged(r, packet: true); defer { off() }
+        let off = logged(r, memories: true); defer { off() }
         await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("x.txt", "x\n", in: $0) }))
         #expect(await r.run() == .finished)
-        #expect(await r.host.prompts["w-task-a-t1"] == WorkLoop.prompt(task: t, spec: nil, attempt: 1, tries: 1, dir: r.repo, notes: []))
+        let p = try #require(await r.host.prompts["w-task-a-t1"])
+        #expect(p.contains("Tarefa \"Task a\", tentativa 1 de 1") && p.contains(t.check ?? "-") && p.contains(WorkLoop.commitRule))
+        #expect(!p.contains("abcd1234"), "an optional section does not fit")
         let w = try await r.get()
         #expect(w.notes.allSatisfy { !$0.text.contains("context: packet") })
-        #expect((w.loop?.events ?? []).contains { $0.kind == .contextPacket && ($0.detail?.contains("fell back") == true || $0.detail?.contains("recuado") == true) })
-        #expect(AttemptLog(root: r.host.root).all(work: r.work).first?.packet == nil)
+        #expect((w.loop?.events ?? []).contains { $0.kind == .contextPacket && ($0.detail?.contains("minimal") == true || $0.detail?.contains("mínimo") == true) })
+        #expect(AttemptLog(root: r.host.root).all(work: r.work).first?.packet == TaskPacket.marker(p))
     }
 }

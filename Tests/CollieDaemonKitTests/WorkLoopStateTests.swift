@@ -4,24 +4,21 @@ import Synchronization
 import CollieCore
 @testable import CollieDaemonKit
 
-/// The fakes' `context.state`: on for the hosts whose root is registered here (the switch's store under that root).
-/// Every other `LoopFakeHost` stays off, as the real host with no `context` key.
-let stateOnRoots = Mutex<Set<String>>([])
+/// The fakes' state store: always on (D7, the state is part of the attempt machine), under the fake's own root, unless
+/// the root is registered in `engineOffRoots` (`ContextEngineOffTests`: `COLLIE_CONTEXT=off`, no store).
+let engineOffRoots = Mutex<Set<String>>([])
 extension LoopFakeHost {
     func stateStore() async -> StateStore? {
-        stateOnRoots.withLock { $0.contains(root.path) } ? StateStore(root: root) : nil
+        engineOffRoots.withLock { $0.contains(root.path) } ? nil : StateStore(root: root)
     }
 }
 
 private func task(_ id: String, _ check: String) -> WorkTask { WorkTask(id: id, title: "Task \(id)", check: check) }
-private func stateDir(_ r: LoopRig) -> URL { r.host.root.appendingPathComponent("state") }
 
-/// Module 2, task 4: the loop writes the work's state by itself.
+/// Module 2, task 4 (D7): the attempt machine writes the work's state at every attempt's start and end.
 @Suite struct WorkLoopStateTests {
     @Test func failureThenPassRecordsFailedAndDone() async throws {
         let r = try await LoopRig([task("a", "test -f done.txt"), task("b", "true")], tries: 2); defer { r.cleanup() }
-        stateOnRoots.withLock { _ = $0.insert(r.host.root.path) }
-        defer { stateOnRoots.withLock { _ = $0.remove(r.host.root.path) } }
         await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("wrong.txt", "bad\n", in: $0) }))
         await r.host.set("w-task-a-t2", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))
         await r.host.set("w-task-b-t1", LoopScript(act: { try await commit("b.txt", "ok\n", in: $0) }))
@@ -35,15 +32,6 @@ private func stateDir(_ r: LoopRig) -> URL { r.host.root.appendingPathComponent(
         let p2 = try #require(await r.host.prompts["w-task-a-t2"])
         #expect(p2.contains("## Estado do trabalho") && p2.contains("Falhou:"))
         #expect(!p2.contains("O que falhou nas tentativas anteriores:"))
-    }
-
-    @Test func stateOffWritesNoFile() async throws {
-        let r = try await LoopRig([task("a", "test -f done.txt")], tries: 2); defer { r.cleanup() }
-        await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("wrong.txt", "bad\n", in: $0) }))
-        await r.host.set("w-task-a-t2", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))
-        #expect(await r.run() == .finished)
-        #expect(!FileManager.default.fileExists(atPath: stateDir(r).path))
-        #expect(await r.host.prompts["w-task-a-t2"]?.contains("O que falhou nas tentativas anteriores:\n[loop a] Task a, tentativa 1/2") == true)
     }
 }
 

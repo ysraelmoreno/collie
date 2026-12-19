@@ -37,17 +37,11 @@ enum StateRecorder {
 }
 
 extension LoopHost {
-    /// Module 2: the work's state store when the project's `context.state` is on; nil (the default): off, nothing written.
+    /// The tests' fakes keep no store unless they say so.
     func stateStore() async -> StateStore? { nil }
 }
 
 extension RouterLoopHost {
-    /// `context.state` as `work run` read it (`WorkLoopState.contextState`), at `<root>/state`. Fix plan L1: never the
-    /// file again, so no git runs here, in a worktree or a lane an agent just wrote.
-    func stateStore() async -> StateStore? {
-        await loopState()?.contextState == true ? StateStore(root: root) : nil
-    }
-
-    /// The work's loop as stored (no git); nil: no such work or no loop.
-    func loopState() async -> WorkLoopState? { (try? await router.work.get(work))?.loop }
+    /// D7/D9: always `<root>/state`, whatever the project says; nil only with the engine off (`COLLIE_CONTEXT=off`).
+    func stateStore() async -> StateStore? { engine ? StateStore(root: root) : nil }
 }

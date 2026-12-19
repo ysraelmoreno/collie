@@ -489,7 +489,8 @@ private func task(_ id: String, _ check: String) -> WorkTask { WorkTask(id: id, 
         #expect(patch.contains("wrong.txt") && patch.contains("dirty"))
         let note = try #require(w.notes.first { $0.text.hasPrefix("[loop a] Task a, tentativa 1/3:") })
         #expect(note.text.contains("MISSING done.txt") && note.text.contains("check failed (exit 1)") && note.text.contains("tracked files left dirty"))
-        #expect(await r.host.prompts["w-task-a-t2"]?.contains("O que falhou nas tentativas anteriores:\n[loop a] Task a, tentativa 1/3") == true)
+        let p2 = await r.host.prompts["w-task-a-t2"] ?? ""
+        #expect(p2.contains("A última falha, por inteiro:") && p2.contains("[loop a] Task a, tentativa 1/3"), "\(p2)")
         #expect(await r.host.prompts["w-task-a-t1"]?.contains("O que falhou") == false)
         #expect(await r.host.dismissed == ["w-task-a-t1", "w-task-a-t2"])
     }
@@ -1134,7 +1135,7 @@ private func task(_ id: String, _ check: String) -> WorkTask { WorkTask(id: id, 
     }
 
     @Test func promptWithoutAGateNamesNone() {
-        let p = WorkLoop.prompt(task: task("a", "true"), spec: nil, attempt: 1, tries: 3, dir: URL(fileURLWithPath: "/tmp"), notes: [])
+        let p = PacketBuilder.build(task: task("a", "true"), spec: nil, attempt: 1, tries: 3, dir: URL(fileURLWithPath: "/tmp"), notes: []).text
         #expect(!p.contains("portão"))
     }
 

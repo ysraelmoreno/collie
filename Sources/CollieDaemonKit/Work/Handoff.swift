@@ -18,7 +18,7 @@ enum Handoff {
         root.appendingPathComponent("handoff/\(paddock.uuidString.lowercased()).md")
     }
 
-    /// Module 2 (task 5, C4): with `state` (`context.state` on) its rendering comes last, without `Feito:` (the task list
+    /// Module 2 (task 5, C4): with `state` (nil only with the engine off) its rendering comes last, without `Feito:` (the task list
     /// has it), in at most `stateMaxBytes`; nil: as before.
     static func text(_ w: Work, memories: [Memory], nextWave: String?, state: AgentState? = nil, now: Date = Date()) -> String {
         let ran = w.tasks.filter { t in w.loop?.tasks?.contains(t.id) ?? true }
@@ -108,9 +108,8 @@ extension CommandRouter {
             }) ?? []
         }
         let next = p.flatMap { $0.isFolder ? nil : Handoff.nextWave(title: w.title, repoRoot: URL(fileURLWithPath: $0.repoRoot)) }
-        // module 2: the work's state, only while the project's `context.state` is on (a file left from before is not shown)
-        let on = p.map { !$0.isFolder && ContextSwitches.state(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: $0.repoRoot)).get()) } ?? false
-        let state = on ? StateStore(root: config.paths.root).load(work: w.id) : nil
+        // module 2, D9: the work's state, always (none with the engine off, `COLLIE_CONTEXT=off`)
+        let state = ContextEngine.enabled ? StateStore(root: config.paths.root).load(work: w.id) : nil
         let text = Handoff.text(w, memories: mems, nextWave: next, state: state)
         if !Handoff.write(text, to: Handoff.file(root: config.paths.root, paddock: paddock)) { memoryLog("handoff: not written") }
     }

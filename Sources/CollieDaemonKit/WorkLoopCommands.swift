@@ -153,7 +153,6 @@ extension CommandRouter {
                                  spent: 0, tasks: open.map(\.id), gate: gate, startedAt: Date(), parallel: parallel, notify: notify, precheck: precheck,
                                  review: review.on ? true : nil, personas: review.personas, reviewerModel: review.reviewerModel,
                                  escalate: escalate)
-        Self.loopContext(&loop, fileConfig)
         var warning = file.warning
         // B1: the profile asks for a review the flag turned off: the card and the trusted notice say so
         let profileReviewOff = factory != nil && file.reviewPresent && noReview
@@ -288,13 +287,6 @@ extension CommandRouter {
             case .failure(let e): return (nil, ignored(e.message), nil, false)
             }
         }
-    }
-
-    /// Fix plan L1: the `context` switches of the config `work run` already read at the base, carried on the loop: the
-    /// loop never reads the file again (no git in a tree an agent wrote). Off stays absent, so an off loop is as before.
-    static func loopContext(_ loop: inout WorkLoopState, _ config: ProjectWorkConfig?) {
-        loop.contextState = ContextSwitches.state(project: config) ? true : nil
-        loop.contextPacket = ContextSwitches.packet(project: config) ? true : nil
     }
 
     private static func runReply(_ o: [String: JSONValue], _ warning: String?) -> JSONValue {
@@ -1181,13 +1173,15 @@ struct RouterLoopHost: LoopHost {
     var runCheck: CheckRunner = { c, d, p, e, t async throws(ProtocolError) in try await RouterLoopHost.runCheck(c, in: d, profile: p, env: e, timeout: t) }
     /// w3-9: the host's clock (`now`); a test's is logical.
     var clock: @Sendable () -> Date = { Date() }
+    /// D9: the context engines (state, memories, report) on; false only under `COLLIE_CONTEXT=off` (a test's, set).
+    var engine = ContextEngine.enabled
     /// w3-1: the loop's reservation (`loopContexts`): the bay, else the paddock.
     var context: UUID { bay?.id ?? paddock }
 
     /// This host for one lane of the loop: cheap, one per lane.
     func forLane(_ lane: Lane) -> RouterLoopHost {
         RouterLoopHost(router: router, starter: starter, root: root, work: work, paddock: paddock, dir: lane.path, sandbox: sandbox, lane: lane,
-                       bay: bay, quiet: quiet, runCheck: runCheck, clock: clock)
+                       bay: bay, quiet: quiet, runCheck: runCheck, clock: clock, engine: engine)
     }
 
     /// M3.5: the lane's host, its profile made first. Without a terminal sandbox there is none to make, and `profile`
@@ -1285,6 +1279,10 @@ struct RouterLoopHost: LoopHost {
     func starterAlive() async -> Bool { await router.loopTerminalExists(starter) }
     func namesTaken() async -> Set<String> { await router.loopNamesTaken() }
     func dismiss(_ terminal: UUID) async { await router.loopDismiss(terminal) }
+    func rotation(_ agent: UUID, task: String) async -> Bool {
+        if case .rotated = await router.loopRotation(agent: agent, work: work, task: task) { return true }
+        return false
+    }
     func dismissReaping(_ terminal: UUID) async { await router.loopDismissReaping(terminal) }
     func taskEnded(_ line: String) async { if quiet { return }; try? await router.asks.inject(to: starter, prompt: line, afterQuiet: true) }
     func memoryVerdict(_ agent: UUID, firstTryPassed: Bool) async { await router.memory.settleParked(agent, firstTryPassed: firstTryPassed) }

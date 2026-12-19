@@ -59,7 +59,7 @@ enum Client {
     private static func send(_ command: String, _ args: [String: JSONValue]) async throws(ProtocolError) -> JSONValue {
         var token = env["COLLIE_TOKEN"], terminalId = env["COLLIE_TERMINAL_ID"]
         // paddock.* / memory.* / work.* / lot.* outside a terminal (no COLLIE_TOKEN) is the user: admin token
-        if command.hasPrefix("admin.") || command.hasPrefix("ui.") || command.hasPrefix("android.") || command.hasPrefix("design.engine.")
+        if command.hasPrefix("admin.") || internalAdminCommand(command) || command.hasPrefix("ui.") || command.hasPrefix("android.") || command.hasPrefix("design.engine.")
             || command == "factory.bait.run"   // i3: runs the repository's gate: the owner's admin token only, never a terminal's
             || ((command.hasPrefix("paddock.") || command.hasPrefix("memory.") || command.hasPrefix("work.") || command.hasPrefix("lot.")
                  || command.hasPrefix("plugin.") || command.hasPrefix("card.")) && token == nil) {

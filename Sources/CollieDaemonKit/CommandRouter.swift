@@ -415,6 +415,9 @@ actor CommandRouter {
         }
         self.ws.terminalSandbox = nil
         me.router = self
+        #if COLLIE_INTERNAL
+        if config.debug { Debug.shared.setOn(true); Task { await me.router?.debugStartSampler() } }   // #27 Debug Mode
+        #endif
         Task {   // a leashed agent idle on a background shell is woken (`IdleWatch`); ends with the router
             while !Task.isCancelled {
                 await WorkLoop.nap(IdleWatch.pollEvery)
@@ -521,13 +524,18 @@ actor CommandRouter {
         let profile = caller.flatMap { startedOpen($0) && sandboxed($0) ? SandboxLaunch.profileFile($0.id, root: config.paths.root) : nil }
         if let id = caller?.id { requestBegan(id) }
         defer { if let id = caller?.id { requestEnded(id) } }
-        let resp = await GitRunner.$sandbox.withValue(profile) { await Self.$requestPeer.withValue(peer) { await route(req, peer: peer) } }
-        return wrapOutput(req, resp, caller: caller)   // C2: a large read comes back as summary + ref (OutputWrap.swift)
+        return await Debug.command(req) {   // #27: one span per command (a no-op without Debug Mode)
+            let resp = await GitRunner.$sandbox.withValue(profile) { await Self.$requestPeer.withValue(peer) { await route(req, peer: peer) } }
+            return wrapOutput(req, resp, caller: caller)   // C2: a large read comes back as summary + ref (OutputWrap.swift)
+        }
     }
 
     /// r5-7: the client pid of the request in flight (0: unknown), for what holds past the request's own reach (the
     /// Shepherd's `bay.land` hold, whose flow runs in a `Task` that inherits it).
     @TaskLocal static var requestPeer: pid_t = 0
+    #if COLLIE_INTERNAL   // #27: Debug Mode's sampler (started in `init` only with `config.debug`; `debug.top` reads it on demand)
+    lazy var debugSampler = DebugSampler(sources: .live(root: config.paths.root, terminals: { [weak self] in await self?.debugTerminalPids() ?? [:] }))
+    #endif
 
     private func route(_ req: Request, peer: pid_t) async -> Response {
         do {
@@ -535,6 +543,11 @@ actor CommandRouter {
                 throw ProtocolError(code: .unauthorized, message: tr("harness init só no CLI do dono", "harness init only in the owner's CLI"))
             }
             try preflight(req)
+            #if COLLIE_INTERNAL
+            if req.command.hasPrefix("debug.") {   // #27: the user's alone, and absent unless the daemon runs Debug Mode
+                return Response(id: req.id, ok: true, result: try await debugCommand(req, peer: peer))
+            }
+            #endif
             if req.command.hasPrefix("admin.") {
                 try await adminOnly(req, peer: peer)
                 return Response(id: req.id, ok: true, result: try await admin(req))
@@ -700,11 +713,13 @@ actor CommandRouter {
                 let hold = capture ? await asks.holdForCapture(tid) : nil
                 if continued {
                     await asks.turnContinued(terminal: tid)
+                    Debug.mark("session.turnContinued", ["terminal": tid.uuidString])
                     await captureContinued(tid)
                 } else {
                     if let m = str(req, "message") { lastTurn[tid] = String(m.suffix(500)); await memory.noteTurnCitations(tid, message: m) }
                     let asker = await asks.turnCompleted(terminal: tid, message: str(req, "message"))
                     turnEnds[tid, default: 0] += 1; counters.turnEnded(tid)
+                    Debug.mark("session.turnEnd", ["terminal": tid.uuidString, "capture": String(capture), "asked": String(asker != nil)])
                     Task { await rotationAdvice(tid) }   // S6: Codex's count advice (advice only); Claude and Cursor return at once
                     noticeTurnEnded(tid, message: str(req, "message"), askedBy: asker)
                     Task { await fieldTurnEnded(tid) }   // F5: ready, or the rebase it owed
@@ -717,8 +732,8 @@ actor CommandRouter {
                 let (done, finish) = AsyncStream<Void>.makeStream()
                 Task { await workTurnEnded(tid); finish.finish() }
                 Task { try? await Task.sleep(for: .seconds(3)); finish.finish() }
-                for await _ in done {}
-                let ask = await stopAsk(tid)
+                await Debug.span("session.turnGitWait", ["terminal": tid.uuidString]) { for await _ in done {} }
+                let ask = await Debug.span("session.stopAsk", ["terminal": tid.uuidString]) { await stopAsk(tid) }
                 if let hold { if ask == nil { await asks.releaseCapture(tid, hold) } else { await asks.captureBlocked(tid, hold) } }
                 // M5.5: never in the same Stop as the memory ask; shown to the user (systemMessage), it costs the agent no turn
                 if ask == nil, let advice = await contextAdvice(tid, transcript: str(req, "transcript"), memoryAsked: false) {

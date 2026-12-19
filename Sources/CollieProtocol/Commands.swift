@@ -37,7 +37,7 @@ public enum Commands {
     public static let networkTargets = "network.targets"
     /// Core, built-in plug-ins' and external plug-ins' commands (`PluginRegistry.setExternal` changes it).
     public static var all: [CommandSpec] { builtIn + PluginRegistry.externalSpecs.flatMap(\.commands) }
-    static let builtIn: [CommandSpec] = core + PluginRegistry.builtIn.flatMap(\.commands)
+    static let builtIn: [CommandSpec] = core + internalSpecs + PluginRegistry.builtIn.flatMap(\.commands)
     static let builtInNames = builtIn.map(\.name)
     /// Commands whose result `path` is a file made for the caller (`CommandSpec.outputFile`).
     public static var outputFile: Set<String> { Set(all.filter(\.outputFile).map(\.name)) }

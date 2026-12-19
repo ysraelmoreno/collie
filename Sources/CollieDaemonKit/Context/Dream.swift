@@ -152,7 +152,7 @@ extension CommandRouter {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// With `dream` on (per user, off by default), a repo with ≥ `minNewAttempts` new attempts since its last pass, once a day,
+    /// With `dream` on (per user, on by default), a repo with ≥ `minNewAttempts` new attempts since its last pass, once a day,
     /// whose data passes the readiness gate (`DreamReadiness`, through the same `dreamGather` as `--dry-run`), queues up to
     /// `jobsPerRun` `dream` jobs (and `jobsPerDay` a day, every repo together). Off, the curator busy or the data not ready:
     /// it queues nothing (not ready leaves the marks alone: the next tick looks again). `ignoreNewAttempts` (`collie memory

@@ -4,7 +4,7 @@ import CollieProtocol
 
 /// `state.set` / `state.show` (module 2, task 9). The state is the caller's active work's `AgentState`; the work always
 /// comes from the calling terminal, never from an argument, so a terminal cannot read or write another work's state.
-/// Behind the project's `context.state` (off by default): off, both answer "desligado" and no file is created.
+/// Behind the project's `context.state` (on by default; an explicit `false` turns it off): off, both answer "desligado" and no file is created.
 /// Text is cut and cleaned by `StateStore` (`clamped`), never refused for being long.
 extension CommandRouter {
     func stateCommand(_ r: Request, peer: pid_t, now: Date = Date()) async throws -> JSONValue {

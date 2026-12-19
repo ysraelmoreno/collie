@@ -40,7 +40,7 @@ struct ReportStore: Sendable {
 
 /// `report` (the worker's invitation). Only a terminal the loop summoned for an attempt may write, and only that
 /// attempt's report: the work, task and attempt always come from the calling terminal's running loop job, never from an
-/// argument. Behind the project's `context.packet` (off by default): off, it answers "desligado" and writes nothing.
+/// argument. Behind the project's `context.packet` (on by default; an explicit `false` turns it off): off, it answers "desligado" and writes nothing.
 /// It changes no task state: "done" stays the check's call.
 extension CommandRouter {
     func reportCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
@@ -48,8 +48,7 @@ extension CommandRouter {
             throw ProtocolError(code: .notFound, message: tr("report: só um terminal de laço", "report: only a loop terminal"))
         }
         let root = URL(fileURLWithPath: me.projectRoot ?? me.cwd)
-        guard case .loaded(let data) = WorkConfigFile.read(root: root), case .success(let ok) = ProjectWorkConfig.parse(data),
-              ContextSwitches.packet(project: ok.config) else {
+        guard ContextSwitches.packet(project: try? WorkConfigFile.config(root: root).get()) else {
             return .object(["output": .string(tr("desligado (context.packet)", "off (context.packet)")), "enabled": .bool(false)])
         }
         guard let (w, task, attempt) = try await loopAttempt(of: me) else {

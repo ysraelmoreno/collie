@@ -45,14 +45,23 @@ private func ready(_ p: Paths, _ store: RepoMemory) { writeDreamReadyBase(p.root
     private func run(_ fake: FakeCurator = FakeCurator(), on: Bool = true, _ body: (Daemon, Paths, RepoMemory, FakeCurator) async throws -> Void) async throws {
         let repo = try await makeRepo()
         try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
-            if on { await d.router.curator.setDream(true) }
+            await d.router.curator.setDream(on)
             try await body(d, p, await d.router.memory.repo(for: repo.path), fake)
             fake.open()
         }
     }
     private let marksFile = "learning/dreams.json"
 
-    @Test func offByDefault() async throws {
+    /// #26: on for every user unless set off; the readiness gate (`dreamIfDue`) still holds the schedule below it.
+    @Test func onByDefault() async throws {
+        try await withDaemon(configure: { $0.curatorRunner = FakeCurator() }) { d, p in
+            #expect(await d.router.curator.dreamEnabled)
+            let file = p.root.appendingPathComponent("curator/config.json")
+            #expect(!((try? String(contentsOf: file, encoding: .utf8)) ?? "").contains("dream"))   // nil is never written
+        }
+    }
+
+    @Test func offWhenSetFalse() async throws {
         try await run(on: false) { d, p, store, fake in
             #expect(await d.router.curator.dreamEnabled == false)
             writeFailures(p, store: store, sigs: Array(words.prefix(2)))

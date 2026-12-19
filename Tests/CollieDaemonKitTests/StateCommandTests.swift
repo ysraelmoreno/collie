@@ -17,11 +17,12 @@ private func call(_ d: Daemon, _ p: Paths, _ t: Term?, _ cmd: String, _ args: [S
     try await send(p, Request(id: "c", terminalId: t?.id, token: t?.token ?? d.adminToken, command: cmd, args: args), timeoutSeconds: 60)
 }
 private func output(_ r: Response) -> String { if case .object(let o)? = r.result, case .string(let s)? = o["output"] { s } else { "<\(r)>" } }
-private func config(_ dir: URL, state: Bool) throws {
-    try Data((state ? #"{"version":1,"context":{"state":true}}"# : #"{"version":1}"#).utf8)
+/// `state` nil: no `context` key (on since #26); false: the explicit off.
+private func config(_ dir: URL, state: Bool?) throws {
+    try Data((state.map { #"{"version":1,"context":{"state":\#($0)}}"# } ?? #"{"version":1}"#).utf8)
         .write(to: dir.appendingPathComponent(ProjectWorkConfig.fileName))
 }
-private func started(_ d: Daemon, _ p: Paths, state: Bool, name: String = "S") async throws -> (Term, URL, UUID) {
+private func started(_ d: Daemon, _ p: Paths, state: Bool?, name: String = "S") async throws -> (Term, URL, UUID) {
     let repo = try await makeRepo()
     try config(repo, state: state)
     let t = try await spawnIn(d, p, name, cwd: repo)
@@ -49,6 +50,15 @@ private func started(_ d: Daemon, _ p: Paths, state: Bool, name: String = "S") a
             #expect(r.ok, "\(r)")
             let s = try #require(StateStore(root: p.root).load(work: wid))
             #expect(s.goal.utf8.count <= AgentState.goalMax)
+        }
+    }
+
+    /// #26: a project with no `context` key is on.
+    @Test func absentKeyIsOn() async throws {
+        try await withDaemon { d, p in
+            let (t, _, wid) = try await started(d, p, state: nil)
+            #expect(output(try await call(d, p, t, "state.set", ["goal": .string("x")])) == "ok")
+            #expect(StateStore(root: p.root).load(work: wid)?.goal == "x")
         }
     }
 

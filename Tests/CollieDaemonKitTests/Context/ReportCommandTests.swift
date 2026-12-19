@@ -14,9 +14,10 @@ private func output(_ r: Response) -> String { if case .object(let o)? = r.resul
 
 /// A terminal in a repo whose `collie-work.json` has `context.packet` as given, with a work whose task "T" is in its
 /// second attempt; `loop`: a running loop job on the terminal (without it the terminal is no attempt's agent).
-private func started(_ d: Daemon, _ p: Paths, packet: Bool, loop: Bool = true) async throws -> (Term, UUID) {
+/// `packet` nil: no `context` key (on since #26); false: the explicit off.
+private func started(_ d: Daemon, _ p: Paths, packet: Bool?, loop: Bool = true) async throws -> (Term, UUID) {
     let repo = try await makeRepo()
-    try Data((packet ? #"{"version":1,"context":{"packet":true}}"# : #"{"version":1}"#).utf8).write(to: repo.appendingPathComponent(ProjectWorkConfig.fileName))
+    try Data((packet.map { #"{"version":1,"context":{"packet":\#($0)}}"# } ?? #"{"version":1}"#).utf8).write(to: repo.appendingPathComponent(ProjectWorkConfig.fileName))
     let args: [String: JSONValue] = ["name": .string("R"), "preset": .string("shell"), "cwd": .string(repo.path)]
     let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn", args: args), timeoutSeconds: 60)
     guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
@@ -77,6 +78,15 @@ private func started(_ d: Daemon, _ p: Paths, packet: Bool, loop: Bool = true) a
             #expect(r.error?.code == .notFound, "\(r)")
             #expect(store(p).load(work: wid, task: "t-1", attempt: 2) == nil)
             #expect(try await call(d, p, nil, "report", ["status": .string("done"), "summary": .string("s")]).error?.code == .notFound)
+        }
+    }
+
+    /// #26: a project with no `context` key is on: `report` is open, not the "off" answer.
+    @Test func absentKeyIsOn() async throws {
+        try await withDaemon { d, p in
+            let (t, _) = try await started(d, p, packet: nil)
+            let r = try await call(d, p, t, "report", ["status": .string("done"), "summary": .string("s")])
+            #expect(r.ok && !output(r).contains("desligado") && !output(r).contains("off (context"), "\(r)")
         }
     }
 

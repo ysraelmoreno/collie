@@ -1,19 +1,19 @@
 import Foundation
 
 /// Revision 2, item 12: the `context` object of a project's `collie-work.json`. Each module adds its own switch here,
-/// one line each (M2 `state`; M1 `budget`; M3 `packet`). Every switch is off by default. Read only via `ContextSwitches`.
+/// one line each (M2 `state`; M1 `budget`; M3 `packet`). Every switch is on by default (#26): only an explicit `false` turns one off. Read only via `ContextSwitches`.
 public struct ContextConfig: Sendable, Equatable {
     /// M2: the daemon writes and reads `AgentState`; the handoff, the loop prompt and the Stop advice use it.
-    public var state: Bool = false
+    public var state: Bool = true
     /// M1: per-channel injection budgets and output wrapping (`ContextBudget`).
-    public var budget: Bool = false
+    public var budget: Bool = true
     /// M3: the loop's prompt is the task packet; `report` is open to loop workers.
-    public var packet: Bool = false
+    public var packet: Bool = true
 
     /// Keys the parser accepts (booleans).
     public static let keys: Set<String> = ["state", "budget", "packet"]
 
-    public init(state: Bool = false, budget: Bool = false, packet: Bool = false) { self.state = state; self.budget = budget; self.packet = packet }
+    public init(state: Bool = true, budget: Bool = true, packet: Bool = true) { self.state = state; self.budget = budget; self.packet = packet }
 
     /// Strict: a non-object, a non-boolean value or an unknown key is an error.
     static func parse(_ v: Any) throws(ProjectWorkConfig.ConfigError) -> ContextConfig {

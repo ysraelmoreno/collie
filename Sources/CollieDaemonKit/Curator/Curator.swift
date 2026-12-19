@@ -105,8 +105,9 @@ actor Curator {
         static let providers: Set = ["claude", "cursor"]
         /// Jobs a day; nil (missing, or of a wrong type): no cap, the default. 0: off.
         var cap: Int?
-        /// Module 4 (context layer, rev. 1 item 7): per user, next to the cap. Off unless set; an older file reads `false`.
-        var dream = false
+        /// Module 4 (context layer, rev. 1 item 7): per user, next to the cap. nil (missing, or of a wrong type): on, the
+        /// default (#26; the readiness gate is in `dreamIfDue`). Only an explicit `false` turns it off; nil is not written.
+        var dream: Bool?
         var model = "haiku"
         var provider = "claude"
         /// Provider → model (`""` or missing: the provider's default).
@@ -118,7 +119,7 @@ actor Curator {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             func field<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? fallback }
-            cap = (try? c.decodeIfPresent(Int.self, forKey: .cap)) ?? nil; dream = field(.dream, dream); model = field(.model, model); models = field(.models, models); consented = field(.consented, consented)
+            cap = (try? c.decodeIfPresent(Int.self, forKey: .cap)) ?? nil; dream = (try? c.decodeIfPresent(Bool.self, forKey: .dream)) ?? nil; model = field(.model, model); models = field(.models, models); consented = field(.consented, consented)
             let p = field(.provider, provider)
             provider = Self.providers.contains(p) ? p : "claude"
         }
@@ -405,8 +406,8 @@ actor Curator {
         return out
     }
 
-    /// Module 4: the per-user `dream` switch (off by default; with it off nothing reads attempts and no curator call is made).
-    var dreamEnabled: Bool { config.dream }
+    /// Module 4: the per-user `dream` switch (on by default; with it off nothing reads attempts and no curator call is made).
+    var dreamEnabled: Bool { config.dream ?? true }
     func setDream(_ on: Bool) {
         config.dream = on
         write(config, to: dir.appendingPathComponent("config.json"))

@@ -25,13 +25,13 @@ func wrapCall(_ e: WrapEnv, _ t: WrapTerm, _ cmd: String, _ args: [String: JSONV
 func wrapObj(_ r: Response) -> [String: JSONValue] { if case .object(let o)? = r.result { o } else { [:] } }
 func wrapStr(_ v: JSONValue?) -> String? { if case .string(let s)? = v { s } else { nil } }
 
-/// `budgetOn` writes `{"context":{"budget":true}}` in both paddock folders and the pasture folder.
+/// Writes `{"context":{"budget":<budgetOn>}}` in both paddock folders and the pasture folder (absent is on now, #26).
 func withWrapEnv(budgetOn: Bool, _ body: (WrapEnv) async throws -> Void) async throws {
     let fm = FileManager.default
     func folder(_ n: String) throws -> URL {
         let u = fm.temporaryDirectory.appendingPathComponent("wrap-\(n)-\(UUID().uuidString.prefix(8))").resolvingSymlinksInPath()
         try fm.createDirectory(at: u, withIntermediateDirectories: true)
-        if budgetOn { try Data(#"{"context":{"budget":true}}"#.utf8).write(to: u.appendingPathComponent("collie-work.json")) }
+        try Data(#"{"context":{"budget":\#(budgetOn)}}"#.utf8).write(to: u.appendingPathComponent("collie-work.json"))
         return u
     }
     let k = try folder("k"), k2 = try folder("k2"), past = try folder("p")

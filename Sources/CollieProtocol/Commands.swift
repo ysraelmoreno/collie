@@ -390,7 +390,7 @@ public enum Commands {
                              ParamSpec("provider", .string, help: "claude|cursor (another than Claude needs consent first)"),
                              ParamSpec("model", .string, help: "The provider's model (\"\": its default)"),
                              ParamSpec("consent", .string, help: "Provider whose consent sheet was accepted"),
-                             ParamSpec("dream", .string, help: "on|off: dreaming (per user, off by default; the data gate is `memory dream --dry-run`)"),
+                             ParamSpec("dream", .string, help: "on|off: dreaming (per user, on by default; the data gate is `memory dream --dry-run`)"),
                              ParamSpec("test", .flag, help: "Check availability and models (spends nothing)"),
                              ParamSpec("testCall", .flag, help: "Three synthetic calls, one per answer format (count in the cap)"),
                              ParamSpec("cursorLogin", .flag, help: "Prepare the curator's own Cursor login; returns the line to run")],

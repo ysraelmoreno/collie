@@ -61,9 +61,9 @@ private func metrics(_ p: Paths) -> [[String: Any]] {
             let c = try await cursorTerm(d, p, "C", cwd: repo)   // Cursor default mode (start): no clock stamp, so the text is stable
             try setBudget(repo, nil)
             let none = try await start(p, c)
-            try setBudget(repo, false)
-            let off = try await start(p, c)
-            #expect(none == off)
+            try setBudget(repo, true)
+            let on = try await start(p, c)
+            #expect(none == on)   // #26: no file is on
             let s = try await shellTerm(d, p, "S", cwd: repo)   // not Cursor: 4096 B memory is under 6000 B, budget changes nothing
             try setBudget(repo, false)
             let sOff = try await start(p, s)
@@ -103,7 +103,7 @@ private func metrics(_ p: Paths) -> [[String: Any]] {
             let ls = metrics(p).filter { $0["source"] as? String == "memory.hookContext" }
             let chans = Set(ls.compactMap { $0["channel"] as? String })
             #expect(chans == ["orientation", "memory", "rules"], "\(chans)")
-            #expect(ls.allSatisfy { $0["budgetOn"] as? Bool == false && $0["agent"] as? String == "cursor" && $0["where"] != nil })
+            #expect(ls.allSatisfy { $0["budgetOn"] as? Bool == true && $0["agent"] as? String == "cursor" && $0["where"] != nil })   // no file: on (#26)
             let orient = try #require(ls.first { $0["channel"] as? String == "orientation" })
             #expect((orient["bytesOut"] as? Int ?? 0) > 0 && (orient["bytesOut"] as? Int ?? 0) <= out.utf8.count)
             let sum = ls.reduce(0) { $0 + ($1["bytesOut"] as? Int ?? 0) }

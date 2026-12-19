@@ -117,7 +117,8 @@ extension DreamPrecisionTests {
             try FileManager.default.createDirectory(at: learning, withIntermediateDirectories: true)
             try Curator.encoder.encode(marks).write(to: learning.appendingPathComponent("dreams.json"))
             failures(p, store: store, sigs: ["alfa", "beta"])   // 8 new attempts: under the 10 new
-            // switch off: --now reads nothing and queues nothing
+            // switch off: --now reads nothing and queues nothing (on by default since #26: set off first)
+            await d.router.curator.setDream(false)
             let off = try await d.router.dreamCommand(request(["now": .bool(true)]), repo: store, now: now)
             guard case .object(let a) = off else { Issue.record("shape"); return }
             #expect(a["queued"] == .number(0) && a["enabled"] == .bool(false))
@@ -153,6 +154,8 @@ extension DreamPrecisionTests {
 
     @Test func curatorCommandTurnsTheSwitchOnAndOff() async throws {
         try await run { d, p, _ in
+            #expect(await d.router.curator.dreamEnabled == true)   // #26: on by default
+            _ = try await admin(d, p, "memory.curator", ["dream": .string("off")])
             #expect(await d.router.curator.dreamEnabled == false)
             _ = try await admin(d, p, "memory.curator", ["dream": .string("on")])
             #expect(await d.router.curator.dreamEnabled == true)

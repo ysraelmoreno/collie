@@ -3,11 +3,10 @@ import CollieCore
 
 /// M1 T9/T10: the SessionStart text, measured per channel (always) and pruned (only behind `context.budget`).
 extension CommandRouter {
-    /// `context.budget` of the terminal's project (`collie-work.json` at its root); off for no file, a refused file or a config error.
+    /// `context.budget` of the terminal's project (`collie-work.json` at its root); on unless the file says `false`
+    /// (no file, a refused file or a config error: on, like every `ContextSwitches` reader).
     func contextBudgetOn(_ me: TerminalRecord) -> Bool {
-        let root = URL(fileURLWithPath: me.projectRoot ?? me.cwd)
-        guard case .loaded(let data) = WorkConfigFile.read(root: root), case .success(let ok) = ProjectWorkConfig.parse(data) else { return false }
-        return ContextSwitches.budget(project: ok.config)
+        ContextSwitches.budget(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: me.projectRoot ?? me.cwd)).get())
     }
 
     /// One `ContextMetrics` line per channel the agent received at session start (never any text). `in == out` here: these

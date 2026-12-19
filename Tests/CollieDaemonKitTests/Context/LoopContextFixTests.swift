@@ -12,11 +12,14 @@ private let lost = ProtocolError(code: .timeout, message: "'w-task-a-t1' is stil
     // L1: the switches come from the config `work run` already parsed, carried on the loop; off stays absent (nil)
     @Test func loopContextCarriesTheParsedSwitches() throws {
         let base = WorkLoopState()
-        var on = base, off = base
+        var on = base, off = base, none = base
         let c = try ProjectWorkConfig.parse(Data(#"{"context":{"state":true,"packet":true}}"#.utf8)).get().config
+        let f = try ProjectWorkConfig.parse(Data(#"{"context":{"state":false,"packet":false}}"#.utf8)).get().config
         CommandRouter.loopContext(&on, c)
-        CommandRouter.loopContext(&off, nil)
+        CommandRouter.loopContext(&off, f)
+        CommandRouter.loopContext(&none, nil)   // #26: no config is on
         #expect(on.contextState == true && on.contextPacket == true)
+        #expect(none.contextState == true && none.contextPacket == true)
         #expect(off.contextState == nil && off.contextPacket == nil)
         #expect(off == base)
     }

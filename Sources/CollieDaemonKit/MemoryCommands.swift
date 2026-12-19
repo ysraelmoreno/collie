@@ -142,8 +142,7 @@ extension CommandRouter {
                 let extras = kinds.subtracting([.doc])
                 if !extras.isEmpty {
                     let root = caller.map { URL(fileURLWithPath: $0.projectRoot ?? $0.cwd) } ?? project.root
-                    guard let root, case .loaded(let data) = WorkConfigFile.read(root: root), case .success(let ok) = ProjectWorkConfig.parse(data),
-                          ContextSwitches.packet(project: ok.config) else { return .array([]) }   // off: nothing is indexed, nothing found
+                    guard let root, ContextSwitches.packet(project: try? WorkConfigFile.config(root: root).get()) else { return .array([]) }   // off: nothing is indexed, nothing found
                     let attempts = extras.contains(.attempt) ? UnifiedIndex.attempts(root: config.paths.root) : []
                     for s in stores {
                         let specs = s.root.map { UnifiedIndex.specFiles(root: $0) } ?? []

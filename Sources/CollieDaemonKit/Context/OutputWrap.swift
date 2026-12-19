@@ -37,15 +37,15 @@ extension CommandRouter {
         return (try? e.encode(result)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
-    /// Applied to every response by `handle`. Wraps only when all hold: a closed-list read that succeeded, from a terminal
-    /// of a paddock (never the app, never the pasture), no `json: true` (D3), `context.budget` on. A paddock terminal's
-    /// eligible read is measured whichever way the switch is (`budgetOn` in the line); with the switch off the response is
-    /// returned untouched.
+    /// A fixed stage of `handle`'s response pipeline (D7): after the command ran, before the answer leaves. Wraps only when
+    /// all hold: a closed-list read that succeeded, from a terminal of a paddock (never the app, never the pasture), no
+    /// `json: true` (D3). No project switch (D9); only the daemon's brake (`COLLIE_CONTEXT=off`) leaves the response
+    /// untouched, and the eligible read is still measured (`budgetOn` in the line).
     func wrapOutput(_ req: Request, _ resp: Response, caller: TerminalRecord?) -> Response {
         guard resp.ok, OutputLayers.wrappableCommands.contains(req.command), !flag(req, "json"), let me = caller, let paddock = me.paddockId,
               let result = resp.result, !isAdminToken(req.token) else { return resp }
-        let on = contextBudgetOn(me)
-        let text = Self.clientText(result, pretty: on)   // off: measured as today
+        let on = ContextEngine.enabled
+        let text = Self.clientText(result, pretty: on)   // brake on: measured as before the engine
         var hit: (text: String, ref: ResultRef)?
         if on {
             let store = ResultStore(root: config.paths.root)

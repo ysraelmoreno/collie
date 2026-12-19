@@ -4,7 +4,7 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
-/// Module 3, task 2: `report` writes the calling loop worker's own attempt report, behind `context.packet`.
+/// Module 3, task 2: `report` writes the calling loop worker's own attempt report; always open (D9).
 private struct Term { var id: String; var token: String; var uuid: UUID { UUID(uuidString: id)! } }
 
 private func call(_ d: Daemon, _ p: Paths, _ t: Term?, _ cmd: String, _ args: [String: JSONValue] = [:]) async throws -> Response {
@@ -90,13 +90,13 @@ private func started(_ d: Daemon, _ p: Paths, packet: Bool?, loop: Bool = true) 
         }
     }
 
-    @Test func offAnswersDisabledAndWritesNothing() async throws {
+    /// D9: the retired `context.packet: false` is no switch: `report` still writes.
+    @Test func aProjectFalseKeyIsIgnored() async throws {
         try await withDaemon { d, p in
             let (t, wid) = try await started(d, p, packet: false)
             let r = try await call(d, p, t, "report", ["status": .string("done"), "summary": .string("s")])
-            #expect(r.ok && (output(r).contains("desligado") || output(r).contains("off")), "\(r)")
-            #expect(store(p).load(work: wid, task: "t-1", attempt: 2) == nil)
-            #expect(!FileManager.default.fileExists(atPath: p.root.appendingPathComponent("attempts").path))
+            #expect(r.ok && output(r) == "ok", "\(r)")
+            #expect(store(p).load(work: wid, task: "t-1", attempt: 2)?.summary == "s")
         }
     }
 

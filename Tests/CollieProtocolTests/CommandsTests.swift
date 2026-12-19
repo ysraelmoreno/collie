@@ -3,6 +3,15 @@ import Foundation
 @testable import CollieProtocol
 
 @Suite struct CommandsTests {
+    /// D9: the context commands are always on; no help text sends the reader to a `collie-work.json` key or an "off".
+    @Test func contextHelpSaysAlwaysOnNeverACollieWorkKey() throws {
+        for name in ["state.set", "state.show", "report", "result.get", "result.put", "memory.doc-search", "memory.dream"] {
+            let spec = try #require(Commands.spec(name))
+            let text = ([spec.summary] + spec.params.map(\.help)).joined(separator: " ")
+            #expect(!text.contains("collie-work.json") && !text.contains("context.") && !text.contains("switch"), "\(name): \(text)")
+        }
+        for name in ["state.set", "state.show", "report"] { #expect(Commands.spec(name)?.summary.lowercased().contains("always on") == true, "\(name)") }
+    }
     @Test func pluginCommandGroupWord() throws {
         let r = try ArgvParser.parse(["artifact", "add", "--path", "a.html"])
         #expect(r.command == "artifact.add" && r.args["path"] == .string("a.html"))

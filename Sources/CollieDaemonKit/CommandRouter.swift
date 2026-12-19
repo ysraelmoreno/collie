@@ -191,7 +191,7 @@ actor CommandRouter {
     var contextAdvisedAt: [UUID: ContextAdvice.Advised] = [:]
     /// Files each Claude terminal wrote this turn, for the plug-ins' `stop` event (`pluginHook`; dropped with the terminal).
     var pluginTurn = PluginTurn()
-    /// M2: turns and tool calls per terminal, read by the rotation driver (two dictionary increments; `context.state` gates their use, not the count).
+    /// M2: turns and tool calls per terminal, read by the rotation driver (two dictionary increments, always counted).
     var counters = TurnCounters(enabled: true)
     /// h4: each Claude session's harness state (Stop blocks, pre-check), by `<terminal>/<session_id>`. ponytail: cleared at 500.
     var harnessSessions: [String: HarnessHook.Session] = [:]
@@ -556,10 +556,10 @@ actor CommandRouter {
             if req.command.hasPrefix("result.") {   // a terminal of the paddock that stored it (C1); rules in resultCommand
                 return Response(id: req.id, ok: true, result: try await resultCommand(req, peer: peer))
             }
-            if req.command.hasPrefix("state.") {   // the caller's active work's AgentState (M2), behind context.state
+            if req.command.hasPrefix("state.") {   // the caller's active work's AgentState (M2), always on (D9)
                 return Response(id: req.id, ok: true, result: try await stateCommand(req, peer: peer))
             }
-            if req.command == "report" {   // a loop worker's report of its own attempt (M3), behind context.packet
+            if req.command == "report" {   // a loop worker's report of its own attempt (M3), always on (D9)
                 return Response(id: req.id, ok: true, result: try await reportCommand(req, peer: peer))
             }
             if req.command.hasPrefix("memory.") {   // admin or terminal; admin-only ones checked in memoryCommand

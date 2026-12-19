@@ -199,7 +199,7 @@ enum MCPServer {
             do throws(ProtocolError) { return try await Client.call(command, OutputLayers.machineArgs(command, args)) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
         }
         Sandbox.record(o, to: Paths().root.appendingPathComponent("metrics/collie-run.jsonl"))
-        // a big output is stored by the daemon (`result.put`, behind `context.budget`) and comes back as summary + ref
+        // a big output is stored by the daemon (`result.put`, always on; only the daemon's brake refuses it) and comes back as summary + ref
         let big = await RunOverflow.apply(o.text) { source, text in
             try await Client.call("result.put", ["source": .string(source), "text": .string(text)])
         }

@@ -1273,6 +1273,36 @@ barras por dia, as listas (mais usadas e mortas com Abrir/Arquivar, correções 
 **Exportar JSON** e alertas: 3 ou mais correções repetidas na semana, curador falhando, fila parada há mais de 24 h, mais da
 metade das memórias mortas.
 
+### Camada de contexto
+
+O daemon cuida do que o agente lê para não gastar contexto à toa: corta saídas grandes, guarda o estado do trabalho e
+resume cada tentativa do laço. Faz parte do `collied`, sempre ligado em todo projeto: **não há chave no
+`collie-work.json`** (uma chave `context` antiga é ignorada). O único freio é de emergência e fica fora do seu repositório:
+inicie o `collied` com `COLLIE_CONTEXT=off` no ambiente (lido uma vez no start; reinicie o daemon para mudar).
+
+- **`collie result get <r-…> [--layer index|summary|full] [--lines a:b]`.** Uma leitura de um terminal de cercado que passa
+  do orçamento (`lot board`, `check` e outras) chega como resumo e um rodapé `collie result get r-…`; o texto inteiro fica
+  guardado no daemon. `index` lista as linhas, `summary` (padrão) é o resumo, `full` é o texto (com `--lines`, até 400
+  linhas por chamada; no `check`, o resumo é o fim da saída). Vale só no cercado que guardou e, para leituras que dependem
+  de quem pergunta (`check`, quadro de lote), só para quem pediu; guarda 7 dias ou 200 resultados por cercado. `--json`
+  nunca é cortado, e o app nunca recebe o corte.
+- **`collie state show` / `collie state set`.** O estado do seu trabalho ativo: objetivo, decisões, feito, falhas, próximo
+  passo e referências (dados gravados, não ordens). O daemon já o preenche sozinho a partir do laço; `state set` só
+  acrescenta: `--goal` e `--next` substituem, `--decision`, `--done`, `--failed 'o quê::por quê'` e `--ref` acrescentam;
+  texto longo é cortado.
+- **`collie report --status done|blocked|failed --summary "…" [--ref …] [--next "…"]`.** O relatório da sua tentativa no
+  laço, ao terminar: um convite, nunca obrigatório (sem ele o daemon monta um a partir do estado e do resultado). Resumo de
+  até 400 bytes, até 10 referências. Só um terminal do laço escreve, e só a própria tentativa; não muda o estado de
+  nenhuma tarefa (quem diz "feito" é a checagem).
+- **`collie memory dream [--dry-run]`.** O dreaming: propõe uma armadilha ou um procedimento a partir do que se repete nas
+  tentativas do laço; nunca aplica nem apaga (você revisa em Propostas). `--dry-run` mostra o portão de dados (14 dias de
+  tentativas, 30 tentativas de 8 trabalhos) e o que seria proposto, sem enfileirar nada; qualquer terminal roda no próprio
+  repositório. A passada de verdade é do app (admin) e respeita o limite diário do curador.
+
+A busca `collie memory doc-search --kind doc,spec,attempt,memory` também está sempre disponível: além dos documentos,
+procura nos specs e planos do repositório, nas tentativas que falharam e nos títulos das memórias. As medições (bytes, sem
+texto) vão para `~/Library/Application Support/Collie/metrics/context.jsonl`.
+
 ## Backup dos dados
 
 Menu **Arquivo → Exportar dados do Collie…** gera um `.zip` (0600) com `manifest.json` na raiz.

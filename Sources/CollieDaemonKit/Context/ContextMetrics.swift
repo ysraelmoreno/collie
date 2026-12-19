@@ -3,7 +3,7 @@ import CryptoKit
 import CollieCore
 
 /// W0.1 measurement (context-layer contract, plan M1 T4): one JSONL line per injection/output event in
-/// `<root>/metrics/context.jsonl`. Counts and bytes only, never text. Written whatever `context.budget` says, with `budgetOn`.
+/// `<root>/metrics/context.jsonl`. Counts and bytes only, never text. Always written; `budgetOn` says whether the engine ran (false only under `COLLIE_CONTEXT=off`).
 enum ContextMetrics {
     struct Entry: Codable, Equatable {
         var at: Double

@@ -5,7 +5,7 @@ import CollieProtocol
 @testable import CollieDaemonKit
 
 /// Shared by ResultCommandsTests and OutputWrapTests: a daemon with two paddocks (`k`, `k2`, each a folder with its own
-/// `collie-work.json`), a terminal in each, a pasture terminal (cwd a folder that also turns the switch on), and a lot
+/// `collie-work.json`), a terminal in each, a pasture terminal (cwd a folder with the same retired key), and a lot
 /// of A and B with big board posts so that `lot.board` is a read well above the `commandOutput` budget.
 struct WrapTerm { var id: String; var token: String }
 
@@ -13,7 +13,7 @@ struct WrapEnv {
     var d: Daemon, p: Paths
     var a: WrapTerm        // paddock k
     var b: WrapTerm        // paddock k2
-    var pasture: WrapTerm  // no paddock; its folder says budget: true
+    var pasture: WrapTerm  // no paddock
 }
 
 func wrapAdmin(_ e: (d: Daemon, p: Paths), _ cmd: String, _ args: [String: JSONValue] = [:]) async throws -> Response {
@@ -25,13 +25,14 @@ func wrapCall(_ e: WrapEnv, _ t: WrapTerm, _ cmd: String, _ args: [String: JSONV
 func wrapObj(_ r: Response) -> [String: JSONValue] { if case .object(let o)? = r.result { o } else { [:] } }
 func wrapStr(_ v: JSONValue?) -> String? { if case .string(let s)? = v { s } else { nil } }
 
-/// Writes `{"context":{"budget":<budgetOn>}}` in both paddock folders and the pasture folder (absent is on now, #26).
-func withWrapEnv(budgetOn: Bool, _ body: (WrapEnv) async throws -> Void) async throws {
+/// Writes the retired `{"context":{"budget":<projectKey>}}` in both paddock folders and the pasture folder: D9, the
+/// daemon no longer reads it, so `false` must change nothing (the wrap is a fixed stage of the router).
+func withWrapEnv(projectKey: Bool, _ body: (WrapEnv) async throws -> Void) async throws {
     let fm = FileManager.default
     func folder(_ n: String) throws -> URL {
         let u = fm.temporaryDirectory.appendingPathComponent("wrap-\(n)-\(UUID().uuidString.prefix(8))").resolvingSymlinksInPath()
         try fm.createDirectory(at: u, withIntermediateDirectories: true)
-        try Data(#"{"context":{"budget":\#(budgetOn)}}"#.utf8).write(to: u.appendingPathComponent("collie-work.json"))
+        try Data(#"{"context":{"budget":\#(projectKey)}}"#.utf8).write(to: u.appendingPathComponent("collie-work.json"))
         return u
     }
     let k = try folder("k"), k2 = try folder("k2"), past = try folder("p")

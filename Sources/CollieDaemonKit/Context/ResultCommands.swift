@@ -35,7 +35,7 @@ extension CommandRouter {
             guard let me = caller, let paddock = me.paddockId else {
                 throw ProtocolError(code: .invalidArgs, message: tr("result.put: só um terminal de cercado", "result.put: only a paddock terminal"))
             }
-            guard contextBudgetOn(me) else { return .object(["disabled": .bool(true)]) }   // the one switch stays in the daemon
+            guard ContextEngine.enabled else { return .object(["disabled": .bool(true)]) }   // D9: the daemon's brake, no project key
             let text = try need(r, "text")
             store.sweepAll(known: Set(ws.paddocks.map(\.id)))
             let room = ContextBudget.bytes(.commandOutput) - OutputLayers.footer(ref: ResultRef(id: "r-00000000")).utf8.count - 1

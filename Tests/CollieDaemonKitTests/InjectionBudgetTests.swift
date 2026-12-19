@@ -51,7 +51,7 @@ private func metrics(_ p: Paths) -> [[String: Any]] {
     return s.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
 }
 
-/// M1 T9/T10: the SessionStart text is pruned only behind `context.budget`; the measurement always runs.
+/// M1 T9/T10: the SessionStart text is always pruned (D9: no project switch); the measurement always runs.
 @Suite(.serialized) struct InjectionBudgetTests {
     @Test func budgetOffAndOnWithoutPruningAreByteIdentical() async throws {
         let repo = try await makeRepo()
@@ -73,7 +73,8 @@ private func metrics(_ p: Paths) -> [[String: Any]] {
         }
     }
 
-    @Test func cursorFullMemoryBlockCappedAt6000WhenOn() async throws {
+    /// D9: the cap is part of the engine; the retired `context.budget: false` does not lift it.
+    @Test func cursorFullMemoryBlockCappedAt6000WhateverTheProjectFileSays() async throws {
         let repo = try await makeRepo()
         try await withDaemon { d, p in
             let store = await d.router.memory.repo(for: repo.path)
@@ -81,14 +82,10 @@ private func metrics(_ p: Paths) -> [[String: Any]] {
             try setMode(p, "full")
             let c = try await cursorTerm(d, p, "C", cwd: repo)
             try setBudget(repo, false)
-            let off = try await start(p, c)
-            try setBudget(repo, true)
-            let on = try await start(p, c)
-            let head = try #require(off.range(of: "\n\n")).upperBound
-            #expect(off.utf8.count <= 9_000)
-            #expect(on.utf8.count <= off.utf8.count, "the injected total never rises")
-            let orientation = off[..<off.index(before: head)].utf8.count
-            #expect(on.utf8.count - orientation <= ContextBudget.bytes(.memory) + 200, "\(on.utf8.count)")   // + the stamp line
+            let text = try await start(p, c)
+            let head = try #require(text.range(of: "\n\n")).upperBound
+            let orientation = text[..<text.index(before: head)].utf8.count
+            #expect(text.utf8.count - orientation <= ContextBudget.bytes(.memory) + 200, "\(text.utf8.count)")   // + the stamp line
         }
     }
 
@@ -108,9 +105,9 @@ private func metrics(_ p: Paths) -> [[String: Any]] {
             #expect((orient["bytesOut"] as? Int ?? 0) > 0 && (orient["bytesOut"] as? Int ?? 0) <= out.utf8.count)
             let sum = ls.reduce(0) { $0 + ($1["bytesOut"] as? Int ?? 0) }
             #expect(sum <= out.utf8.count, "channels never exceed what the agent got")
-            try setBudget(repo, true)
+            try setBudget(repo, false)   // D9: the retired key changes nothing
             _ = try await start(p, c)
-            #expect(metrics(p).contains { $0["budgetOn"] as? Bool == true })
+            #expect(metrics(p).allSatisfy { $0["budgetOn"] as? Bool == true })
         }
     }
 

@@ -1,14 +1,9 @@
 import Foundation
 import CollieCore
 
-/// M1 T9/T10: the SessionStart text, measured per channel (always) and pruned (only behind `context.budget`).
+/// M1 T9/T10: the SessionStart text, measured per channel (always) and pruned (always, D9; only the daemon's
+/// `COLLIE_CONTEXT=off` brake stops the pruning).
 extension CommandRouter {
-    /// `context.budget` of the terminal's project (`collie-work.json` at its root); on unless the file says `false`
-    /// (no file, a refused file or a config error: on, like every `ContextSwitches` reader).
-    func contextBudgetOn(_ me: TerminalRecord) -> Bool {
-        ContextSwitches.budget(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: me.projectRoot ?? me.cwd)).get())
-    }
-
     /// One `ContextMetrics` line per channel the agent received at session start (never any text). `in == out` here: these
     /// channels are cut upstream, so the pre-budget size is not known; `bytesOut` is what the agent got.
     func recordInjection(_ me: TerminalRecord, source: String, where w: String, budgetOn: Bool, _ channels: [(channel: String, text: String)]) {

@@ -134,7 +134,7 @@ extension CommandRouter {
 
         case "memory.doc-search":
             let query = try need(r, "query"), limit = Int(try num(r, "limit", max: 20) ?? 5)
-            if let raw = str(r, "kind") {   // the unified index (context.packet); without --kind nothing below changes
+            if let raw = str(r, "kind") {   // the unified index (always on, D9); without --kind nothing below changes
                 let kinds = try Set(raw.split(separator: ",").map { k throws(ProtocolError) -> UnifiedIndex.Kind in
                     guard let v = UnifiedIndex.Kind(rawValue: k.trimmingCharacters(in: .whitespaces)) else { throw invalid("kind must be doc|spec|attempt|memory") }
                     return v
@@ -142,7 +142,7 @@ extension CommandRouter {
                 let extras = kinds.subtracting([.doc])
                 if !extras.isEmpty {
                     let root = caller.map { URL(fileURLWithPath: $0.projectRoot ?? $0.cwd) } ?? project.root
-                    guard let root, ContextSwitches.packet(project: try? WorkConfigFile.config(root: root).get()) else { return .array([]) }   // off: nothing is indexed, nothing found
+                    guard let root else { return .array([]) }   // no project: nothing to index
                     let attempts = extras.contains(.attempt) ? UnifiedIndex.attempts(root: config.paths.root) : []
                     for s in stores {
                         let specs = s.root.map { UnifiedIndex.specFiles(root: $0) } ?? []
@@ -246,13 +246,13 @@ extension CommandRouter {
             if reviewerHooksBare(me) {
                 if r.command == "memory.hookContext" { await asks.sessionHooked(me.id) } else { await asks.promptSubmitted(me.id) }
                 let bare = r.command == "memory.hookContext" ? CollieOrientation.reviewer(me.name) : ""
-                if r.command == "memory.hookContext" { recordInjection(me, source: r.command, where: "start", budgetOn: contextBudgetOn(me), [("orientation", bare)]) }
+                if r.command == "memory.hookContext" { recordInjection(me, source: r.command, where: "start", budgetOn: ContextEngine.enabled, [("orientation", bare)]) }
                 return .object(["output": .string(bare)])
             }
             let text: String
             if r.command == "memory.hookContext" {
                 await asks.sessionHooked(me.id)
-                let budgetOn = contextBudgetOn(me)   // M1: with `context.budget` off the text below is what it always was
+                let budgetOn = ContextEngine.enabled   // M1 + D9: always on; only the daemon's brake leaves the text as it was
                 let place = ["compact", "resume"].contains(str(r, "source") ?? "") ? "compact" : "start"
                 // compact/resume: the work state (first), the board's handoff and status posts, then the memory index, in one 4096-byte budget
                 let recall = ["compact", "resume"].contains(str(r, "source") ?? "")

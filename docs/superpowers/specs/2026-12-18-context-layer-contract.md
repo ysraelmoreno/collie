@@ -45,7 +45,7 @@ Abaixo do orçamento, a saída segue como hoje, sem envelope. O rodapé é fixo 
 ```swift
 public enum ContextChannel: String, Sendable, CaseIterable { case orientation, memory, rules, commandOutput, packet, state }
 public enum ContextBudget {
-    public static func tokens(_ s: String) -> Int          // utf8.count / 4
+    public static func tokens(_ s: String) -> Int          // (utf8.count + 3) / 4
     public static func limit(_ c: ContextChannel) -> Int   // em tokens
 }
 ```
@@ -155,6 +155,14 @@ public struct AttemptRecord: Codable, Sendable {
 9. **C5.** Acrescenta `RotationLimits` e `RotationPolicy.decide(...)` puros (`nil` ignora o sinal). "Encerra a sessão e abre outra" vale para agentes do laço e do `summon`; em sessão interativa o daemon **só aconselha** (anexa o estado renderizado ao aviso do Stop). Rotação no meio da tentativa (Task 10 do M2) fica adiada até a medição.
 10. **Posse de arquivos, acréscimos.** M1: `CommandRouter.swift` (embrulho, onda 1), `MemoryCommands.swift`, `Commands.swift`, `Memory/InjectionDedup.swift` (o caminho certo; não está na raiz). M2: `ProjectWorkConfig.swift`, `WorkLoop.swift` (onda 1, tasks 4 e 6 em sequência), `CommandRouter.swift` (2 linhas, depois do M1), `PluginHookCommand.swift` (1 linha), `PTYProcess.swift`. M3 (onda 2): `Work/WorkLoop.swift` (o prompt do laço sai de `WorkLoop.prompt`, `WorkLoop.swift:1499`; `WorkLoopCommands.swift` só tem o adaptador). M4 (onda 3): `Curator.swift`, `MemoryLearning.swift`, `MemoryDigest.swift`, `MemoryCommands.swift`, `CLI.swift`/`MCPServer.swift`.
 11. **Spec de ciclo de vida.** O M4 acrescenta nota em `2026-11-13-memory-lifecycle-design.md` sobre a origem `sonho`.
+
+### Revisão 2 (2026-12-18) — conflitos do roteiro e achados da linha de base
+
+12. **`ContextSwitches` e `ContextConfig`.** M2 (tarefa `1a`) cria os dois, com o parser já reservando `budget` e `packet`; M1 e M3 só preenchem os seus campos. O corpo do contrato lia `HarnessConfig`: vale `ContextSwitches` em todo lugar.
+13. **C7 `packet`.** Marcador curto do pacote usado (`nil` = o prompt de hoje). C7 ganha também `model: String?` (ex.: "composer-2.5"): a linha de base mostrou que o Cursor aparece só como `cursor`, sem o modelo, e a camada precisa ser medida por modelo. As métricas do M1 gravam `agent` e `model` por sessão.
+14. **C2 e `--json`.** O CLI manda `json: true` nos params do comando; o daemon, vendo isso, não embrulha. O MCP repassa `truncated` e `ref` como campos explícitos. É protocolo novo, de dono M1.
+15. **Posse, acréscimos.** `ContextConfig.swift`: M2 (cria) → M1 → M3, uma linha cada, em ondas distintas. M3 na onda 2 também em `MemoryCommands.swift`, `Memory/MemoryIndex.swift`, `CollieProtocol/Commands.swift` e `ShepherdCommands.swift`.
+16. **Corpo × revisões.** Onde o corpo e as Revisões 1 e 2 divergem, valem as revisões.
 
 ### Decisões (2026-12-18, o dono mandou seguir as recomendações)
 

@@ -2,7 +2,7 @@
 
 > **Para quem executa:** use superpowers:subagent-driven-development ou superpowers:executing-plans, tarefa a tarefa. Passos com `- [ ]`.
 
-**Pai:** `docs/superpowers/specs/2026-12-18-context-layer-design.md` (módulo 3) · **Contrato:** `docs/superpowers/specs/2026-12-18-context-layer-contract.md` (este módulo **produz** C6 `TaskPacket`/`WorkerReport` e C7 `AttemptRecord`; **consome** C1 a C5 dos módulos 1 e 2, sem redefini-los). Onda 2: só começa depois de M1 e M2 mesclados (ou dos tipos de W0.2 mais stubs).
+**Pai:** `docs/superpowers/specs/2026-12-18-context-layer-design.md` (módulo 3) · **Contrato:** `docs/superpowers/specs/2026-12-18-context-layer-contract.md` (este módulo **produz** C6 `TaskPacket`/`WorkerReport` e C7 `AttemptRecord`; **consome** C1 a C5 dos módulos 1 e 2, sem redefini-los). Onda 2: só começa depois de M1 e M2 mesclados (ou dos tipos de W0.2 mais stubs). **A Revisão 1 do contrato (itens 1-4, 7, 10 e D1, D2, D4) prevalece sobre o texto antigo.**
 
 ## Objetivo
 
@@ -20,17 +20,18 @@ Anti-meta herdada: o pacote **não** pode injetar mais tokens que o prompt de ho
 - RAG hoje: `memory.doc-ingest` (`DocIngest.swift:5`, chunks de 2500 caracteres sob o título) e `memory.doc-search` (`MemoryCommands.swift:135`, `MemoryIndex.searchChunks` :503, mistura palavras e vetor). Só documentos ingeridos pelo dev; nada de specs do repo, tentativas ou memórias no mesmo índice.
 - Partição: `WorkTask.scope` e `needs` (`Work.swift:49`) e `TaskScheduler` (`Work/TaskScheduler.swift:15-37`) já impedem sobreposição de escopo entre tarefas simultâneas; a faixa roda numa `LaneWorktree` (`WorkLoopLanes.swift`, `LaneWorktree.swift`). O worker, porém, vê a spec inteira e a worktree inteira.
 - Subagente: `summon` (`ShepherdCommands.swift:124`) sem contrato de relatório; o laço invoca `router.loopSummon` (`WorkLoopCommands.swift:850`). O retorno de um summon é texto livre via `reply`/`ask`.
-- Handoff: `Handoff.text` (`Work/Handoff.swift:19`), teto 4096 B, só no fim do laço; M2 o muda para renderizar `TaskState`.
+- Handoff: `Handoff.text` (`Work/Handoff.swift:19`), teto 4096 B, só no fim do laço; M2 o muda para renderizar `AgentState`.
 
-## Mudanças de contrato necessárias (a registrar no contrato antes de delegar)
+## Resolvido pela Revisão 1
 
-1. **Colisão de nome `TaskState`.** `CollieCore/Work.swift:3` já define `public enum TaskState` (open/inProgress/done/…); C4 define `struct TaskState` e C6/C7 o usam. No mesmo módulo `CollieCore` não compila. Pedido a M2/contrato: renomear o do contrato (sugestão: `AgentState`). Este plano escreve **`<TaskStateType>`** onde cabe esse nome e usa o que o contrato fixar; a tarefa 0 aguarda isso.
-2. **`MemoryRef` não existe no contrato.** C6 `compose(... memories: [MemoryRef] ...)` cita um tipo sem definição (há um `MemoryRef` aninhado em `MemoryObservability.swift:21`, outra coisa). Definir em `CollieCore/Context/TaskPacket.swift`: `struct MemoryRef { id8: String; kind: String; title: String }` (título já limpo por `RerailText.clean`, máx 160 B). Este módulo é o dono.
-3. **`WorkTask` em C6** é o `CollieCore.WorkTask` (`Work.swift:37`); como o compositor mora em `CollieCore` (puro), `spec` entra como parâmetro: `compose(task:spec:...)`. A assinatura de C6 ganha `spec: String?`, `attempt: Int`, `tries: Int`, `check: String?` já está no `task`. Pedido: aceitar esta assinatura.
-4. **Chave `context.packet`.** O contrato diz "HarnessConfig/config do projeto" mas `HarnessConfig` é o bloco `harness` de `collie-work.json` com campos estritos (`HarnessConfig.swift:7`). Pedido a M1 (dono do leitor de chaves): `ContextSwitches.packet(project:) -> Bool` em `CollieCore/Context/`, uma única função de leitura para as quatro chaves. M3 só chama.
-5. **`WorkerReport.status`** é `String` (done|blocked|failed): preferir `enum Status: String` com os três valores, mesma codificação JSON. Compatível; só tipa melhor.
-6. **C7** ganha `packet: Bool` (o desfecho veio de um prompt de pacote?) e `packetTokens: Int?`, para o painel comparar com e sem pacote. Campos opcionais, aditivos.
-7. **Posse:** `WorkLoop.swift` não está na tabela de posse; é editado por M3 na onda 2 (só `prompt`/`.ask`/ponto de fim de tentativa). Incluir na tabela. `Sources/CollieProtocol/Commands.swift`, `Sources/collie/MCPServer.swift`, `CLI.swift` para `report`: já listados (M3).
+- Nome: o struct de estado é `AgentState` (item 1); `TaskState` segue o enum de `Work.swift:3`. Este plano usa `AgentState`.
+- `MemoryRef { id8: String, kind: MemoryKind, title: String, line: String? }` (item 2); `line` ≤ 160 B só nos 2 pitfalls mais relevantes (D1). Tipo criado em W0.2; a Tarefa 5 só completa.
+- `compose` recebe também `spec`, `attempt` e `tries`; `WorkerReport.status` é enum `done | blocked | failed` (item 3).
+- Chave: `ContextSwitches.packet(project:)`, por projeto, no objeto `context` de `collie-work.json`; o **M2 cria** `ContextConfig`/`ContextSwitches` (Task 1a), o M3 só acrescenta o campo `packet` a `ContextConfig.swift` (uma linha) (item 7, D2).
+- C7 ganha `packet: String?`, `packetTokens: Int?`, `injected: [String]?`, `store: String?`; retenção mínima do log de 30 dias (item 4). **O M3 produz** os quatro campos; o M4 os consome.
+- Posse: `Work/WorkLoop.swift` é do M3 na onda 2 (o prompt do laço sai de `WorkLoop.prompt`, `WorkLoop.swift:1499`; `WorkLoopCommands.swift` só tem o adaptador) (item 10).
+- Memórias no pacote: id + título + 1 linha de corpo nos 2 pitfalls mais relevantes; o resto por referência (D1).
+- `report` é convite; o daemon monta o `WorkerReport` sem ele (D4). `context.packet` é por projeto (D2).
 
 ## Arquivos
 
@@ -48,6 +49,7 @@ Anti-meta herdada: o pacote **não** pode injetar mais tokens que o prompt de ho
 
 **Modificar**
 - `Sources/CollieDaemonKit/Work/WorkLoop.swift` — `.ask` (:659-663) escolhe entre `prompt` (hoje) e `PacketBuilder`; ponto de fim de tentativa grava `AttemptRecord`. Nenhuma mudança em `prompt` (:1499): é o fallback intocado.
+- `Sources/CollieCore/Context/ContextConfig.swift` — **uma linha**: campo `packet: Bool` (padrão `false`); o arquivo e `ContextSwitches` já existem (M2 Task 1a).
 - `Sources/CollieDaemonKit/WorkLoopCommands.swift` — só se o host precisar de `readState`/`attemptLog` (adaptador `LoopHost`, protocolo em `WorkLoop.swift:7`).
 - `Sources/CollieDaemonKit/Memory/MemoryIndex.swift` (`searchChunks` :503, `replaceChunks`) e `MemoryCommands.swift` (`memory.doc-search` :135) — fontes e filtro por `kind`; ver tarefa 7 (posse: M3 neste arquivo na onda 2; nenhum outro módulo o toca).
 - `Sources/CollieProtocol/Commands.swift` (`report`, `memory.doc-search --kind`), `Sources/collie/MCPServer.swift`, `Sources/collie/CLI.swift` — registro de comandos.
@@ -55,7 +57,7 @@ Anti-meta herdada: o pacote **não** pode injetar mais tokens que o prompt de ho
 
 ## Chave `context.packet` e fallback
 
-- Lida **uma vez por tentativa** em `.ask` (não por turno), por `ContextSwitches.packet(...)` (mudança 4). Desligada (padrão) ou erro de leitura: `Self.prompt(...)` exatamente como hoje, byte a byte; a suíte atual de `WorkLoopTests` precisa continuar verde sem alteração (critério de pronto de toda tarefa que toca o laço).
+- Lida **uma vez por tentativa** em `.ask` (não por turno), por `ContextSwitches.packet(project:)` (Revisão 1, item 7; o leitor é do M2, o M3 só acrescenta o campo `packet`). Desligada (padrão) ou erro de leitura: `Self.prompt(...)` exatamente como hoje, byte a byte; a suíte atual de `WorkLoopTests` precisa continuar verde sem alteração (critério de pronto de toda tarefa que toca o laço).
 - Ligada mas o compositor falha (estado ilegível, orçamento zero, exceção): cai para `Self.prompt(...)` e registra uma linha de diário `context: packet recuado (<razão>)` (nota do laço, nunca falha a tentativa). Fail-open para o prompt de hoje, nunca fail-closed.
 - Os efeitos da máquina (`AttemptMachine`) não mudam: o pacote só troca a string passada a `talk` (:665); retry de prompt não entregue, `nudge` e `precheckNudge` seguem iguais.
 - O `check`/`gate` continuam no pacote integralmente (critério de pronto); as regras fixas (`turnRule`, `buildRule`, commit antes de build) entram como bloco curto `rules` do pacote, **dedupadas** das que `CollieOrientation` já injeta (consome o dedup de M1, `InjectionDedup`).
@@ -77,9 +79,9 @@ Ordem de dependência: 0 → (A, B, C em paralelo, depois de 1 e 5 para os tipos
 
 Convenção: teste primeiro, rodar com `swift test --disable-sandbox --filter <Suite>` (nunca a suíte inteira; nunca `SandboxGrantTests`/`SandboxProfileTests`); depois `scripts/ci/lint.sh --tests` e, ao criar arquivo em `Sources/`, `scripts/ci/check-architecture.sh`. Textos com `tr("pt","en")`. Sem `sleep`/relógio real nos testes novos.
 
-### Tarefa 0 — Contrato fechado (bloqueia tudo)
-- [ ] Aplicar as 7 mudanças de contrato acima ao arquivo de contrato (antes de delegar). Confirmar o nome final do struct de estado (colisão com `TaskState`) e que M1/M2 já têm `ContextBudget`, `ContextSwitches`, `ResultRef` e o struct de estado em `CollieCore/Context/` (W0.2).
-- Pronto: contrato atualizado e commitado; `swift build --build-tests` compila `CollieCore` com os tipos de W0.2.
+### Tarefa 0 — Portão de entrada (bloqueia tudo)
+- [ ] Conferir (sem editar o contrato) que a Revisão 1 está no contrato e que `CollieCore/Context/` já tem `AgentState`, `ContextBudget`, `ResultRef`, `ContextConfig`/`ContextSwitches` (M2 Task 1a), `MemoryRef` e `WorkerReport.Status` (W0.2).
+- Pronto: `swift build --build-tests` compila `CollieCore` com esses tipos; `WorkLoop.swift` sem PR aberto de M1/M2.
 
 ### Tarefa 1 — `WorkerReport` (fluxo A)
 - Arquivos: `CollieCore/Context/WorkerReport.swift`, `Tests/CollieCoreTests/Context/WorkerReportTests.swift`.
@@ -89,7 +91,7 @@ Convenção: teste primeiro, rodar com `swift test --disable-sandbox --filter <S
 
 ### Tarefa 2 — comando `report` (fluxo A)
 - Arquivos: `DaemonKit/Context/ReportCommands.swift`, `CollieProtocol/Commands.swift`, `collie/CLI.swift`, `collie/MCPServer.swift`, `Tests/CollieDaemonKitTests/Context/ReportCommandTests.swift`.
-- O quê: `collie report --status done|blocked|failed --summary … [--ref …] [--next …]`; só terminal de loop/worker, guarda por tentativa (`work` e `task` do `WorkLoop`), grava o relatório limpo em `<root>/attempts/<work id>/<task>.<n>.report.json`; um segundo `report` na mesma tentativa substitui. Não muda o estado da tarefa: "pronto" continua só por conferência (`check`), como na fábrica (plano `2026-12-17-software-factory-completa.md`, Global Constraints). `report` de outro terminal: recusa sem vazar.
+- O quê: `collie report --status done|blocked|failed --summary … [--ref …] [--next …]`; só terminal de loop/worker, guarda por tentativa (`work` e `task` do `WorkLoop`), grava o relatório limpo em `<root>/attempts/<work id>/<task>.<n>.report.json`; um segundo `report` na mesma tentativa substitui. É um **convite** (D4): sem ele o daemon monta o `WorkerReport` do `AgentState` e do desfecho da tentativa, e `summon` nunca recusa `reply` por falta de `report`. Não muda o estado da tarefa: "pronto" continua só por conferência (`check`), como na fábrica (plano `2026-12-17-software-factory-completa.md`, Global Constraints). `report` de outro terminal: recusa sem vazar.
 - Teste primeiro: `swift test --filter ReportCommandTests` — grava limpo; segundo substitui; terminal sem laço recusa; `--summary` gigante é cortado; `status` fora da lista recusa.
 - Pronto: o relatório fica lido por `PacketBuilder` na tentativa seguinte (tarefa 10) e pelo resumo final do worker.
 
@@ -107,13 +109,13 @@ Convenção: teste primeiro, rodar com `swift test --disable-sandbox --filter <S
 
 ### Tarefa 5 — tipos `TaskPacket`, `MemoryRef`, `AttemptRecord` (gargalo, fluxo D)
 - Arquivos: `CollieCore/Context/TaskPacket.swift`, `AttemptRecord.swift`, testes `TaskPacketTests` (só codificação/tetos) e `AttemptRecordTests`.
-- O quê: tipos de C6/C7 (sem compositor ainda) com as mudanças de contrato 2, 3 e 6. `AttemptRecord.failure` cortado a 200 B e limpo.
+- O quê: completar os tipos de C6/C7 de W0.2 (sem compositor ainda) com a Revisão 1: `MemoryRef` com `kind: MemoryKind` e `line`; `compose` com `spec`, `attempt`, `tries`; `AttemptRecord` com `packet: String?` (marcador curto do pacote usado, p. ex. 8 hex do texto composto; `nil` = prompt de hoje), `packetTokens`, `injected` (id8 das memórias entregues) e `store` (`RepoMemory.key`). `AttemptRecord.failure` cortado a 200 B e limpo.
 - Teste primeiro: `swift test --filter AttemptRecordTests` — ida e volta JSON, teto de 200 B, `outcome` válido.
 - Pronto: compila com M1/M2; desbloqueia as tarefas 1, 3, 6.
 
 ### Tarefa 6 — `AttemptLog` e `AttemptRecord` no laço (fluxo D/E)
 - Arquivos: `DaemonKit/Context/AttemptLog.swift`, `WorkLoop.swift` (ponto do veredito), testes `AttemptLogTests`, `LoopPacketTests`.
-- O quê: `AttemptLog.append(_ r: AttemptRecord, root:)`: uma linha JSON, `O_APPEND`, 0600 em dir 0700, teto de 5000 linhas por trabalho (corta as mais antigas ao passar, reescrevendo por temp+rename como `Handoff.write` :74). Chamada no fim da tentativa (depois de `decide`/`.verdict`, em `WorkLoop.swift:~620-640`) **sempre**, com ou sem `context.packet`: o registro é aditivo e o dreaming (M4) precisa dele; custo 1 linha por tentativa. `outcome`: done|failed|deferred|rotated (rotated só quando M2 rotacionar); `failure` = `RerailText.clean(reason, max:200)`; `stateRef` = caminho do estado de M2 (nil se não houver); `tokensIn` = `r.tokens` (`WorkLoop.swift:632`).
+- O quê: `AttemptLog.append(_ r: AttemptRecord, root:)`: uma linha JSON, `O_APPEND`, 0600 em dir 0700, poda só de linhas com **mais de 30 dias** (retenção mínima da Revisão 1, item 4; teto de 5000 linhas por trabalho aplicado apenas a essas, reescrevendo por temp+rename como `Handoff.write` :74). Chamada no fim da tentativa (depois de `decide`/`.verdict`, em `WorkLoop.swift:~620-640`) **sempre**, com ou sem `context.packet`: o registro é aditivo e o dreaming (M4) precisa dele; custo 1 linha por tentativa. `outcome`: done|failed|deferred|rotated (rotated só quando M2 rotacionar); `failure` = `RerailText.clean(reason, max:200)`; `stateRef` = caminho do `AgentState` de M2 (nil se não houver); `tokensIn` = `r.tokens` (`WorkLoop.swift:632`); `injected` = id8 das memórias que o pacote entregou, `store` = `RepoMemory.key` do repositório, `packet`/`packetTokens` da Tarefa 12 (M4 lê todos).
 - Teste primeiro: `swift test --filter AttemptLogTests` e `swift test --filter LoopPacketTests` — append sem corromper em duas escritas seguidas; teto de linhas; arquivo 0600; um laço de teste de 2 tentativas (uma falha, uma passa) deixa 2 linhas com `outcome` certo.
 - Pronto: `WorkLoopTests` existente inalterada e verde (filtro `WorkLoopTests`); nenhuma falha de escrita derruba a tentativa (`try?`, `memoryLog` como em `Handoff.swift:103`).
 
@@ -137,10 +139,10 @@ Convenção: teste primeiro, rodar com `swift test --disable-sandbox --filter <S
 
 ### Tarefa 10 — `TaskPacket.compose` e `PacketBuilder` (fluxo D)
 - Arquivos: `TaskPacket.swift` (compose), `PacketBuilder.swift`, `PacketMemories.swift`, testes `TaskPacketTests`, `PacketBuilderTests`, `PacketMemoriesTests`.
-- O quê, compose (puro): seções em ordem de prioridade, cortadas do fim até caber em `limit(.packet)` (3000 tokens): 1 `goal` (título, tentativa i de n, "decida e registre no commit": hoje :1500-1501); 2 `check`/`gate` literais (nunca cortados); 3 `slice` (tarefa 3-4); 4 `prior` (resultado da tentativa anterior: `AttemptRecord.failure` + `WorkerReport.summary` da anterior, e `TaskState` renderizado se houver); 5 `memories` (id8 + título, `collie memory get <id8>`, até `limit(.memory)`); 6 `rules` (turnRule/buildRule/commit, dedupadas); 7 `spec` (cortada, resto em `collie memory doc-search`); 8 `report` (linha da tarefa 9). Cada seção cortada deixa a referência recuperável (anti-meta: nada se perde sem rastro). O compose é puro e determinístico (mesma entrada, mesma saída).
-- O quê, memórias (`PacketMemories`): foco = `ChecklistFocus.build(workTitle:openTasks:paths:)` (`ChecklistRanking.swift:6`) com título da tarefa, termos de `TaskMemoryTerms.terms` (:17) e `scope`; busca no índice (mesma `MemoryIndex.search` :306 que `memory.task`), `ChecklistRanking.pick` (:38) para pitfalls, mais as decisões do cercado; só título e id8; dedup contra o que M1 já injetou na sessão. **Não** escreve memória nem muda ranking.
+- O quê, compose (puro): seções em ordem de prioridade, cortadas do fim até caber em `limit(.packet)` (3000 tokens): 1 `goal` (título, tentativa i de n, "decida e registre no commit": hoje :1500-1501); 2 `check`/`gate` literais (nunca cortados); 3 `slice` (tarefa 3-4); 4 `prior` (resultado da tentativa anterior: `AttemptRecord.failure` + `WorkerReport.summary` da anterior, e `AgentState` renderizado se houver); 5 `memories` (id8 + título, `collie memory get <id8>`, até `limit(.memory)`; **nos 2 pitfalls mais relevantes, mais 1 linha de corpo ≤ 160 B**, D1); 6 `rules` (turnRule/buildRule/commit, dedupadas); 7 `spec` (cortada, resto em `collie memory doc-search`); 8 `report` (linha da tarefa 9). Cada seção cortada deixa a referência recuperável (anti-meta: nada se perde sem rastro). O compose é puro e determinístico (mesma entrada, mesma saída).
+- O quê, memórias (`PacketMemories`): foco = `ChecklistFocus.build(workTitle:openTasks:paths:)` (`ChecklistRanking.swift:6`) com título da tarefa, termos de `TaskMemoryTerms.terms` (:17) e `scope`; busca no índice (mesma `MemoryIndex.search` :306 que `memory.task`), `ChecklistRanking.pick` (:38) para pitfalls, mais as decisões do cercado; id8 + título e, só para os 2 pitfalls mais relevantes, `MemoryRef.line` (1 linha de corpo, ≤ 160 B, limpa; D1); dedup contra o que M1 já injetou na sessão; devolve também os id8 entregues para `AttemptRecord.injected`. **Não** escreve memória nem muda ranking.
 - O quê, builder: lê spec (`host.readSpec`), `lastFailure`/notas da própria tarefa, último `AttemptRecord` e relatório da tentativa anterior (`AttemptLog.last`), estado de M2 (`nil` até existir), e chama `compose`. Tudo `Sendable`, sem estado.
-- Teste primeiro: `swift test --filter TaskPacketTests` — cabe sempre no orçamento; `check` nunca cortado; ordem de corte; sem texto de memória só id+título; texto de tentativa anterior limpo; determinismo. `swift test --filter PacketMemoriesTests` — memória de outra plataforma sai; tarefa sem termos usa título; teto `.memory`. `swift test --filter PacketBuilderTests` — fixtures de spec/tentativa.
+- Teste primeiro: `swift test --filter TaskPacketTests` — cabe sempre no orçamento; `check` nunca cortado; ordem de corte; sem texto de memória além de id+título e da `line` dos 2 pitfalls (D1); texto de tentativa anterior limpo; determinismo. `swift test --filter PacketMemoriesTests` — memória de outra plataforma sai; tarefa sem termos usa título; teto `.memory`. `swift test --filter PacketBuilderTests` — fixtures de spec/tentativa.
 - Pronto: o pacote de uma tarefa típica é ≤ tokens do `prompt` atual na média (ver medição, tarefa 12), e `ContextBudget.tokens(pacote) ≤ 3000` sempre.
 
 ### Tarefa 11 — ligar no laço (fluxo D)
@@ -151,30 +153,28 @@ Convenção: teste primeiro, rodar com `swift test --disable-sandbox --filter <S
 
 ### Tarefa 12 — ganchos de medição (fluxo D)
 - Arquivos: `PacketBuilder` + `AttemptLog` + `MemoryObservability`/`memory stats` (só ler campos novos; nenhum arquivo de M4 tocado).
-- O quê: por tentativa, gravar em `AttemptRecord` `tokensIn` real (já vem de `r.tokens`) e `packetTokens` (estimativa `ContextBudget.tokens(pacote)`), `packet: Bool`; por seção, tokens e se foi cortada (uma linha de diário compacta `context: packet 2140 tok (spec cortada, 3 mem)`). Painel (linha de base W0.1, comparação antes/depois): tentativas por tarefa, tarefas na 1ª tentativa, tokens de prompt por tentativa, por agente (inclui Composer 2.5), derivados do `attempts/*.jsonl` por um script de leitura simples (um `swift`/`jq` documentado dentro do spec de medição, não código novo no produto). Sem `swift test` novo além dos de `AttemptRecordTests`.
+- O quê: por tentativa, gravar em `AttemptRecord` `tokensIn` real (já vem de `r.tokens`) e `packetTokens` (estimativa `ContextBudget.tokens(pacote)`), `packet` (marcador do pacote; `nil` = prompt de hoje), `injected` e `store`; por seção, tokens e se foi cortada (uma linha de diário compacta `context: packet 2140 tok (spec cortada, 3 mem)`). Painel (linha de base W0.1, comparação antes/depois): tentativas por tarefa, tarefas na 1ª tentativa, tokens de prompt por tentativa, por agente (inclui Composer 2.5), derivados do `attempts/*.jsonl` por um script de leitura simples (um `swift`/`jq` documentado dentro do spec de medição, não código novo no produto). Sem `swift test` novo além dos de `AttemptRecordTests`.
 - Pronto: dá para responder, com o jsonl e `memory stats`, "o pacote reduziu tentativas e tokens?" para pelo menos 20 tarefas em cada braço (ligado/desligado).
 
 ## Riscos
 
 - **Pacote maior que o prompt atual** (a spec inteira hoje é injetada; o pacote a corta): risco inverso, tarefa que perde detalhe crítico da spec e falha mais. Mitigação: seção `spec` cortada vira referência de leitura (`ler <path>`), o agente tem a worktree e lê o arquivo; medir 1ª tentativa antes de ligar; a spec inteira só sai do prompt quando a seção citada na tarefa existir.
-- **Memória só por referência** agrava "ignora memórias" no agente fraco, que não chama `memory get`. Mitigação: pitfalls de alta relevância (top 1-2) entram com **uma linha de corpo** (≤ 160 B, já limpa) além do título; o resto por referência; ajustar com os números. É decisão a confirmar (pergunta 2).
-- **Colisão de nomes** (`TaskState`, `MemoryRef`): quebra de compilação na onda 2 se não resolvida na tarefa 0.
+- **Memória só por referência** agravaria "ignora memórias" no agente fraco. Resolvido por D1 (2 pitfalls com 1 linha de corpo); ajustar com os números da medição.
+- **Tipos de W0.2 ausentes** (`MemoryRef`, `AgentState`): quebra de compilação na onda 2; o portão da Tarefa 0 confere antes de delegar.
 - **Prompt injection**: texto de tentativa anterior, de relatório e de spec é dado de agente/terceiro; sempre `RerailText.clean` + teto; nunca comando. O armazém e o índice só guardam o já limpo.
 - **Índice**: reindexar specs a cada tentativa seria caro; reindexa por mtime, fora do caminho quente do `.ask` (tarefa assíncrona, nunca bloqueia o prompt; se o índice não estiver pronto, o pacote sai sem a seção `rag`).
 - **Conflito de arquivos**: `WorkLoop.swift` é grande (~136 KB) e só M3 o edita na onda 2; M2 mexe na rotação, que precisa de gancho no mesmo `.ask`/fim de tentativa — combinar o ponto de extensão (`attemptPrompt(...)`, `AttemptLog.append(...)`) com M2 antes, para não editarem a mesma região.
 - **`AttemptLog` crescente**: teto de linhas e remoção das mais antigas; dreaming lê o recente.
-- **Fallback cego**: se o recuo para o prompt de hoje ocorrer sempre por um bug, ninguém percebe; a nota `context: packet recuado` e o campo `packet: false` no registro tornam isso visível no painel.
+- **Fallback cego**: se o recuo para o prompt de hoje ocorrer sempre por um bug, ninguém percebe; a nota `context: packet recuado` e o campo `packet == nil` no registro tornam isso visível no painel.
 
 ## Perguntas abertas (para o dono)
 
-1. Aprovar as 7 mudanças de contrato, em especial o nome novo do struct de estado (colide com `CollieCore.TaskState`) e a posse de `WorkLoop.swift` por M3 na onda 2.
-2. Memórias: só id8 + título (contrato C6 literal) ou o top 1-2 pitfalls com uma linha de corpo? Proposta: linha de corpo para pitfalls, para o caso do agente fraco.
-3. A fatia de arquivos é só orientação ou tem de ser garantida pelo daemon (`LaneIntegrator`/`BayPrecheck` reprovando edição fora do escopo)? A auditoria da tarefa 4 responde; se não existir, vale um módulo próprio (fora deste plano).
-4. `context.packet` por projeto ou por trabalho (`work run --packet`)? Contrato diz projeto; um trabalho A/B parece útil para a medição.
-5. Subagentes por `summon` fora do laço: o contrato de relatório vira obrigatório (recusa `reply` sem `report`) ou só convite? Proposta: só convite no primeiro merge.
-6. Índice unificado: indexar o repo inteiro de docs (`docs/**`) ou só `specs|plans` + memórias + tentativas? Proposta: só estes, com teto por fonte.
-7. Teto de 5000 linhas por trabalho e retenção do `attempts/`: casa com a política de retenção de M1 (7 dias/200) ou é própria? Proposta: própria, mais longa (dreaming precisa de histórico).
+Em aberto depois da Revisão 1 (resolvidas: nome do struct e posse do `WorkLoop.swift`, memórias com linha de corpo, chave por projeto, `report` como convite, retenção de 30 dias):
+
+1. A fatia de arquivos é só orientação ou tem de ser garantida pelo daemon (`LaneIntegrator`/`BayPrecheck` reprovando edição fora do escopo)? A auditoria da tarefa 4 responde; se não existir, vale um módulo próprio (fora deste plano).
+2. Índice unificado: indexar o repo inteiro de docs (`docs/**`) ou só `specs|plans` + memórias + tentativas? Proposta: só estes, com teto por fonte.
+3. Semântica exata de `AttemptRecord.packet: String?` (o contrato só dá o tipo): proposta acima (marcador curto do pacote, `nil` = prompt de hoje); confirmar antes da Tarefa 5.
 
 ## Fora deste plano
 
-Rotação e `TaskState` (M2), orçamento e armazém (M1), dreaming (M4), adaptadores de hook por agente, qualquer mudança de ranking ou ciclo de vida do motor de memória (spec 2026-11-13).
+Rotação e `AgentState` (M2), orçamento e armazém (M1), dreaming (M4), adaptadores de hook por agente, qualquer mudança de ranking ou ciclo de vida do motor de memória (spec 2026-11-13).

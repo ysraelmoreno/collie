@@ -95,3 +95,23 @@ import CollieProtocol
         #expect(Commands.all.first { $0.name == "result.put" }?.exposedToMCP == false)
     }
 }
+
+/// The full layer, pure: R1 (a `check` keeps its tail) and R2 (a range never passes the budget in bytes).
+@Suite struct FullLayerTests {
+    private let lines = (1...300).map { "line \($0) with some words in it" }.joined(separator: "\n")
+    private var cap: Int { ContextBudget.bytes(.commandOutput) }
+
+    @Test func unrangedHeadByDefaultTailForCheck() {
+        let head = CommandRouter.fullLayer(lines, nil)
+        #expect(head.hasPrefix("line 1 with") && head.utf8.count <= cap)
+        let tail = CommandRouter.fullLayer(lines, nil, tail: true)
+        #expect(tail.hasSuffix("line 300 with some words in it") && tail.utf8.count <= cap)
+        #expect(tail.contains("300 lines in all") || tail.contains("300 linhas"))
+    }
+    @Test func aRangeOfHugeLinesIsCappedInBytes() {
+        let huge = (1...5).map { _ in String(repeating: "x", count: 100_000) }.joined(separator: "\n")
+        let got = CommandRouter.fullLayer(huge, 1...5)
+        #expect(got.utf8.count <= cap)
+        #expect(got.contains("--lines"))
+    }
+}

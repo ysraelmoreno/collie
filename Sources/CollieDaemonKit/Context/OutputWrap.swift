@@ -11,20 +11,29 @@ extension OutputLayers {
         wrapped(text, source: source, paddock: paddock, budget: budget, store: store)?.text ?? text
     }
 
+    /// R6: reads whose answer depends on who asks (`check` needs a connection, a lot's reach its membership): their
+    /// result is the creator's only.
+    static func gated(_ command: String, _ args: [String: JSONValue]) -> Bool {
+        command == "check" || command == "lot.board" || args["lot"] != nil
+    }
+
     /// The wrapped text and its ref, or nil when `text` fits (or could not be stored).
-    static func wrapped(_ text: String, source: String, paddock: UUID, budget: Int, store: ResultStore) -> (text: String, ref: ResultRef)? {
+    static func wrapped(_ text: String, source: String, paddock: UUID, creator: UUID? = nil, budget: Int, store: ResultStore) -> (text: String, ref: ResultRef)? {
         guard ContextBudget.tokens(text) > budget else { return nil }
         let footerBytes = footer(ref: ResultRef(id: "r-00000000")).utf8.count
-        guard let r = try? store.put(text: text, source: source, paddock: paddock, summaryBytes: max(0, budget * 4 - footerBytes - 1)) else { return nil }
+        guard let r = try? store.put(text: text, source: source, paddock: paddock, creator: creator, tail: tailSources.contains(source),
+                                     summaryBytes: max(0, budget * 4 - footerBytes - 1)) else { return nil }
         return (r.summary + "\n" + footer(ref: r.ref), r.ref)
     }
 }
 
 extension CommandRouter {
-    /// What the client prints for `result`: `output` when there is one, else its compact JSON.
-    static func clientText(_ result: JSONValue) -> String {
+    /// What the client prints for `result`: `output` when there is one, else its compact JSON (`pretty`: one key per
+    /// line, R2, so the line-based layers can page it).
+    static func clientText(_ result: JSONValue, pretty: Bool = false) -> String {
         if case .object(let o) = result, case .string(let s)? = o["output"] { return s }
-        let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let e = JSONEncoder()
+        e.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes]
         return (try? e.encode(result)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
@@ -35,10 +44,15 @@ extension CommandRouter {
     func wrapOutput(_ req: Request, _ resp: Response, caller: TerminalRecord?) -> Response {
         guard resp.ok, OutputLayers.wrappableCommands.contains(req.command), !flag(req, "json"), let me = caller, let paddock = me.paddockId,
               let result = resp.result, !isAdminToken(req.token) else { return resp }
-        let text = Self.clientText(result)
         let on = contextBudgetOn(me)
-        let hit = on ? OutputLayers.wrapped(text, source: req.command, paddock: paddock, budget: ContextBudget.limit(.commandOutput),
-                                            store: ResultStore(root: config.paths.root)) : nil
+        let text = Self.clientText(result, pretty: on)   // off: measured as today
+        var hit: (text: String, ref: ResultRef)?
+        if on {
+            let store = ResultStore(root: config.paths.root)
+            store.sweepAll(known: Set(ws.paddocks.map(\.id)))
+            hit = OutputLayers.wrapped(text, source: req.command, paddock: paddock, creator: OutputLayers.gated(req.command, req.args) ? me.id : nil,
+                                       budget: ContextBudget.limit(.commandOutput), store: store)
+        }
         let out = hit?.text ?? text
         ContextMetrics.record(ContextMetrics.entry(channel: "commandOutput", where: "output", source: req.command, agent: Self.agentName(me),
                                                    model: me.model, paddock: ws.paddocks.first { $0.id == paddock }?.name,
@@ -47,6 +61,7 @@ extension CommandRouter {
         guard let hit else { return resp }
         var o: [String: JSONValue] = [:]
         if case .object(let orig) = result { o = orig }   // keep siblings of `output` (e.g. `check`'s model)
+        if case .array = result { o["items"] = result }   // R3: an array keeps its data too
         o["output"] = .string(hit.text); o["truncated"] = .bool(true); o["ref"] = .string(hit.ref.id)
         return Response(v: resp.v, id: resp.id, ok: true, result: .object(o))
     }

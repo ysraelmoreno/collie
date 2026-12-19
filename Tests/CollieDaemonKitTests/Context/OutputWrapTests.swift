@@ -21,12 +21,15 @@ private func tmpRoot() -> URL {
     @Test func aboveTheBudgetItIsSummaryPlusFooterAndTheOriginalIsRecoverable() throws {
         let root = tmpRoot(), p = UUID(), store = ResultStore(root: root)
         let text = (1...300).map { "row \($0) with some words" }.joined(separator: "\n")
-        let w = try #require(OutputLayers.wrapped(text, source: "check", paddock: p, budget: 1500, store: store))
+        let w = try #require(OutputLayers.wrapped(text, source: "work.list", paddock: p, budget: 1500, store: store))
         #expect(ContextBudget.tokens(w.text) <= 1500)
         #expect(w.text.hasSuffix(OutputLayers.footer(ref: w.ref)))
         #expect(w.text.hasPrefix("row 1 with some words"))
         guard case .found(let r) = store.get(w.ref.id, paddock: p) else { Issue.record("not stored"); return }
-        #expect(r.full == text && r.source == "check")
+        #expect(r.full == text && r.source == "work.list")
+        // R1: a `check` keeps its newest lines, right above the footer
+        let c = try #require(OutputLayers.wrapped(text, source: "check", paddock: p, budget: 1500, store: store))
+        #expect(c.text.hasSuffix("row 300 with some words\n" + OutputLayers.footer(ref: c.ref)))
     }
     @Test func aStoreThatFailsNeverLosesTheOutput() throws {
         let file = tmpRoot().appendingPathComponent("not-a-dir")
@@ -53,7 +56,7 @@ private func tmpRoot() -> URL {
     }
     @Test func switchOnABigReadIsSummaryFooterAndRef() async throws {
         try await withWrapEnv(budgetOn: true) { e in
-            let baseline = compact(try await wrapAdmin((e.d, e.p), "lot.board", ["lot": .string("L")]).result)
+            let admin = try await wrapAdmin((e.d, e.p), "lot.board", ["lot": .string("L")]).result ?? .null
             let r = try await wrapCall(e, e.a, "lot.board")
             let o = wrapObj(r)
             let ref = try #require(wrapStr(o["ref"]))
@@ -61,9 +64,15 @@ private func tmpRoot() -> URL {
             #expect(o["truncated"] == .bool(true) && ResultRef(id: ref).isValid)
             #expect(text.hasSuffix(OutputLayers.footer(ref: ResultRef(id: ref))))
             #expect(ContextBudget.tokens(text) <= ContextBudget.limit(.commandOutput))
-            // the whole read comes back through result.get
-            let lines = try await wrapCall(e, e.a, "result.get", ["id": .string(ref), "layer": .string("full"), "lines": .string("1:1")])
-            #expect(wrapStr(wrapObj(lines)["output"]) == baseline)   // one (compact JSON) line
+            // R2: the stored text is pretty JSON, one key per line, so it pages by lines
+            let pretty = CommandRouter.clientText(admin, pretty: true)
+            #expect(pretty.split(separator: "\n").count > 20)
+            let lines = try await wrapCall(e, e.a, "result.get", ["id": .string(ref), "layer": .string("full"), "lines": .string("1:3")])
+            #expect(wrapStr(wrapObj(lines)["output"]) == pretty.split(separator: "\n", omittingEmptySubsequences: false).prefix(3).joined(separator: "\n"))
+            let index = try await wrapCall(e, e.a, "result.get", ["id": .string(ref), "layer": .string("index")])
+            #expect((wrapStr(wrapObj(index)["output"]) ?? "").split(separator: "\n").count > 1)
+            // R3: an array keeps its data beside the summary
+            #expect(o["items"] == admin)
         }
     }
     @Test func aReadBelowTheBudgetIsNotWrappedEvenWithTheSwitchOn() async throws {

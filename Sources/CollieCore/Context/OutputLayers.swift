@@ -1,4 +1,5 @@
 import Foundation
+import CollieProtocol
 
 /// C2, the pure half: the three layers of a command's output (`index`, `summary`, `full`) and the fixed footer. No disk,
 /// no clock; the store (`ResultStore`) and the wrap (`OutputWrap`) live in CollieDaemonKit.
@@ -15,6 +16,14 @@ public enum OutputLayers {
         "memory.search", "memory.list", "memory.doc-search", "check", "work.status", "work.history", "work.list",
         "events", "lot.board", "comment.list",
     ]
+    /// R1: reads whose newest lines are at the end (a terminal's scrollback): their summary keeps the tail.
+    public static let tailSources: Set<String> = ["check"]
+
+    /// R3 (D3 for machine callers): the args a script's call sends, `json: true` on a wrappable read so it gets the data.
+    public static func machineArgs(_ command: String, _ args: [String: JSONValue]) -> [String: JSONValue] {
+        guard wrappableCommands.contains(command) else { return args }
+        var a = args; a["json"] = .bool(true); return a
+    }
 
     /// Agent output is data: format characters (bidi overrides, zero-width) are dropped and control characters become
     /// spaces, so what the agent reads is what a human sees. Unlike `RerailText.plain` the lines survive (`--lines a:b`
@@ -34,13 +43,14 @@ public enum OutputLayers {
         tr("… completo: collie result get \(ref.id)  (index | summary | full)", "… full: collie result get \(ref.id)  (index | summary | full)")
     }
 
-    public static func build(_ text: String, summaryBytes: Int) -> Layers {
+    public static func build(_ text: String, summaryBytes: Int, tail: Bool = false) -> Layers {
         var full = sanitize(text)
         if full.utf8.count > StoredResult.fullMaxBytes {
             full = ContextBudget.cut(full, maxBytes: StoredResult.fullMaxBytes - StoredResult.cutMarker.utf8.count) + StoredResult.cutMarker
         }
         let lines = full.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        return Layers(index: index(lines), summary: summary(of: full, lines: lines, maxBytes: summaryBytes), full: full)
+        let sum = tail ? tailSummary(of: full, lines: lines, maxBytes: summaryBytes) : summary(of: full, lines: lines, maxBytes: summaryBytes)
+        return Layers(index: index(lines), summary: sum, full: full)
     }
 
     // MARK: summary
@@ -62,6 +72,32 @@ public enum OutputLayers {
             return finish(kept, omitted: lines.count - 1, maxBytes: maxBytes)
         }
         return finish(kept, omitted: lines.count - kept.count, maxBytes: maxBytes)
+    }
+
+    /// The newest lines that fit, under one omission line.
+    private static func tailSummary(of full: String, lines: [String], maxBytes: Int) -> String {
+        guard full.utf8.count > maxBytes else { return full }
+        let avail = max(0, maxBytes - omission(lines.count).utf8.count - 1)
+        var kept: [String] = []; var used = 0
+        for l in lines.reversed() {
+            let b = l.utf8.count + (kept.isEmpty ? 0 : 1)
+            if used + b > avail { break }
+            kept.append(l); used += b
+        }
+        if kept.isEmpty, let last = lines.last { kept = [tailCut(last, maxBytes: avail)] }   // one huge line: its end
+        let s = ([omission(lines.count - kept.count)] + kept.reversed()).joined(separator: "\n")
+        return s.utf8.count <= maxBytes ? s : tailCut(s, maxBytes: maxBytes)
+    }
+
+    /// The end of `s` that fits `maxBytes`, cut at a character.
+    public static func tailCut(_ s: String, maxBytes: Int) -> String {
+        var used = 0, i = s.endIndex
+        while i > s.startIndex {
+            let j = s.index(before: i), b = s[j].utf8.count
+            if used + b > maxBytes { break }
+            used += b; i = j
+        }
+        return String(s[i...])
     }
 
     private static func omission(_ n: Int) -> String { tr("… \(n) linhas omitidas", "… \(n) lines omitted") }

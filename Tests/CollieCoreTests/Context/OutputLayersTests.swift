@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import CollieProtocol
 @testable import CollieCore
 
 @Suite struct OutputLayersTests {
@@ -79,5 +80,26 @@ import Foundation
     @Test func isDeterministic() {
         let t = lines(80)
         #expect(OutputLayers.build(t, summaryBytes: 300) == OutputLayers.build(t, summaryBytes: 300))
+    }
+
+    // R1: a terminal's scrollback has its newest lines at the end; `tail` keeps those.
+    @Test func tailSummaryKeepsTheNewestLines() {
+        let l = OutputLayers.build(lines(200), summaryBytes: 300, tail: true)
+        #expect(l.summary.utf8.count <= 300)
+        let ls = l.summary.split(separator: "\n")
+        #expect(ls.first?.hasPrefix("…") == true)
+        #expect(ls.last == "line 200 of the output")
+        for s in ls.dropFirst() { #expect(s.hasPrefix("line ") && s.hasSuffix("the output")) }
+        #expect(OutputLayers.tailSources == ["check"])
+    }
+    @Test func tailWithOneHugeLineKeepsItsEnd() {
+        let l = OutputLayers.build("head\n" + String(repeating: "x", count: 5000) + "END", summaryBytes: 400, tail: true)
+        #expect(l.summary.utf8.count <= 400 && l.summary.hasSuffix("END"))
+    }
+    // R3: a machine caller (the `collie_run` sandbox) asks for the plain data of a wrappable read (D3).
+    @Test func machineArgsAskForJSONOnlyOnWrappableReads() {
+        let a: [String: JSONValue] = ["lot": .string("L")]
+        #expect(OutputLayers.machineArgs("lot.board", a) == ["lot": .string("L"), "json": .bool(true)])
+        #expect(OutputLayers.machineArgs("lot.post", a) == a)
     }
 }

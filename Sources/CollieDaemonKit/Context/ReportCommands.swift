@@ -52,7 +52,7 @@ extension CommandRouter {
               ContextSwitches.packet(project: ok.config) else {
             return .object(["output": .string(tr("desligado (context.packet)", "off (context.packet)")), "enabled": .bool(false)])
         }
-        guard let (w, task, attempt) = try await loopAttempt(of: me.id) else {
+        guard let (w, task, attempt) = try await loopAttempt(of: me) else {
             throw ProtocolError(code: .notFound, message: tr("report: este terminal não está numa tentativa do laço", "report: this terminal is not in a loop attempt"))
         }
         let raw = try need(r, "status").lowercased()
@@ -67,14 +67,25 @@ extension CommandRouter {
         return .object(["output": .string("ok"), "enabled": .bool(true)])
     }
 
-    /// The work, task and attempt of the running loop job whose terminal is `terminal` (nil: it is no attempt's agent).
-    /// The job carries the task's title; with lanes the attempt is the lane's.
-    private func loopAttempt(of terminal: UUID) async throws -> (Work, WorkTask, Int)? {
+    /// The work, task and attempt of the running loop job whose terminal is `me` (nil: it is no attempt's agent).
+    /// R7: with lanes, the lane is the one whose folder the agent runs in (a lane's name is its folder's); without, the
+    /// loop's own task. The job's title (`label`) decides only when it names one task alone: two tasks with one title
+    /// are never guessed.
+    private func loopAttempt(of me: TerminalRecord) async throws -> (Work, WorkTask, Int)? {
         for w in try await work.list(includeClosed: false) {
-            guard let job = w.jobs.last(where: { $0.kind == .loop && $0.state == .running && $0.terminal == terminal }),
-                  let task = w.tasks.first(where: { $0.title == job.label && $0.state == .inProgress }) else { continue }
-            let lane = w.loop?.lanes?.first { $0.task == task.id }
-            return (w, task, lane?.attempt ?? w.loop?.attempt ?? ((task.tries ?? 0) + 1))
+            guard let job = w.jobs.last(where: { $0.kind == .loop && $0.state == .running && $0.terminal == me.id }) else { continue }
+            let live = w.tasks.filter { $0.state == .inProgress }
+            let byTitle = live.filter { $0.title == job.label }
+            func one(_ id: String?) -> WorkTask? { id.flatMap { id in live.first { $0.id == id } } }
+            if let lanes = w.loop?.lanes, !lanes.isEmpty {
+                let folder = URL(fileURLWithPath: me.cwd).lastPathComponent
+                let titled = lanes.filter { l in byTitle.contains { $0.id == l.task } }
+                guard let lane = lanes.first(where: { $0.lane == folder }) ?? (titled.count == 1 ? titled[0] : nil),
+                      let task = one(lane.task) else { continue }
+                return (w, task, lane.attempt ?? ((task.tries ?? 0) + 1))
+            }
+            guard let task = one(w.loop?.task) ?? (byTitle.count == 1 ? byTitle[0] : nil) else { continue }
+            return (w, task, w.loop?.attempt ?? ((task.tries ?? 0) + 1))
         }
         return nil
     }

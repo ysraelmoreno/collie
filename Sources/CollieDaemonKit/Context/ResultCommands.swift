@@ -21,14 +21,14 @@ extension CommandRouter {
             }
             let range = try str(r, "lines").map { try Self.parseLines($0) }
             if range != nil, layer != "full" { throw ProtocolError(code: .invalidArgs, message: tr("--lines só vale com --layer full", "--lines only goes with --layer full")) }
-            switch store.get(try need(r, "id"), paddock: paddock) {
+            switch store.get(try need(r, "id"), paddock: paddock, caller: caller?.id) {
             case .notFound: throw notFound
             case .expired: return .object(["output": .string("expired")])
             case .found(let res):
                 switch layer {
                 case "index": return .object(["output": .string(res.index.joined(separator: "\n"))])
                 case "summary": return .object(["output": .string(res.summary)])
-                default: return .object(["output": .string(Self.fullLayer(res.full, range))])
+                default: return .object(["output": .string(Self.fullLayer(res.full, range, tail: OutputLayers.tailSources.contains(res.source)))])
                 }
             }
         case "result.put":
@@ -37,6 +37,7 @@ extension CommandRouter {
             }
             guard contextBudgetOn(me) else { return .object(["disabled": .bool(true)]) }   // the one switch stays in the daemon
             let text = try need(r, "text")
+            store.sweepAll(known: Set(ws.paddocks.map(\.id)))
             let room = ContextBudget.bytes(.commandOutput) - OutputLayers.footer(ref: ResultRef(id: "r-00000000")).utf8.count - 1
             let res = try store.put(text: text, source: str(r, "source") ?? "unknown", paddock: paddock, summaryBytes: max(0, room))
             let footer = OutputLayers.footer(ref: res.ref)
@@ -58,22 +59,31 @@ extension CommandRouter {
         return a...b
     }
 
-    /// The full layer: all of it when it fits the `commandOutput` budget, else the head that fits and how to ask for more;
-    /// with a range, just those lines.
-    static func fullLayer(_ full: String, _ range: ClosedRange<Int>?) -> String {
+    /// The full layer: all of it when it fits the `commandOutput` budget, else the head that fits (`tail`: the end, R1)
+    /// and how to ask for more; with a range, just those lines, never more than the budget in bytes (R2).
+    static func fullLayer(_ full: String, _ range: ClosedRange<Int>?, tail: Bool = false) -> String {
         let lines = full.split(separator: "\n", omittingEmptySubsequences: false)
+        let cap = ContextBudget.bytes(.commandOutput)
         if let range {
             guard range.lowerBound <= lines.count else { return tr("(o resultado tem \(lines.count) linhas)", "(the result has \(lines.count) lines)") }
-            return lines[(range.lowerBound - 1)..<min(range.upperBound, lines.count)].joined(separator: "\n")
+            let got = lines[(range.lowerBound - 1)..<min(range.upperBound, lines.count)].joined(separator: "\n")
+            guard got.utf8.count > cap else { return got }
+            let note = tr("… cortado; peça menos linhas com --lines a:b", "… cut; ask fewer lines with --lines a:b")
+            return ContextBudget.cut(got, maxBytes: max(0, cap - note.utf8.count - 1)) + "\n" + note
         }
         guard ContextBudget.tokens(full) > ContextBudget.limit(.commandOutput) else { return full }
         let note = tr("… tem \(lines.count) linhas; use --lines a:b (até \(resultLinesMax) por chamada)", "… \(lines.count) lines in all; use --lines a:b (up to \(resultLinesMax) per call)")
         var kept: [Substring] = []; var used = note.utf8.count + 1
-        for l in lines where kept.count < resultLinesMax {
-            if used + l.utf8.count + 1 > ContextBudget.bytes(.commandOutput) { break }
+        for l in (tail ? Array(lines.reversed()) : lines) where kept.count < resultLinesMax {
+            if used + l.utf8.count + 1 > cap { break }
             kept.append(l); used += l.utf8.count + 1
         }
-        if kept.isEmpty, let l = lines.first { kept = [Substring(ContextBudget.cut(String(l), maxBytes: max(0, ContextBudget.bytes(.commandOutput) - note.utf8.count - 1)))] }
+        let room = max(0, cap - note.utf8.count - 1)
+        if tail {
+            if kept.isEmpty, let l = lines.last { kept = [Substring(OutputLayers.tailCut(String(l), maxBytes: room))] }
+            return ([note] + kept.reversed().map(String.init)).joined(separator: "\n")
+        }
+        if kept.isEmpty, let l = lines.first { kept = [Substring(ContextBudget.cut(String(l), maxBytes: room))] }
         return (kept.map(String.init) + [note]).joined(separator: "\n")
     }
 }

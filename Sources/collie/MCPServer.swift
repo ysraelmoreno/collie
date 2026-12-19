@@ -195,7 +195,8 @@ enum MCPServer {
         let o = await Sandbox.script(code: arguments["code"] as? String, specs: ReadOnlyAPI.specs(await visibleSpecs(), shepherd: shepherd),
                                      shepherd: shepherd, executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]),
                                      limits: limits) { command, args in
-            do throws(ProtocolError) { return try await Client.call(command, args) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
+            // R3 (D3): a script gets the data of a wrappable read, never its summary
+            do throws(ProtocolError) { return try await Client.call(command, OutputLayers.machineArgs(command, args)) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
         }
         Sandbox.record(o, to: Paths().root.appendingPathComponent("metrics/collie-run.jsonl"))
         // a big output is stored by the daemon (`result.put`, behind `context.budget`) and comes back as summary + ref

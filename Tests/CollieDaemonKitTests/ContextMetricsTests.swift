@@ -44,6 +44,20 @@ import CollieCore
         ContextMetrics.record(entry(), root: blocker)   // `metrics` can't be made under a file
     }
 
+    // S9: past the cap the file moves to `context.jsonl.1` (one old file, replaced) and a new one starts.
+    @Test func theFileRotatesPastItsCapKeepingOneOld() throws {
+        let root = tmp(), dir = root.appendingPathComponent("metrics")
+        for _ in 0..<3 { ContextMetrics.record(entry(), root: root, maxBytes: 500) }   // ~250 B a line: the third rotates
+        #expect(try lines(root).count == 1)
+        let old = try String(contentsOf: dir.appendingPathComponent("context.jsonl.1"), encoding: .utf8)
+        #expect(old.split(separator: "\n").count == 2)
+        for _ in 0..<2 { ContextMetrics.record(entry(), root: root, maxBytes: 500) }
+        #expect(try lines(root).count == 1)
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        #expect(files == ["context.jsonl", "context.jsonl.1"])
+        #expect(ContextMetrics.maxBytes == 8 * 1024 * 1024)
+    }
+
     @Test func nilModelIsOmitted() throws {
         let root = tmp()
         ContextMetrics.record(entry(model: nil), root: root)

@@ -33,14 +33,20 @@ enum ContextMetrics {
 
     private static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return e }()
 
+    /// S9: past this the file moves to `context.jsonl.1` (the one old file, replaced) and a new one starts.
+    static let maxBytes = 8 * 1024 * 1024
+
     /// Appends one line (0600, dir 0700, `O_APPEND|O_NOFOLLOW`, same mould as `Sandbox.record`). Never fails the caller.
-    /// ponytail: no rotation; a line is ~250 bytes, rotate if the file ever matters.
-    static func record(_ e: Entry, root: URL) {
+    static func record(_ e: Entry, root: URL, maxBytes: Int = maxBytes) {
         guard var data = try? encoder.encode(e) else { return }
         data.append(0x0A)
         let dir = root.appendingPathComponent("metrics", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let fd = open(dir.appendingPathComponent("context.jsonl").path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let path = dir.appendingPathComponent("context.jsonl").path
+        var st = stat()
+        // ponytail: two writers racing here may both rename; one old file lost at worst, it is a measurement
+        if lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, Int(st.st_size) + data.count > maxBytes { _ = rename(path, path + ".1") }
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
         defer { close(fd) }
         _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }

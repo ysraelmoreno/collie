@@ -90,6 +90,36 @@ private func started(_ d: Daemon, _ p: Paths, packet: Bool, loop: Bool = true) a
         }
     }
 
+    // R7: two tasks with one title; the report goes to the caller's own, never to the first match.
+    @Test func withLanesTheCallersLaneNamesTheTask() async throws {
+        try await withDaemon { d, p in
+            let (t, wid) = try await started(d, p, packet: true)
+            let me = try #require(await d.router.ws.terminals.first { $0.id == t.uuid })
+            let folder = URL(fileURLWithPath: me.cwd).lastPathComponent
+            try await d.router.work.update(wid) { x in
+                x.tasks.append(WorkTask(id: "t-2", title: "T", state: .inProgress))
+                var loop = WorkLoopState(); loop.lanes = [.init(lane: "other-lane", task: "t-1", attempt: 1), .init(lane: folder, task: "t-2", attempt: 3)]
+                x.loop = loop
+            }
+            #expect(try await call(d, p, t, "report", ["status": .string("failed"), "summary": .string("mine")]).ok)
+            #expect(store(p).load(work: wid, task: "t-2", attempt: 3)?.summary == "mine")
+            #expect(store(p).load(work: wid, task: "t-1", attempt: 1) == nil && store(p).load(work: wid, task: "t-1", attempt: 2) == nil)
+        }
+    }
+    @Test func withoutLanesTheLoopsTaskNamesIt() async throws {
+        try await withDaemon { d, p in
+            let (t, wid) = try await started(d, p, packet: true)
+            try await d.router.work.update(wid) { x in
+                x.tasks.insert(WorkTask(id: "t-0", title: "T", state: .inProgress), at: 0)
+                var loop = WorkLoopState(); loop.task = "t-1"; loop.attempt = 2
+                x.loop = loop
+            }
+            #expect(try await call(d, p, t, "report", ["status": .string("done"), "summary": .string("one")]).ok)
+            #expect(store(p).load(work: wid, task: "t-1", attempt: 2)?.summary == "one")
+            #expect(store(p).load(work: wid, task: "t-0", attempt: 2) == nil)
+        }
+    }
+
     // MARK: the store (pure disk, no daemon)
 
     @Test func withoutAReportTheDaemonBuildsOne() throws {

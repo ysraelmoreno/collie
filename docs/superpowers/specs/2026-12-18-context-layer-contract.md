@@ -140,6 +140,30 @@ public struct AttemptRecord: Codable, Sendable {
 | `Sources/collie/MCPServer.swift`, `CLI.swift` | M1 (`result`) e M2 (`state`): **um único PR de registro de comandos por onda, feito por M1; M2 só adiciona as suas linhas depois do merge de M1** | M3 (`report`) | — |
 | `Sources/CollieDaemonKit/Memory/Consolidation.swift` | — | — | M4 |
 
+## Revisão 1 (2026-12-18) — consolida os pedidos dos planos dos módulos
+
+**Normativa: onde conflita com o texto acima, esta seção prevalece.** Os planos em `docs/superpowers/plans/2026-12-18-context-m{1..4}-*.md` ainda escrevem `TaskState`: leia como `AgentState`.
+
+1. **Nome.** O struct de C4 é `AgentState` (`TaskState` já é o enum de `CollieCore/Work.swift:3`).
+2. **`MemoryRef`** (C6): `{ id8: String, kind: MemoryKind, title: String, line: String? }`; `line` é uma linha curta do corpo (≤ 160 B), só nos 2 pitfalls mais relevantes (ver decisão D1).
+3. **C6 `compose`** recebe também `spec`, `attempt` e `tries`; `WorkerReport.status` é enum `done | blocked | failed`.
+4. **C7** ganha `packet: String?`, `packetTokens: Int?` (medição do M3), `injected: [String]?` (id8 das memórias entregues) e `store: String?` (repo/loja); retenção mínima do log: **30 dias**.
+5. **C1/C2.** Entra o comando interno `result.put` (fora do MCP), usado por `collie_run`, que roda no processo MCP e não conhece o cercado. Terminal sem cercado: **nada é embrulhado**. C2 vale para uma lista fechada de leituras (`memory.search`, `check`, `work.status`, …); `work.wait` e `memory.hook*`/`memory.task` ficam de fora na 1ª fatia.
+6. **C3.** `tokens(_:) = (bytes + 3) / 4`, igual a `MemoryEvent.estimate`. O teto efetivo de `orientation` é `min(limit, teto atual de caracteres)`: o total injetado nunca sobe. O teto de `rules` é só **medido** no M1, não aplicado.
+7. **Chaves.** Um leitor único, `ContextSwitches`, sobre o objeto `context` de `collie-work.json` (`ProjectWorkConfig`), por projeto: `state` (M2 cria o tipo `ContextConfig`), `budget` (M1 acrescenta), `packet` (M3). `dream` é **por usuário**, ao lado do limite do curador. O plano do M1 que usava `CollieSettings` passa a usar `ContextSwitches`; a métrica `<root>/metrics/context.jsonl` do M1 grava sempre, com o campo `budgetOn`.
+8. **C4.** `clamped` recebe a função de limpeza como parâmetro (`RerailText` vive em `CollieDaemonKit`, que `CollieCore` não importa). O estado acumula **por trabalho** (um arquivo por `work id`).
+9. **C5.** Acrescenta `RotationLimits` e `RotationPolicy.decide(...)` puros (`nil` ignora o sinal). "Encerra a sessão e abre outra" vale para agentes do laço e do `summon`; em sessão interativa o daemon **só aconselha** (anexa o estado renderizado ao aviso do Stop). Rotação no meio da tentativa (Task 10 do M2) fica adiada até a medição.
+10. **Posse de arquivos, acréscimos.** M1: `CommandRouter.swift` (embrulho, onda 1), `MemoryCommands.swift`, `Commands.swift`, `Memory/InjectionDedup.swift` (o caminho certo; não está na raiz). M2: `ProjectWorkConfig.swift`, `WorkLoop.swift` (onda 1, tasks 4 e 6 em sequência), `CommandRouter.swift` (2 linhas, depois do M1), `PluginHookCommand.swift` (1 linha), `PTYProcess.swift`. M3 (onda 2): `Work/WorkLoop.swift` (o prompt do laço sai de `WorkLoop.prompt`, `WorkLoop.swift:1499`; `WorkLoopCommands.swift` só tem o adaptador). M4 (onda 3): `Curator.swift`, `MemoryLearning.swift`, `MemoryDigest.swift`, `MemoryCommands.swift`, `CLI.swift`/`MCPServer.swift`.
+11. **Spec de ciclo de vida.** O M4 acrescenta nota em `2026-11-13-memory-lifecycle-design.md` sobre a origem `sonho`.
+
+### Decisões do dono ainda abertas
+
+- **D1.** Memória no pacote da tarefa: só id + título (C6 original) ou id + título + 1 linha de corpo nos 2 pitfalls mais relevantes. **Recomendado: com a linha**, senão o agente fraco continua ignorando as memórias.
+- **D2.** Chaves por projeto (item 7) para poder comparar com e sem a camada, ou globais.
+- **D3.** `--json` de uma saída embrulhada: `{"output": …, "ref": …}` ou manter array e só avisar no texto.
+- **D4.** `report` obrigatório ou convite (recomendado: convite; o daemon monta o relatório sem ele).
+- **D5.** Evento de memória da linha `sonho` do digest: `.created` (infla "aprendido" em `memory stats`) ou novo `.proposed` (toca o contrato de eventos). Decide no spec do M4.
+
 ## Fora do contrato
 
 Valores finais dos orçamentos e dos limites de rotação; formato exato da compactação do `full`; critério de "obsoleto" na poda e no dreaming. Cada plano de módulo decide e registra aqui.

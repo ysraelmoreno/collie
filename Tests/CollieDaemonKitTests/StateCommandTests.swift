@@ -4,7 +4,7 @@ import CollieCore
 import CollieProtocol
 @testable import CollieDaemonKit
 
-/// Module 2, task 9: `state.set` / `state.show` act on the caller's own active work, behind `context.state`.
+/// Module 2, task 9: `state.set` / `state.show` act on the caller's own active work, always on (D9): only the daemon's brake or a folder paddock turns it off.
 private struct Term { var id: String; var token: String; var uuid: UUID { UUID(uuidString: id)! } }
 
 private func spawnIn(_ d: Daemon, _ p: Paths, _ name: String, cwd: URL) async throws -> Term {
@@ -17,9 +17,10 @@ private func call(_ d: Daemon, _ p: Paths, _ t: Term?, _ cmd: String, _ args: [S
     try await send(p, Request(id: "c", terminalId: t?.id, token: t?.token ?? d.adminToken, command: cmd, args: args), timeoutSeconds: 60)
 }
 private func output(_ r: Response) -> String { if case .object(let o)? = r.result, case .string(let s)? = o["output"] { s } else { "<\(r)>" } }
-/// D9: no per-project key; `state` is kept for the call sites and ignored (always on).
+/// D9: no per-project key. `state: false` writes the retired `{"context":{"state":false}}`, which is ignored (always on).
 private func config(_ dir: URL, state: Bool?) throws {
-    try Data(#"{"version":1}"#.utf8).write(to: dir.appendingPathComponent(ProjectWorkConfig.fileName))
+    let body = state == false ? #"{"version":1,"context":{"state":false}}"# : #"{"version":1}"#
+    try Data(body.utf8).write(to: dir.appendingPathComponent(ProjectWorkConfig.fileName))
 }
 private func started(_ d: Daemon, _ p: Paths, state: Bool?, name: String = "S") async throws -> (Term, URL, UUID) {
     let repo = try await makeRepo()
@@ -61,13 +62,22 @@ private func started(_ d: Daemon, _ p: Paths, state: Bool?, name: String = "S") 
         }
     }
 
+    /// D9: a file that still has `{"context":{"state":false}}` loads and the engine stays on.
+    @Test func retiredProjectKeyKeepsItOn() async throws {
+        try await withDaemon { d, p in
+            let (t, _, wid) = try await started(d, p, state: false)
+            #expect(output(try await call(d, p, t, "state.set", ["goal": .string("x")])) == "ok")
+            #expect(StateStore(root: p.root).load(work: wid)?.goal == "x")
+        }
+    }
+
     /// D9: only the engine's brake turns it off, never the project.
     @Test func onlyTheEngineTurnsItOff() async throws {
-        try await withDaemon { d, p in
-            let (t, _, _) = try await started(d, p, state: nil)
-            let me = try #require(await d.router.ws.terminals.first { $0.id == t.uuid })
-            #expect(await d.router.contextStateOn(me))
-            #expect(await d.router.contextStateOn(me, engineOn: false) == false)
+        try await withDaemon(configure: { $0.contextEngine = false }) { d, p in
+            let (t, _, wid) = try await started(d, p, state: nil)
+            let out = output(try await call(d, p, t, "state.set", ["goal": .string("x")]))
+            #expect(out.contains("desligado") || out.contains("off"))
+            #expect(StateStore(root: p.root).load(work: wid) == nil)
         }
     }
 
@@ -98,7 +108,7 @@ private func started(_ d: Daemon, _ p: Paths, state: Bool?, name: String = "S") 
     }
 
     /// S8: one reader for `state set/show`, the advice and the handoff. A folder paddock is off for all of them, even with
-    /// `context.state` in its folder (before, `state set` wrote what the advice and the handoff never showed).
+    /// a project file in its folder (before, `state set` wrote what the advice and the handoff never showed).
     @Test func folderPaddockIsOffLikeTheAdviceAndTheHandoff() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("state-folder-\(UUID().uuidString.prefix(8))").resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -110,14 +120,11 @@ private func started(_ d: Daemon, _ p: Paths, state: Bool?, name: String = "S") 
                                               args: ["name": .string("F"), "preset": .string("shell"), "paddock": .string("f")]), timeoutSeconds: 60)
             guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { Issue.record("\(r)"); return }
             let t = Term(id: id, token: try await tokenOf(d, id))
-            let me = try #require(await d.router.ws.terminals.first { $0.id == t.uuid })
-            #expect(await d.router.contextStateOn(me) == false)
             let out = output(try await call(d, p, t, "state.set", ["goal": .string("x")]))
             #expect(out.contains("desligado") || out.contains("off"))
             // a pasture terminal in a repo with the switch: on, for the command and the advice alike
             let (s, _, _) = try await started(d, p, state: true)
-            let sm = try #require(await d.router.ws.terminals.first { $0.id == s.uuid })
-            #expect(await d.router.contextStateOn(sm))
+            #expect(output(try await call(d, p, s, "state.set", ["goal": .string("x")])) == "ok")
         }
     }
 

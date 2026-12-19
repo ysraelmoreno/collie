@@ -32,7 +32,7 @@ enum SliceScope {
                      criteria: crit.map { ContextBudget.cut(RerailText.plain($0), maxBytes: criterionBytes) })
     }
 
-    /// The `slice` block of the packet, or nil: switch off (`context.packet`), or the task has no scope (it runs alone and
+    /// The `slice` block of the packet, or nil: the engine off (`ContextEngine`), or the task has no scope (it runs alone and
     /// the whole spec is the slice: nothing to say, nothing invented).
     static func render(_ s: Slice, enabled: Bool) -> String? {
         guard enabled, !s.paths.isEmpty else { return nil }

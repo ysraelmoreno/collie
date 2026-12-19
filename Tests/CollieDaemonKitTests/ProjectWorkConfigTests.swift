@@ -109,6 +109,15 @@ private func workConfig(_ d: Daemon, _ p: Paths, cwd: URL) async throws -> Respo
         #expect(ok.warnings == ["chave desconhecida ignorada: futuro", "chave desconhecida ignorada: outro"])
     }
 
+    /// D9: the retired `context` key (any shape) still loads: ignored, no error and no warning.
+    @Test func retiredContextKeyIsIgnored() throws {
+        for body in [#"{"version":1,"gate":"g","context":{"state":false}}"#, #"{"version":1,"gate":"g","context":"junk"}"#] {
+            guard case .success(let ok) = parse(body) else { Issue.record("not ok: \(body)"); continue }
+            #expect(ok.config.gate == "g")
+            #expect(ok.warnings.isEmpty)
+        }
+    }
+
     // MARK: fields
 
     @Test func fieldsParsed() throws {

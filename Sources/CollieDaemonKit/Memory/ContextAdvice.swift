@@ -17,7 +17,7 @@ enum ContextAdvice {
     static func level(_ tokens: Int) -> Int { tokens >= strong ? 2 : tokens >= warn ? 1 : 0 }
 
     /// The advice line: fixed text per level, only the number (whole thousands) varies.
-    /// `state` (M2, `context.state` on): the work's rendered `AgentState`, appended so the new session has it ready.
+    /// `state` (M2, the engine on): the work's rendered `AgentState`, appended so the new session has it ready.
     static func line(tokens: Int, level: Int, state: String? = nil) -> String {
         let k = tokens / 1000
         let base = level >= 2
@@ -134,10 +134,10 @@ extension CommandRouter {
 }
 
 extension CommandRouter {
-    /// M2: the rendered `AgentState` of the terminal's active work (`contextStateOn`: the engine on, no folder paddock);
-    /// else nil (the advice stays byte for byte what it was).
+    /// M2: the rendered `AgentState` of the terminal's active work (D9: the daemon's brake `config.contextEngine` on, no
+    /// folder paddock, the same rule as `state set/show`); else nil (the advice stays byte for byte what it was).
     func adviceState(_ me: TerminalRecord) async -> String? {
-        guard contextStateOn(me), let w = try? await work.active(terminal: me.id),
+        guard config.contextEngine, ws.paddocks.first(where: { $0.id == me.paddockId })?.isFolder != true, let w = try? await work.active(terminal: me.id),
               let s = StateStore(root: config.paths.root).load(work: w.id) else { return nil }
         return s.render(lang: L10n.current)
     }

@@ -12,7 +12,8 @@ extension CommandRouter {
         guard let me = try await principal(r, peer: peer) else {   // the app/admin has no work of its own
             throw ProtocolError(code: .notFound, message: tr("state: só um terminal com trabalho ativo", "state: only a terminal with an active work"))
         }
-        guard contextStateOn(me) else {
+        // D9: the daemon's brake (`config.contextEngine`) and the folder-paddock rule, the same as the Stop advice
+        guard config.contextEngine, ws.paddocks.first(where: { $0.id == me.paddockId })?.isFolder != true else {
             return .object(["output": .string(tr("desligado", "off")), "enabled": .bool(false)])
         }
         guard let w = try await work.active(terminal: me.id) else {
@@ -46,12 +47,6 @@ extension CommandRouter {
         default:
             throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
         }
-    }
-
-    /// S8, D9: the one rule for `state set/show` and the Stop advice (the handoff applies the same): on, unless the engine
-    /// is off (`ContextEngine`) or the terminal is in a folder paddock (no repo). No per-project key.
-    func contextStateOn(_ me: TerminalRecord, engineOn: Bool = ContextEngine.enabled) -> Bool {
-        engineOn && ws.paddocks.first { $0.id == me.paddockId }?.isFolder != true
     }
 
     /// `r-xxxxxxxx` is a result, 8 hex a memory, anything else a path; a malformed one is dropped by `clamped`.

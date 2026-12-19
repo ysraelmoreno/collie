@@ -3,7 +3,7 @@ import Synchronization
 import CollieCore
 
 /// C7 (module 3, task 6): the append-only log of a work's attempts, `<root>/attempts/<work id>.jsonl` (0600 in a 0700
-/// dir), one `AttemptRecord` per line. Written at the end of every attempt, with or without `context.packet`
+/// dir), one `AttemptRecord` per line. Written at the end of every attempt, whatever the engine (`ContextEngine`)
 /// (module 4's dreaming reads it). A failed write only logs: it never holds the loop.
 struct AttemptLog: Sendable {
     /// Lines kept per work past the retention: only lines older than `AttemptRecord.retention` are ever pruned.
@@ -70,7 +70,7 @@ extension LoopHost {
 }
 
 extension RouterLoopHost {
-    /// Always, at `<root>/attempts` (C7: the record is additive, `context.packet` only changes the prompt).
+    /// Always, at `<root>/attempts` (C7: the record is additive, the packet only changes the prompt).
     func attemptLog() async -> AttemptLog? { AttemptLog(root: root) }
     func memoryStoreKey() async -> String? { await router.memory.repo(for: await memoryCwd()).key }
 }

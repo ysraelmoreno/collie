@@ -5,7 +5,7 @@ import CollieCore
 /// `spec:<path>` (the repo's `docs/**/specs|plans/*.md`), `attempt:<work>/<task>/<n>` (a failed attempt's reason) and
 /// `memory:<id>` (title + subject of an active memory, never its body). Lexical search only (no vectors). Everything
 /// indexed is agent or repo text: data, so it is sanitised on the way in and again on the way out. Nothing here runs
-/// unless `context.packet` is on (the caller decides); the dev's documents keep their own search, unchanged.
+/// unless the engine is on (`ContextEngine`, the caller decides); the dev's documents keep their own search, unchanged.
 enum UnifiedIndex {
     enum Kind: String, CaseIterable, Sendable {
         case doc, spec, attempt, memory

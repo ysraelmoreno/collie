@@ -19,8 +19,6 @@ public struct ProjectWorkConfig: Sendable, Equatable {
     public var harness: HarnessConfig?
     /// w3-9: the `bays` key (the machine's limit of checks at once); nil when the file has none.
     public var bays: BaysConfig?
-    /// Revision 2, item 12: the `context` key (the context layer's switches), read strictly by `ContextConfig`; nil when the file has none.
-    public var context: ContextConfig?
 
     public struct BaysConfig: Sendable, Equatable {
         /// Checks running at once on the machine (`CheckGate`), whatever loop runs them.
@@ -68,8 +66,6 @@ public struct ProjectWorkConfig: Sendable, Equatable {
         case unknownBaysKey(String)
         /// l4-2: `factory.land.tests` is `smoke` or `areas` and the file has no top-level `smoke`.
         case landNeedsSmoke(tests: String)
-        /// A key inside `context` other than `ContextConfig.keys`.
-        case unknownContextKey(String)
 
         /// One line, in words. Names and keys come from the file: the renderer cleans them.
         public var message: String {
@@ -93,7 +89,6 @@ public struct ProjectWorkConfig: Sendable, Equatable {
             case .invalidHarness(let e): e.message
             case .baysMaxChecks(let n): tr("'bays.maxChecks' em collie-work.json é \(n); use de \(BaysConfig.maxRange.lowerBound) a \(BaysConfig.maxRange.upperBound)", "'bays.maxChecks' in collie-work.json is \(n); use \(BaysConfig.maxRange.lowerBound) to \(BaysConfig.maxRange.upperBound)")
             case .landNeedsSmoke(let t): tr("factory.land.tests é '\(t)' mas o arquivo não define smoke", "factory.land.tests is '\(t)' but the file defines no smoke")
-            case .unknownContextKey(let k): tr("chave desconhecida em 'context' de collie-work.json: \(k) (só \(ContextConfig.keys.sorted().joined(separator: ", ")))", "unknown key in collie-work.json's 'context': \(k) (only \(ContextConfig.keys.sorted().joined(separator: ", ")))")
             case .unknownBaysKey(let k): tr("chave desconhecida em 'bays' de collie-work.json: \(k) (só maxChecks)", "unknown key in collie-work.json's 'bays': \(k) (only maxChecks)")
             }
         }
@@ -180,7 +175,6 @@ public struct ProjectWorkConfig: Sendable, Equatable {
                 }
                 c.bays = ac
             }
-            if let v = o["context"] { c.context = try ContextConfig.parse(v) }
             // after `areas`: `requireBefore.check` names one of them
             if let v = o["harness"] {
                 switch HarnessConfig.parse(v, areas: Set(c.areas.keys)) {
@@ -190,6 +184,7 @@ public struct ProjectWorkConfig: Sendable, Equatable {
             }
         } catch let e as ConfigError { return .failure(e) }
         catch { return .failure(.notJSON) }
+        // D9: `context` (the retired per-project switches of the context engines) is known and ignored, whatever its shape
         let known = Set(commandKeys + ["version", "areas", "factory", "fields", "harness", "bays", "context", BayLegacy.legacyConfigKey])
         warnings = o.keys.filter { !known.contains($0) }.sorted().map { tr("chave desconhecida ignorada: \($0)", "unknown key ignored: \($0)") } + warnings
         return .success((c, warnings))

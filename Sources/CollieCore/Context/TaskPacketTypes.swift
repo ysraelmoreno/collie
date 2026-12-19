@@ -46,13 +46,14 @@ public struct AttemptRecord: Codable, Equatable, Sendable {
     public var packetTokens: Int?
     public var injected: [String]?       // id8 of the memories delivered
     public var store: String?            // repo / store
+    public var model: String?            // e.g. "composer-2.5": per-model measurement (contract rev. 2)
     public var startedAt: Date; public var endedAt: Date
     public init(work: UUID, task: UUID, attempt: Int, agent: String, outcome: String, failure: String? = nil, stateRef: String? = nil,
                 tokensIn: Int? = nil, packet: String? = nil, packetTokens: Int? = nil, injected: [String]? = nil, store: String? = nil,
-                startedAt: Date, endedAt: Date) {
+                model: String? = nil, startedAt: Date, endedAt: Date) {
         self.work = work; self.task = task; self.attempt = attempt; self.agent = agent; self.outcome = outcome
         self.failure = failure; self.stateRef = stateRef; self.tokensIn = tokensIn; self.packet = packet
-        self.packetTokens = packetTokens; self.injected = injected; self.store = store
+        self.packetTokens = packetTokens; self.injected = injected; self.store = store; self.model = model
         self.startedAt = startedAt; self.endedAt = endedAt
     }
     public func clamped(clean: @escaping ContextBudget.Cleaner) -> AttemptRecord {

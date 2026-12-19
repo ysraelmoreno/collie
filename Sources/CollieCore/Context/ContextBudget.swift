@@ -1,0 +1,40 @@
+import Foundation
+
+/// C3 (docs/superpowers/specs/2026-12-18-context-layer-contract.md): one budget per injection channel, in tokens.
+public enum ContextChannel: String, Codable, Sendable, CaseIterable { case orientation, memory, rules, commandOutput, packet, state }
+
+public enum ContextBudget {
+    /// One estimate everywhere (the same as `MemoryEvent.estimate`): UTF-8 bytes ÷ 4, rounded up.
+    public static func tokens(_ s: String) -> Int { (s.utf8.count + 3) / 4 }
+
+    /// Initial values; calibrated by the baseline (W0.1) and only ever allowed to shrink the injected total.
+    public static func limit(_ c: ContextChannel) -> Int {
+        switch c {
+        case .orientation: return 400
+        case .memory: return 1500
+        case .rules: return 600
+        case .commandOutput: return 1500
+        case .packet: return 3000
+        case .state: return 1000
+        }
+    }
+
+    /// Revision 1, item 6: the orientation cap in characters is `min(limit, the current character cap)` so the
+    /// injected total never goes up. `currentCharCap` is the cap in force today (`CollieOrientation.limit`, 1500).
+    public static func orientationCharCap(currentCharCap: Int) -> Int { min(limit(.orientation) * 4, currentCharCap) }
+
+    /// `s` cut to at most `maxBytes` UTF-8 bytes, never inside a character.
+    public static func cut(_ s: String, maxBytes: Int) -> String {
+        guard s.utf8.count > maxBytes else { return s }
+        var out = ""; var n = 0
+        for ch in s { let b = ch.utf8.count; if n + b > maxBytes { break }; out.append(ch); n += b }
+        return out
+    }
+
+    /// Cleaning function a caller passes in (`RerailText.clean` lives in CollieDaemonKit, which CollieCore can't import):
+    /// (text, max bytes) -> clean text. The type's own byte cap is enforced after it either way.
+    public typealias Cleaner = @Sendable (String, Int) -> String
+
+    /// `clean`, then cut to `maxBytes`.
+    static func field(_ s: String, _ maxBytes: Int, _ clean: Cleaner) -> String { cut(clean(s, maxBytes), maxBytes: maxBytes) }
+}

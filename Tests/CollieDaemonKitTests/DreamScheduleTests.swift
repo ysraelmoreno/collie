@@ -25,6 +25,22 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
     }
 }
 
+/// Data that passes the readiness gate around a test's own failures: 8 works of 3 attempts (2 done, 1 failed with a failure
+/// of its own, never a group), one of them 15 days old. It adds no proposal, so a test's numbers stay its own.
+func writeDreamReadyBase(_ root: URL, store: String, now: Date, ended: Date) {
+    let log = AttemptLog(root: root)
+    let names = ["um", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito"]
+    for (k, name) in names.enumerated() {
+        let w = UUID(), at = k == 0 ? Date(timeIntervalSince1970: now.timeIntervalSince1970 - 15 * 86_400) : ended
+        for i in 0..<3 {
+            log.append(AttemptRecord(work: w, task: "b\(i)", attempt: i + 1, agent: "claude", outcome: i == 2 ? "failed" : "done",
+                                     failure: i == 2 ? "base \(name) quebrou sozinho" : nil, store: store, startedAt: at, endedAt: at), now: now)
+        }
+    }
+}
+
+private func ready(_ p: Paths, _ store: RepoMemory) { writeDreamReadyBase(p.root, store: store.key, now: t0, ended: ended) }
+
 @Suite(.serialized, .memoryPT) struct DreamScheduleTests {
     private func run(_ fake: FakeCurator = FakeCurator(), on: Bool = true, _ body: (Daemon, Paths, RepoMemory, FakeCurator) async throws -> Void) async throws {
         let repo = try await makeRepo()
@@ -50,21 +66,76 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
 
     @Test func needsNewAttempts() async throws {
         try await run { d, p, store, _ in
-            // 2 failures of 4 attempts = 8 attempts: under the 10 new
-            writeFailures(p, store: store, sigs: Array(words.prefix(2)))
-            #expect(await d.router.dreamIfDue(store, now: t0) == 0)
-            let none = await d.router.dreamMarks()
-            #expect(none.last[store.key] == nil)
-            // 12 attempts: the pass runs (the marks are written)
-            writeFailures(p, store: store, sigs: ["gama"])
+            ready(p, store)
+            writeFailures(p, store: store, sigs: Array(words.prefix(3)))
             #expect(await d.router.dreamIfDue(store, now: t0) == 3)
+            // the next day: 4 new attempts, under the 10 new
+            writeFailures(p, store: store, sigs: ["delta"], at: endedLater)
+            #expect(await d.router.dreamIfDue(store, now: t1) == 0)
+            let held = await d.router.dreamMarks()
+            #expect(held.last[store.key] == t0)
+            // 12 new: the pass runs (the marks are written)
+            writeFailures(p, store: store, sigs: ["epsilon", "zeta"], at: endedLater)
+            #expect(await d.router.dreamIfDue(store, now: t1) == 3)
             let marks = await d.router.dreamMarks()
-            #expect(marks.last[store.key] == t0)
+            #expect(marks.last[store.key] == t1)
+        }
+    }
+
+    /// D1: the readiness gate is code. Enough new attempts, the switch on, but 12 attempts in 2 works: nothing queued.
+    @Test func notReadyQueuesNothing() async throws {
+        try await run { d, p, store, fake in
+            writeFailures(p, store: store, sigs: Array(words.prefix(3)))
+            let g = await d.router.dreamGather(store, now: t0)
+            #expect(!g.readiness.ready && g.readiness.signatures == 3)
+            #expect(await d.router.dreamIfDue(store, now: t0) == 0)
+            #expect(await d.router.dreamIfDue(store, now: t0, ignoreNewAttempts: true) == 0)
+            #expect(await d.router.curator.queued(kind: .dream).isEmpty)
+            let marks = await d.router.dreamMarks()
+            #expect(marks.last[store.key] == nil)
+            #expect(!fake.inputs.contains { $0.contains("Tentativas:") })
+        }
+    }
+
+    /// D5: open dream proposals are capped per store; at the cap the pass queues nothing more.
+    @Test func openProposalsCapped() async throws {
+        let fake = FakeCurator()
+        fake.avail = .unavailable("sem claude")   // the queued job stays queued
+        try await run(fake) { d, p, store, _ in
+            ready(p, store)
+            writeFailures(p, store: store, sigs: Array(words.prefix(3)))
+            let open = DreamLimits.openProposalsMax - 1
+            _ = try await store.run { m in
+                for i in 0..<open {
+                    try m.store.write(MemoryRecord(kind: .pitfall, subject: "aberta-\(i)", title: "Aberta \(i)", body: "b", status: .proposed,
+                                                   origin: MemoryLearning.dreamOrigin))
+                }
+            }
+            #expect(await d.router.dreamIfDue(store, now: t0) == 1)   // one slot left under the cap
+            #expect(await d.router.dreamIfDue(store, now: t1, ignoreNewAttempts: true) == 0)   // the queued one counts
+        }
+    }
+
+    /// D4: two passes at once (two repos, one day) share the day's 3 slots and keep each other's `seen`.
+    @Test func interleavedPassesShareTheDay() async throws {
+        let other = try await makeRepo()
+        try await run { d, p, store, _ in
+            let second = await d.router.memory.repo(for: other.path)
+            ready(p, store); ready(p, second)
+            writeFailures(p, store: store, sigs: Array(words.prefix(3)))
+            writeFailures(p, store: second, sigs: ["delta", "epsilon", "zeta"])
+            async let a = d.router.dreamIfDue(store, now: t0)
+            async let b = d.router.dreamIfDue(second, now: t0)
+            let total = await a + b
+            let marks = await d.router.dreamMarks()
+            let queued = await d.router.curator.queued(kind: .dream)
+            #expect(total == DreamLimits.jobsPerDay && marks.today == total && marks.seen.count == total && queued.count <= total)
         }
     }
 
     @Test func oncePerDay() async throws {
         try await run { d, p, store, _ in
+            ready(p, store)
             writeFailures(p, store: store, sigs: Array(words.prefix(3)))
             #expect(await d.router.dreamIfDue(store, now: t0) == 3)
             writeFailures(p, store: store, sigs: ["delta", "epsilon", "zeta"], at: endedLater)
@@ -76,6 +147,7 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
 
     @Test func capsJobs() async throws {
         try await run { d, p, store, _ in
+            ready(p, store)
             writeFailures(p, store: store, sigs: words)   // 6 proposals, 24 attempts
             #expect(await d.router.dreamIfDue(store, now: t0) == DreamLimits.jobsPerRun)
             let marks = await d.router.dreamMarks()
@@ -88,6 +160,7 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
         let other = try await makeRepo()
         try await run { d, p, store, _ in
             let second = await d.router.memory.repo(for: other.path)
+            ready(p, store); ready(p, second)
             writeFailures(p, store: store, sigs: Array(words.prefix(2)) + ["gama"])
             writeFailures(p, store: second, sigs: ["delta", "epsilon", "zeta"])
             #expect(await d.router.dreamIfDue(store, now: t0) == 3)
@@ -111,6 +184,7 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
 
     @Test func seenSignatureNeverReturns() async throws {
         try await run { d, p, store, _ in
+            ready(p, store)
             writeFailures(p, store: store, sigs: Array(words.prefix(3)))
             #expect(await d.router.dreamIfDue(store, now: t0) == 3)
             // the next day the same data: nothing new to send
@@ -135,6 +209,7 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
     /// With the curator's daily cap at 0 ("off") the job queues and waits: the dream does not go around the cap.
     @Test func respectsCuratorCap() async throws {
         try await run { d, p, store, fake in
+            ready(p, store)
             await d.router.curator.setCap(0)
             writeFailures(p, store: store, sigs: Array(words.prefix(3)))
             #expect(await d.router.dreamIfDue(store, now: t0) == 3)
@@ -147,6 +222,7 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
 
     @Test func consolidationTickRunsIt() async throws {
         try await run { d, p, store, _ in
+            ready(p, store)
             writeFailures(p, store: store, sigs: Array(words.prefix(3)))
             await d.router.consolidate(store, now: t0)
             let marks = await d.router.dreamMarks()
@@ -156,6 +232,7 @@ private func writeFailures(_ p: Paths, store: RepoMemory, sigs: [String], at: Da
 
     @Test func marksFileIsPrivate() async throws {
         try await run { d, p, store, _ in
+            ready(p, store)
             writeFailures(p, store: store, sigs: Array(words.prefix(3)))
             _ = await d.router.dreamIfDue(store, now: t0)
             let f = p.root.appendingPathComponent(marksFile)

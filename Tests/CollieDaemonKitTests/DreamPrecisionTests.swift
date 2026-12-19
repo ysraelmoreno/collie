@@ -103,12 +103,25 @@ extension DreamPrecisionTests {
 
     @Test func nowBypassesTheNewAttemptsDoorOnly() async throws {
         try await run { d, p, store in
-            failures(p, store: store, sigs: ["alfa", "beta"])   // 8 attempts: under the 10 new
+            // the gate passes (D1): a ready base and a third signature, both from before the last pass (gama already seen)
+            let before = Date(timeIntervalSince1970: 1_800_000_000 - 3 * 86_400)
+            writeDreamReadyBase(p.root, store: store.key, now: now, ended: before)
+            let log = AttemptLog(root: p.root), w1 = UUID(), w2 = UUID(), gama = "build falhou: símbolo gama não encontrado"
+            for i in 0..<4 {
+                log.append(AttemptRecord(work: i % 2 == 0 ? w1 : w2, task: "g", attempt: i, agent: "claude", outcome: "failed", failure: gama,
+                                         store: store.key, startedAt: before, endedAt: before), now: now)
+            }
+            let marks = DreamMarks(last: [store.key: Date(timeIntervalSince1970: 1_800_000_000 - 2 * 86_400)],
+                                   seen: [store.key + "|" + TrapCandidates.normalize(gama)])
+            let learning = p.root.appendingPathComponent("learning")
+            try FileManager.default.createDirectory(at: learning, withIntermediateDirectories: true)
+            try Curator.encoder.encode(marks).write(to: learning.appendingPathComponent("dreams.json"))
+            failures(p, store: store, sigs: ["alfa", "beta"])   // 8 new attempts: under the 10 new
             // switch off: --now reads nothing and queues nothing
             let off = try await d.router.dreamCommand(request(["now": .bool(true)]), repo: store, now: now)
             guard case .object(let a) = off else { Issue.record("shape"); return }
             #expect(a["queued"] == .number(0) && a["enabled"] == .bool(false))
-            #expect(!FileManager.default.fileExists(atPath: p.root.appendingPathComponent("learning/dreams.json").path))
+            #expect(await d.router.dreamMarks() == marks)   // nothing written
             // switch on: without --now the door holds, with it the pass runs
             await d.router.curator.setDream(true)
             #expect(await d.router.dreamIfDue(store, now: now) == 0)
@@ -118,6 +131,9 @@ extension DreamPrecisionTests {
             #expect(await d.router.curator.queued(kind: .dream).count == 2)
         }
     }
+
+    /// D10: a dry run changes no record, so it never re-renders the skills dirs.
+    @Test func dreamIsAMemoryRead() { #expect(CommandRouter.memoryReads.contains("memory.dream")) }
 
     @Test func aTerminalMayOnlyDryRun() async throws {
         try await run { d, p, _ in

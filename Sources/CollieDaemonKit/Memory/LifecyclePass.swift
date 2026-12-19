@@ -96,6 +96,17 @@ extension CommandRouter {
             } catch { memoryLog("lifecycle proposal \(store.path): \(error)") }
         }
 
+        // (6b) D5: a dream proposal nobody reviewed in 14 days is discarded, one digest row each (Desfazer restores it)
+        do {
+            let gone = try await store.run { try MemoryCleanup.expireDreamProposals(store: $0.store, now: now) }
+            let rows = gone.map { b in
+                DigestEntry(id: UUID(), at: now, action: "descartado", title: b.title,
+                            reason: tr("proposta do sonho sem revisão há 14 dias", "dream proposal unreviewed for 14 days"),
+                            store: store.key, created: [], before: [b], undone: false, resolved: false)
+            }
+            try MemoryEventLog.$source.withValue("lifecycle") { try digest.append(rows) }
+        } catch { memoryLog("lifecycle dream proposals \(store.path): \(error)") }
+
         // (7) this store's entries whose id it no longer holds (30 days) go; other stores' entries are theirs to judge
         await lc.prune(store: store.key, knownIds: Set(records.map(\.id)), now: now)
 

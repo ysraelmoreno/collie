@@ -10,6 +10,9 @@ public enum DreamLimits {
     public static let sampleMax = 200, samplesMax = 3
     /// Bytes read from the attempt logs in one pass (a damaged or huge file never stalls the daemon).
     public static let readMaxBytes = 4 * 1024 * 1024
+    /// Open (`proposed`, unreviewed) dream proposals one store may hold, queued jobs included: at the cap the pass queues
+    /// nothing (D5). Past `MemoryCleanup.proposalAge` an unreviewed one is discarded by the lifecycle pass (restorable).
+    public static let openProposalsMax = 10
 }
 
 /// What phase 1 hands to phase 2: a repeated failure (`pitfall`) or a repeated sequence of done steps (`procedure`).

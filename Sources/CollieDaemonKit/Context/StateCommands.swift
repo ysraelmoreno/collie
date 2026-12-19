@@ -11,9 +11,7 @@ extension CommandRouter {
         guard let me = try await principal(r, peer: peer) else {   // the app/admin has no work of its own
             throw ProtocolError(code: .notFound, message: tr("state: só um terminal com trabalho ativo", "state: only a terminal with an active work"))
         }
-        let root = URL(fileURLWithPath: me.projectRoot ?? me.cwd)
-        guard case .loaded(let data) = WorkConfigFile.read(root: root), case .success(let ok) = ProjectWorkConfig.parse(data),
-              ContextSwitches.state(project: ok.config) else {
+        guard contextStateOn(me) else {
             return .object(["output": .string(tr("desligado (context.state)", "off (context.state)")), "enabled": .bool(false)])
         }
         guard let w = try await work.active(terminal: me.id) else {
@@ -47,6 +45,17 @@ extension CommandRouter {
         default:
             throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
         }
+    }
+
+    /// S8: the one reader of `context.state` for `state set/show`, the Stop advice and the rotation advice (the handoff
+    /// applies the same rule): the working tree of the terminal's paddock repo, off for a folder paddock; a pasture terminal
+    /// reads its project folder. The loop reads the switch once at `work run`, from the commit (an uncommitted edit reaches
+    /// these first).
+    func contextStateOn(_ me: TerminalRecord) -> Bool {
+        let paddock = ws.paddocks.first { $0.id == me.paddockId }
+        if paddock?.isFolder == true { return false }
+        let root = paddock?.repoRoot ?? me.projectRoot ?? me.cwd
+        return ContextSwitches.state(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: root)).get())
     }
 
     /// `r-xxxxxxxx` is a result, 8 hex a memory, anything else a path; a malformed one is dropped by `clamped`.

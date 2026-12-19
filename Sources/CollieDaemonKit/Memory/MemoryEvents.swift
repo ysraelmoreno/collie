@@ -23,6 +23,9 @@ struct MemoryEvent: Codable, Sendable, Equatable {
         case enforced
         /// M10.1: a Shepherd's Stop measured its context (`ContextAdvice.lastContext`): `tokens`, `session`, `terminal`.
         case pastorContext
+        /// S6: the count advice of a Cursor/Codex Shepherd (`rotationAdvice`): `reason` (`RotationReason`), `messages` turns,
+        /// `hits` tool calls, `bytes` PTY output (Codex), `ok` executed (always false: advice only).
+        case contextRotation
         /// mb1: a loop summoned `terminal` for a task's attempt (`noteLoopTerminal`): `memory stats` counts its active
         /// searches (`searched`, a `pull`) as the task's.
         case loopTask

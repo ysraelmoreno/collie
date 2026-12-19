@@ -98,6 +98,31 @@ private func state(_ done: [String]) -> AgentState {
         #expect(!got.isEmpty && got.count < 40 && got.last == rs.last)
     }
 
+    /// D2: newest file (mtime) first, a file untouched for the window skipped, and another store's files cost this store nothing.
+    @Test func newestFilesFirstWindowedAndBudgetPerStore() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dream-order-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func file(_ name: String, _ store: String, failure: String, ageDays: Double) throws -> AttemptRecord {
+            var r = rec(UUID(), 1, failure: failure); r.store = store
+            let url = dir.appendingPathComponent(name + ".jsonl")
+            try (r.line()! + "\n").write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000 - ageDays * day)], ofItemAtPath: url.path)
+            return r
+        }
+        let old = try file("0-old", "a", failure: "old", ageDays: 40)        // name-first, but past the window
+        let older = try file("1-older", "a", failure: "older", ageDays: 5)
+        let newest = try file("f-newest", "a", failure: "newest", ageDays: 1)
+        let other = try file("e-other", "b", failure: "other", ageDays: 0.5)  // another store, the newest of all
+        let one = newest.line()!.utf8.count + 1
+        #expect(DreamGather.readAttempts(dir: dir, store: "a", now: now) == [newest, older])
+        #expect(DreamGather.readAttempts(dir: dir, now: now).contains(other) && !DreamGather.readAttempts(dir: dir, now: now).contains(old))
+        // a budget of one line: the newest of store a, never spent on store b's file
+        #expect(DreamGather.readAttempts(dir: dir, store: "a", now: now, maxBytes: one) == [newest])
+        // no `now`: no window
+        #expect(DreamGather.readAttempts(dir: dir, store: "a").contains(old))
+    }
+
     @Test func attemptTextIsCleanedBeforeUse() {
         let all = (1...3).map { rec($0 == 3 ? w2 : w1, $0, failure: "boom \u{1B}[31mred\u{1B}[0m") }
         let out = DreamGather.failures(all, now: now)

@@ -65,6 +65,18 @@ import CollieProtocol
         }
     }
 
+    /// S6: a Cursor turn has no `turn.completed`: its end (`cursorStop`) is what counts the turn for the rotation advice.
+    @Test func theEndOfATurnCountsATurn() async throws {
+        try await withDaemon { d, p in
+            let id = try #require(UUID(uuidString: try await spawn(d, p, "C", preset: "cursor", command: "cat > /dev/null").id))
+            await d.router.cursorStop(id) { _ in .init() }
+            await d.router.cursorStop(id) { _ in .init() }
+            #expect(await d.router.counters.turns(id) == 2)
+            // 2 turns, under the limits: no advice
+            #expect(await d.router.rotationAdvice(id, deliver: false) == nil)
+        }
+    }
+
     @Test func guideAtTheEndOfATurnIsIgnored() async throws {
         try await withDaemon(configure: { $0.idleQuietSeconds = 1 }) { d, p in
             let log = p.root.appendingPathComponent("got2.txt")

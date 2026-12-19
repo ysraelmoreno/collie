@@ -1,8 +1,10 @@
 import Foundation
 import CollieCore
 
-/// Per-terminal turn and tool-call counters for rotation (M2). A value type held by the router, like `PluginTurn`;
-/// `enabled` mirrors `context.state`, so a disabled instance does nothing and keeps no entry.
+/// Per-terminal turn and tool-call counters for the count advice (M2, S6: `CommandRouter.rotationAdvice`, never a kill or a
+/// restart). A value type held by the router, like `PluginTurn`. The router's is always enabled (two dictionary increments;
+/// `context.state` is read only when a count passes its limit); `enabled` false (tests) does nothing and keeps no entry.
+/// Turns: `turn.completed` (Claude, Codex) and `cursorStop` (Cursor). Tools: `work.hook tool` (Claude) and Cursor's `pre`.
 struct TurnCounters: Sendable {
     let enabled: Bool
     private var turnCount: [UUID: Int] = [:]

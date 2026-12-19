@@ -60,6 +60,58 @@ enum ContextAdvice {
     }
 }
 
+// MARK: S6: C5 by count, advice only
+
+extension ContextAdvice {
+    /// Cursor and Codex have no readable transcript, so their Shepherd's end of turn decides through `RotationDriver.evaluate`
+    /// (turns, tool calls, Codex's PTY bytes as size). Nil: not a Cursor/Codex Shepherd, under every limit, advised less than
+    /// `every` ago, or `stateOn` false (read last: under the limits the config is never read). Advice only: nothing in the
+    /// daemon kills, restarts or rotates an interactive session on it.
+    static func rotation(agent: String, isShepherd: Bool, turns: Int, toolCalls: Int, ptyBytes: Int?, last: Advised?, now: Date,
+                         stateOn: () -> Bool) -> RotationDecision? {
+        guard isShepherd, agent == "cursor" || agent == "codex" else { return nil }
+        let d = RotationDriver.evaluate(agent: agent, contextTokens: nil, turns: turns, toolCalls: toolCalls, ptyBytes: ptyBytes)
+        guard d.rotate else { return nil }
+        if let last, now.timeIntervalSince(last.at) < every { return nil }
+        return stateOn() ? d : nil
+    }
+
+    /// The count advice: fixed text, only the count varies; the rendered state after it, as `line`.
+    static func rotationLine(_ reason: RotationReason, turns: Int, toolCalls: Int, state: String?) -> String {
+        let why: String = switch reason {
+        case .toolCallCount: tr("\(toolCalls) chamadas de ferramenta", "\(toolCalls) tool calls")
+        case .contextSize: tr("muita saída no terminal", "a lot of terminal output")
+        case .turnCount, .manual: tr("\(turns) turnos", "\(turns) turns")
+        }
+        let base = tr("[collie] Sessão longa (\(why)): cada turno relê o contexto. Considere uma sessão nova e leia a passagem de turno: collie work handoff.",
+                      "[collie] Long session (\(why)): every turn rereads the context. Consider a new session and read the handoff: collie work handoff.")
+        guard let state, !state.isEmpty else { return base }
+        return base + "\n\n" + state
+    }
+}
+
+extension CommandRouter {
+    /// S6: the count advice at the end of a Cursor/Codex Shepherd's turn. It has no `systemMessage`, so the line is typed to
+    /// it once it is quiet (as the turn notices); the clock is the token advice's (`contextAdvisedAt`: these agents never get
+    /// that one). Each advice logs `contextRotation` (numbers only: `messages` turns, `hits` tool calls, `bytes` PTY output,
+    /// `ok` executed, always false). `deliver` false: the tests read the line. Never fails.
+    @discardableResult
+    func rotationAdvice(_ tid: UUID, now: Date = Date(), deliver: Bool = true) async -> String? {
+        guard let me = ws.terminals.first(where: { $0.id == tid }) else { return nil }
+        let agent = Self.agentName(me), turns = counters.turns(tid), tools = counters.tools(tid)
+        let pty = agent == "codex" ? await registry.process(tid)?.outputBytes : nil
+        guard let d = ContextAdvice.rotation(agent: agent, isShepherd: me.isShepherd, turns: turns, toolCalls: tools, ptyBytes: pty,
+                                             last: contextAdvisedAt[tid], now: now, stateOn: { contextStateOn(me) }),
+              let reason = d.reason else { return nil }
+        contextAdvisedAt[tid] = ContextAdvice.Advised(at: now, level: 1)
+        memory.events.emit(MemoryEvent(type: .contextRotation, terminal: tid, agent: agent, bytes: pty, hits: tools, ok: false,
+                                       reason: reason.rawValue, messages: turns))
+        let line = ContextAdvice.rotationLine(reason, turns: turns, toolCalls: tools, state: await adviceState(me))
+        if deliver { try? await asks.inject(to: tid, prompt: line, afterQuiet: true) }
+        return line
+    }
+}
+
 extension CommandRouter {
     /// M5.5, M10.1: `ContextAdvice` for the Shepherd `tid`'s Stop, its clock per terminal (`contextAdvisedAt`). The
     /// measured context is logged (`pastorContext`, numbers only) for `memory stats`. Never fails.
@@ -80,9 +132,7 @@ extension CommandRouter {
     /// M2: the rendered `AgentState` of the terminal's active work, only while the project's `context.state` is on; else nil
     /// (the advice stays byte for byte what it was).
     func adviceState(_ me: TerminalRecord) async -> String? {
-        guard let repo = ws.paddocks.first(where: { $0.id == me.paddockId }), !repo.isFolder,
-              ContextSwitches.state(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: repo.repoRoot)).get()),
-              let w = try? await work.active(terminal: me.id),
+        guard contextStateOn(me), let w = try? await work.active(terminal: me.id),
               let s = StateStore(root: config.paths.root).load(work: w.id) else { return nil }
         return s.render(lang: L10n.current)
     }

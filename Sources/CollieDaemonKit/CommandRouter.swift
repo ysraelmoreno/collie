@@ -705,6 +705,7 @@ actor CommandRouter {
                     if let m = str(req, "message") { lastTurn[tid] = String(m.suffix(500)); await memory.noteTurnCitations(tid, message: m) }
                     let asker = await asks.turnCompleted(terminal: tid, message: str(req, "message"))
                     turnEnds[tid, default: 0] += 1; counters.turnEnded(tid)
+                    Task { await rotationAdvice(tid) }   // S6: Codex's count advice (advice only); Claude and Cursor return at once
                     noticeTurnEnded(tid, message: str(req, "message"), askedBy: asker)
                     Task { await fieldTurnEnded(tid) }   // F5: ready, or the rebase it owed
                 }

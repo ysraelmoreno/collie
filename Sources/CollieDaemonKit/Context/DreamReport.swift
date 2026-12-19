@@ -17,10 +17,15 @@ extension CommandRouter {
         var text: String
     }
 
+    /// `repo`'s attempts as both the dry run and the schedule read them (one path: the two never drift).
+    func dreamAttempts(_ repo: RepoMemory, now: Date) -> [AttemptRecord] {
+        DreamGather.readAttempts(dir: config.paths.root.appendingPathComponent("attempts"), store: repo.key, now: now)
+    }
+
     /// Phase 1 over `repo`'s attempts, nothing written. The repo's records and its already-seen signatures count as coverage.
-    func dreamGather(_ repo: RepoMemory, now: Date) async -> DreamGather.Gathered {
+    func dreamGather(_ repo: RepoMemory, now: Date, attempts: [AttemptRecord]? = nil) async -> DreamGather.Gathered {
         let root = config.paths.root
-        let mine = DreamGather.readAttempts(dir: root.appendingPathComponent("attempts")).filter { $0.store == repo.key }
+        let mine = attempts ?? dreamAttempts(repo, now: now)
         let records = (try? await repo.run { $0.store.all().records }) ?? []
         let prefix = repo.key + "|"
         let seen = Set(dreamMarks().seen.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })

@@ -7,20 +7,33 @@ import CollieCore
 enum DreamGather {
     // MARK: reading
 
-    /// Every record of `<root>/attempts/*.jsonl`, files in name order. Only regular files (a link is never followed), at most
-    /// `maxBytes` read in all (of a file past what is left, its newest end); a damaged line is skipped like `MemoryDigest.all`.
-    static func readAttempts(dir: URL, maxBytes: Int = DreamLimits.readMaxBytes) -> [AttemptRecord] {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+    /// The records of `<root>/attempts/*.jsonl`, newest file (mtime) first. Only regular files (a link is never followed).
+    /// With `now`, a file untouched for `DreamLimits.attemptsWindowDays` days is skipped. With `store`, only that store's
+    /// records, and a file holding none of them costs nothing (one file is one work of one store: a busy repo never starves
+    /// another). At most `maxBytes` charged in all (of a file past what is left, its newest end); a damaged line is skipped
+    /// like `MemoryDigest.all`. ponytail: another store's recent files are still read to learn they are not ours; a
+    /// store → files index if that I/O ever shows.
+    static func readAttempts(dir: URL, store: String? = nil, now: Date? = nil, maxBytes: Int = DreamLimits.readMaxBytes) -> [AttemptRecord] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return [] }
+        let cutoff = now?.addingTimeInterval(-Double(DreamLimits.attemptsWindowDays) * 86_400)
+        let listed = files.filter { $0.pathExtension == "jsonl" }.compactMap { f -> (url: URL, size: Int, at: Date)? in
+            guard let v = try? f.resourceValues(forKeys: Set(keys)), v.isRegularFile == true, v.isSymbolicLink != true else { return nil }
+            let at = v.contentModificationDate ?? .distantPast
+            if let cutoff, at < cutoff { return nil }
+            return (f, v.fileSize ?? 0, at)
+        }.sorted { ($0.at, $1.url.lastPathComponent) > ($1.at, $0.url.lastPathComponent) }
         var left = maxBytes, out: [AttemptRecord] = []
-        for f in files.filter({ $0.pathExtension == "jsonl" }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where left > 0 {
-            guard let v = try? f.resourceValues(forKeys: Set(keys)), v.isRegularFile == true, v.isSymbolicLink != true,
-                  let h = try? FileHandle(forReadingFrom: f) else { continue }
+        for f in listed where left > 0 {
+            guard let h = try? FileHandle(forReadingFrom: f.url) else { continue }
             defer { try? h.close() }
-            let size = v.fileSize ?? 0, take = min(size, left)
-            guard take > 0, (try? h.seek(toOffset: UInt64(size - take))) != nil, let data = try? h.read(upToCount: take) else { continue }
+            let take = min(f.size, left)
+            guard take > 0, (try? h.seek(toOffset: UInt64(f.size - take))) != nil, let data = try? h.read(upToCount: take) else { continue }
+            // a torn first line (a tail read) is skipped
+            let mine = AttemptRecord.lines(String(decoding: data, as: UTF8.self)).filter { store == nil || $0.store == store }
+            guard !mine.isEmpty else { continue }
             left -= data.count
-            out += AttemptRecord.lines(String(decoding: data, as: UTF8.self))   // a torn first line (a tail read) is skipped
+            out += mine
         }
         return out
     }

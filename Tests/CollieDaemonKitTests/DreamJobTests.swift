@@ -50,6 +50,18 @@ private final class Box: @unchecked Sendable {
         #expect(CuratorJobKind(rawValue: "dream") == .dream && CuratorJobKind(rawValue: "docTerms") == .docTerms && CuratorJobKind(rawValue: "correction") == .correction)
     }
 
+    /// D7: the subject comes from the title, never from the curator (attempt text could steer it onto a pinned memory's key).
+    @Test func subjectComesFromTheTitleNotTheCurator() async throws {
+        try await run { d, store in
+            var steered = create("pitfall"); steered["subject"] = .string("release")
+            let op = steered
+            _ = try await d.router.runDreamJob(try job(store, proposal())) { _ in out([op], by: fullTrust) }
+            let rec = try #require(try await all(store).first)
+            #expect(rec.subject == MemoryRecord(kind: .pitfall, subject: MemoryFile.slug("Símbolo alfa some no build"), title: "x").subject)
+            #expect(!rec.subject.contains("release"))
+        }
+    }
+
     @Test func writesProposedNeverActive() async throws {
         try await run { d, store in
             let j = try job(store, proposal())
@@ -131,7 +143,11 @@ private final class Box: @unchecked Sendable {
             await d.router.lifecyclePass(store, now: Date(timeIntervalSince1970: 1_700_000_000 + 15 * 86_400))
             let now = try await all(store)
             #expect(now.first { $0.id == control.id }?.status == .active, "control: the 14-day rule still activates the others")
-            #expect(now.first { $0.id == dreamt.id }?.status == .proposed)
+            // D5: never activated; past its 14 days unreviewed it is discarded, with a digest row that restores it
+            #expect(now.first { $0.id == dreamt.id }?.status == .discarded)
+            let row = try #require(await d.router.digest.since(.distantPast).first { $0.action == "descartado" && $0.before.map(\.id) == [dreamt.id] })
+            _ = try await d.router.undoDigest(row.id)
+            #expect(try await all(store).first { $0.id == dreamt.id }?.status == .proposed)
         }
     }
 
@@ -144,6 +160,21 @@ private final class Box: @unchecked Sendable {
             #expect(rows.count == 1 && row.created == [j.id] && row.before.isEmpty && row.store == store.key && row.job == j.id)
             #expect(row.reason.contains("4") && row.reason.contains("2") && row.reason.contains("composer-2.5"), "\(row.reason)")
             #expect(MemoryDigest.eventKind(row) == nil)   // D5: no memory event for a proposal
+        }
+    }
+
+    /// D6: once the owner approved it, the dream row no longer undoes (the approved memory stays, its replaced one too).
+    @Test func undoRefusedOnceReviewed() async throws {
+        try await run { d, store in
+            _ = try await d.router.runDreamJob(try job(store, proposal())) { _ in out([create("pitfall")]) }
+            // approval without edits: status only, `updatedAt` untouched (as `memory.review approve`)
+            _ = try await store.run { m in
+                guard var r = m.store.all().records.first else { return }
+                r.status = .active; r.reviewed = true; try m.store.write(r)
+            }
+            let row = try #require(await d.router.digest.since(.distantPast).first { $0.action == "sonho" })
+            await #expect(throws: ProtocolError.self) { try await d.router.undoDigest(row.id) }
+            #expect(try await all(store).first?.status == .active)
         }
     }
 

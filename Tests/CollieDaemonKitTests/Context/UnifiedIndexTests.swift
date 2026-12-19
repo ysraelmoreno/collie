@@ -66,6 +66,27 @@ private let t1 = Date(timeIntervalSince1970: 1_800_001_000)
         #expect(UnifiedIndex.specFiles(root: root).map(\.path) == ["docs/specs/real.md"])
     }
 
+    /// D8: a `docs` that is itself a link (to another repo's docs) indexes nothing.
+    @Test func symlinkedDocsDirectoryIsNotFollowed() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try write("other/docs/specs/private.md", "# Privado\n\nde outro repo")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("docs").path,
+                                                   withDestinationPath: root.appendingPathComponent("other/docs").path)
+        #expect(UnifiedIndex.specFiles(root: root).isEmpty)
+    }
+
+    /// D9: the attempt reader is the capped one (a huge log never parses whole).
+    @Test func attemptsAreReadWithTheByteCap() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = AttemptLog(root: dir), w = UUID()
+        for n in 1...40 {
+            log.append(AttemptRecord(work: w, task: "a", attempt: n, agent: "x", outcome: "failed", failure: "linha \(n)", store: "k", startedAt: t0, endedAt: t0), now: t1)
+        }
+        let got = UnifiedIndex.attempts(root: dir, maxBytes: 2_000)
+        #expect(!got.isEmpty && got.count < 40 && got.last?.attempt == 40)
+    }
+
     @Test func specTextIsSanitisedAndScrubbed() throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         try write("docs/specs/s.md", "# Chaves\n\nusar api_token=abc123 e \u{202E}invertido\u{200B} com \u{1B}[31mcor")

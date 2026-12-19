@@ -15,7 +15,7 @@ enum UnifiedIndex {
 
     // ponytail: per-source ceilings; raise with a measurement, not a guess
     static let maxSpecFiles = 200, maxSpecBytes = 1 << 20, maxSpecChunks = 40
-    static let maxAttempts = 300, maxAttemptFiles = 50, maxMemories = 1000
+    static let maxAttempts = 300, maxMemories = 1000
     static let summaryChars = 240
 
     static func kind(of source: String) -> Kind {
@@ -48,32 +48,29 @@ enum UnifiedIndex {
     }
 
     /// `docs/**/specs/*.md` and `docs/**/plans/*.md` under `root`: regular files only (no symlink), ≤ `maxSpecBytes`, at
-    /// most `maxSpecFiles`, sorted by path. Nothing outside `docs/`.
+    /// most `maxSpecFiles`, sorted by path. Nothing outside `docs/`, links resolved: a `docs` (or a folder under it) that
+    /// links elsewhere indexes nothing there (D8).
     static func specFiles(root: URL) -> [SpecFile] {
         let docs = root.appendingPathComponent("docs", isDirectory: true)
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
         guard let walk = FileManager.default.enumerator(at: docs, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return [] }
-        let base = root.standardizedFileURL.path + "/"
+        let base = root.resolvingSymlinksInPath().path + "/"
         var out: [SpecFile] = []
         for case let url as URL in walk where url.pathExtension.lowercased() == "md" && ["specs", "plans"].contains(url.deletingLastPathComponent().lastPathComponent) {
             guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true, v.isSymbolicLink != true,
                   let size = v.fileSize, size <= maxSpecBytes else { continue }
-            let full = url.standardizedFileURL.path
-            guard full.hasPrefix(base) else { continue }
+            let full = url.resolvingSymlinksInPath().path
+            guard full.hasPrefix(base + "docs/") else { continue }
             let ms = Int((v.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1000)
             out.append(SpecFile(path: String(full.dropFirst(base.count)), url: url, stamp: "\(ms)-\(size)"))
         }
         return Array(out.sorted { $0.path < $1.path }.prefix(maxSpecFiles))
     }
 
-    /// The records of the newest `maxAttemptFiles` `<root>/attempts/*.jsonl` (by mtime). ponytail: parses them whole on
-    /// each sync; a per-file stamp if the logs ever get large.
-    static func attempts(root: URL) -> [AttemptRecord] {
-        let dir = root.appendingPathComponent("attempts", isDirectory: true)
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let newest = files.filter { $0.pathExtension == "jsonl" }.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-            .sorted { $0.1 > $1.1 }.prefix(maxAttemptFiles)
-        return newest.flatMap { f, _ in (try? String(contentsOf: f, encoding: .utf8)).map(AttemptRecord.lines) ?? [] }
+    /// The records of `<root>/attempts/*.jsonl`, newest file first, through the dream's capped reader (D9: a huge log is read
+    /// from its newest end, never whole; links are not followed). ponytail: read on each sync; a per-file stamp if it shows.
+    static func attempts(root: URL, maxBytes: Int = DreamLimits.readMaxBytes) -> [AttemptRecord] {
+        DreamGather.readAttempts(dir: root.appendingPathComponent("attempts", isDirectory: true), maxBytes: maxBytes)
     }
 
     // MARK: sync

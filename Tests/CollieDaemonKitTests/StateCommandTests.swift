@@ -90,6 +90,30 @@ private func started(_ d: Daemon, _ p: Paths, state: Bool, name: String = "S") a
         }
     }
 
+    /// S8: one reader for `state set/show`, the advice and the handoff. A folder paddock is off for all of them, even with
+    /// `context.state` in its folder (before, `state set` wrote what the advice and the handoff never showed).
+    @Test func folderPaddockIsOffLikeTheAdviceAndTheHandoff() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("state-folder-\(UUID().uuidString.prefix(8))").resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try config(folder, state: true)
+        try await withDaemon { d, p in
+            #expect(try await call(d, p, nil, "paddock.create", ["name": .string("f"), "folder": .string(folder.path)]).ok)
+            let r = try await send(p, Request(id: "s", token: d.adminToken, command: "admin.spawn",
+                                              args: ["name": .string("F"), "preset": .string("shell"), "paddock": .string("f")]), timeoutSeconds: 60)
+            guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { Issue.record("\(r)"); return }
+            let t = Term(id: id, token: try await tokenOf(d, id))
+            let me = try #require(await d.router.ws.terminals.first { $0.id == t.uuid })
+            #expect(await d.router.contextStateOn(me) == false)
+            let out = output(try await call(d, p, t, "state.set", ["goal": .string("x")]))
+            #expect(out.contains("desligado") || out.contains("off"))
+            // a pasture terminal in a repo with the switch: on, for the command and the advice alike
+            let (s, _, _) = try await started(d, p, state: true)
+            let sm = try #require(await d.router.ws.terminals.first { $0.id == s.uuid })
+            #expect(await d.router.contextStateOn(sm))
+        }
+    }
+
     @Test func refKindsAreRecognised() {
         #expect(CommandRouter.stateRef("r-0123abcd") == .result(ResultRef(id: "r-0123abcd")))
         #expect(CommandRouter.stateRef("0123abcd") == .memory("0123abcd"))

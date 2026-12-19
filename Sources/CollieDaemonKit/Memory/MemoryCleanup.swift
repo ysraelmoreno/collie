@@ -111,6 +111,19 @@ enum MemoryCleanup {
         return changed
     }
 
+    /// D5: a dream proposal (origin `sonho`) unreviewed for `proposalAge` days is discarded, restorable (the pass writes a
+    /// digest row with it in `before`). Returns the records as they were.
+    static func expireDreamProposals(store: MemoryStore, now: Date) throws -> [MemoryRecord] {
+        var before: [MemoryRecord] = []
+        for var r in store.all().records where r.status == .proposed && !r.reviewed && r.origin == MemoryLearning.dreamOrigin
+            && now.timeIntervalSince(r.createdAt) >= proposalAge {
+            before.append(r)
+            r.status = .discarded; r.updatedAt = now
+            try store.write(r)
+        }
+        return before
+    }
+
     private static func isDuplicate(_ a: MemoryRecord, _ b: MemoryRecord) -> Bool {
         guard a.kind == b.kind, a.scope == b.scope, a.paddock == b.paddock, a.lotId == b.lotId, a.kind != .map || a.path == b.path else { return false }
         let ab = MemoryRecord.normalize(a.body)

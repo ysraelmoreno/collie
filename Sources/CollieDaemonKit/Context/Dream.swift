@@ -94,7 +94,9 @@ extension CommandRouter {
                     n.howToApply.isEmpty ? nil : tr("Como aplicar: \(n.howToApply)", "How to apply: \(n.howToApply)")]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
-        var fresh = MemoryRecord(id: j.id, kind: kind, scope: .project, subject: n.subject.isEmpty ? MemoryFile.slug(n.title) : n.subject,
+        // the subject is the title's slug, never the curator's: its input is agent text, and approving supersedes the subject's
+        // active record (D7)
+        var fresh = MemoryRecord(id: j.id, kind: kind, scope: .project, subject: MemoryFile.slug(n.title),
                                  title: n.title, body: body, status: .proposed, origin: MemoryLearning.dreamOrigin, aliases: n.aliases)
         fresh.curatedBy = out.curatedBy
         let rec = fresh
@@ -133,6 +135,17 @@ extension CommandRouter {
         } catch { try? FileManager.default.removeItem(at: tmp); memoryLog("dream marks: \(error)") }
     }
 
+    /// Read, change, save with no suspension point in between (the actor runs it whole), so interleaved passes never lose
+    /// each other's day count or `seen` (D4). The day count starts over on a new local `day`.
+    @discardableResult
+    private func updateDreamMarks<T>(day: String, _ change: (inout DreamMarks) -> T) -> T {
+        var m = dreamMarks()
+        if m.day != day { m.day = day; m.today = 0 }
+        let out = change(&m)
+        saveDreamMarks(m)
+        return out
+    }
+
     /// Local calendar day, as the curator's own daily count.
     static func dreamDay(_ d: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
@@ -140,45 +153,53 @@ extension CommandRouter {
     }
 
     /// With `dream` on (per user, off by default), a repo with ≥ `minNewAttempts` new attempts since its last pass, once a day,
-    /// queues up to `jobsPerRun` `dream` jobs (and `jobsPerDay` a day, every repo together). Off, or the curator busy: it reads
-    /// nothing and queues nothing. `ignoreNewAttempts` (`collie memory dream --now`) skips only the "≥ 10 new attempts" door: never the switch, the day or the caps. Returns the jobs queued. The curator's own cap and priority still apply.
+    /// whose data passes the readiness gate (`DreamReadiness`, through the same `dreamGather` as `--dry-run`), queues up to
+    /// `jobsPerRun` `dream` jobs (and `jobsPerDay` a day, every repo together). Off, the curator busy or the data not ready:
+    /// it queues nothing (not ready leaves the marks alone: the next tick looks again). `ignoreNewAttempts` (`collie memory
+    /// dream --now`) skips only the "≥ 10 new attempts" door: never the switch, the gate, the day or the caps. Returns the jobs
+    /// queued. The curator's own cap and priority still apply.
     @discardableResult
     func dreamIfDue(_ store: RepoMemory, now: Date = Date(), ignoreNewAttempts: Bool = false) async -> Int {
         guard store.root != nil, await curator.dreamEnabled, await curator.queuedCount < Curator.queueMax / 4 else { return 0 }
-        var marks = dreamMarks()
-        let day = Self.dreamDay(now)
-        if marks.day != day { marks.day = day; marks.today = 0 }
-        let room = DreamLimits.jobsPerDay - marks.today
-        let last = marks.last[store.key]
+        let day = Self.dreamDay(now), start = dreamMarks()
+        let room = start.day == day ? DreamLimits.jobsPerDay - start.today : DreamLimits.jobsPerDay
+        let last = start.last[store.key]
         guard room > 0, last.map({ now.timeIntervalSince($0) >= Consolidation.every }) ?? true else { return 0 }
 
         // ponytail: a record without `store` (written before module 3 kept it) doesn't count; the work-based fallback if it matters
-        let root = config.paths.root
-        let mine = DreamGather.readAttempts(dir: root.appendingPathComponent("attempts")).filter { $0.store == store.key }
+        let mine = dreamAttempts(store, now: now)
         let windowStart = now.addingTimeInterval(-Double(DreamLimits.attemptsWindowDays) * 86_400)
         guard ignoreNewAttempts || mine.filter({ $0.endedAt >= windowStart && $0.endedAt > (last ?? .distantPast) }).count >= DreamLimits.minNewAttempts else { return 0 }
-        marks.last[store.key] = now   // the pass runs now, with or without proposals
+        // the gate in code (D1): what `--dry-run` calls "not ready" never spends a curator call
+        let g = await dreamGather(store, now: now, attempts: mine)
+        guard g.readiness.ready else { return 0 }
+        // D5: what the owner has not reviewed yet (and what is still queued) caps what the pass adds
+        let openRecords = (try? await store.run { m in
+            m.store.all().records.filter { $0.status == .proposed && !$0.reviewed && $0.origin == MemoryLearning.dreamOrigin }.count
+        }) ?? 0
+        let openRoom = DreamLimits.openProposalsMax - openRecords - (await curator.queued(kind: .dream)).filter { $0.store == store.key }.count
+        guard openRoom > 0 else { return 0 }
+        updateDreamMarks(day: day) { $0.last[store.key] = now }   // the pass runs now, with or without proposals
 
-        let states = StateStore(root: root)
-        // the uncapped groups: the per-run cap is applied after what was seen or covered is dropped, or old groups would starve new ones
-        let found = DreamGather.failureGroups(mine, now: now) + DreamGather.procedureGroups(mine) { ref in
-            let name = URL(fileURLWithPath: ref).deletingPathExtension().lastPathComponent
-            guard let w = UUID(uuidString: name), states.file(work: w).path == ref else { return nil }
-            return states.load(work: w)
-        }
-        let records = (try? await store.run { $0.store.all().records }) ?? []
         let prefix = store.key + "|"
-        let fresh = DreamGather.uncovered(found, memories: records, seen: Set(marks.seen.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }))
-
         var queued = 0
-        for x in fresh.prefix(min(DreamLimits.jobsPerRun, room)) {
+        for x in g.proposals.prefix(openRoom) {
+            let key = prefix + x.signature
+            // the slot is taken before the await, so an interleaved pass sees it (D4); a refused enqueue gives it back
+            let took = updateDreamMarks(day: day) { m -> Bool in
+                guard m.today < DreamLimits.jobsPerDay, !m.seen.contains(key) else { return false }
+                m.today += 1; m.seen.append(key); return true
+            }
+            guard took else { continue }
             let p = DreamPayload(family: store.key, root: store.root?.path, proposals: [x])
-            guard let payload = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(p)),
-                  await curator.enqueue(CuratorJob(id: UUID(), kind: .dream, store: store.key, payload: payload,
-                                                   dedupe: "dream|\(store.key)|\(x.signature)", createdAt: now, attempts: 0)) else { continue }
-            marks.seen.append(prefix + x.signature); marks.today += 1; queued += 1
+            if let payload = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(p)),
+               await curator.enqueue(CuratorJob(id: UUID(), kind: .dream, store: store.key, payload: payload,
+                                                dedupe: "dream|\(store.key)|\(x.signature)", createdAt: now, attempts: 0)) {
+                queued += 1
+            } else {
+                updateDreamMarks(day: day) { m in m.today = max(0, m.today - 1); m.seen.removeAll { $0 == key } }
+            }
         }
-        saveDreamMarks(marks)
         return queued
     }
 }

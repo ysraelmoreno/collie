@@ -15,6 +15,7 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 15:
 |---|---|---|
 | 1 | 16:05-16:20 | first pass |
 | 2 | 16:21-16:25 | no loop, no new work; same bundle (mtime 15:58); stats 21 s; injection counters frozen (see check 18) |
+| 3 | 16:31-16:33 | counters moved (+2 531 tokens, coverage 90.3%): check 18 OK; stats 5 s; still no loop, same bundle |
 
 ## Checks
 
@@ -36,7 +37,7 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 15:
 | 14 | Codex/Cursor candidates > 0 | > 0 (weak-agent goal) | codex 1 session, 0 candidates, 0 start injection; no cursor session in 24h | UNKNOWN (sample 1) |
 | 15 | `contextRotation` events | counted somewhere | emitted to memory events (`ContextAdvice.swift:107`) but `memory stats` has no field for them | PROBLEM (P1) |
 | 16 | Daemon CPU/RSS, dir growth, daemon log | measured | not readable from a terminal (ps empty, support root denied) | UNKNOWN |
-| 18 | Injection counters move with live sessions | 13 active Claude terminals → new prompts/injections | 24h window moved 13.5 min, curator +3 runs, +4 provisional memories, but `injectedTokens` 116 058, sessions 43, prompts 198, coverage 89.9% byte-identical | UNKNOWN (watch: quiet agents, or hook events not logged after install) |
+| 18 | Injection counters move with live sessions | 13 active Claude terminals → new prompts/injections | 24h window moved 13.5 min, curator +3 runs, +4 provisional memories, but `injectedTokens` 116 058, sessions 43, prompts 198, coverage 89.9% byte-identical | OK (round 3: +2 531 tokens, prompts up, coverage 90.3%; agents were just quiet) |
 | 17 | MCP text still says per-project switch | D9: no `collie-work.json` key | `state_show` description: "Needs context.state in collie-work.json" | PROBLEM (P6) |
 
 ## Problems

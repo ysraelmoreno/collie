@@ -90,6 +90,77 @@ import Testing
         #expect(Set(t[0].highlights.map(\.id)).isSuperset(of: ["factory", "triage", "context", "refs", "rotation", "whatsnew"]))
     }
 
+    // MARK: whatsnew.json (scripts/release-notes.sh --json)
+
+    private func notes(_ json: String) -> WhatsNew.Notes? { WhatsNew.Notes.decode(Data(json.utf8)) }
+    private let good = #"{"version":"1.6.0","date":"2027-01-20","changelogURL":"https://x","highlights":[{"title":"Fábrica","body_pt":"Corpo.","title_en":"Factory","body_en":"Body."},{"title":"Só pt","body_pt":"Só."}]}"#
+
+    @Test func notesDecodeIntoAnUpdate() throws {
+        let u = try #require(notes(good)?.update)
+        #expect(u.id == "1.6.0" && u.date == DateComponents(year: 2027, month: 1, day: 20) && !u.dateText.isEmpty)
+        #expect(u.highlights.map(\.title) == ["Fábrica", "Só pt"] && u.highlights.map(\.body) == ["Corpo.", "Só."])
+        #expect(Set(u.highlights.map(\.id)).count == 2 && u.highlights.allSatisfy { $0.symbol != nil })
+        #expect(u.changelogURL.absoluteString.hasSuffix("/releases/tag/v1.6.0"))
+    }
+
+    @Test func notesArtDrawsOrFallsBackToTheSymbol() throws {
+        let json = #"{"version":"1.6.0","date":"2027-01-20","highlights":[{"title":"a","body_pt":"b","art":"art 190x150\nbox 1 2 3 4 accent"},{"title":"c","body_pt":"d","art":"squiggle 1 2"}]}"#
+        let u = try #require(notes(json)?.update)
+        #expect(u.highlights[0].drawing?.ops.count == 1)
+        #expect(u.highlights[1].drawing == nil && u.highlights[1].symbol != nil)   // a bad art never breaks the sheet
+    }
+
+    @Test func notesIgnoreUnknownFields() {
+        #expect(notes(#"{"format":9,"extra":{"a":1},"version":"1.6.0","date":"2027-01-20","highlights":[{"title":"t","body_pt":"b","how":"x"}]}"#) != nil)
+    }
+
+    @Test func notesRefuseMissingFieldsAndBadValues() {
+        #expect(notes(#"{"date":"2027-01-20","highlights":[{"title":"t","body_pt":"b"}]}"#) == nil)               // no version
+        #expect(notes(#"{"version":"1.6.0","highlights":[{"title":"t","body_pt":"b"}]}"#) == nil)                 // no date
+        #expect(notes(#"{"version":"1.6.0","date":null,"highlights":[{"title":"t","body_pt":"b"}]}"#) == nil)      // unreleased
+        #expect(notes(#"{"version":"1.6.0","date":"2027-01-20"}"#) == nil)                                        // no highlights
+        #expect(notes(#"{"version":"1.6.0","date":"2027-01-20","highlights":[]}"#) == nil)
+        #expect(notes(#"{"version":"1.6.0","date":"2027-01-20","highlights":[{"title":"t"}]}"#) == nil)           // no body_pt
+        #expect(notes(#"{"version":"1.6.0","date":"2027-01-20","highlights":[{"title":"","body_pt":"b"}]}"#) == nil)
+        #expect(notes(#"{"version":"Unreleased","date":"2027-01-20","highlights":[{"title":"t","body_pt":"b"}]}"#) == nil)
+        for bad in ["2027-02-30", "2027-13-01", "20/01/2027", "2027-1-20", "2027-01-20T10:00:00Z", ""] {
+            #expect(notes(#"{"version":"1.6.0","date":"\#(bad)","highlights":[{"title":"t","body_pt":"b"}]}"#) == nil, "\(bad)")
+        }
+        #expect(notes("not json") == nil && notes("") == nil)
+    }
+
+    @Test func notesReplaceTheTableEntryOfTheirVersion() throws {
+        let u = try #require(notes(good)?.update)
+        let merged = WhatsNew.merge(table.filter { $0.version != "1.6.0" }, u)
+        #expect(merged.map(\.id) == ["1.6.0", "1.5.0", "1.4.0"])
+        #expect(WhatsNew.merge(table, u).first?.highlights.map(\.title) == ["Fábrica", "Só pt"])   // over the bundled 1.6.0
+        #expect(WhatsNew.merge(table, nil) == table)
+        // the decoded entry opens like a bundled one, on the injected clock
+        let s = WhatsNewState(table: merged, seen: ["1.5.0"])
+        #expect(s.launch(version: "1.6.0", freshInstall: false, now: day(2027, 1, 21), calendar: cal) == .open("1.6.0"))
+        #expect(s.launch(version: "1.6.0", freshInstall: false, now: day(2027, 4, 21), calendar: cal) == .none)   // day 91
+    }
+
+    @Test func realChangelogNotesDecode() throws {
+        // what bundle-app.sh would embed for the next release, from the real CHANGELOG's [Unreleased] Highlights
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let p = Process()
+        p.executableURL = root.appendingPathComponent("scripts/release-notes.sh")
+        p.arguments = ["unreleased", "--json"]
+        let out = Pipe(); p.standardOutput = out
+        try p.run(); let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+        try #require(p.terminationStatus == 0)
+        // unreleased has no date: the app refuses it until the section gets its version and day
+        #expect(WhatsNew.Notes.decode(data) == nil)
+        var o = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        o["version"] = "1.6.0"; o["date"] = "2027-01-20"
+        let u = try #require(WhatsNew.Notes.decode(JSONSerialization.data(withJSONObject: o))?.update)
+        #expect(!u.highlights.isEmpty && u.highlights.allSatisfy { !$0.title.isEmpty && !$0.body.isEmpty })
+        // every [art: id] of the section reached the app as source and draws
+        let arts = (o["highlights"] as? [[String: Any]] ?? []).filter { $0["art"] != nil }.count
+        #expect(arts >= 4 && u.highlights.filter { $0.drawing != nil }.count == arts)
+    }
+
     // MARK: whatsnew.seen
 
     @Test func seenPersistsInDefaults() throws {

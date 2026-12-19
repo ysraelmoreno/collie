@@ -72,7 +72,8 @@ import CollieCore
         return HStack(spacing: 0) {
             ZStack {
                 Color.collieSunken; DotGrid()
-                if let art = h.art { FeatureArt(kind: art) }
+                if let d = h.drawing { ArtCanvas(drawing: d) }
+                else if let art = h.art { FeatureArt(kind: art) }
                 else if let s = h.symbol { Image(systemName: s).font(.system(size: 54, weight: .light)).foregroundStyle(Color.collieAccent) }
             }
             .frame(width: 250).accessibilityHidden(true)

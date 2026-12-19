@@ -63,6 +63,8 @@ let package = Package(
         // de-6a: the XPC service Contents/XPCServices/CollieEmuScreen.xpc: the emulator's gRPC straight to the panel, not via the daemon
         .executableTarget(name: "CollieEmuScreen", dependencies: ["CollieEmuScreenKit", "CollieEmuScreenXPC", "CollieEmulatorGrpc"]),
         .executableTarget(name: "collie-vizinho", dependencies: ["VizinhoKit"]),
+        // checks the What's new art files (docs/whatsnew/*/*.art) for scripts/release-notes.sh: only the parser, no daemon
+        .executableTarget(name: "collie-art", dependencies: ["CollieCore"]),
         .executableTarget(name: "CollieApp", dependencies: ["CollieClient", "CollieCanvas", "CollieCore", "ColliePlugins", "CollieProtocol", "CollieTheme", .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "Sparkle", package: "Sparkle")],
                           // the framework sits in Contents/Frameworks (scripts/bundle-app.sh), the binary in Contents/MacOS
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),

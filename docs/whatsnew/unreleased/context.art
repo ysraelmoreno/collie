@@ -1,0 +1,9 @@
+# Context layer: a token budget on top, the agent's short state and the task packet below
+art 190x150
+box 14 16 162 30
+rect 24 28 142 6 r=3 fill=sunken stroke=border lw=1
+rect 24 28 92 6 r=3 fill=accent
+box 14 58 76 76
+bar 24 70 40 secondary; bar 24 82 56; bar 24 94 48; bar 24 106 52
+box 100 58 76 76 attention
+bar 110 70 40 attention; bar 110 82 56; bar 110 94 30

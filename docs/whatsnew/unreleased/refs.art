@@ -1,0 +1,9 @@
+# Large outputs become a reference: the log fades out at the cut and a ref chip stands for the rest
+art 190x150
+box 14 14 110 96
+bar 24 26 80; bar 24 36 90; bar 24 46 70; bar 24 56 86
+rect 15 64 108 45 r=0 fill=surface alpha=0.85
+bar 24 72 60
+line 24 92 104 92 border lw=1.5 dash=4,3
+rect 96 104 82 24 r=12 fill=raised stroke=accent
+text "r-7f3a91c2" 104 120 10 accent

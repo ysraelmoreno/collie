@@ -23,6 +23,78 @@ sentido abaixo. O número diz ao usuário o tamanho da mudança; ele não é um 
 - Antes da tag: a seção `[Unreleased]` vira `[X.Y.Z] — data`, o número segue a tabela acima (confira o **Added**), a varredura de
   segredos passa e o push da `main` vai sem force. Tag e release são sempre do dono.
 
+### Destaques (`### Highlights`)
+
+Toda seção de versão do CHANGELOG começa por `### Highlights`: poucas linhas para quem usa, uma por novidade, em
+português, com o inglês opcional na mesma linha:
+
+```
+### Highlights
+- **Fábrica de software**: Um fluxo de agentes num arquivo YAML. | en: **Software factory**: A flow of agents in a YAML file.
+- **Só em português**: Sem o ` | en:`, o app mostra o português também em inglês.
+```
+
+O Added/Changed/Fixed longo fica abaixo, como sempre. `scripts/release-notes.sh <X.Y.Z|unreleased>` (sem rede) lê a
+seção e imprime o corpo da GitHub Release: linha de instalação, os destaques, o resto da seção, o SHA-256 do dmg
+(`RELEASE_SHA256`) e o link de comparação com a versão anterior; com `--json`, o `whatsnew.json`
+(`{version, date, highlights: [{title, body_pt, title_en?, body_en?}], changelogURL}`) que a folha "Novidades do
+Collie" do app mostra. O `scripts/bundle-app.sh` põe esse JSON dentro do app quando há `COLLIE_VERSION` (o app lê
+do próprio bundle, sem rede; sem ele, cai na tabela embutida em `WhatsNew.swift`) e a release o publica também
+como asset `whatsnew.json`. Seção sem destaques, sem data (`## [X.Y.Z] — AAAA-MM-DD`) ou com linha fora do formato
+**falha** a release no passo **Notas da release**, antes do build. Confira antes da tag com
+`scripts/release-notes.sh unreleased`. Teste offline: `scripts/ci/test-release-notes.sh`.
+
+### Arte dos destaques (`.art`)
+
+Um destaque com `[art: id]` depois do título (`- **Fábrica de software** [art: factory]: …`) é desenhado ao lado do texto
+a partir de `docs/whatsnew/<versão>/<id>.art` (`docs/whatsnew/unreleased/` enquanto a seção é `[Unreleased]`: ao
+virar `[X.Y.Z]`, a pasta vira `docs/whatsnew/X.Y.Z/`). A arte representa a funcionalidade, no estilo do tour
+(`FeatureArt`): o mesmo espaço 190 × 150, as mesmas formas, só cores do tema. A linguagem (`ArtScript`, CollieCore)
+é texto, uma instrução por linha (ou separadas por `;`), `#` comenta:
+
+| Instrução | Desenha |
+|---|---|
+| `art 190x150` | o tamanho (opcional, só na primeira linha) |
+| `box [nome] x y w h [cor]` | cartão: fundo `surface`, borda `cor` (padrão `border`), raio 7 |
+| `bar x y w [cor]` | linha de texto: 4 de altura, raio 2, `cor` (padrão `border`) |
+| `rect [nome] x y w h [r=7] [fill=] [stroke=] [lw=1.5] [dash=a,b] [alpha=1]` | retângulo arredondado |
+| `disc x y r [cor] [fill=] [stroke=] [lw=2]` | círculo centrado em (x, y); sem nada, cheio de `accent` |
+| `line pontos [/ pontos…] [cor] [lw=2] [dash=]` | polilinhas (`/` separa trechos), cor padrão `accent` |
+| `poly pontos [close] [fill=] [stroke=] [lw=]` | polilinha, fechada com `close` |
+| `curve p -> p via c1, c2 [cor]` | curva de Bézier |
+| `arc cx cy r de até [steps=36] [cor]` | arco (graus, horário na tela) |
+| `text "pt" [\| "en"] x y tamanho [cor]` | texto monoespaçado, base em y, cor padrão `muted` |
+| `dots` | a grade de pontos do canvas |
+| `connect a -> b [cor]` | cotovelo entre dois nomes (escolhe os lados que se olham) ou âncoras |
+| `row gap N {` … `}` / `col gap N {` … `}` | põe cada filho depois do anterior, com N de folga (o x/y do primeiro vale) |
+| `list x y w items N [gap=14] [cor]` | N itens: disco `cor` + barra |
+| `lane [nome] x y w h "rótulo" [cor]` | contorno tracejado com rótulo embaixo (o cercado do tour) |
+
+Um ponto é `x y` ou uma âncora `nome.left|right|top|bottom|center` de um `box`, `rect` ou `lane` com nome. Cores, só
+pelo nome semântico: `accent`, `attention`, `secondary`, `border`, `muted`, `text`, `surface`, `sunken`, `raised`,
+`background` (claro e escuro saem do tema). Instrução, opção, cor ou nome desconhecidos são erro, com o número da linha;
+há limites (16 KB, 500 operações, coordenadas até ±2000, 6 blocos aninhados). O app nunca quebra: arte que não
+compila vira o símbolo genérico. Na release, o passo **Notas da release** compila `collie-art` (só o parser) e
+`scripts/release-notes.sh` falha se um `[art: id]` não tem arquivo ou não compila (`COLLIE_ART_CHECK`); localmente:
+`swift build --product collie-art && .build/debug/collie-art docs/whatsnew/*/*.art`. Exemplo (`unreleased/factory.art`):
+
+```
+# um item entra, se abre em três raias e sai um resultado
+art 190x150
+box in 10 58 40 34
+col gap 12 {
+  box a 76 18 40 30
+  box b 76 0 40 30
+  box c 76 0 40 30
+}
+box out 142 58 40 34 accent
+line in.right 60 75 60 33 a.left / 60 75 b.left / 60 75 60 117 c.left / a.right 128 33 128 75 out.left / b.right out.left / c.right 128 117 128 75
+bar 18 72 24 accent; bar 150 72 24 accent
+```
+
+`docs/whatsnew/tour/` tem `canvas`, `paddock` e `work` do tour reescritos na linguagem: `ArtScriptTests` confere que
+cada arte convertida dá as mesmas formas que o Swift do tour desenha.
+
 ## Uma vez só
 
 1. Apple Developer Program ativo (US$ 99/ano): <https://developer.apple.com/programs/>.
@@ -65,8 +137,9 @@ falha se ele não estiver publicado; depois regera o `vendor/` (sem figcraft: o 
 `scripts/release.sh` falha se `Contents/Resources/figcraft` existir), assina num keychain temporário
 (`scripts/ci/signing-keychain.sh`), notariza com a API key, e cria a GitHub Release da tag com `Collie-<versão>.dmg` e
 `Collie-<versão>.dmg.sha256`, mais as cópias idênticas `Collie.dmg` e `Collie.dmg.sha256`: o asset `Collie.dmg`
-existe para o link estável <https://github.com/ysraelmoreno/collie/releases/latest/download/Collie.dmg> (site), e o
-`update.json` (seção abaixo). Se a release já está **publicada**, só troca esses arquivos (`--clobber`); um draft da
+existe para o link estável <https://github.com/ysraelmoreno/collie/releases/latest/download/Collie.dmg> (site), o
+`whatsnew.json` (Destaques, acima) e o `update.json` (seção abaixo). O texto da release sai de
+`scripts/release-notes.sh` (Destaques), não do `--generate-notes`. Se a release já está **publicada**, só troca esses arquivos (`--clobber`); um draft da
 mesma tag que sobrou de uma rodada que caiu é apagado antes de criar a release de novo. A release nova só vira a
 "latest" do GitHub se a tag é a maior `vX.Y.Z` publicada (um hotfix numa linha antiga sai com `--latest=false`). O
 keychain e as chaves são apagados no fim, mesmo com falha.

@@ -1,0 +1,6 @@
+# The Feature Tour's canvas, as a fidelity proof of the language (the Tour draws it in Swift)
+art 190x150
+box a 14 18 70 46; box b 104 84 70 46
+bar 22 28 30 accent; bar 22 38 46; bar 112 94 30 accent; bar 112 104 46
+curve 84 41 -> 104 107 via 120 41, 70 107
+disc 84 41 4 accent; disc 104 107 4 accent

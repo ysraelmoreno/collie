@@ -4,7 +4,17 @@ All notable changes to Collie, by version. The format follows [Keep a Changelog]
 
 Names in quotes are labels of the app in Portuguese.
 
+Every release section starts with `### Highlights`: a few lines for users, `- **Título**: corpo` in Portuguese, optionally followed by ` | en: **Title**: body`; `- **Título** [art: id]: corpo` draws `docs/whatsnew/<version or unreleased>/<id>.art` beside it (docs/release.md). They become the top of the GitHub Release and the app's "Novidades do Collie" sheet (`scripts/release-notes.sh`); a release whose section has none fails. The Added/Changed/Fixed detail stays below them.
+
 ## [Unreleased]
+
+### Highlights
+- **Fábrica de software** [art: factory]: Um fluxo de agentes num arquivo YAML: raias, passos, checks, um juiz isolado e a sua aprovação antes do land. Abra pela paleta: ⌘K Fábrica de software…. | en: **Software factory**: A flow of agents in a YAML file: lanes, steps, checks, an isolated judge and your approval before land. Open it from the palette: ⌘K Software factory….
+- **Itens de fora, sob controle**: A fábrica puxa tarefas do GitHub, de um comando, de um MCP ou de uma pasta, filtra pelo autor antes de qualquer agente e só liga quando você permite. | en: **Outside items, under control**: The factory pulls tasks from GitHub, a command, an MCP server or a folder, filters them by author before any agent and turns on only when you allow it.
+- **Entrega por PR**: Um passo de land pode abrir uma PR para a base em vez de mesclar; o cartão de permissão mostra em vermelho cada PR que será aberta. | en: **Delivery as a PR**: A land step can open a PR to the base instead of merging; the Allow card shows in red each PR it will open.
+- **Triagem na entrada** [art: triage]: Ao pegar um item, a fábrica troca os rótulos dele e, se você quiser, um agente de triagem escolhe a raia. Rota fora do que você permitiu não é aplicada: vira um cartão para você. | en: **Triage on intake**: When it takes an item, the factory swaps its labels and, if you want, a triage agent picks the lane. A route outside what you allowed is not applied: it becomes a card for you.
+- **Camada de contexto** [art: context]: Orçamento de tokens por saída, um estado curto de cada agente e um pacote de tarefa com tentativas e armadilhas anteriores. Vem ligada em todo projeto; COLLIE_CONTEXT=off é o freio de emergência. | en: **Context layer**: A token budget per output, a short state per agent and a task packet with earlier attempts and pitfalls. It is on in every project; COLLIE_CONTEXT=off is the emergency brake.
+- **Saídas grandes viram referência** [art: refs]: Uma saída acima do orçamento chega cortada ao agente, com uma referência. Ele busca o resto só se precisar, e o contexto não enche de log. | en: **Large outputs become a reference**: An output over budget reaches the agent cut, with a reference. It fetches the rest only if needed, and the context does not fill up with logs.
 
 ### Added
 - **Software factory ("Fábrica de software"):** a flow of agents written as YAML or JSON in `<project>/.collie/factories/` (lanes, steps with `needs`, checks, an isolated judge, review rounds, your approval and `land`, and `on.fail` loops). Everything but `name` is optional: a missing budget, loop `max`, daily cap or delegation limit is a warning, never a refusal.

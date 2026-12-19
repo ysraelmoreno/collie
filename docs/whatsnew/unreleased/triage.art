@@ -1,0 +1,11 @@
+# Triage on intake: the item meets a decision and takes one of the lanes you allowed
+art 190x150
+box item 10 58 44 34
+bar 18 70 28 secondary; bar 18 80 20
+poly 95 50 119 75 95 100 71 75 close stroke=attention fill=raised lw=1.5
+line item.right 71 75 / 119 75 129 75 129 36 143 36 / 129 75 143 75 / 129 75 129 114 143 114 border
+box 143 24 38 24
+box lane 143 63 38 24 accent
+box 143 102 38 24
+bar 150 74 24 accent
+line 119 75 lane.left

@@ -1,9 +1,11 @@
 import Foundation
 import CollieCore
 
-/// "Novidades do Collie": one sheet per update with highlights (docs/pages/whatsnew). The table of updates, the pure rule
-/// that decides which one opens at launch, and the ids already shown in `UserDefaults` (`whatsnew.seen`). No UI here;
-/// `WhatsNewView` draws it. An update with no entry below (fixes only) opens nothing.
+/// "Novidades do Collie": one sheet per update with highlights (docs/pages/whatsnew). The updates, the pure rule that
+/// decides which one opens at launch, and the ids already shown in `UserDefaults` (`whatsnew.seen`). No UI here;
+/// `WhatsNewView` draws it. The running version's entry comes from the `whatsnew.json` a release build carries
+/// (scripts/release-notes.sh, from the CHANGELOG's Highlights; docs/release.md); the table below is the fallback when
+/// the bundle has none or it does not decode, and holds the earlier updates. An update with no entry opens nothing.
 enum WhatsNew {
     enum Kind: Sendable { case new, changed
         var title: String {
@@ -21,7 +23,9 @@ enum WhatsNew {
         let body: String
         /// Shortcut, menu or command that reaches it (as the tour's "Como chamar").
         var how: String? = nil
-        /// The illustration; with none, `symbol` (an SF Symbol) is drawn large in the art column.
+        /// The illustration: `drawing` (an `[art: id]` of the CHANGELOG, ArtScript) first, then a Tour `art`; with
+        /// neither, `symbol` (an SF Symbol) is drawn large in the art column.
+        var drawing: ArtDrawing? = nil
         var art: FeatureTour.Art? = nil
         var symbol: String? = nil
         /// The button; it reuses the tour's actions (`ContentView.runTourAction`).
@@ -43,8 +47,62 @@ enum WhatsNew {
         }
     }
 
-    /// Newest first. Copy through `tr(pt, en)`; read on every access so a language switch applies.
-    static var updates: [Update] { [
+    /// Newest first: the bundle's `whatsnew.json` over the table. Copy through `tr(pt, en)`; read on every access so a
+    /// language switch applies.
+    static var updates: [Update] { merge(table, bundled?.update) }
+
+    /// `whatsnew.json` (scripts/release-notes.sh --json): `{version, date: "YYYY-MM-DD", highlights: [{title, body_pt,
+    /// title_en?, body_en?, art?}], changelogURL}`. Unknown fields are ignored; a missing field, a version that is not
+    /// numbers, a date that is not a calendar day or no highlights refuse the whole file (the table stays). `art` is the
+    /// source of an `[art: id]` file: one that does not parse leaves its highlight with the symbol, never breaks the sheet.
+    struct Notes: Decodable, Equatable, Sendable {
+        struct Item: Decodable, Equatable, Sendable {
+            let title: String, body_pt: String
+            let title_en: String?, body_en: String?, art: String?
+        }
+        let version: String, date: String
+        let highlights: [Item]
+
+        static func decode(_ data: Data) -> Notes? {
+            guard let n = try? JSONDecoder().decode(Notes.self, from: data), WhatsNew.compare(n.version, n.version) != nil,
+                  n.day != nil, !n.highlights.isEmpty,
+                  n.highlights.allSatisfy({ !$0.title.isEmpty && !$0.body_pt.isEmpty }) else { return nil }
+            return n
+        }
+
+        /// "2026-12-19" as calendar components; nil for anything else (2026-02-30 included).
+        var day: DateComponents? {
+            let p = date.split(separator: "-", omittingEmptySubsequences: false)
+            guard p.count == 3, p[0].count == 4, p[1].count == 2, p[2].count == 2,
+                  let y = Int(p[0]), let m = Int(p[1]), let d = Int(p[2]) else { return nil }
+            let c = DateComponents(year: y, month: m, day: d)
+            return c.isValidDate(in: Calendar(identifier: .gregorian)) ? c : nil
+        }
+
+        /// The sheet's update; translated at each access (`tr`), the English falls back to the Portuguese.
+        var update: Update? {
+            guard let day else { return nil }
+            return Update(version: version, date: day, highlights: highlights.enumerated().map { i, h in
+                Highlight(id: "\(i)", kind: .new, title: tr(h.title, h.title_en ?? h.title),
+                          body: tr(h.body_pt, h.body_en ?? h.body_pt), drawing: h.art.flatMap { try? ArtScript.parse($0) },
+                          symbol: "sparkles")
+            })
+        }
+    }
+
+    /// Read once: the file a release build puts in Contents/Resources (none in dev builds and tests).
+    static let bundled: Notes? = Bundle.main.url(forResource: "whatsnew", withExtension: "json")
+        .flatMap { try? Data(contentsOf: $0) }.flatMap(Notes.decode)
+
+    /// `update` replaces the table's entry of its version (or joins the table), newest first.
+    static func merge(_ table: [Update], _ update: Update?) -> [Update] {
+        guard let update else { return table }
+        return (table.filter { $0.version != update.version } + [update])
+            .sorted { WhatsNew.compare($0.version, $1.version) == .orderedDescending }
+    }
+
+    /// The bundled entries, newest first: the offline fallback for the running version and the earlier updates.
+    static var table: [Update] { [
         Update(version: "1.5.0", date: DateComponents(year: 2026, month: 12, day: 19), highlights: [
             Highlight(id: "factory", kind: .new, title: tr("Fábrica de software", "Software factory"),
                       body: tr("Um fluxo de agentes num arquivo YAML: raias, passos, checks, um juiz isolado e a sua aprovação antes do land. Ele puxa itens do GitHub, de um comando, de um MCP ou de uma pasta.",

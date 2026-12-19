@@ -1,0 +1,5 @@
+# The Feature Tour's paddocks (fidelity proof): two branches, each a dashed lane with its terminals
+art 190x150
+lane 14 16 76 118 "feat/a" accent
+lane 100 16 76 118 "fix/b"
+box 24 30 56 34; box 24 74 56 34; box 110 30 56 34

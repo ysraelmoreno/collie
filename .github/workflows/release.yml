@@ -40,6 +40,16 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # the release body and the app's "Novidades do Collie" come from this tag's CHANGELOG section (docs/release.md,
+      # Destaques): a section without "### Highlights", or an [art: id] with no file or that does not parse (collie-art,
+      # only the CollieCore parser), stops here, before the long build
+      - name: Notas da release
+        run: |
+          swift build --product collie-art
+          ART="$(swift build --show-bin-path)/collie-art"
+          COLLIE_ART_CHECK="$ART" scripts/release-notes.sh "$TAG" >/dev/null
+          REAL_ART_CHECK="$ART" scripts/ci/test-release-notes.sh
+
       # The dmg ships without figcraft: the app downloads the engine the pin fixes (Resources/figcraft-engine.json,
       # published by figcraft.yml). Fail before the long build if that engine isn't published or its hash, size or
       # signature differ from what the app checks (same requirement as package-figcraft.sh / FigcraftInstaller).
@@ -133,8 +143,11 @@ jobs:
           cp "build/$DMG" build/Collie.dmg
           cmp "build/$DMG" build/Collie.dmg
           (cd build && shasum -a 256 Collie.dmg > Collie.dmg.sha256)
+          # whatsnew.json: the same file bundle-app.sh put inside the app (scripts/release-notes.sh --json)
+          scripts/release-notes.sh "$TAG" --json > build/whatsnew.json
+          cmp build/whatsnew.json build/Collie.app/Contents/Resources/whatsnew.json || { echo "::error::whatsnew.json != the app's"; exit 1; }
           # update.json then appcast.xml last: a client that sees a manifest before the dmg only retries (spec §1)
-          ASSETS=("build/$DMG" "build/$DMG.sha256" build/Collie.dmg build/Collie.dmg.sha256 build/update.json build/appcast.xml)
+          ASSETS=("build/$DMG" "build/$DMG.sha256" build/Collie.dmg build/Collie.dmg.sha256 build/whatsnew.json build/update.json build/appcast.xml)
           # a run that died inside `gh release create` leaves a draft that `gh release view` finds and would only
           # upload into, never publish: delete drafts of this tag; only a published release takes --clobber
           rels="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.id, .draft, .prerelease, .tag_name] | @tsv')"
@@ -158,16 +171,10 @@ jobs:
           else
             LATEST=true
             [ -z "$newer" ] || { LATEST=false; echo "$newer is newer than $TAG: --latest=false"; }
-            printf '%s\n' \
-              "Collie $VER para macOS 15+ em Apple Silicon (arm64). Assinado com Developer ID e notarizado pela Apple." \
-              "" \
-              "Instalar: abra \`$DMG\` e arraste o **Collie** para **Applications**; abra pelo \`/Applications\`." \
-              "" \
-              "O motor de design não vem mais no dmg: baixe em Preferências › Desenho e sandbox." \
-              "" \
-              "SHA-256 do dmg: \`$SUM\`" > "$RUNNER_TEMP/notes.md"
+            # install line, Highlights, the CHANGELOG section, sha and compare link (docs/release.md, Destaques)
+            RELEASE_SHA256="$SUM" scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" "${ASSETS[@]}" --verify-tag --latest="$LATEST" \
-              --title "Collie $VER" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
+              --title "Collie $VER" --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
       # what clients will download: this tag's update.json (never /latest/, which on an old tag's run points to

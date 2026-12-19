@@ -1,0 +1,9 @@
+# Codex and Cursor learn what Collie is: the orientation card hands over to the agent's terminal
+art 190x150
+box 14 20 98 110
+bar 24 34 40 accent; bar 24 46 70; bar 24 58 56; bar 24 70 64
+box agent 124 40 54 34 accent
+bar 132 52 30 accent; bar 132 62 22
+line 112 57 agent.left
+text "codex" 24 120 9
+text "cursor" 128 92 9

@@ -1,0 +1,11 @@
+# Software factory: an item goes in, fans out over three lanes, one result comes out
+art 190x150
+box in 10 58 40 34
+col gap 12 {
+  box a 76 18 40 30
+  box b 76 0 40 30
+  box c 76 0 40 30
+}
+box out 142 58 40 34 accent
+line in.right 60 75 60 33 a.left / 60 75 b.left / 60 75 60 117 c.left / a.right 128 33 128 75 out.left / b.right out.left / c.right 128 117 128 75
+bar 18 72 24 accent; bar 150 72 24 accent

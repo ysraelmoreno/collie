@@ -31,6 +31,9 @@ if [ -n "${COLLIE_VERSION:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(scripts/ci/build-number.sh "$COLLIE_VERSION")" "$APP/Contents/Info.plist"
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+# "Novidades do Collie" of this version (scripts/release-notes.sh --json from its CHANGELOG section): only a versioned
+# build has one, and a version whose section has no Highlights fails here (dev builds keep the app's bundled table)
+if [ -n "${COLLIE_VERSION:-}" ]; then scripts/release-notes.sh "$COLLIE_VERSION" --json > "$APP/Contents/Resources/whatsnew.json"; fi
 cp Resources/NOTICE-scrcpy "$APP/Contents/Resources/"
 # collied finds it at <Helpers>/../Resources/scrcpy-server; without it device panels show an error instead of video
 if [ -f vendor/scrcpy-server ]; then cp vendor/scrcpy-server "$APP/Contents/Resources/scrcpy-server"

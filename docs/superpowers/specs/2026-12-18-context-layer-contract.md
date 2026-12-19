@@ -156,13 +156,13 @@ public struct AttemptRecord: Codable, Sendable {
 10. **Posse de arquivos, acréscimos.** M1: `CommandRouter.swift` (embrulho, onda 1), `MemoryCommands.swift`, `Commands.swift`, `Memory/InjectionDedup.swift` (o caminho certo; não está na raiz). M2: `ProjectWorkConfig.swift`, `WorkLoop.swift` (onda 1, tasks 4 e 6 em sequência), `CommandRouter.swift` (2 linhas, depois do M1), `PluginHookCommand.swift` (1 linha), `PTYProcess.swift`. M3 (onda 2): `Work/WorkLoop.swift` (o prompt do laço sai de `WorkLoop.prompt`, `WorkLoop.swift:1499`; `WorkLoopCommands.swift` só tem o adaptador). M4 (onda 3): `Curator.swift`, `MemoryLearning.swift`, `MemoryDigest.swift`, `MemoryCommands.swift`, `CLI.swift`/`MCPServer.swift`.
 11. **Spec de ciclo de vida.** O M4 acrescenta nota em `2026-11-13-memory-lifecycle-design.md` sobre a origem `sonho`.
 
-### Decisões do dono ainda abertas
+### Decisões (2026-12-18, o dono mandou seguir as recomendações)
 
-- **D1.** Memória no pacote da tarefa: só id + título (C6 original) ou id + título + 1 linha de corpo nos 2 pitfalls mais relevantes. **Recomendado: com a linha**, senão o agente fraco continua ignorando as memórias.
-- **D2.** Chaves por projeto (item 7) para poder comparar com e sem a camada, ou globais.
-- **D3.** `--json` de uma saída embrulhada: `{"output": …, "ref": …}` ou manter array e só avisar no texto.
-- **D4.** `report` obrigatório ou convite (recomendado: convite; o daemon monta o relatório sem ele).
-- **D5.** Evento de memória da linha `sonho` do digest: `.created` (infla "aprendido" em `memory stats`) ou novo `.proposed` (toca o contrato de eventos). Decide no spec do M4.
+- **D1 — decidido.** Pacote da tarefa: id + título + 1 linha de corpo (≤ 160 B) nos 2 pitfalls mais relevantes; o resto por referência. Motivo: só referência agrava o "ignora memórias".
+- **D2 — decidido.** Chaves por projeto (item 7), para comparar com e sem a camada.
+- **D3 — decidido (escolha do agente).** `--json` nunca é embrulhado: quem pede JSON recebe a saída inteira, como hoje. O envelope C2 vale para texto (CLI) e MCP; no MCP, o resultado embrulhado leva `truncated: true` e `ref` em campos explícitos, sem mudar o tipo do array existente.
+- **D4 — decidido.** `report` é convite; o daemon monta o `WorkerReport` sem ele.
+- **D5 — adiado.** Evento da linha `sonho`: `.created` ou `.proposed`, decide no spec do M4.
 
 ## Fora do contrato
 

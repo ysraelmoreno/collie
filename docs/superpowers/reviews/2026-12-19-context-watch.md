@@ -16,6 +16,7 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 15:
 | 1 | 16:05-16:20 | first pass |
 | 2 | 16:21-16:25 | no loop, no new work; same bundle (mtime 15:58); stats 21 s; injection counters frozen (see check 18) |
 | 3 | 16:31-16:33 | counters moved (+2 531 tokens, coverage 90.3%): check 18 OK; stats 5 s; still no loop, same bundle |
+| 4 | 16:40-16:42 | 123 338 tokens / 43 sessions (≈ 2 870), coverage 90.4%, claude candidates 455, codex 0; no loop, same bundle, P2/P3 unchanged. **Stopped**: three rounds (2-4) with nothing new for loop/state/packet/attempts/dream to validate |
 
 ## Checks
 
@@ -83,10 +84,21 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 15:
 
 | Metric | Baseline | Now (24h, round 1) | Note |
 |---|---|---|---|
-| Coverage | 24h 95.0% · 30d 74.4% | 24h 89.9% | |
-| Injected tokens/session | ≈ 2 000-6 800 (24h ≈ 2 100) | ≈ 2 700 (116 058 / 43) | not lower yet; most sessions began before install |
+| Coverage | 24h 95.0% · 30d 74.4% | 24h 89.9% → 90.4% | |
+| Injected tokens/session | ≈ 2 000-6 800 (24h ≈ 2 100) | ≈ 2 700 → 2 870 (123 338 / 43, round 4) | not lower yet; most sessions began before install |
 | Loop first try / attempts | 77.8% / ≈ 1.3 (18 tasks, Nov) | no loop run since install | UNKNOWN |
 | Repeat errors | 30d 1/18 · 14d 1/8 | 24h 0/1 | |
 | Codex/Cursor candidates | 0 | codex 0 (1 session) | unchanged |
 | Precision (loose) | 24h 115.9% (edge) · 7d 23.3% | 24h 8.7% | 386/426 unresolved |
 | Wraps / `result get` after wrap | not measured | not readable (P1) | |
+
+## Verdict at stop (16:42)
+
+- Validated live: memory injection (in baseline range), `check` wrap keeps the tail, ref store and paddock scoping,
+  dream dry-run gate (correct "not ready").
+- Not validated, no data: AgentState in the loop, packet prompt, failure reason carried to the next attempt, attempts
+  log, rotation, budget drops, wraps/`result get` rates (P1: no reader). Needs a real `collie work run` on this bundle
+  and a reader for `context.jsonl`.
+- Bundle predates `3c4a0fda`: rerun this watch after the next install, with one loop run (≥ 3 tasks, one meant to
+  fail once) to exercise state, packet and attempts.
+- Top fixes: P2 (byte paging, nothing is lost), P1 (metrics reader), P3 (`check` newlines and spinner noise).

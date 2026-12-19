@@ -13,6 +13,7 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:
 | 1 | 18:30-18:40 | P1-P6 rechecked; loop approved by the owner (Collie Main screen: "Aprovação recebida. O laço roda agora", 6:32 PM); probe not visible from this paddock (P7), asked Collie Main for a leash or relay (ask `01d1a2a3`) |
 | 2 | 18:45-18:50 | Collie Main relays (ask `83ae2670`): A done in 1 counted attempt after 1 uncounted prompt retry, B attempt 1 running, C open; `contextPacket` 468 tok per attempt prompt; `promptRetry 1/2` after "target not accepting input 10s". P1 1h window, P3 5 vs 40 rechecked; P13 found |
 | 3 | 18:55-19:02 | read from Collie Main's screen (`check --screen`, the only window this paddock has): B attempt 2 carries the failure reason "in three places"; B's attempt 1 failure was by design (marker re-armed after the check's first two runs); a real turn end took 15 min (`ctx-stall` investigating); two prompt defects noted (P15, P16) |
+| 4 | 19:05-19:35 | 2h stats: `rotations {contextSize: 1}` (not from the probe, see check 3); still waiting for C; Collie Main relay `b31d3981` with the journal facts (Loop section) |
 
 ## Checks
 
@@ -25,13 +26,30 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:
 | P5 | `memory stats --since 24h` < 30 s, 3 runs | < 30 s | 16.7 s, 3.2 s, 2.2 s (round 1: timeout, 26 s, 23 s) | OK |
 | P6 | MCP `state_show` wording after D9 | no per-project key | "Your work's state: goal, decisions, … Always on" | OK |
 | 1 | Attempt prompt carries goal/check/rules; attempt 2 of B carries the reason | packet + failure reason | per Collie Main (screen 7:01 PM): "A tentativa 2 da tarefa B já recebe o motivo da falha em três lugares"; but the prompt does not say the earlier patch was discarded, and the earlier report reads "check passa" right under "check failed" | OK for the reason; P15, P16. Watcher did not read the prompt itself (P7) |
-| 6 | Turn end detected promptly | seconds | per Collie Main: a real turn end took 15 min to be seen; `ctx-stall` assigned | PROBLEM (P17) |
+| 6 | Turn end detected promptly | seconds | A: `turnEnded 'hook 34s'`; B#1: agent done 18:34, `turnEnded` 18:49:28 as `timeout: background shell idle 910s` | PROBLEM (P17) |
 | P1b | `result get` after wrap is counted | gets per ref | 1h window: wraps 2, `gets {r-0a242545: 2, r-0cd7ad8f: 2}`, readBack 2: this watcher's own reads, exact | OK |
 | P3b | `check --lines 5` vs `--lines 40` | differ, no "0 lines omitted" | 6 lines / 517 B vs 41 lines / 3 505 B; "0 lines omitted" in neither | OK (text loses characters, P13) |
-| 2 | Packet sections, `contextPacket` size, minimal fallback | journal event | relayed: `contextPacket` 468 tokens per attempt prompt; sections and fallback not seen yet | PARTIAL (size OK, small) |
+| 2 | Packet sections, `contextPacket` size, minimal fallback | journal event | relayed: `contextPacket` 468 tokens per attempt prompt; sections and fallback not seen yet | OK for size (A 468, B#1 501 tok); sections and fallback not seen by the watcher |
 | 5 | Prompt delivery | prompt accepted first time | relayed: task A had one `promptRetry 1/2` after "target not accepting input 10s", not counted as an attempt | WATCH (P14) |
-| 3 | Rotation checked/skipped | `contextRotation` counters | `memory stats.context.rotations {}` (24h) | PENDING (empty so far) |
+| 3 | Rotation checked/skipped | `contextRotation` counters | probe journal: no `contextRotation` (relayed); `memory stats --since 2h` `rotations {contextSize: 1}`, from some other session, no reason/terminal in the block | OK (no rotation loop); P18 |
 | 4 | Cost: attempts/task, tokens/task, time/attempt | vs 77.8% first try, ~1.3 attempts | not visible (P7); `work usage` in this paddock: last 3 closed works "tokens: no number" | PENDING |
+
+## Loop (relayed by Collie Main, ask `b31d3981`; this paddock cannot read the probe, P7)
+
+| Task | Attempt | Packet | Turn end | Result |
+|---|---|---|---|---|
+| A | 1 (+1 uncounted `promptRetry 1/2`, "target not accepting input 10s") | `contextPacket` 468 tok | `hook 34s` | done |
+| B | 1 | `contextPacket` 501 tok | 18:49:28, `timeout: background shell idle 910s` (agent done 18:34) | check failed exit 1 at 18:49:29, by design (marker `/private/tmp/ctx-probe-marker` removed 18:35:35) |
+| B | 2 (started 18:49:31) | ? | ? | committed `58e20e87` |
+| C | — | — | — | open at 19:35 |
+
+Attempt 2 of B (read by `probe-shepherd` from the agent's transcript) carries the reason in three layers:
+1. work state: "Failed: Task B ... attempt 1/3: check failed (exit 1)";
+2. "The previous attempt failed: check failed (exit 1)" + "Its report (done): ... check-b passes (marker already existed...)";
+3. "The last failure, in full: [loop 61b87669] ... check-b: first run fails by design. Cause: the check wants b.txt to
+   contain exactly the word beta (lowercase)."
+
+Verdict: the failure reason reaches the next prompt. This is the "repeat stupid errors" fix working live.
 
 ## Problems
 
@@ -71,3 +89,9 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:
     check failed, drop or mark the agent's success claim ("claimed: … / check: failed").
 17. **P17, turn end seen 15 min late (major for loop time, relayed).** One attempt's real turn end took 15 min to be
     detected; with 3 trivial tasks this dominates wall time. Under investigation by `ctx-stall`.
+18. **P18, `rotations` in `memory stats` has no source (minor).** `{contextSize: 1}` in 2h while the probe saw none;
+    the block cannot say which terminal or session kind (loop/summon act, interactive only warns, D8). Add
+    `bySessionKind` and the terminal.
+19. **P19, packet tokens are not in `context.injectedTokens` (minor).** Channels are commandOutput, memory,
+    orientation, rules; the 468/501-token packets show only in the journal. Add a `packet` channel so the
+    per-model cost of the packet is comparable.

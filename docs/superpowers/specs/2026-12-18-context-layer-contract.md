@@ -176,3 +176,9 @@ public struct AttemptRecord: Codable, Sendable {
 ## Fora do contrato
 
 Valores finais dos orçamentos e dos limites de rotação; formato exato da compactação do `full`; critério de "obsoleto" na poda e no dreaming. Cada plano de módulo decide e registra aqui.
+
+## Revisão 3 (2026-12-19, decisões do dono)
+
+- **D6, padrão ligado:** `budget`, `state`, `packet` e `dream` valem para todos os projetos por padrão. `false` explícito por chave fica só como botão de desligar (emergência), não como arquitetura.
+- **D7, motor nativo:** os módulos deixam de ser camada lateral e passam a ser parte dos motores do daemon: estado do agente dentro da máquina de tentativas do `WorkLoop`; o pacote de tarefa como o compositor de prompt do laço (o texto antigo some); o envelope de saída como etapa fixa da resposta do roteador; a rotação como política do gerenciador de sessões (`PTYProcess` e ciclo de vida do terminal); o dreaming como fase do ciclo de consolidação. As chaves por módulo saem do caminho de código.
+- **D8, rotação age:** em sessões do laço e do `summon` a rotação reinicia a sessão com o estado salvo antes e um pacote novo (nada se perde: estado gravado primeiro, depois o reinício). Em sessões interativas continua só aviso. Gatilhos: C5 (contexto, chamadas de ferramenta, turnos). Cada rotação emite a métrica `contextRotation`.

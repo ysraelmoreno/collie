@@ -22,7 +22,7 @@ enum SliceScope {
 
     static func slice(task: WorkTask, spec: String?, gate: String? = nil) -> Slice {
         let lines = (spec ?? "").components(separatedBy: "\n")
-        let sec = section(lines, naming: [task.id, task.title])
+        let sec = section(lines, title: task.title, id: task.id)
         let body = sec.map { $0.joined(separator: "\n") } ?? (spec ?? "")
         var crit = Array((sec.map { criteriaLines($0) } ?? []).prefix(maxCriteria))
         for (label, cmd) in [("check", task.check), ("gate", gate), ("accept", task.accept)] {
@@ -52,13 +52,33 @@ enum SliceScope {
         return hashes > 0 && hashes <= 6 && line.dropFirst(hashes).first == " " ? hashes : nil
     }
 
-    /// The lines from the first heading containing any of `names` up to the next heading of the same or a higher level.
-    private static func section(_ lines: [String], naming names: [String]) -> [String]? {
-        let wanted = names.map { $0.lowercased() }.filter { !$0.isEmpty }
-        guard let i = lines.firstIndex(where: { l in level(l) != nil && wanted.contains { l.lowercased().contains($0) } }),
-              let lv = level(lines[i]) else { return nil }
+    /// The lines from the one heading naming the task up to the next heading of the same or a higher level. The title is
+    /// tried first, then the id; each must appear as a whole token (`2` is not in "2026" nor "Step 12"). No heading, or
+    /// more than one for the name tried: nil (the caller takes the whole spec).
+    private static func section(_ lines: [String], title: String, id: String) -> [String]? {
+        let heads = lines.indices.filter { level(lines[$0]) != nil }
+        var hit: [Int] = []
+        for name in [title, id] where hit.isEmpty && !name.isEmpty {
+            hit = heads.filter { names(lines[$0], name) }
+        }
+        guard hit.count == 1, let i = hit.first, let lv = level(lines[i]) else { return nil }
         let end = lines[(i + 1)...].firstIndex { level($0).map { $0 <= lv } ?? false } ?? lines.endIndex
         return Array(lines[i..<end])
+    }
+
+    /// `name` in `heading` (no case) with no word character touching either end. Word characters: letters, digits, `_`,
+    /// `-`, and a `.` between two of them (so "1. Setup" names `1`, "1.2" does not).
+    static func names(_ heading: String, _ name: String) -> Bool {
+        let h = Array(heading.lowercased()), n = Array(name.lowercased())
+        guard !n.isEmpty, h.count >= n.count else { return false }
+        func word(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" || c == "-" }
+        for i in 0...(h.count - n.count) where Array(h[i..<(i + n.count)]) == n {
+            let b = i - 1, a = i + n.count
+            let before = b >= 0 && (word(h[b]) || (h[b] == "." && b > 0 && word(h[b - 1])))
+            let after = a < h.count && (word(h[a]) || (h[a] == "." && a + 1 < h.count && word(h[a + 1])))
+            if !before && !after { return true }
+        }
+        return false
     }
 
     private static func criteriaLines(_ sec: [String]) -> [String] {

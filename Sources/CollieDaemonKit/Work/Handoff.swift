@@ -8,6 +8,8 @@ import CollieCore
 /// Decision (M10.1): named by the paddock's id, not its name: a name may hold any character, an id is always a safe name.
 enum Handoff {
     static let maxBytes = 4096
+    /// The state's share, rendered last: it never pushes out the tasks or the new memory.
+    static let stateMaxBytes = 1500
     static var none: String { tr("Não há passagem de turno neste cercado: ela é gravada quando um laço termina.", "There is no handoff in this paddock: it is written when a loop ends.") }
 
     struct Memory: Equatable, Sendable { var id: UUID; var kind: MemoryKind; var title: String }
@@ -16,7 +18,8 @@ enum Handoff {
         root.appendingPathComponent("handoff/\(paddock.uuidString.lowercased()).md")
     }
 
-    /// Module 2 (task 5, C4): with `state` (`context.state` on) its rendering comes before `## Tarefas`; nil: as before.
+    /// Module 2 (task 5, C4): with `state` (`context.state` on) its rendering comes last, without `Feito:` (the task list
+    /// has it), in at most `stateMaxBytes`; nil: as before.
     static func text(_ w: Work, memories: [Memory], nextWave: String?, state: AgentState? = nil, now: Date = Date()) -> String {
         let ran = w.tasks.filter { t in w.loop?.tasks?.contains(t.id) ?? true }
         let done = ran.filter { $0.state == .done }, deferred = ran.filter { $0.state == .deferred }
@@ -34,7 +37,6 @@ enum Handoff {
         let shas = commits.compactMap { $0.split(separator: " ").first.map { String($0) } }
             .filter { (4...40).contains($0.count) && $0.allSatisfy(\.isHexDigit) && seen.insert($0).inserted }
         if !shas.isEmpty { lines.append("Commits: " + shas.prefix(30).joined(separator: " ")) }
-        if let state { lines += state.render(lang: L10n.current).split(separator: "\n").map(String.init) }
         if !ran.isEmpty { lines.append(tr("## Tarefas", "## Tasks")) }
         lines += done.map { WorkStatusText.doneLine($0) ?? tr("✓ \(RerailText.clean($0.title)) · marcada à mão, sem check", "✓ \(RerailText.clean($0.title)) · marked by hand, no check") }
         lines += deferred.map { tr("– \(RerailText.clean($0.title)) · adiada: \(RerailText.clean($0.reason ?? $0.lastFailure ?? "sem razão registrada", max: 200))",
@@ -42,6 +44,11 @@ enum Handoff {
         if !memories.isEmpty { lines.append(tr("## Memória nova (só títulos; o corpo: collie memory get <id>)", "## New memory (titles only; the body: collie memory get <id>)")) }
         lines += memories.map { m in
             "\(m.kind == .pitfall ? tr("armadilha", "pitfall") : tr("decisão", "decision")) \(String(m.id.uuidString.prefix(8)).lowercased()): \(RerailText.clean(m.title, max: 160))"
+        }
+        if let state {
+            var s = state; s.done = []
+            let r = s.render(lang: L10n.current).split(separator: "\n").map(String.init)
+            lines += AgentState.bounded(r, maxBytes: stateMaxBytes).split(separator: "\n").map(String.init)
         }
         return bounded(lines)
     }

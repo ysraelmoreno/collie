@@ -11,10 +11,10 @@ public enum TaskPacket {
         return String(repeating: "0", count: 8 - hex.count) + hex
     }
 
-    /// The sections, in the packet's order. `goal` and `check` are never cut; the others go by `priority` (the last first),
-    /// and `spec` takes only what is left. Each section cut leaves a line saying where its content is.
+    /// The sections, in the packet's order. `goal`, `check` and `rules` (the commit rule) are never cut; the others go by
+    /// `priority` (the last first), and `spec` takes only what is left. Each section cut leaves a line saying where its content is.
     public enum Section: String, Sendable, CaseIterable { case goal, check, slice, prior, memories, rules, spec, report }
-    static let priority: [Section] = [.slice, .prior, .memories, .rules, .report]
+    static let priority: [Section] = [.slice, .prior, .memories, .report]
 
     /// What the previous attempt left (`AttemptRecord.failure`, the worker's report, the last failure note of the loop).
     public struct Prior: Sendable, Equatable {
@@ -43,8 +43,8 @@ public enum TaskPacket {
               budget: budget, dir: dir, gate: gate, rules: rules, slice: slice, prior: prior, clean: clean).text
     }
 
-    /// The packet, at most `budget` tokens (`ContextBudget.tokens`) unless `goal` and `check` alone pass it (they are never
-    /// cut). `rules`: the loop's fixed lines (and the feature map's, the memory search's). `slice`: `SliceScope`'s block.
+    /// The packet, at most `budget` tokens (`ContextBudget.tokens`) unless `goal`, `check` and `rules` alone pass it (they
+    /// are never cut). `rules`: the loop's fixed lines (and the feature map's, the memory search's). `slice`: `SliceScope`'s block.
     /// `clean` (`RerailText.clean`) runs on every agent text: the previous attempt's, the report's, the memories'.
     public static func build(task: WorkTask, spec: String?, attempt: Int, tries: Int, state: AgentState?, memories: [MemoryRef],
                              priorAttempt: AttemptRecord?, budget: Int, dir: String, gate: String? = nil, rules: [String] = [],
@@ -60,6 +60,7 @@ public enum TaskPacket {
                         "After your turn, the loop runs this command in \(dir) and only it decides whether the task passed:"), task.check ?? ""]
         if let gate { check += [tr("e depois este portão:", "and then this gate:"), gate] }
         text[.check] = check.joined(separator: "\n")
+        if !rules.isEmpty { text[.rules] = rules.joined(separator: "\n") }
 
         var optional: [Section: (full: String, ref: String)] = [:]
         if let slice, !slice.isEmpty { optional[.slice] = (slice, tr("(escopo cortado: veja o `scope` da tarefa)", "(scope cut: see the task's `scope`)")) }
@@ -67,7 +68,6 @@ public enum TaskPacket {
         if !p.isEmpty { optional[.prior] = (p, tr("(tentativa anterior cortada: `collie work status`)", "(previous attempt cut: `collie work status`)")) }
         let (mem, ids) = memoryText(memories, maxBytes: ContextBudget.bytes(.memory), clean)
         if !mem.isEmpty { optional[.memories] = (mem, tr("(memórias cortadas: `collie memory search`)", "(memories cut: `collie memory search`)")) }
-        if !rules.isEmpty { optional[.rules] = (rules.joined(separator: "\n"), "") }
         optional[.report] = (reportLine, "")
 
         // fixed first, then each optional by priority while it fits; a dropped one leaves its reference (if that fits)

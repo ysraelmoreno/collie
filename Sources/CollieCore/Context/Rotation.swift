@@ -17,12 +17,12 @@ public struct RotationLimits: Codable, Equatable, Sendable {
 }
 
 public enum RotationPolicy {
-    /// A signal at or over its limit rotates; priority manual > context size > turns > tool calls; `nil` signals are ignored.
+    /// A signal at or over its limit rotates; priority manual > context size > tool calls > turns; `nil` signals are ignored.
     public static func decide(contextTokens: Int?, turns: Int?, toolCalls: Int?, limits: RotationLimits, manual: Bool = false) -> RotationDecision {
         if manual { return .init(rotate: true, reason: .manual) }
         if let c = contextTokens, c >= limits.contextTokens { return .init(rotate: true, reason: .contextSize) }
-        if let t = turns, t >= limits.turns { return .init(rotate: true, reason: .turnCount) }
         if let k = toolCalls, k >= limits.toolCalls { return .init(rotate: true, reason: .toolCallCount) }
+        if let t = turns, t >= limits.turns { return .init(rotate: true, reason: .turnCount) }
         return .init(rotate: false)
     }
 }

@@ -35,15 +35,32 @@ private func work(tasks: Int) -> Work {
         #expect(!today.contains("Estado do trabalho"))
     }
 
-    @Test func stateComesBeforeTheTasksAndStaysUnderTheCap() throws {
+    @Test func stateComesAfterTasksAndMemoryWithoutDone() throws {
+        // review S1: the state goes last, without `Done:` (the task list has it)
         let s = AgentState(goal: "ship", decisions: ["use X"], done: ["a"], failed: [.init(what: "b, tentativa 1/3", why: "check failed")],
                            next: "c", refs: [.memory("abcd1234")], updatedAt: t0)
-        let text = Handoff.text(work(tasks: 3), memories: [], nextWave: nil, state: s, now: t0)
+        let m = [Handoff.Memory(id: UUID(), kind: .pitfall, title: "armadilha nova")]
+        let text = Handoff.text(work(tasks: 3), memories: m, nextWave: nil, state: s, now: t0)
         let state = try #require(text.range(of: "## Estado do trabalho")), tasks = try #require(text.range(of: "## Tarefas"))
-        #expect(state.lowerBound < tasks.lowerBound)
-        for k in ["Objetivo: ship", "Decisões:", "Feito:", "Falhou:", "Próximo: c", "Referências:"] { #expect(text.contains(k), "lacks \(k)") }
+        let mem = try #require(text.range(of: "## Memória nova"))
+        #expect(tasks.lowerBound < state.lowerBound && mem.lowerBound < state.lowerBound)
+        for k in ["Objetivo: ship", "Decisões:", "Falhou:", "Próximo: c", "Referências:"] { #expect(text.contains(k), "lacks \(k)") }
+        #expect(!text.contains("Feito:"))
+    }
+
+    @Test func bigStateNeverHidesDeferredOrNewMemory() throws {
         let big = AgentState(goal: String(repeating: "g", count: 300), decisions: Array(repeating: String(repeating: "d", count: 160), count: 8),
-                             done: Array(repeating: String(repeating: "x", count: 120), count: 12), updatedAt: t0).clamped(clean: StateStore.clean)
+                             done: Array(repeating: String(repeating: "x", count: 120), count: 12),
+                             failed: Array(repeating: .init(what: String(repeating: "w", count: 120), why: String(repeating: "y", count: 200)), count: 6),
+                             updatedAt: t0).clamped(clean: StateStore.clean)
+        let m = [Handoff.Memory(id: UUID(), kind: .pitfall, title: "armadilha nova")]
+        let w = work(tasks: 20)
+        let text = Handoff.text(w, memories: m, nextWave: "Onda 11", state: big, now: t0)
+        #expect(text.utf8.count <= Handoff.maxBytes)
+        let without = Handoff.text(w, memories: m, nextWave: "Onda 11", now: t0)
+        #expect(text.hasPrefix(without))                                     // every line of the switch-off text survives
+        let state = try #require(text.range(of: "## Estado do trabalho"))
+        #expect(text[state.lowerBound...].utf8.count <= Handoff.stateMaxBytes + 1)
         #expect(Handoff.text(work(tasks: 200), memories: [], nextWave: "Onda 11", state: big, now: t0).utf8.count <= Handoff.maxBytes)
     }
 }

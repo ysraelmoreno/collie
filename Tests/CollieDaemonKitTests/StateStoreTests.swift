@@ -52,6 +52,22 @@ private func mode(_ path: String) -> Int { ((try? FileManager.default.attributes
         }
     }
 
+    @Test func updateNeverOverwritesAnUnreadableFile() throws {
+        // review S4: absent starts empty; unreadable is moved aside to `<id>.json.bad`, never overwritten
+        try withStore { store, _ in
+            let w = UUID(), url = store.file(work: w)
+            let newer = #"{"version":2,"goal":"keep me","decisions":[],"done":[],"failed":[],"next":"","refs":[],"updatedAt":"2027-01-15T08:00:00Z"}"#
+            Handoff.write(newer, to: url)
+            #expect(store.update(work: w, now: t0) { $0.done.append("a") })
+            let bad = url.appendingPathExtension("bad")
+            let moved = try String(contentsOf: bad, encoding: .utf8), now = try #require(store.load(work: w))
+            #expect(moved == newer && now.done == ["a"])
+            let absent = UUID()                                                     // no file: no `.bad`
+            #expect(store.update(work: absent, now: t0) { $0.goal = "g" })
+            #expect(!FileManager.default.fileExists(atPath: store.file(work: absent).appendingPathExtension("bad").path))
+        }
+    }
+
     @Test func concurrentUpdatesKeepEveryField() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sst-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: dir) }

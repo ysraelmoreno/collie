@@ -108,6 +108,25 @@ private let ident: ContextBudget.Cleaner = { s, _ in s }
         #expect(AgentState.maxBytes == 4096)
         #expect(!c.goal.isEmpty)
     }
+    @Test func capDropsDoneThenDecisionsAndKeepsFailed() throws {
+        // review S2: `failed` (the "do not repeat" signal) goes last; `done` (rebuildable from the work) goes first
+        let s = AgentState(goal: "g", decisions: (1...8).map { "dec\($0)" + big(150) }, done: (1...12).map { "done\($0)" + big(110) },
+                           failed: (1...6).map { .init(what: "f\($0)" + big(110), why: big(200)) }, updatedAt: t0)
+        let c = s.clamped(clean: ident)
+        #expect(try AgentState.encoder.encode(c).count <= AgentState.maxBytes)
+        #expect(c.failed.count == 6)
+        #expect(c.done.isEmpty || c.decisions.count == 8)                 // decisions only go once done is empty
+        #expect(c.done.last.map { $0.hasPrefix("done12") } ?? true)       // the oldest done went first
+    }
+    @Test func capDropsTheOldestRef() {
+        // review S3: the newest ref (just added) stays
+        let refs: [AgentState.Ref] = (0..<10).map { .path("r\($0)/" + big(150)) }
+        let s = AgentState(goal: big(300), decisions: Array(repeating: big(160), count: 8), done: Array(repeating: big(120), count: 12),
+                           refs: refs, updatedAt: t0)
+        let c = s.clamped(clean: ident)
+        #expect(!c.refs.isEmpty && c.refs.count < 10)
+        #expect(c.refs.last == refs.last)
+    }
     @Test func smallStateUntouched() {
         let s = state()
         #expect(s.clamped(clean: ident) == s)
@@ -135,7 +154,8 @@ private let ident: ContextBudget.Cleaner = { s, _ in s }
     @Test func priorityAndManual() {
         let l = RotationLimits(contextTokens: 100, turns: 10, toolCalls: 20)
         #expect(RotationPolicy.decide(contextTokens: 500, turns: 500, toolCalls: 500, limits: l).reason == .contextSize)
-        #expect(RotationPolicy.decide(contextTokens: nil, turns: 500, toolCalls: 500, limits: l).reason == .turnCount)
+        // plan M2 task 1: context size > tool calls > turns
+        #expect(RotationPolicy.decide(contextTokens: nil, turns: 500, toolCalls: 500, limits: l).reason == .toolCallCount)
         let m = RotationPolicy.decide(contextTokens: 1, turns: 1, toolCalls: 1, limits: l, manual: true)
         #expect(m.rotate && m.reason == .manual)
     }

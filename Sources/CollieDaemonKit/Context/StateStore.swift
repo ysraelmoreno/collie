@@ -33,11 +33,22 @@ struct StateStore: Sendable {
         return Handoff.write(String(decoding: data, as: UTF8.self), to: file(work: work))
     }
 
-    /// Read, `mutate`, write, under the lock (two updates never lose each other's field). No file: starts from an empty state.
+    /// Read, `mutate`, write, under the lock (two updates never lose each other's field). No file: starts from an empty
+    /// state. A file that is there but does not load (another version, a hand edit, too big) is moved aside to
+    /// `<id>.json.bad` first, never overwritten; false if it cannot be moved.
     @discardableResult
     func update(work: UUID, now: Date = Date(), _ mutate: (inout AgentState) -> Void) -> Bool {
         Self.lock.withLock { _ in
-            var s = load(work: work) ?? AgentState(updatedAt: now)
+            let url = file(work: work)
+            var s: AgentState
+            if let loaded = load(work: work) { s = loaded }
+            else {
+                // ponytail: one `.bad` per work, a second unreadable file replaces the first
+                if FileManager.default.fileExists(atPath: url.path) {
+                    guard rename(url.path, url.appendingPathExtension("bad").path) == 0 else { return false }
+                }
+                s = AgentState(updatedAt: now)
+            }
             mutate(&s)
             s.updatedAt = now
             return save(s, work: work)

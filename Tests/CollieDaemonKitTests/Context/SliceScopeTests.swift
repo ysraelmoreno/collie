@@ -61,4 +61,35 @@ import CollieCore
         let out = try #require(SliceScope.render(SliceScope.slice(task: t, spec: nil), enabled: true))
         #expect(!out.contains("\u{1B}") && out.components(separatedBy: "\n- d").count - 1 == SliceScope.maxPaths)
     }
+
+    // review L4: plan ids `1`, `2`, `3` against headings that merely contain the digit
+    private let numbered = """
+    # Plano
+    ## Background (2026 rewrite)
+    contexto
+    ## Step 12
+    outra coisa
+    ## 1. Setup
+    faça o setup
+    ## Task 2: parser
+    faça o parser
+    ## Task 3
+    faça o render
+    """
+    private func numTask(_ id: String, _ title: String) -> WorkTask { WorkTask(id: id, title: title, check: nil) }
+
+    @Test func numericIdMatchesOnlyAsWholeToken() {
+        #expect(SliceScope.slice(task: numTask("2", "unrelated title"), spec: numbered).spec.hasPrefix("## Task 2: parser"))
+        #expect(SliceScope.slice(task: numTask("1", "unrelated title"), spec: numbered).spec.hasPrefix("## 1. Setup"))
+        #expect(SliceScope.slice(task: numTask("3", "unrelated title"), spec: numbered).spec.hasPrefix("## Task 3"))
+        // no heading names `6`: the whole spec, never "Background (2026 …)"
+        #expect(SliceScope.slice(task: numTask("6", "unrelated title"), spec: numbered).spec == numbered)
+    }
+    @Test func titleMatchWinsOverId() {
+        #expect(SliceScope.slice(task: numTask("1", "parser"), spec: numbered).spec.hasPrefix("## Task 2: parser"))
+    }
+    @Test func ambiguousMatchFallsBackToWholeSpec() {
+        let twice = numbered + "\n## Notes on task 2\nmore"
+        #expect(SliceScope.slice(task: numTask("2", "unrelated title"), spec: twice).spec == twice)
+    }
 }

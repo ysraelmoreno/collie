@@ -50,14 +50,27 @@ private func mem(_ i: Int, _ kind: MemoryKind = .pitfall, line: String? = nil) -
     }
 
     @Test func cutOrderDropsLowestPriorityFirst() {
-        // room for goal+check and little more: report and rules go before memories, prior and slice
+        // room for goal+check+rules and little more: the report goes before memories, prior and slice
         let rules = [String(repeating: "r", count: 600)]
         let c = compose(spec: nil, memories: [mem(1)], rules: rules, slice: "Edit only: X", p: .init(failure: "boom"), state: nil)
-        let fixed = compose(spec: nil, rules: [], slice: nil).text.utf8.count
-        let tight = compose(spec: nil, memories: [mem(1)], budget: (fixed + 400) / 4, rules: rules, slice: "Edit only: X", p: .init(failure: "boom"))
+        let fixed = compose(spec: nil, rules: rules, slice: nil).text.utf8.count
+        let tight = compose(spec: nil, memories: [mem(1)], budget: (fixed + 50) / 4, rules: rules, slice: "Edit only: X", p: .init(failure: "boom"))
         #expect(c.cut.isEmpty)
-        #expect(tight.cut.contains(.rules) && !tight.cut.contains(.slice) && !tight.cut.contains(.prior))
+        #expect(!tight.cut.isEmpty && tight.cut.allSatisfy { [.memories, .report, .spec].contains($0) })
         #expect(tight.text.contains("Edit only: X") && tight.text.contains("boom"))
+    }
+
+    @Test func rulesAreNeverCut() {
+        // review L3: the commit rule is fixed like goal and check, counted before every optional section
+        let rules = ["without a new commit the task does not count"]
+        let slice = String(repeating: "s", count: 3000), note = String(repeating: "n", count: 5000)
+        let fixed = compose(spec: nil, rules: rules, slice: nil).text.utf8.count
+        for budget in [(fixed + 8) / 4, (fixed + 400) / 4, 3000] {
+            let c = compose(spec: String(repeating: "x", count: 50_000), memories: (1...8).map { mem($0) }, budget: budget,
+                            rules: rules, slice: slice, p: .init(failure: "boom", note: note))
+            #expect(c.text.contains(rules[0]), "budget \(budget)")
+            #expect(!c.cut.contains(.rules))
+        }
     }
 
     @Test func memoriesOnlyIdTitleAndD1Line() {

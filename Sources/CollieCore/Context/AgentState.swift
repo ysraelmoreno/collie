@@ -64,8 +64,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     }
 
     /// Cleaned with `clean` (the caller passes `RerailText.clean`), every field cut to its cap (an overflowing list keeps
-    /// its newest items: the state accumulates by appending), then trimmed until it serializes in `maxBytes`: refs,
-    /// then the oldest failed, done and decisions go first, the goal and next are cut last. Never rejects.
+    /// its newest items: the state accumulates by appending), then trimmed until it serializes in `maxBytes`: the
+    /// oldest refs, then the oldest done (rebuildable from the work's tasks), decisions, and failed last (the "do not
+    /// repeat" signal); the goal and next are cut last. Never rejects.
     public func clamped(clean: @escaping ContextBudget.Cleaner, maxBytes: Int = AgentState.maxBytes) -> AgentState {
         func f(_ s: String, _ n: Int) -> String { ContextBudget.field(s, n, clean) }
         var s = self
@@ -76,10 +77,10 @@ public struct AgentState: Codable, Equatable, Sendable {
         s.refs = Array(refs.map { $0.clamped(clean) }.filter(\.isValid).suffix(Self.refsCount))   // task 2: a malformed ref is dropped
         func size() -> Int { (try? Self.encoder.encode(s).count) ?? Int.max }
         while size() > maxBytes {
-            if !s.refs.isEmpty { s.refs.removeLast() }
-            else if !s.failed.isEmpty { s.failed.removeFirst() }
+            if !s.refs.isEmpty { s.refs.removeFirst() }
             else if !s.done.isEmpty { s.done.removeFirst() }
             else if !s.decisions.isEmpty { s.decisions.removeFirst() }
+            else if !s.failed.isEmpty { s.failed.removeFirst() }
             else if !s.next.isEmpty { s.next = ContextBudget.cut(s.next, maxBytes: s.next.utf8.count / 2) }
             else if !s.goal.isEmpty { s.goal = ContextBudget.cut(s.goal, maxBytes: s.goal.utf8.count / 2) }
             else { break }

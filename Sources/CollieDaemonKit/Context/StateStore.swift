@@ -30,6 +30,7 @@ struct StateStore: Sendable {
     @discardableResult
     func save(_ s: AgentState, work: UUID) -> Bool {
         guard let data = try? AgentState.encoder.encode(s.clamped(clean: Self.clean)) else { return false }
+        let dbg = Debug.begin("ctx.state.write", ["work": work.uuidString, "bytes": String(data.count)]); defer { Debug.end(dbg) }   // #27
         return Handoff.write(String(decoding: data, as: UTF8.self), to: file(work: work))
     }
 

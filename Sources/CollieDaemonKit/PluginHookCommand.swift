@@ -41,6 +41,7 @@ extension CommandRouter {
         guard let me = ws.terminals.first(where: { $0.id == tid }) else { return }
         // S6: a Cursor turn has no `turn.completed`: this is its end for the counters and the count advice (advice only)
         counters.turnEnded(tid)
+        Debug.mark("session.turnEnd", ["terminal": tid.uuidString, "agent": "cursor"])   // #27
         if run == nil { Task { await rotationAdvice(tid) } }
         // h6: the harness's turnEnd first (it reads the turn's files before they are taken); a failure is a follow-up, never a block
         if run == nil, let followUp = await harnessCursorTurnEnd(me, files: pluginTurn.peek(tid)) {

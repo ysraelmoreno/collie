@@ -142,6 +142,7 @@ extension CommandRouter {
             return await self.relaunchFresh(me, packet: packet)
         })
         if case .rotated = o { counters.rotated(key) }
+        Debug.mark("ctx.rotation", ["outcome": Debug.caseName(o), "session": "summon", "terminal": tid.uuidString])   // #27
         return record(o, me, s, session: .summon, work: work)
     }
 
@@ -168,6 +169,7 @@ extension CommandRouter {
         let o = await RotationDriver.execute(s.decision, session: session, turnsSinceStart: s.turns, rotations: counters.rotations(key), engineOn: config.contextEngine,
                                              saveState: { store.update(work: work, now: now) { _ in } }, restart: { true })
         if case .rotated = o { counters.rotated(key) }
+        Debug.mark("ctx.rotation", ["outcome": Debug.caseName(o), "session": Debug.caseName(session), "terminal": agent.uuidString])   // #27
         return record(o, me, s, session: session, work: work)
     }
 }

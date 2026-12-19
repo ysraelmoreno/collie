@@ -499,6 +499,7 @@ actor WorkLoop {
                                                         reviewRejectsInRow: task.reviewRejects ?? 0, promptRetries: task.promptRetries ?? 0,
                                                         accept: task.accept != nil),
                                                  adopt ? .adopted : .started)
+        let attemptSpan = Debug.begin("loop.attempt", ["work": w.id.uuidString, "task": task.id, "attempt": String(n)]); defer { Debug.end(attemptSpan) }   // #27
         while !todo.isEmpty {
             let effect = todo.removeFirst()
             // the journal and the phase wait for the attempt's next write, but never through a long wait: `work status`
@@ -506,7 +507,7 @@ actor WorkLoop {
             if Self.waits(effect), run.unwritten { await record(w.id, &run) }
             var happened = events?(effect)
             if happened == nil {
-                happened = await perform(effect, state, &run)
+                happened = await Debug.span("loop.effect", parent: attemptSpan?.id, ["effect": Debug.caseName(effect), "phase": "\(state.phase)"]) { await perform(effect, state, &run) }
                 // M2.2b: the daemon stopped while the check, the gate or the wait for another terminal ran: what they
                 // answered (often the error of a killed check) is no verdict. The machine leaves with `cancelled`
                 if Task.isCancelled, let h = happened, Self.judges(h) { happened = .cancelled }
@@ -518,6 +519,7 @@ actor WorkLoop {
             }
             guard let happened else { continue }
             let (next, more) = AttemptMachine.reduce(state, happened)
+            Debug.mark("loop.event", parent: attemptSpan?.id, ["event": Debug.caseName(happened), "from": "\(state.phase)", "to": "\(next.phase)"])   // #27
             state = next; todo += more
         }
         guard state.phase != .finished else {

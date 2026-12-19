@@ -23,10 +23,10 @@ enum PacketBuilder {
                       state: AgentState? = nil, memories: [MemoryRef] = [], prior: AttemptRecord? = nil, report: WorkerReport? = nil,
                       budget: Int = ContextBudget.limit(.packet)) -> TaskPacket.Composed {
         let slice = SliceScope.slice(task: task, spec: spec, gate: gate)
-        return TaskPacket.build(task: task, spec: slice.spec.isEmpty ? spec : slice.spec, attempt: attempt, tries: tries, state: state,
+        return Debug.measure("ctx.packet", ["task": task.id, "attempt": String(attempt)]) { TaskPacket.build(task: task, spec: slice.spec.isEmpty ? spec : slice.spec, attempt: attempt, tries: tries, state: state,
                                 memories: memories, priorAttempt: prior, budget: budget, dir: dir.path, gate: gate,
                                 rules: rules(task: task, spec: spec, map: map), slice: SliceScope.render(slice, enabled: true),
-                                prior: .init(report: report, note: notes.last.map { note(WorkLoop.promptNotes([$0]).joined()) }), clean: StateStore.clean)
+                                prior: .init(report: report, note: notes.last.map { note(WorkLoop.promptNotes([$0]).joined()) }), clean: StateStore.clean) }
     }
 
     /// What the packet keeps of a note: its tail of `TaskPacket`'s 1200 B (ponytail: that value; it is internal to CollieCore).

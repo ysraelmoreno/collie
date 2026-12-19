@@ -44,6 +44,7 @@ extension CommandRouter {
     func wrapOutput(_ req: Request, _ resp: Response, caller: TerminalRecord?) -> Response {
         guard resp.ok, OutputLayers.wrappableCommands.contains(req.command), !flag(req, "json"), let me = caller, let paddock = me.paddockId,
               let result = resp.result, !isAdminToken(req.token) else { return resp }
+        let dbg = Debug.begin("ctx.wrap", ["source": req.command]); defer { Debug.end(dbg) }   // #27
         let on = config.contextEngine
         let text = Self.clientText(result, pretty: on)   // brake on: measured as before the engine
         var hit: (text: String, ref: ResultRef)?

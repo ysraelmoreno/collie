@@ -17,10 +17,9 @@ private func call(_ d: Daemon, _ p: Paths, _ t: Term?, _ cmd: String, _ args: [S
     try await send(p, Request(id: "c", terminalId: t?.id, token: t?.token ?? d.adminToken, command: cmd, args: args), timeoutSeconds: 60)
 }
 private func output(_ r: Response) -> String { if case .object(let o)? = r.result, case .string(let s)? = o["output"] { s } else { "<\(r)>" } }
-/// `state` nil: no `context` key (on since #26); false: the explicit off.
+/// D9: no per-project key; `state` is kept for the call sites and ignored (always on).
 private func config(_ dir: URL, state: Bool?) throws {
-    try Data((state.map { #"{"version":1,"context":{"state":\#($0)}}"# } ?? #"{"version":1}"#).utf8)
-        .write(to: dir.appendingPathComponent(ProjectWorkConfig.fileName))
+    try Data(#"{"version":1}"#.utf8).write(to: dir.appendingPathComponent(ProjectWorkConfig.fileName))
 }
 private func started(_ d: Daemon, _ p: Paths, state: Bool?, name: String = "S") async throws -> (Term, URL, UUID) {
     let repo = try await makeRepo()
@@ -62,15 +61,13 @@ private func started(_ d: Daemon, _ p: Paths, state: Bool?, name: String = "S") 
         }
     }
 
-    @Test func offAnswersDisabledAndWritesNothing() async throws {
+    /// D9: only the engine's brake turns it off, never the project.
+    @Test func onlyTheEngineTurnsItOff() async throws {
         try await withDaemon { d, p in
-            let (t, _, wid) = try await started(d, p, state: false)
-            let r = try await call(d, p, t, "state.set", ["goal": .string("x")])
-            #expect(r.ok && (output(r).contains("desligado") || output(r).contains("off")))
-            let shown = output(try await call(d, p, t, "state.show"))
-            #expect(shown.contains("off") || shown.contains("desligado"))
-            #expect(!FileManager.default.fileExists(atPath: StateStore(root: p.root).file(work: wid).path))
-            #expect(!FileManager.default.fileExists(atPath: p.root.appendingPathComponent("state").path))
+            let (t, _, _) = try await started(d, p, state: nil)
+            let me = try #require(await d.router.ws.terminals.first { $0.id == t.uuid })
+            #expect(await d.router.contextStateOn(me))
+            #expect(await d.router.contextStateOn(me, engineOn: false) == false)
         }
     }
 

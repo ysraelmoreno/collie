@@ -152,15 +152,15 @@ extension CommandRouter {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// With `dream` on (per user, on by default), a repo with ≥ `minNewAttempts` new attempts since its last pass, once a day,
+    /// A phase of the consolidation tick (D7, D9: no switch; `engineOn` is `ContextEngine`, the emergency brake): a repo with ≥ `minNewAttempts` new attempts since its last pass, once a day,
     /// whose data passes the readiness gate (`DreamReadiness`, through the same `dreamGather` as `--dry-run`), queues up to
     /// `jobsPerRun` `dream` jobs (and `jobsPerDay` a day, every repo together). Off, the curator busy or the data not ready:
     /// it queues nothing (not ready leaves the marks alone: the next tick looks again). `ignoreNewAttempts` (`collie memory
-    /// dream --now`) skips only the "≥ 10 new attempts" door: never the switch, the gate, the day or the caps. Returns the jobs
+    /// dream --now`) skips only the "≥ 10 new attempts" door: never the engine, the gate, the day or the caps. Returns the jobs
     /// queued. The curator's own cap and priority still apply.
     @discardableResult
-    func dreamIfDue(_ store: RepoMemory, now: Date = Date(), ignoreNewAttempts: Bool = false) async -> Int {
-        guard store.root != nil, await curator.dreamEnabled, await curator.queuedCount < Curator.queueMax / 4 else { return 0 }
+    func dreamIfDue(_ store: RepoMemory, now: Date = Date(), ignoreNewAttempts: Bool = false, engineOn: Bool = ContextEngine.enabled) async -> Int {
+        guard store.root != nil, engineOn, await curator.queuedCount < Curator.queueMax / 4 else { return 0 }
         let day = Self.dreamDay(now), start = dreamMarks()
         let room = start.day == day ? DreamLimits.jobsPerDay - start.today : DreamLimits.jobsPerDay
         let last = start.last[store.key]

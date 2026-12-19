@@ -1,7 +1,7 @@
 import Foundation
 
 /// Module 4 (dreaming), task 1: the limits and the pure types between phase 1 (gather, no model) and phase 2 (the curator's
-/// `dream` job). The per-user switch is `Curator.Config.dream` (revision 1, item 7), not `ContextSwitches`.
+/// `dream` job). No switch (D9): a phase of consolidation, guarded by the readiness gate and `ContextEngine` only.
 public enum DreamLimits {
     public static let minFailureWorks = 2, minFailureAttempts = 3, minSuccessWorks = 3
     public static let jobsPerRun = 3, jobsPerDay = 3, attemptsWindowDays = 30, minNewAttempts = 10

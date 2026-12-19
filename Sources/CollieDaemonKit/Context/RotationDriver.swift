@@ -1,9 +1,13 @@
 import Foundation
 import CollieCore
 
-/// M2 task 8: the counters plus the last context size feed the pure `RotationPolicy`; `execute` runs a rotation safely.
+/// C5 + D8: the counters plus the last context size feed the pure `RotationPolicy`; `execute` runs a rotation safely.
+/// Rotation acts on agent-driven sessions only (a loop's attempt agent, a non-Shepherd `summon`); an interactive session
+/// (a Shepherd, a terminal the owner made) gets the advice (`ContextAdvice`), never a restart.
 enum RotationDriver {
-    static let maxPerAttempt = 1, maxPerTask = 2
+    /// The loop guard: at most this many rotations per task (a loop's task, a summon's terminal), and a fresh session works
+    /// `minTurnsBetween` turns before it may rotate again, so a wrong count can never rotate without end.
+    static let maxPerTask = 2, minTurnsBetween = 2
     /// Codex has no tool hook or transcript: PTY output bytes since spawn stand in for context size.
     /// ponytail: coarse (build output fills the scrollback without filling the context); calibrate at the baseline (W0.1).
     static let codexPTYBytes = 4 << 20
@@ -25,12 +29,145 @@ enum RotationDriver {
         return RotationPolicy.decide(contextTokens: size, turns: turns, toolCalls: toolCalls, limits: l)
     }
 
-    /// Writes the state first; a failed write cancels the rotation (no work is dropped). At most 1 per attempt, 2 per task,
-    /// so a wrong count can never rotate without end. Returns whether it rotated.
-    static func execute(_ d: RotationDecision, attemptRotations: Int, taskRotations: Int,
-                        saveState: () -> Bool, rotate: () async -> Void) async -> Bool {
-        guard d.rotate, attemptRotations < maxPerAttempt, taskRotations < maxPerTask, saveState() else { return false }
-        await rotate()
+    /// Who drives the session. A sub-Shepherd counts as interactive: the owner may be typing there.
+    enum Session: String, Sendable { case loop, summon, interactive }
+
+    static func session(isShepherd: Bool, summonedBy: UUID?, loop: Bool) -> Session {
+        if loop { return .loop }
+        return !isShepherd && summonedBy != nil ? .summon : .interactive
+    }
+
+    /// Why a due rotation did not run: the `contextRotation` metric's `mode`.
+    enum Skip: String, Sendable { case interactive, engineOff, maxPerTask, tooSoon, askPending, stateNotWritten, restartFailed }
+
+    enum Outcome: Equatable, Sendable {
+        case none
+        case rotated(RotationReason)
+        case skipped(RotationReason, Skip)
+    }
+
+    /// The order is the contract: the guard, then the state, then the restart. A state that is not written never restarts
+    /// (nothing is lost); an interactive session or the engine off never even writes. `rotations`: this task's so far;
+    /// `turnsSinceStart`: the current session's (its counters restart with each fresh session).
+    static func execute(_ d: RotationDecision, session: Session, turnsSinceStart: Int, rotations: Int,
+                        engineOn: Bool = ContextEngine.enabled, isolation: isolated (any Actor)? = #isolation,
+                        saveState: () async -> Bool, restart: () async -> Bool) async -> Outcome {
+        guard d.rotate else { return .none }
+        let reason = d.reason ?? .manual
+        if !engineOn { return .skipped(reason, .engineOff) }
+        if session == .interactive { return .skipped(reason, .interactive) }
+        if rotations >= maxPerTask { return .skipped(reason, .maxPerTask) }
+        if rotations > 0, turnsSinceStart < minTurnsBetween { return .skipped(reason, .tooSoon) }
+        guard await saveState() else { return .skipped(reason, .stateNotWritten) }
+        return await restart() ? .rotated(reason) : .skipped(reason, .restartFailed)
+    }
+
+    /// C5 before module 3 covers a summon: the first prompt of the fresh session is the rendered state plus a fixed line.
+    /// The summoner's next message carries the work on.
+    static func summonPacket(reason: RotationReason, state: String?) -> String {
+        let why: String = switch reason {
+        case .contextSize: tr("contexto grande", "large context")
+        case .toolCallCount: tr("muitas chamadas de ferramenta", "many tool calls")
+        case .turnCount: tr("muitos turnos", "many turns")
+        case .manual: tr("pedido", "requested")
+        }
+        let base = tr("[collie] Sessão nova (rotação: \(why)). O estado da sessão anterior está abaixo; a passagem de turno completa: collie work handoff. Responda só \"ok\" e espere a próxima mensagem.",
+                      "[collie] New session (rotation: \(why)). The previous session's state is below; the full handoff: collie work handoff. Reply only \"ok\" and wait for the next message.")
+        guard let state, !state.isEmpty else { return base }
+        return base + "\n\n" + state
+    }
+}
+
+extension CommandRouter {
+    /// The signals of `me`'s session now: turns and tool calls (`counters`), the last call's context (Claude, from the
+    /// transcript of its last Stop) and the PTY bytes (Codex).
+    func rotationSignals(_ me: TerminalRecord) async -> (agent: String, decision: RotationDecision, turns: Int, tools: Int, pty: Int?) {
+        let agent = Self.agentName(me), turns = counters.turns(me.id), tools = counters.tools(me.id)
+        let pty = agent == "codex" ? await registry.process(me.id)?.outputBytes : nil
+        var tokens: Int?
+        if agent == "claude", let transcript = conversations.transcripts[me.id] {
+            let dir = await projectsDir(me)
+            tokens = try? await UnixSocketClient.offPool({ ContextAdvice.lastContext(transcript, projectsDir: dir) })
+        }
+        return (agent, RotationDriver.evaluate(agent: agent, contextTokens: tokens, turns: turns, toolCalls: tools, ptyBytes: pty), turns, tools, pty)
+    }
+
+    /// The `contextRotation` metric, one line per rotation and per skipped one (numbers only): `reason` the signal,
+    /// `mode` rotated|advice|a `Skip`, `where` the session kind, `ok` it rotated; `messages` turns, `hits` tool calls,
+    /// `bytes` PTY output (Codex).
+    func emitRotation(_ tid: UUID, agent: String, session: RotationDriver.Session, reason: RotationReason, mode: String,
+                      turns: Int, tools: Int, pty: Int?, work: UUID? = nil) {
+        memory.events.emit(MemoryEvent(type: .contextRotation, terminal: tid, work: work, agent: agent, bytes: pty, where: session.rawValue,
+                                       hits: tools, ok: mode == "rotated", reason: reason.rawValue, messages: turns, mode: mode))
+    }
+
+    @discardableResult
+    private func record(_ o: RotationDriver.Outcome, _ me: TerminalRecord, _ s: (agent: String, decision: RotationDecision, turns: Int, tools: Int, pty: Int?),
+                        session: RotationDriver.Session, work: UUID?) -> RotationDriver.Outcome {
+        switch o {
+        case .none: break
+        case .rotated(let r): emitRotation(me.id, agent: s.agent, session: session, reason: r, mode: "rotated", turns: s.turns, tools: s.tools, pty: s.pty, work: work)
+        case .skipped(let r, let why): emitRotation(me.id, agent: s.agent, session: session, reason: r, mode: why.rawValue, turns: s.turns, tools: s.tools, pty: s.pty, work: work)
+        }
+        return o
+    }
+
+    /// D8, a summon: at the end of its turn, past a limit, the state is written (its active work's, else one keyed by the
+    /// terminal), then the terminal is relaunched in place (same id and name, so leashes and the summoner's `ask` keep
+    /// pointing at it) with a fresh session, whose first prompt is the packet. Never while an ask is queued for it.
+    /// `decide`/`restart`: tests.
+    @discardableResult
+    func summonRotation(_ tid: UUID, now: Date = Date(), decide: RotationDecision? = nil,
+                        restart: ((TerminalRecord, String) async -> Bool)? = nil) async -> RotationDriver.Outcome {
+        guard let me = ws.terminals.first(where: { $0.id == tid }),
+              RotationDriver.session(isShepherd: me.isShepherd, summonedBy: me.summonedBy, loop: loopTerminalIds.contains(tid)) == .summon else { return .none }
+        var s = await rotationSignals(me)
+        if let decide { s.decision = decide }
+        guard s.decision.rotate else { return .none }
+        let queued = await asks.queued(tid), busy = await asks.isBusy(tid)
+        if queued > 0 || busy {
+            return record(.skipped(s.decision.reason ?? .manual, .askPending), me, s, session: .summon, work: nil)
+        }
+        let key = tid.uuidString, work = (try? await work.active(terminal: tid))?.id
+        let store = StateStore(root: config.paths.root), stateKey = work ?? tid
+        let last = lastTurn[tid]
+        let o = await RotationDriver.execute(s.decision, session: .summon, turnsSinceStart: s.turns, rotations: counters.rotations(key),
+                                             saveState: {
+            store.update(work: stateKey, now: now) { st in
+                if st.next.isEmpty, let last, !last.isEmpty { st.next = tr("continuar de: ", "continue from: ") + String(last.suffix(160)) }
+            }
+        }, restart: {
+            let packet = RotationDriver.summonPacket(reason: s.decision.reason ?? .manual, state: store.load(work: stateKey)?.render(lang: L10n.current))
+            if let restart { return await restart(me, packet) }
+            return await self.relaunchFresh(me, packet: packet)
+        })
+        if case .rotated = o { counters.rotated(key) }
+        return record(o, me, s, session: .summon, work: work)
+    }
+
+    /// Relaunched in place with no resume (a fresh conversation), then the packet typed once it is quiet.
+    private func relaunchFresh(_ t: TerminalRecord, packet: String) async -> Bool {
+        do { try reserve(t.name) } catch { return false }
+        defer { launching.remove(t.name.lowercased()) }
+        do { _ = try await relaunch(t, resume: false) } catch { return false }
+        try? await asks.inject(to: t.id, prompt: packet, afterQuiet: true)
         return true
+    }
+
+    /// D8, the loop's side (NATIVE-1 wires it into the attempt machine): at the attempt's turn boundary (the turn ended with
+    /// no commit, where the nudge would go), past a limit, the work's state is written. `.rotated`: the state is on disk and
+    /// the attempt goes on with a fresh agent (dismiss, summon, ask the new task packet), the attempt not counted; anything
+    /// else: carry on as before (the nudge). The restart itself is the attempt machine's, so it is never done here.
+    /// `agent` must be a loop terminal (`noteLoopTerminal`); any other is interactive and never rotates. `decide`: tests.
+    func loopRotation(agent: UUID, work: UUID, task: String, now: Date = Date(), decide: RotationDecision? = nil) async -> RotationDriver.Outcome {
+        guard let me = ws.terminals.first(where: { $0.id == agent }) else { return .none }
+        var s = await rotationSignals(me)
+        if let decide { s.decision = decide }
+        let session: RotationDriver.Session = loopTerminalIds.contains(agent) ? .loop : .interactive
+        let key = "\(work.uuidString)|\(task)", store = StateStore(root: config.paths.root)
+        let o = await RotationDriver.execute(s.decision, session: session, turnsSinceStart: s.turns, rotations: counters.rotations(key),
+                                             saveState: { store.update(work: work, now: now) { _ in } }, restart: { true })
+        if case .rotated = o { counters.rotated(key) }
+        return record(o, me, s, session: session, work: work)
     }
 }

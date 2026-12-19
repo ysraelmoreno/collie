@@ -218,20 +218,10 @@ private func state(_ done: [String]) -> AgentState {
 
     // MARK: the per-user switch (task 1, step 3)
 
-    /// #26: on by default; missing or of a wrong type is nil (on) and is not written back; only an explicit false is off.
-    @Test func dreamSwitchIsOnByDefaultAndOnlyExplicitFalseIsOff() throws {
-        #expect(Curator.Config().dream == nil)
-        let old = try JSONDecoder().decode(Curator.Config.self, from: Data(#"{"cap":5,"model":"haiku"}"#.utf8))
-        #expect(old.dream == nil && old.cap == 5)
+    /// D9: no `dream` key in curator/config.json; one left by an older daemon is ignored and dropped at the next write.
+    @Test func aDreamKeyIsIgnoredAndDropped() throws {
+        let old = try JSONDecoder().decode(Curator.Config.self, from: Data(#"{"cap":5,"dream":false,"model":"haiku"}"#.utf8))
+        #expect(old.cap == 5)
         #expect(!String(decoding: try JSONEncoder().encode(old), as: UTF8.self).contains("dream"))
-        let wrong = try JSONDecoder().decode(Curator.Config.self, from: Data(#"{"dream":"yes"}"#.utf8))
-        #expect(wrong.dream == nil)
-        let off = try JSONDecoder().decode(Curator.Config.self, from: Data(#"{"dream":false}"#.utf8))
-        #expect(off.dream == false)
-        #expect(try JSONDecoder().decode(Curator.Config.self, from: JSONEncoder().encode(off)).dream == false)
-        let on = try JSONDecoder().decode(Curator.Config.self, from: Data(#"{"dream":true}"#.utf8))
-        #expect(on.dream == true)
-        let round = try JSONDecoder().decode(Curator.Config.self, from: JSONEncoder().encode(on))
-        #expect(round.dream == true)
     }
 }

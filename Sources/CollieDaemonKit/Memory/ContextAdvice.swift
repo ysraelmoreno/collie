@@ -65,15 +65,15 @@ enum ContextAdvice {
 extension ContextAdvice {
     /// Cursor and Codex have no readable transcript, so their Shepherd's end of turn decides through `RotationDriver.evaluate`
     /// (turns, tool calls, Codex's PTY bytes as size). Nil: not a Cursor/Codex Shepherd, under every limit, advised less than
-    /// `every` ago, or `stateOn` false (read last: under the limits the config is never read). Advice only: nothing in the
-    /// daemon kills, restarts or rotates an interactive session on it.
+    /// `every` ago, or the engine off (`ContextEngine`). Advice only: an interactive session is never killed, restarted or
+    /// rotated (D8).
     static func rotation(agent: String, isShepherd: Bool, turns: Int, toolCalls: Int, ptyBytes: Int?, last: Advised?, now: Date,
-                         stateOn: () -> Bool) -> RotationDecision? {
-        guard isShepherd, agent == "cursor" || agent == "codex" else { return nil }
+                         engineOn: Bool = ContextEngine.enabled) -> RotationDecision? {
+        guard engineOn, isShepherd, agent == "cursor" || agent == "codex" else { return nil }
         let d = RotationDriver.evaluate(agent: agent, contextTokens: nil, turns: turns, toolCalls: toolCalls, ptyBytes: ptyBytes)
         guard d.rotate else { return nil }
         if let last, now.timeIntervalSince(last.at) < every { return nil }
-        return stateOn() ? d : nil
+        return d
     }
 
     /// The count advice: fixed text, only the count varies; the rendered state after it, as `line`.
@@ -91,21 +91,26 @@ extension ContextAdvice {
 }
 
 extension CommandRouter {
-    /// S6: the count advice at the end of a Cursor/Codex Shepherd's turn. It has no `systemMessage`, so the line is typed to
-    /// it once it is quiet (as the turn notices); the clock is the token advice's (`contextAdvisedAt`: these agents never get
-    /// that one). Each advice logs `contextRotation` (numbers only: `messages` turns, `hits` tool calls, `bytes` PTY output,
-    /// `ok` executed, always false). `deliver` false: the tests read the line. Never fails.
+    /// The end of any terminal's turn (D8). A summon rotates (`summonRotation`); a loop's agent waits for its attempt to ask
+    /// (`loopRotation`); an interactive Cursor/Codex Shepherd gets the S6 count advice: it has no `systemMessage`, so the
+    /// line is typed to it once it is quiet (as the turn notices); the clock is the token advice's (`contextAdvisedAt`:
+    /// these agents never get that one). Each advice logs `contextRotation` (`mode` advice, `ok` false). `deliver` false:
+    /// the tests read the line. Never fails.
     @discardableResult
     func rotationAdvice(_ tid: UUID, now: Date = Date(), deliver: Bool = true) async -> String? {
         guard let me = ws.terminals.first(where: { $0.id == tid }) else { return nil }
+        switch RotationDriver.session(isShepherd: me.isShepherd, summonedBy: me.summonedBy, loop: loopTerminalIds.contains(tid)) {
+        case .loop: return nil
+        case .summon: await summonRotation(tid, now: now); return nil
+        case .interactive: break
+        }
         let agent = Self.agentName(me), turns = counters.turns(tid), tools = counters.tools(tid)
         let pty = agent == "codex" ? await registry.process(tid)?.outputBytes : nil
         guard let d = ContextAdvice.rotation(agent: agent, isShepherd: me.isShepherd, turns: turns, toolCalls: tools, ptyBytes: pty,
-                                             last: contextAdvisedAt[tid], now: now, stateOn: { contextStateOn(me) }),
+                                             last: contextAdvisedAt[tid], now: now),
               let reason = d.reason else { return nil }
         contextAdvisedAt[tid] = ContextAdvice.Advised(at: now, level: 1)
-        memory.events.emit(MemoryEvent(type: .contextRotation, terminal: tid, agent: agent, bytes: pty, hits: tools, ok: false,
-                                       reason: reason.rawValue, messages: turns))
+        emitRotation(tid, agent: agent, session: .interactive, reason: reason, mode: "advice", turns: turns, tools: tools, pty: pty)
         let line = ContextAdvice.rotationLine(reason, turns: turns, toolCalls: tools, state: await adviceState(me))
         if deliver { try? await asks.inject(to: tid, prompt: line, afterQuiet: true) }
         return line
@@ -129,8 +134,8 @@ extension CommandRouter {
 }
 
 extension CommandRouter {
-    /// M2: the rendered `AgentState` of the terminal's active work, only while the project's `context.state` is on; else nil
-    /// (the advice stays byte for byte what it was).
+    /// M2: the rendered `AgentState` of the terminal's active work (`contextStateOn`: the engine on, no folder paddock);
+    /// else nil (the advice stays byte for byte what it was).
     func adviceState(_ me: TerminalRecord) async -> String? {
         guard contextStateOn(me), let w = try? await work.active(terminal: me.id),
               let s = StateStore(root: config.paths.root).load(work: w.id) else { return nil }

@@ -4,7 +4,7 @@ import CollieProtocol
 
 /// `collie memory dream` (module 4, task 8). `--dry-run` is the data-readiness gate: it reads the attempt log of one repo and
 /// says plainly whether dreaming has anything to work with; it queues nothing and calls no model. Without it (admin) it runs a
-/// pass now through `dreamIfDue`, which still needs the per-user switch.
+/// pass now through `dreamIfDue`. No switch (D9): the readiness gate and the engine (`ContextEngine`) are its only guards.
 extension CommandRouter {
     struct DreamReport: Codable, Sendable {
         var dryRun: Bool
@@ -41,22 +41,22 @@ extension CommandRouter {
                     "Data: \(r.days) day(s) of attempts, \(r.attempts) in the \(DreamLimits.attemptsWindowDays)-day window, \(r.works) work(s), \(r.failed) failure(s), \(r.agents) agent(s)."))
         l.append(tr("Padrões: \(r.signatures) assinatura(s) de falha repetida, \(r.sequences) sequência(s) de passos; \(r.proposals) proposta(s) novas, \(r.covered) já coberta(s) pela memória.",
                     "Patterns: \(r.signatures) repeated failure signature(s), \(r.sequences) step sequence(s); \(r.proposals) new proposal(s), \(r.covered) already covered by memory."))
-        l.append(enabled ? tr("Chave do sonho: ligada.", "Dream switch: on.") : tr("Chave do sonho: desligada (ligue com `collie memory curator --dream on`).", "Dream switch: off (turn on with `collie memory curator --dream on`)."))
+        l.append(enabled ? tr("Sonho: fase da consolidação, ligado.", "Dreaming: a phase of consolidation, on.")
+                         : tr("Sonho: desligado (o daemon roda com COLLIE_CONTEXT=off).", "Dreaming: off (the daemon runs with COLLIE_CONTEXT=off)."))
         if dryRun { l.append(tr("Dry-run: nada foi enfileirado nem enviado ao curador.", "Dry run: nothing was queued or sent to the curator.")) }
         if let queued { l.append(tr("Enfileirados: \(queued) job(s).", "Queued: \(queued) job(s).")) }
         for p in proposals {
             l.append("- \(p.kind.rawValue): \(RerailText.clean(p.signature, max: DreamLimits.signatureMax)) (\(p.attempts)/\(p.works))")
         }
-        l.append(tr("A linha de base W0.1 também precisa existir antes de ligar (conferência manual).", "The W0.1 baseline must also exist before turning it on (a manual check)."))
         return l.joined(separator: "\n")
     }
 
     func dreamCommand(_ r: Request, repo: RepoMemory, now: Date) async throws -> JSONValue {
-        let dry = flag(r, "dryRun"), enabled = await curator.dreamEnabled
+        let dry = flag(r, "dryRun"), enabled = ContextEngine.enabled
         let g = await dreamGather(repo, now: now)
         var queued: Int?
         if !dry {
-            // the switch, the day and the caps are dreamIfDue's; `--now` only skips the "10 new attempts" door
+            // the engine, the gate, the day and the caps are dreamIfDue's; `--now` only skips the "10 new attempts" door
             queued = await dreamIfDue(repo, now: now, ignoreNewAttempts: flag(r, "now"))
         }
         let rep = DreamReport(dryRun: dry, enabled: enabled, ready: g.readiness.ready, readiness: g.readiness, reasons: g.readiness.reasons,

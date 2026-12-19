@@ -4,7 +4,8 @@ import CollieProtocol
 
 /// `state.set` / `state.show` (module 2, task 9). The state is the caller's active work's `AgentState`; the work always
 /// comes from the calling terminal, never from an argument, so a terminal cannot read or write another work's state.
-/// Behind the project's `context.state` (on by default; an explicit `false` turns it off): off, both answer "desligado" and no file is created.
+/// Always on (D9): only the daemon's emergency brake (`ContextEngine`) or a folder paddock turns it off; then both answer
+/// "desligado" and no file is created.
 /// Text is cut and cleaned by `StateStore` (`clamped`), never refused for being long.
 extension CommandRouter {
     func stateCommand(_ r: Request, peer: pid_t, now: Date = Date()) async throws -> JSONValue {
@@ -12,7 +13,7 @@ extension CommandRouter {
             throw ProtocolError(code: .notFound, message: tr("state: só um terminal com trabalho ativo", "state: only a terminal with an active work"))
         }
         guard contextStateOn(me) else {
-            return .object(["output": .string(tr("desligado (context.state)", "off (context.state)")), "enabled": .bool(false)])
+            return .object(["output": .string(tr("desligado", "off")), "enabled": .bool(false)])
         }
         guard let w = try await work.active(terminal: me.id) else {
             throw ProtocolError(code: .notFound, message: tr("sem trabalho ativo neste terminal", "no active work in this terminal"))
@@ -47,15 +48,10 @@ extension CommandRouter {
         }
     }
 
-    /// S8: the one reader of `context.state` for `state set/show`, the Stop advice and the rotation advice (the handoff
-    /// applies the same rule): the working tree of the terminal's paddock repo, off for a folder paddock; a pasture terminal
-    /// reads its project folder. The loop reads the switch once at `work run`, from the commit (an uncommitted edit reaches
-    /// these first).
-    func contextStateOn(_ me: TerminalRecord) -> Bool {
-        let paddock = ws.paddocks.first { $0.id == me.paddockId }
-        if paddock?.isFolder == true { return false }
-        let root = paddock?.repoRoot ?? me.projectRoot ?? me.cwd
-        return ContextSwitches.state(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: root)).get())
+    /// S8, D9: the one rule for `state set/show` and the Stop advice (the handoff applies the same): on, unless the engine
+    /// is off (`ContextEngine`) or the terminal is in a folder paddock (no repo). No per-project key.
+    func contextStateOn(_ me: TerminalRecord, engineOn: Bool = ContextEngine.enabled) -> Bool {
+        engineOn && ws.paddocks.first { $0.id == me.paddockId }?.isFolder != true
     }
 
     /// `r-xxxxxxxx` is a result, 8 hex a memory, anything else a path; a malformed one is dropped by `clamped`.

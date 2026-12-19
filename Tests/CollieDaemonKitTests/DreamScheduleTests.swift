@@ -42,31 +42,33 @@ func writeDreamReadyBase(_ root: URL, store: String, now: Date, ended: Date) {
 private func ready(_ p: Paths, _ store: RepoMemory) { writeDreamReadyBase(p.root, store: store.key, now: t0, ended: ended) }
 
 @Suite(.serialized, .memoryPT) struct DreamScheduleTests {
-    private func run(_ fake: FakeCurator = FakeCurator(), on: Bool = true, _ body: (Daemon, Paths, RepoMemory, FakeCurator) async throws -> Void) async throws {
+    private func run(_ fake: FakeCurator = FakeCurator(), _ body: (Daemon, Paths, RepoMemory, FakeCurator) async throws -> Void) async throws {
         let repo = try await makeRepo()
         try await withDaemon(configure: { $0.curatorRunner = fake }) { d, p in
-            await d.router.curator.setDream(on)
             try await body(d, p, await d.router.memory.repo(for: repo.path), fake)
             fake.open()
         }
     }
     private let marksFile = "learning/dreams.json"
 
-    /// #26: on for every user unless set off; the readiness gate (`dreamIfDue`) still holds the schedule below it.
-    @Test func onByDefault() async throws {
-        try await withDaemon(configure: { $0.curatorRunner = FakeCurator() }) { d, p in
-            #expect(await d.router.curator.dreamEnabled)
+    /// D9: no switch; the readiness gate alone holds the schedule (the `dream` key's decoding: `DreamGatherTests`).
+    @Test func onWithNoSwitch() async throws {
+        try await run { d, p, store, _ in
+            await d.router.curator.setDream(false)   // the leftover CLI flag changes nothing
+            ready(p, store)
+            writeFailures(p, store: store, sigs: Array(words.prefix(3)))
+            #expect(await d.router.dreamIfDue(store, now: t0) == 3)
             let file = p.root.appendingPathComponent("curator/config.json")
-            #expect(!((try? String(contentsOf: file, encoding: .utf8)) ?? "").contains("dream"))   // nil is never written
+            #expect(!((try? String(contentsOf: file, encoding: .utf8)) ?? "").contains("dream"))
         }
     }
 
-    @Test func offWhenSetFalse() async throws {
-        try await run(on: false) { d, p, store, fake in
-            #expect(await d.router.curator.dreamEnabled == false)
-            writeFailures(p, store: store, sigs: Array(words.prefix(2)))
-            #expect(await d.router.dreamIfDue(store, now: t0) == 0)
-            await d.router.consolidate(store, now: t0)
+    /// D9: the emergency brake (`COLLIE_CONTEXT=off`) is the one way to stop it: nothing read, nothing queued.
+    @Test func engineOffQueuesNothing() async throws {
+        try await run { d, p, store, fake in
+            ready(p, store)
+            writeFailures(p, store: store, sigs: Array(words.prefix(3)))
+            #expect(await d.router.dreamIfDue(store, now: t0, engineOn: false) == 0)
             #expect(!FileManager.default.fileExists(atPath: p.root.appendingPathComponent(marksFile).path))
             #expect(await d.router.curator.queued(kind: .dream).isEmpty)
             #expect(!fake.inputs.contains { $0.contains("Tentativas:") })

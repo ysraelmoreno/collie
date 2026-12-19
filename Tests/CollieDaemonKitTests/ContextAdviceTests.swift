@@ -29,7 +29,7 @@ import CollieCore
 
     private func rot(_ agent: String, shepherd: Bool = true, on: Bool = true, turns: Int = 0, tools: Int = 0, pty: Int? = nil,
                      last: ContextAdvice.Advised? = nil) -> RotationDecision? {
-        ContextAdvice.rotation(agent: agent, isShepherd: shepherd, turns: turns, toolCalls: tools, ptyBytes: pty, last: last, now: t0) { on }
+        ContextAdvice.rotation(agent: agent, isShepherd: shepherd, turns: turns, toolCalls: tools, ptyBytes: pty, last: last, now: t0, engineOn: on)
     }
 
     @Test func rotationAdviceByCount() {
@@ -41,13 +41,10 @@ import CollieCore
         #expect(rot("cursor", turns: 11, tools: 39) == nil)                       // under every limit
     }
 
-    @Test func rotationAdviceOnlyForCursorCodexShepherdsWithTheSwitch() {
+    @Test func rotationAdviceOnlyForCursorCodexShepherdsWithTheEngine() {
         #expect(rot("claude", turns: 100, tools: 1000) == nil)   // Claude has the transcript: the token advice
         #expect(rot("cursor", shepherd: false, tools: 40) == nil)
-        #expect(rot("cursor", on: false, tools: 40) == nil)     // switch off: byte-identical, nothing new
-        var asked = false
-        _ = ContextAdvice.rotation(agent: "cursor", isShepherd: true, turns: 1, toolCalls: 1, ptyBytes: nil, last: nil, now: t0) { asked = true; return true }
-        #expect(!asked, "under the limits the config is never read")
+        #expect(rot("cursor", on: false, tools: 40) == nil)     // COLLIE_CONTEXT=off: nothing new
     }
 
     @Test func rotationAdviceOncePerEvery() {

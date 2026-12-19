@@ -76,7 +76,6 @@ extension DreamPrecisionTests {
 
     @Test func dryRunSaysPlainlyThatTheGateFailsAndQueuesNothing() async throws {
         try await run { d, p, store in
-            await d.router.curator.setDream(true)
             failures(p, store: store, sigs: ["alfa", "beta", "gama"])   // 12 attempts, 2 works: not enough works or days
             let r = try await d.router.dreamCommand(request(["dryRun": .bool(true)]), repo: store, now: now)
             guard case .object(let o) = r, case .string(let text)? = o["text"], case .object(let g)? = o["readiness"] else { Issue.record("shape"); return }
@@ -117,15 +116,9 @@ extension DreamPrecisionTests {
             try FileManager.default.createDirectory(at: learning, withIntermediateDirectories: true)
             try Curator.encoder.encode(marks).write(to: learning.appendingPathComponent("dreams.json"))
             failures(p, store: store, sigs: ["alfa", "beta"])   // 8 new attempts: under the 10 new
-            // switch off: --now reads nothing and queues nothing (on by default since #26: set off first)
-            await d.router.curator.setDream(false)
-            let off = try await d.router.dreamCommand(request(["now": .bool(true)]), repo: store, now: now)
-            guard case .object(let a) = off else { Issue.record("shape"); return }
-            #expect(a["queued"] == .number(0) && a["enabled"] == .bool(false))
-            #expect(await d.router.dreamMarks() == marks)   // nothing written
-            // switch on: without --now the door holds, with it the pass runs
-            await d.router.curator.setDream(true)
+            // D9, no switch: without --now the door holds (nothing written), with it the pass runs
             #expect(await d.router.dreamIfDue(store, now: now) == 0)
+            #expect(await d.router.dreamMarks() == marks)
             let on = try await d.router.dreamCommand(request(["now": .bool(true)]), repo: store, now: now)
             guard case .object(let b) = on else { Issue.record("shape"); return }
             #expect(b["queued"] == .number(2) && b["enabled"] == .bool(true))
@@ -152,18 +145,12 @@ extension DreamPrecisionTests {
         }
     }
 
-    @Test func curatorCommandTurnsTheSwitchOnAndOff() async throws {
+    /// D9: `--dream off` no longer turns dreaming off nor writes a key (the flag goes with NATIVE-2's MemoryCommands).
+    @Test func curatorDreamFlagChangesNothing() async throws {
         try await run { d, p, _ in
-            #expect(await d.router.curator.dreamEnabled == true)   // #26: on by default
             _ = try await admin(d, p, "memory.curator", ["dream": .string("off")])
-            #expect(await d.router.curator.dreamEnabled == false)
-            _ = try await admin(d, p, "memory.curator", ["dream": .string("on")])
-            #expect(await d.router.curator.dreamEnabled == true)
-            let bad = try await admin(d, p, "memory.curator", ["dream": .string("maybe")])
-            let still = await d.router.curator.dreamEnabled
-            #expect(!bad.ok && still)
-            _ = try await admin(d, p, "memory.curator", ["dream": .string("off")])
-            #expect(await d.router.curator.dreamEnabled == false)
+            let file = p.root.appendingPathComponent("curator/config.json")
+            #expect(!((try? String(contentsOf: file, encoding: .utf8)) ?? "").contains("dream"))
         }
     }
 }

@@ -50,7 +50,7 @@ enum RotationDriver {
     /// (nothing is lost); an interactive session or the engine off never even writes. `rotations`: this task's so far;
     /// `turnsSinceStart`: the current session's (its counters restart with each fresh session).
     static func execute(_ d: RotationDecision, session: Session, turnsSinceStart: Int, rotations: Int,
-                        engineOn: Bool = ContextEngine.enabled, isolation: isolated (any Actor)? = #isolation,
+                        engineOn: Bool, isolation: isolated (any Actor)? = #isolation,
                         saveState: () async -> Bool, restart: () async -> Bool) async -> Outcome {
         guard d.rotate else { return .none }
         let reason = d.reason ?? .manual
@@ -131,7 +131,7 @@ extension CommandRouter {
         let key = tid.uuidString, work = (try? await work.active(terminal: tid))?.id
         let store = StateStore(root: config.paths.root), stateKey = work ?? tid
         let last = lastTurn[tid]
-        let o = await RotationDriver.execute(s.decision, session: .summon, turnsSinceStart: s.turns, rotations: counters.rotations(key),
+        let o = await RotationDriver.execute(s.decision, session: .summon, turnsSinceStart: s.turns, rotations: counters.rotations(key), engineOn: config.contextEngine,
                                              saveState: {
             store.update(work: stateKey, now: now) { st in
                 if st.next.isEmpty, let last, !last.isEmpty { st.next = tr("continuar de: ", "continue from: ") + String(last.suffix(160)) }
@@ -165,7 +165,7 @@ extension CommandRouter {
         if let decide { s.decision = decide }
         let session: RotationDriver.Session = loopTerminalIds.contains(agent) ? .loop : .interactive
         let key = "\(work.uuidString)|\(task)", store = StateStore(root: config.paths.root)
-        let o = await RotationDriver.execute(s.decision, session: session, turnsSinceStart: s.turns, rotations: counters.rotations(key),
+        let o = await RotationDriver.execute(s.decision, session: session, turnsSinceStart: s.turns, rotations: counters.rotations(key), engineOn: config.contextEngine,
                                              saveState: { store.update(work: work, now: now) { _ in } }, restart: { true })
         if case .rotated = o { counters.rotated(key) }
         return record(o, me, s, session: session, work: work)

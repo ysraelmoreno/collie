@@ -68,7 +68,7 @@ extension ContextAdvice {
     /// `every` ago, or the engine off (`ContextEngine`). Advice only: an interactive session is never killed, restarted or
     /// rotated (D8).
     static func rotation(agent: String, isShepherd: Bool, turns: Int, toolCalls: Int, ptyBytes: Int?, last: Advised?, now: Date,
-                         engineOn: Bool = ContextEngine.enabled) -> RotationDecision? {
+                         engineOn: Bool) -> RotationDecision? {
         guard engineOn, isShepherd, agent == "cursor" || agent == "codex" else { return nil }
         let d = RotationDriver.evaluate(agent: agent, contextTokens: nil, turns: turns, toolCalls: toolCalls, ptyBytes: ptyBytes)
         guard d.rotate else { return nil }
@@ -107,7 +107,7 @@ extension CommandRouter {
         let agent = Self.agentName(me), turns = counters.turns(tid), tools = counters.tools(tid)
         let pty = agent == "codex" ? await registry.process(tid)?.outputBytes : nil
         guard let d = ContextAdvice.rotation(agent: agent, isShepherd: me.isShepherd, turns: turns, toolCalls: tools, ptyBytes: pty,
-                                             last: contextAdvisedAt[tid], now: now),
+                                             last: contextAdvisedAt[tid], now: now, engineOn: config.contextEngine),
               let reason = d.reason else { return nil }
         contextAdvisedAt[tid] = ContextAdvice.Advised(at: now, level: 1)
         emitRotation(tid, agent: agent, session: .interactive, reason: reason, mode: "advice", turns: turns, tools: tools, pty: pty)

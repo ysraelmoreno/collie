@@ -108,8 +108,8 @@ extension CommandRouter {
             }) ?? []
         }
         let next = p.flatMap { $0.isFolder ? nil : Handoff.nextWave(title: w.title, repoRoot: URL(fileURLWithPath: $0.repoRoot)) }
-        // module 2, D9: the work's state, always (none with the engine off, `COLLIE_CONTEXT=off`)
-        let state = ContextEngine.enabled ? StateStore(root: config.paths.root).load(work: w.id) : nil
+        // module 2, D9: the work's state, always (none with the daemon's brake off, `config.contextEngine`)
+        let state = config.contextEngine ? StateStore(root: config.paths.root).load(work: w.id) : nil
         let text = Handoff.text(w, memories: mems, nextWave: next, state: state)
         if !Handoff.write(text, to: Handoff.file(root: config.paths.root, paddock: paddock)) { memoryLog("handoff: not written") }
     }

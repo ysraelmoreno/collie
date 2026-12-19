@@ -52,12 +52,12 @@ extension CommandRouter {
     }
 
     func dreamCommand(_ r: Request, repo: RepoMemory, now: Date) async throws -> JSONValue {
-        let dry = flag(r, "dryRun"), enabled = ContextEngine.enabled
+        let dry = flag(r, "dryRun"), enabled = config.contextEngine
         let g = await dreamGather(repo, now: now)
         var queued: Int?
         if !dry {
             // the engine, the gate, the day and the caps are dreamIfDue's; `--now` only skips the "10 new attempts" door
-            queued = await dreamIfDue(repo, now: now, ignoreNewAttempts: flag(r, "now"))
+            queued = await dreamIfDue(repo, now: now, ignoreNewAttempts: flag(r, "now"), engineOn: enabled)
         }
         let rep = DreamReport(dryRun: dry, enabled: enabled, ready: g.readiness.ready, readiness: g.readiness, reasons: g.readiness.reasons,
                               proposals: g.proposals, queued: queued,

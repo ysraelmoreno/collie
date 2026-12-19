@@ -31,7 +31,7 @@ extension CommandRouter {
             case .found(let res):
                 let out: String
                 switch layer {
-                case "index": out = res.index.joined(separator: "\n")
+                case "index": out = Self.indexLayer(res.full, index: res.index)
                 case "summary": out = res.summary
                 default: out = bytes.map { Self.bytePage(res.full, $0) } ?? Self.fullLayer(res.full, range, tail: OutputLayers.tailSources.contains(res.source))
                 }
@@ -80,6 +80,26 @@ extension CommandRouter {
         let p = s.split(separator: ":", omittingEmptySubsequences: false)
         guard p.count == 2, let a = Int(p[0]), let b = Int(p[1]), a >= 1, b >= a, b - a < resultBytesMax else { throw bad }
         return a...b
+    }
+
+    /// D9 residual: each index entry as `[a:b] entry`, `a:b` its line's 1-based inclusive UTF-8 bytes in the full layer, ready
+    /// for `--bytes a:b` (a line past `resultBytesMax` gives its first page; the page's footer names the next). Entries are
+    /// matched to lines in order, the way `OutputLayers` built them (trimmed, cut), so an old result gets offsets too; an entry
+    /// with no line left (never, unless the file was edited) stays bare.
+    static func indexLayer(_ full: String, index: [String]) -> String {
+        var lines: [(text: String, start: Int, bytes: Int)] = [], at = 1
+        for l in full.split(separator: "\n", omittingEmptySubsequences: false) {
+            lines.append((String(l), at, l.utf8.count)); at += l.utf8.count + 1
+        }
+        var i = 0
+        return index.map { e in
+            while i < lines.count {
+                let l = lines[i]; i += 1
+                let t = ContextBudget.cut(l.text.trimmingCharacters(in: .whitespaces), maxBytes: OutputLayers.indexMaxLineBytes)
+                if t == e { return "[\(l.start):\(l.start + min(l.bytes, resultBytesMax) - 1)] \(e)" }
+            }
+            return e
+        }.joined(separator: "\n")
     }
 
     /// P2: bytes `r` of the full layer and a footer with the total and the next call. A page holds the characters whose

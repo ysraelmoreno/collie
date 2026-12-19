@@ -47,6 +47,44 @@ import CollieProtocol
             #expect(try await wrapCall(e, e.a, "result.get", ["id": .string(ref), "layer": .string("full"), "bytes": .string("1:5"), "lines": .string("1:1")]).error?.code == .invalidArgs)
         }
     }
+    /// D9 residual: each index entry names its line's bytes, and `--bytes a:b` reads that line back.
+    @Test func indexEntriesCarryByteOffsetsTheFullLayerReads() async throws {
+        try await withWrapEnv(projectKey: true) { e in
+            let (ref, _) = try await put(e, e.a)
+            let index = out(try await wrapCall(e, e.a, "result.get", ["id": .string(ref), "layer": .string("index")]))
+            let first = try #require(index.split(separator: "\n").first { $0.hasSuffix("## Section 10") })
+            #expect(first.hasPrefix("["), "\(index)")
+            let range = String(first.dropFirst().prefix { $0 != "]" })
+            let page = out(try await wrapCall(e, e.a, "result.get", ["id": .string(ref), "layer": .string("full"), "bytes": .string(range)]))
+            #expect(page.hasPrefix("## Section 10\n"), "\(page)")
+        }
+    }
+    /// The offsets are the untrimmed line's, in UTF-8 bytes, entries matched in order (the same text twice: each its own line).
+    @Test func indexOffsetsCountBytesAndKeepTheOrder() {
+        let full = "é\n  ## A\nx\n## A"
+        #expect(CommandRouter.indexLayer(full, index: ["## A", "## A"]) == "[4:9] ## A\n[13:16] ## A")
+        let long = String(repeating: "a", count: 9_000)
+        #expect(CommandRouter.indexLayer(long, index: [String(long.prefix(120))]) == "[1:\(CommandRouter.resultBytesMax)] " + long.prefix(120))
+    }
+    /// P8: a page boundary inside a multibyte character never breaks it, at either end, and the footer's next pages tile
+    /// the text exactly; any start, even mid-character, gives no U+FFFD.
+    @Test func bytePagesNeverSplitACharacterAndTile() {
+        let full = String(repeating: "aé😀中", count: 9_000)   // 1 + 2 + 4 + 3 bytes: a boundary falls mid-character
+        for a in 1...10 {
+            let p = CommandRouter.bytePage(full, a...(a + 5_000))
+            #expect(!p.contains("\u{FFFD}"), "start \(a)")
+        }
+        var got = "", at = 1
+        while true {
+            let p = CommandRouter.bytePage(full, at...(at + 4_999))
+            guard let cut = p.range(of: "\n… bytes", options: .backwards) else { Issue.record("no footer: \(p.suffix(80))"); break }
+            got += p[..<cut.lowerBound]
+            #expect(!p.contains("\u{FFFD}"))
+            guard let next = p.range(of: "--bytes ").map({ p[$0.upperBound...].prefix { $0.isNumber } }), let n = Int(next) else { break }
+            at = n
+        }
+        #expect(got == full)
+    }
     @Test func unknownAndForeignRefsReadTheSame() async throws {
         try await withWrapEnv(projectKey: true) { e in
             let (ref, _) = try await put(e, e.a)

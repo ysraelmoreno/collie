@@ -36,6 +36,59 @@ enum ContextMetrics {
     /// S9: past this the file moves to `context.jsonl.1` (the one old file, replaced) and a new one starts.
     static let maxBytes = 8 * 1024 * 1024
 
+    /// P1: the `context` block of `memory stats`. Counts only. `injectedTokens`: tokens out, keyed
+    /// `channel·agent·model` (model `?` when unknown). `readBack`: of the period's wrapped refs, those a `result.get`
+    /// read within `readWindow` of the wrap; `gets`: those reads per ref (at most 20 refs, the most read). `budgetDrops`:
+    /// texts the budget cut without a wrap, and the tokens they lost. `rotations`: `contextRotation` events by reason.
+    /// `partial`: the file was longer than the read and its oldest lines were not seen.
+    struct Stats: Codable, Equatable, Sendable {
+        var entries = 0
+        var wraps = 0, wrapsBySource: [String: Int] = [:]
+        var bytesIn = 0, bytesOut = 0
+        var readBack = 0, gets: [String: Int] = [:]
+        var injectedTokens: [String: Int] = [:]
+        var budgetDrops = 0, budgetDroppedTokens = 0
+        var rotations: [String: Int] = [:]
+        var partial = false
+    }
+    static let readWindow: TimeInterval = 600
+    /// The most of `context.jsonl` one stats call reads (its newest end).
+    static let statsReadBytes = 4 * 1024 * 1024
+
+    /// The newest `maxBytes` of `context.jsonl` summed from `since` (`paddock`: only that paddock's, by name).
+    static func stats(root: URL, since: Date, paddock: String? = nil, maxBytes: Int = statsReadBytes) -> Stats {
+        var s = Stats()
+        let path = root.appendingPathComponent("metrics/context.jsonl").path
+        guard let h = FileHandle(forReadingAtPath: path) else { return s }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        s.partial = start > 0
+        try? h.seek(toOffset: start)
+        var lines = ((try? h.readToEnd()) ?? Data()).split(separator: 0x0A)
+        if start > 0, !lines.isEmpty { lines.removeFirst() }   // cut mid-line
+        let dec = JSONDecoder(), t0 = since.timeIntervalSince1970, mine = paddock.map { hash($0) }
+        var wrappedAt: [String: Double] = [:], reads: [(ref: String, at: Double)] = []
+        for l in lines {
+            guard let e = try? dec.decode(Entry.self, from: l), e.at >= t0, mine == nil || e.paddock == mine else { continue }
+            s.entries += 1
+            if e.source == "result.get" { if let r = e.ref { reads.append((r, e.at)) }; continue }
+            s.bytesIn += e.bytesIn; s.bytesOut += e.bytesOut
+            s.injectedTokens["\(e.channel)·\(e.agent)·\(e.model ?? "?")", default: 0] += e.tokensOut
+            if e.wrapped {
+                s.wraps += 1; s.wrapsBySource[e.source, default: 0] += 1
+                if let r = e.ref, wrappedAt[r] == nil { wrappedAt[r] = e.at }
+            } else if e.budgetOn, e.tokensOut < e.tokensIn {
+                s.budgetDrops += 1; s.budgetDroppedTokens += e.tokensIn - e.tokensOut
+            }
+        }
+        var gets: [String: Int] = [:]
+        for r in reads { if let w = wrappedAt[r.ref], r.at >= w, r.at - w <= readWindow { gets[r.ref, default: 0] += 1 } }
+        s.readBack = gets.count
+        s.gets = Dictionary(uniqueKeysWithValues: gets.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(20).map { ($0.key, $0.value) })
+        return s
+    }
+
     /// Appends one line (0600, dir 0700, `O_APPEND|O_NOFOLLOW`, same mould as `Sandbox.record`). Never fails the caller.
     static func record(_ e: Entry, root: URL, maxBytes: Int = maxBytes) {
         guard var data = try? encoder.encode(e) else { return }
@@ -50,5 +103,15 @@ enum ContextMetrics {
         guard fd >= 0 else { return }
         defer { close(fd) }
         _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    }
+}
+
+extension CommandRouter {
+    /// P1: `memory stats`' `context` block: `context.jsonl` (an agent: its own paddock's lines) and the period's
+    /// `contextRotation` events (already in the caller's scope) by reason.
+    static func contextStats(root: URL, events: [MemoryEvent], since: Date, now: Date, paddock: String?) -> ContextMetrics.Stats {
+        var s = ContextMetrics.stats(root: root, since: since, paddock: paddock)
+        for e in events where e.type == .contextRotation && e.at >= since && e.at <= now { s.rotations[e.reason ?? "unknown", default: 0] += 1 }
+        return s
     }
 }

@@ -686,7 +686,7 @@ actor CommandRouter {
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
                 let model: [String: JSONValue] = t.model.map { ["model": .string($0)] } ?? [:]
                 if flag(req, "screen") { return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(try await screen(t))]) { $1 })) }
-                let s = await registry.scrollback(t.id)?.tail(lines: Int(try num(req, "lines", max: 1_000_000) ?? 200)) ?? (text: "", truncated: false)
+                let s = await checkTail(t.id, lines: Int(try num(req, "lines", max: 1_000_000) ?? 200))
                 return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(s.text), "truncated": .bool(s.truncated)]) { $1 }))
             case "wait":
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
@@ -829,6 +829,17 @@ actor CommandRouter {
     func targetBusy(_ id: UUID) async -> Bool {
         if await hub.currentBadges[id] == .working { return true }
         return await asks.commandState(id)?.busy ?? false
+    }
+
+    /// `check`: the last `lines` lines of the terminal's output as `CheckText` reads them (P3: a TUI's rows, its noise out);
+    /// `truncated` when older output was evicted and all that is left fits.
+    func checkTail(_ id: UUID, lines: Int) async -> (text: String, truncated: Bool) {
+        guard let snap = await registry.scrollback(id)?.snapshot() else { return ("", false) }
+        return Self.checkTail(snap.data, evicted: snap.truncated, lines: lines)
+    }
+    static func checkTail(_ raw: Data, evicted: Bool, lines: Int) -> (text: String, truncated: Bool) {
+        let all = CheckText.lines(raw), n = max(0, lines)
+        return (all.suffix(n).joined(separator: "\n"), evicted && all.count <= n)
     }
 
     /// `check --screen`: the terminal's screen as drawn now (its output replayed into an emulator of its size).

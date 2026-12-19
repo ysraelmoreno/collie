@@ -31,6 +31,8 @@ public struct DaemonConfig: Sendable {
     /// How long a reply typed into its asker waits for the asker to be quiet; see `AskLimits.replyQuiet`.
     public var askReplyQuiet: Duration = AskLimits.production.replyQuiet
     public var memoryCapBytes: Int = 1_048_576
+    /// D9's brake as the router reads it: `ContextEngine.enabled` (`COLLIE_CONTEXT=off` at start); a test turns it off.
+    public var contextEngine: Bool = ContextEngine.enabled
     /// How long a terminal input write may block on a full tty before the stream is cut.
     public var writeStall: Duration = .seconds(2)
     /// Login shell for the shell preset and for `-lc` commands.

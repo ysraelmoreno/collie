@@ -20,22 +20,34 @@ extension CommandRouter {
                 throw ProtocolError(code: .invalidArgs, message: tr("--layer: index, summary ou full", "--layer: index, summary or full"))
             }
             let range = try str(r, "lines").map { try Self.parseLines($0) }
-            if range != nil, layer != "full" { throw ProtocolError(code: .invalidArgs, message: tr("--lines só vale com --layer full", "--lines only goes with --layer full")) }
+            let bytes = try str(r, "bytes").map { try Self.parseBytes($0) }
+            if range != nil || bytes != nil, layer != "full" {
+                throw ProtocolError(code: .invalidArgs, message: tr("--lines e --bytes só valem com --layer full", "--lines and --bytes only go with --layer full"))
+            }
+            if range != nil, bytes != nil { throw ProtocolError(code: .invalidArgs, message: tr("--lines ou --bytes, não os dois", "--lines or --bytes, not both")) }
             switch store.get(try need(r, "id"), paddock: paddock, caller: caller?.id) {
             case .notFound: throw notFound
             case .expired: return .object(["output": .string("expired")])
             case .found(let res):
+                let out: String
                 switch layer {
-                case "index": return .object(["output": .string(res.index.joined(separator: "\n"))])
-                case "summary": return .object(["output": .string(res.summary)])
-                default: return .object(["output": .string(Self.fullLayer(res.full, range, tail: OutputLayers.tailSources.contains(res.source)))])
+                case "index": out = res.index.joined(separator: "\n")
+                case "summary": out = res.summary
+                default: out = bytes.map { Self.bytePage(res.full, $0) } ?? Self.fullLayer(res.full, range, tail: OutputLayers.tailSources.contains(res.source))
                 }
+                if let me = caller {   // P1: a read back of a wrap (`memory stats` pairs it with the wrap by ref)
+                    ContextMetrics.record(ContextMetrics.entry(channel: "commandOutput", where: layer, source: "result.get", agent: Self.agentName(me),
+                                                               model: me.model, paddock: ws.paddocks.first { $0.id == paddock }?.name,
+                                                               textIn: out, textOut: out, wrapped: false, budgetOn: config.contextEngine, ref: res.ref.id),
+                                          root: config.paths.root)
+                }
+                return .object(["output": .string(out)])
             }
         case "result.put":
             guard let me = caller, let paddock = me.paddockId else {
                 throw ProtocolError(code: .invalidArgs, message: tr("result.put: só um terminal de cercado", "result.put: only a paddock terminal"))
             }
-            guard ContextEngine.enabled else { return .object(["disabled": .bool(true)]) }   // D9: the daemon's brake, no project key
+            guard config.contextEngine else { return .object(["disabled": .bool(true)]) }   // D9: the daemon's brake, no project key
             let text = try need(r, "text")
             store.sweepAll(known: Set(ws.paddocks.map(\.id)))
             let room = ContextBudget.bytes(.commandOutput) - OutputLayers.footer(ref: ResultRef(id: "r-00000000")).utf8.count - 1
@@ -59,6 +71,30 @@ extension CommandRouter {
         return a...b
     }
 
+    /// P2: the most bytes one `--bytes a:b` call returns (the page and its footer stay inside the `commandOutput` budget).
+    static var resultBytesMax: Int { ContextBudget.bytes(.commandOutput) - 120 }
+
+    /// `a:b`, 1-based and inclusive byte offsets into the full layer, a ≤ b, at most `resultBytesMax` bytes.
+    static func parseBytes(_ s: String) throws(ProtocolError) -> ClosedRange<Int> {
+        let bad = ProtocolError(code: .invalidArgs, message: tr("--bytes a:b (a ≤ b, a partir de 1, até \(resultBytesMax) bytes)", "--bytes a:b (a ≤ b, from 1, at most \(resultBytesMax) bytes)"))
+        let p = s.split(separator: ":", omittingEmptySubsequences: false)
+        guard p.count == 2, let a = Int(p[0]), let b = Int(p[1]), a >= 1, b >= a, b - a < resultBytesMax else { throw bad }
+        return a...b
+    }
+
+    /// P2: bytes `r` of the full layer and a footer with the total and the next call. A page holds the characters whose
+    /// first byte is in `r`, so consecutive pages put together give back every byte, even of a single huge line.
+    static func bytePage(_ full: String, _ r: ClosedRange<Int>) -> String {
+        let u = Array(full.utf8), total = u.count
+        guard r.lowerBound <= total else { return tr("(o resultado tem \(total) bytes)", "(the result has \(total) bytes)") }
+        func start(_ i: Int) -> Int { var i = i; while i < total, u[i] & 0xC0 == 0x80 { i += 1 }; return i }
+        let a = start(r.lowerBound - 1), b = start(min(r.upperBound, total))
+        let foot = b < total
+            ? tr("… bytes \(a + 1)-\(b) de \(total); siga com --bytes \(b + 1):\(b + resultBytesMax)", "… bytes \(a + 1)-\(b) of \(total); next: --bytes \(b + 1):\(b + resultBytesMax)")
+            : tr("… bytes \(a + 1)-\(b) de \(total), o fim", "… bytes \(a + 1)-\(b) of \(total), the end")
+        return String(decoding: u[a..<b], as: UTF8.self) + "\n" + foot
+    }
+
     /// The full layer: all of it when it fits the `commandOutput` budget, else the head that fits (`tail`: the end, R1)
     /// and how to ask for more; with a range, just those lines, never more than the budget in bytes (R2).
     static func fullLayer(_ full: String, _ range: ClosedRange<Int>?, tail: Bool = false) -> String {
@@ -68,11 +104,20 @@ extension CommandRouter {
             guard range.lowerBound <= lines.count else { return tr("(o resultado tem \(lines.count) linhas)", "(the result has \(lines.count) lines)") }
             let got = lines[(range.lowerBound - 1)..<min(range.upperBound, lines.count)].joined(separator: "\n")
             guard got.utf8.count > cap else { return got }
-            let note = tr("… cortado; peça menos linhas com --lines a:b", "… cut; ask fewer lines with --lines a:b")
-            return ContextBudget.cut(got, maxBytes: max(0, cap - note.utf8.count - 1)) + "\n" + note
+            // P2: where the cut fell, as a byte offset, so a line longer than the cap is still reachable
+            let before = lines[..<(range.lowerBound - 1)].reduce(0) { $0 + $1.utf8.count + 1 }
+            let kept = ContextBudget.cut(got, maxBytes: max(0, cap - 160)), next = before + kept.utf8.count + 1
+            return kept + "\n" + tr("… cortado; o resto: --bytes \(next):\(next + resultBytesMax - 1) (de \(full.utf8.count) bytes), ou menos linhas",
+                                    "… cut; the rest: --bytes \(next):\(next + resultBytesMax - 1) (of \(full.utf8.count) bytes), or fewer lines")
         }
         guard ContextBudget.tokens(full) > ContextBudget.limit(.commandOutput) else { return full }
-        let note = tr("… tem \(lines.count) linhas; use --lines a:b (até \(resultLinesMax) por chamada)", "… \(lines.count) lines in all; use --lines a:b (up to \(resultLinesMax) per call)")
+        // P2: a line longer than the cap can only be paged by bytes; the note says so
+        let long = lines.contains { $0.utf8.count + 200 > cap }, total = full.utf8.count
+        let note = long
+            ? tr("… \(lines.count) linhas, \(total) bytes; uma linha passa do limite: use --bytes a:b (até \(resultBytesMax) por chamada)",
+                 "… \(lines.count) lines in all, \(total) bytes; a line is over the cap: use --bytes a:b (up to \(resultBytesMax) per call)")
+            : tr("… tem \(lines.count) linhas, \(total) bytes; use --lines a:b (até \(resultLinesMax) por chamada) ou --bytes a:b",
+                 "… \(lines.count) lines in all, \(total) bytes; use --lines a:b (up to \(resultLinesMax) per call) or --bytes a:b")
         var kept: [Substring] = []; var used = note.utf8.count + 1
         for l in (tail ? Array(lines.reversed()) : lines) where kept.count < resultLinesMax {
             if used + l.utf8.count + 1 > cap { break }

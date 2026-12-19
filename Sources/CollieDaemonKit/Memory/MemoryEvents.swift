@@ -117,17 +117,35 @@ final class MemoryEventLog: @unchecked Sendable {   // `lastDay` is touched only
     func flush() { queue.sync {} }
 
     /// Events at or after `since`, oldest first (a damaged line is skipped).
+    /// P5: a day file is decoded again only when its size or mtime changed (past days never do: `memory stats` over 30
+    /// days decodes today's file, not the month). ponytail: the cache holds the files of the last read, in memory; a
+    /// window wider than the last one decodes the extra days once.
     func read(since: Date) -> [MemoryEvent] {
         queue.sync {
             let first = "memory-\(Self.day(since)).jsonl"
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
                 .filter { $0.hasPrefix("memory-") && $0.hasSuffix(".jsonl") && $0 >= first }.sorted()
-            return names.flatMap { n -> [MemoryEvent] in
-                guard let text = try? String(contentsOf: dir.appendingPathComponent(n), encoding: .utf8) else { return [] }
-                return text.split(separator: "\n").compactMap { try? Self.decoder.decode(MemoryEvent.self, from: Data($0.utf8)) }
+            var kept: [String: Decoded] = [:]
+            let out = names.flatMap { n -> [MemoryEvent] in
+                let url = dir.appendingPathComponent(n)
+                let a = try? FileManager.default.attributesOfItem(atPath: url.path)
+                let size = a?[.size] as? Int ?? -1, mtime = a?[.modificationDate] as? Date ?? .distantPast
+                if let c = decoded[n], c.size == size, c.mtime == mtime { kept[n] = c; return c.events }
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+                decodes += 1
+                let es = text.split(separator: "\n").compactMap { try? Self.decoder.decode(MemoryEvent.self, from: Data($0.utf8)) }
+                kept[n] = Decoded(size: size, mtime: mtime, events: es)
+                return es
             }.filter { $0.at >= since }
+            decoded = kept
+            return out
         }
     }
+
+    private struct Decoded { var size: Int; var mtime: Date; var events: [MemoryEvent] }
+    private var decoded: [String: Decoded] = [:]   // queue only
+    /// Day files decoded since this log was made (tests: a second read of unchanged days decodes none).
+    private(set) var decodes = 0
 
     /// Queue only.
     private func append(_ e: MemoryEvent) {

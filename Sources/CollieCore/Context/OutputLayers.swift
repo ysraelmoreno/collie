@@ -58,7 +58,7 @@ public enum OutputLayers {
     private static func summary(of full: String, lines: [String], maxBytes: Int) -> String {
         guard full.utf8.count > maxBytes else { return full }
         // reserve room for the omission line, sized for the worst count (all lines)
-        let reserve = omission(lines.count).utf8.count + 1
+        let reserve = omission(lines.count, bytes: full.utf8.count).utf8.count + 1
         let avail = max(0, maxBytes - reserve)
         var kept: [String] = []; var used = 0
         for l in lines {
@@ -68,24 +68,23 @@ public enum OutputLayers {
         }
         if kept.isEmpty, let first = lines.first {   // one huge line: a cut of it is better than nothing
             let cut = ContextBudget.cut(first, maxBytes: avail)
-            kept = [cut]
-            return finish(kept, omitted: lines.count - 1, maxBytes: maxBytes)
+            return finish([cut], omitted: lines.count - 1, bytes: full.utf8.count - cut.utf8.count, maxBytes: maxBytes)
         }
-        return finish(kept, omitted: lines.count - kept.count, maxBytes: maxBytes)
+        return finish(kept, omitted: lines.count - kept.count, bytes: full.utf8.count - used, maxBytes: maxBytes)
     }
 
     /// The newest lines that fit, under one omission line.
     private static func tailSummary(of full: String, lines: [String], maxBytes: Int) -> String {
         guard full.utf8.count > maxBytes else { return full }
-        let avail = max(0, maxBytes - omission(lines.count).utf8.count - 1)
+        let avail = max(0, maxBytes - omission(lines.count, bytes: full.utf8.count).utf8.count - 1)
         var kept: [String] = []; var used = 0
         for l in lines.reversed() {
             let b = l.utf8.count + (kept.isEmpty ? 0 : 1)
             if used + b > avail { break }
             kept.append(l); used += b
         }
-        if kept.isEmpty, let last = lines.last { kept = [tailCut(last, maxBytes: avail)] }   // one huge line: its end
-        let s = ([omission(lines.count - kept.count)] + kept.reversed()).joined(separator: "\n")
+        if kept.isEmpty, let last = lines.last { kept = [tailCut(last, maxBytes: avail)]; used = kept[0].utf8.count }   // one huge line: its end
+        let s = ([omission(lines.count - kept.count, bytes: full.utf8.count - used)] + kept.reversed()).joined(separator: "\n")
         return s.utf8.count <= maxBytes ? s : tailCut(s, maxBytes: maxBytes)
     }
 
@@ -100,11 +99,14 @@ public enum OutputLayers {
         return String(s[i...])
     }
 
-    private static func omission(_ n: Int) -> String { tr("… \(n) linhas omitidas", "… \(n) lines omitted") }
+    /// P3: lines omitted and always the bytes, so a cut inside one line never reads "0 lines omitted".
+    static func omission(_ n: Int, bytes: Int) -> String {
+        n > 0 ? tr("… \(n) linhas omitidas (\(bytes) bytes)", "… \(n) lines omitted (\(bytes) bytes)")
+              : tr("… \(bytes) bytes omitidos", "… \(bytes) bytes omitted")
+    }
 
-    private static func finish(_ kept: [String], omitted: Int, maxBytes: Int) -> String {
-        let mark = omitted > 0 ? omission(omitted) : tr("… cortado", "… cut")
-        let s = (kept + [mark]).joined(separator: "\n")
+    private static func finish(_ kept: [String], omitted: Int, bytes: Int, maxBytes: Int) -> String {
+        let s = (kept + [omission(omitted, bytes: max(0, bytes))]).joined(separator: "\n")
         return s.utf8.count <= maxBytes ? s : ContextBudget.cut(s, maxBytes: maxBytes)
     }
 

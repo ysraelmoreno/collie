@@ -134,7 +134,8 @@ extension CommandRouter {
 
         case "memory.doc-search":
             let query = try need(r, "query"), limit = Int(try num(r, "limit", max: 20) ?? 5)
-            if let raw = str(r, "kind") {   // the unified index (always on, D9); without --kind nothing below changes
+            if let raw = str(r, "kind") {   // the unified index (D9: no project key); without --kind nothing below changes
+                guard config.contextEngine else { return .array([]) }   // the daemon's brake: no index
                 let kinds = try Set(raw.split(separator: ",").map { k throws(ProtocolError) -> UnifiedIndex.Kind in
                     guard let v = UnifiedIndex.Kind(rawValue: k.trimmingCharacters(in: .whitespaces)) else { throw invalid("kind must be doc|spec|attempt|memory") }
                     return v
@@ -246,13 +247,13 @@ extension CommandRouter {
             if reviewerHooksBare(me) {
                 if r.command == "memory.hookContext" { await asks.sessionHooked(me.id) } else { await asks.promptSubmitted(me.id) }
                 let bare = r.command == "memory.hookContext" ? CollieOrientation.reviewer(me.name) : ""
-                if r.command == "memory.hookContext" { recordInjection(me, source: r.command, where: "start", budgetOn: ContextEngine.enabled, [("orientation", bare)]) }
+                if r.command == "memory.hookContext" { recordInjection(me, source: r.command, where: "start", budgetOn: config.contextEngine, [("orientation", bare)]) }
                 return .object(["output": .string(bare)])
             }
             let text: String
             if r.command == "memory.hookContext" {
                 await asks.sessionHooked(me.id)
-                let budgetOn = ContextEngine.enabled   // M1 + D9: always on; only the daemon's brake leaves the text as it was
+                let budgetOn = config.contextEngine   // M1 + D9: always on; only the daemon's brake leaves the text as it was
                 let place = ["compact", "resume"].contains(str(r, "source") ?? "") ? "compact" : "start"
                 // compact/resume: the work state (first), the board's handoff and status posts, then the memory index, in one 4096-byte budget
                 let recall = ["compact", "resume"].contains(str(r, "source") ?? "")
@@ -666,7 +667,9 @@ extension CommandRouter {
             o.merge(extra) { _, new in new }
             return .object(o)
 
-        case "memory.dream":   // --dry-run: any terminal, its own repo (read only); a pass now: admin only
+        case "memory.dream":   // --dryRun: any terminal, its own repo (read only); a pass now: admin only
+            var r = r
+            if flag(r, "dry-run") { r.args["dryRun"] = .bool(true) }   // P4: the kebab spelling the help used is the same flag
             if !flag(r, "dryRun"), caller != nil { throw ProtocolError(code: .unauthorized, message: "'memory.dream' without --dry-run is admin-only") }
             return try await dreamCommand(r, repo: repo, now: Date())
 
@@ -817,9 +820,10 @@ extension CommandRouter {
             return placed(lot: e.lot, project: e.project)
         }
         let provenance = memory.provenance
-        let report = MemoryObservability.compute(events: events, since: since, now: now, records: records, verified: provenance.isVerified,
+        var report = MemoryObservability.compute(events: events, since: since, now: now, records: records, verified: provenance.isVerified,
                                          scores: await memory.scores.all(),
                                          openDigest: open, curator: await curator.status(), lifecycle: await memory.lifecycle.all())
+        report.context = Self.contextStats(root: config.paths.root, events: events, since: since, now: now, paddock: caller == nil ? nil : paddock ?? "")
         return try isoJSON(report)
     }
 }

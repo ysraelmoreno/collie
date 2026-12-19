@@ -100,6 +100,16 @@ private func started(_ d: Daemon, _ p: Paths, packet: Bool?, loop: Bool = true) 
         }
     }
 
+    /// The daemon's brake (`COLLIE_CONTEXT=off`, here the router's config): `report` answers `disabled` and writes nothing.
+    @Test func theBrakeAnswersDisabledAndWritesNothing() async throws {
+        try await withDaemon(configure: { $0.contextEngine = false }) { d, p in
+            let (t, wid) = try await started(d, p, packet: nil)
+            let r = try await call(d, p, t, "report", ["status": .string("done"), "summary": .string("s")])
+            #expect(r.ok && output(r) == "disabled", "\(r)")
+            #expect(store(p).load(work: wid, task: "t-1", attempt: 2) == nil)
+        }
+    }
+
     // R7: two tasks with one title; the report goes to the caller's own, never to the first match.
     @Test func withLanesTheCallersLaneNamesTheTask() async throws {
         try await withDaemon { d, p in

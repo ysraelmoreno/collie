@@ -40,7 +40,7 @@ struct ReportStore: Sendable {
 
 /// `report` (the worker's invitation). Only a terminal the loop summoned for an attempt may write, and only that
 /// attempt's report: the work, task and attempt always come from the calling terminal's running loop job, never from an
-/// argument. Always available (D9: no project key, no "off" answer).
+/// argument. No project key (D9); only the daemon's brake (`COLLIE_CONTEXT=off`) answers `disabled` and writes nothing.
 /// It changes no task state: "done" stays the check's call.
 extension CommandRouter {
     func reportCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
@@ -50,6 +50,7 @@ extension CommandRouter {
         guard let (w, task, attempt) = try await loopAttempt(of: me) else {
             throw ProtocolError(code: .notFound, message: tr("report: este terminal não está numa tentativa do laço", "report: this terminal is not in a loop attempt"))
         }
+        guard config.contextEngine else { return .object(["output": .string("disabled"), "enabled": .bool(false)]) }
         let raw = try need(r, "status").lowercased()
         guard let status = WorkerReport.Status(rawValue: raw) else {
             throw ProtocolError(code: .invalidArgs, message: tr("--status: done, blocked ou failed", "--status: done, blocked or failed"))

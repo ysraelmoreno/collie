@@ -168,6 +168,9 @@ enum MemoryObservability {
         var candidates = Candidates()
         /// Keyed by agent; events from before the agent was logged are in none.
         var byAgent: [String: AgentUsage] = [:]
+        /// P1: the context layer's own numbers (`metrics/context.jsonl` and the `contextRotation` events); nil in a report
+        /// from before it.
+        var context: ContextMetrics.Stats? = nil
     }
 
     /// `since` — `7d`, `24h`, `2w` or an ISO 8601 date — as a date before `now`; nil when unreadable.
@@ -337,9 +340,16 @@ enum MemoryObservability {
             let delivered = xs.filter { $0.type == .askDelivered }
             u.asksDelivered = delivered.count
             if !delivered.isEmpty {
+                // P5: one pass to index the ends and the pulls (it was delivered × events: the 30 s `memory stats`)
+                var doneAt: [UUID?: Date] = [:]
+                for e in xs where e.type == .askDone && doneAt[e.ask] == nil { doneAt[e.ask] = e.at }
+                let pullsAt = Dictionary(grouping: pulls, by: \.terminal).mapValues { $0.map(\.at).sorted() }
                 let obeyed = delivered.filter { d in
-                    let end = xs.first { $0.type == .askDone && $0.ask == d.ask }?.at ?? now
-                    return pulls.contains { $0.terminal == d.terminal && $0.at >= d.at && $0.at <= end }
+                    let end = doneAt[d.ask] ?? now
+                    guard let ts = pullsAt[d.terminal] else { return false }
+                    var lo = 0, hi = ts.count   // the first pull at or after the delivery
+                    while lo < hi { let mid = (lo + hi) / 2; if ts[mid] < d.at { lo = mid + 1 } else { hi = mid } }
+                    return lo < ts.count && ts[lo] <= end
                 }
                 u.obedience = Double(obeyed.count) / Double(delivered.count)
             }
@@ -464,7 +474,7 @@ public enum MemoryStatsText {
         let u = r.usage, p = u.precision, lc = r.lifecycle, by = lc.earnedBy ?? .init(), co = lc.byCohort ?? .init()
         let since = LifecycleRules.dayFormatter.string(from: LifecycleRules.evidenceRuleSince)
         func cohort(_ c: MemoryObservability.Lifecycle.Cohort) -> String { "\(c.before)/\(c.after)" }
-        return [
+        return ([
             tr("Cobertura: \(pct(u.coverage)) dos prompts com memória (\(u.promptsWithMemory) de \(u.prompts))",
                "Coverage: \(pct(u.coverage)) of prompts with memory (\(u.promptsWithMemory) of \(u.prompts))"),
             tr("Precisão (frouxo): \(pct(p.rate)) das injetadas contadas como usadas (\(p.used) de \(p.candidates))",
@@ -479,7 +489,10 @@ public enum MemoryStatsText {
                "Cohort before/after \(since): provisional \(cohort(co.provisional)) · earned \(cohort(co.earned)) · longTerm \(cohort(co.longTerm))"),
             tr("Provisórias vencendo em 7 dias sem evidência: \(lc.provisionalExpiring ?? 0)",
                "Provisional expiring within 7 days with no evidence: \(lc.provisionalExpiring ?? 0)"),
-            r.caveat,
-        ].joined(separator: "\n") + "\n"
+        ] + (r.context.map { c in
+            let rot = c.rotations.values.reduce(0, +)
+            return [tr("Contexto: \(c.wraps) saídas embrulhadas, \(c.readBack) lidas de volta em 10 min, \(c.budgetDrops) cortes do orçamento, \(rot) rotações",
+                       "Context: \(c.wraps) outputs wrapped, \(c.readBack) read back within 10 min, \(c.budgetDrops) budget cuts, \(rot) rotations")]
+        } ?? []) + [r.caveat]).joined(separator: "\n") + "\n"
     }
 }

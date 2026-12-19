@@ -101,6 +101,7 @@ do {
     config.figcraftVendorDir = figcraftVendor
     config.figcraftPinFile = figcraftPin
     config.screenRenderer = ScreenRenderer.render
+    config.transcriptRenderer = ScreenRenderer.transcript
     config.weblibsDir = weblibs
     config.bundledFontsDir = ProcessInfo.processInfo.environment["COLLIE_FONTS_DIR"].map { URL(fileURLWithPath: $0) }
         ?? collie.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/Fonts")

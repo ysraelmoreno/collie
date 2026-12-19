@@ -236,8 +236,10 @@ extension CommandRouter {
             return .object(["output": .string(text.isEmpty ? "Nenhuma armadilha registrada neste projeto." : text)])
 
         case "memory.hookContext", "memory.hookRelevant":
-            guard let me = caller else { throw ProtocolError(code: .unauthorized, message: "'\(r.command)' is for terminals only") }
+            guard var me = caller else { throw ProtocolError(code: .unauthorized, message: "'\(r.command)' is for terminals only") }
             if let tr = str(r, "transcript") { await memory.noteSession(me.id, transcript: tr) }   // the session its events name
+            // FIX-F P9: the model SessionStart names, recorded before this start's metrics
+            if let m = str(r, "model").flatMap(HookPayload.modelId) { await noteModel(me.id, m); me.model = m }
             // the conversation to reopen: Cursor names it, Claude's transcript file is named after it
             if Self.agentName(me) == "claude", let tr = str(r, "transcript") {
                 await noteAgentSession(me.id, id: URL(fileURLWithPath: tr).deletingPathExtension().lastPathComponent)

@@ -32,6 +32,16 @@ public enum HookPayload {
         return p
     }
 
+    /// FIX-F P9: the model a Claude hook payload names (SessionStart when known, Pre/PostToolUse, Stop), e.g.
+    /// `claude-opus-5-5[1m]`; nil when absent or not shaped like a model id (agent-controlled: never a path or a command).
+    public static func claudeModel(stdinJSON: Data) -> String? {
+        guard let o = try? JSONSerialization.jsonObject(with: stdinJSON) as? [String: Any], let m = o["model"] as? String else { return nil }
+        return modelId(m)
+    }
+    public static func modelId(_ m: String) -> String? {
+        (1...80).contains(m.count) && m.wholeMatch(of: /[A-Za-z0-9._\-\[\]:@\/]+/) != nil ? m : nil
+    }
+
     /// Cursor's sessionStart `session_id`, only when it is a UUID (it names a transcript folder: never a path piece otherwise).
     public static func sessionId(stdinJSON: Data) -> String? {
         guard let o = try? JSONSerialization.jsonObject(with: stdinJSON) as? [String: Any], let s = o["session_id"] as? String,

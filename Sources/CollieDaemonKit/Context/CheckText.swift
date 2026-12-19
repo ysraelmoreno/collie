@@ -55,6 +55,7 @@ enum CheckText {
         for (i, l) in raw.enumerated() {
             let line = unboxed(l)
             if isSpinner(line), i != raw.count - 1 { continue }
+            if !isSpinner(line), isDebris(line) { continue }
             if line.isEmpty, out.last?.isEmpty ?? true { continue }
             if line == out.last { continue }
             out.append(line)
@@ -76,6 +77,19 @@ enum CheckText {
     }
 
     private static let spinnerGlyphs: Set<Character> = ["✻", "✶", "✳", "✢", "✽", "·", "*", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    /// FIX-F P10: what a spinner leaves on a line of its own: glyphs and single letters only (`✶`, `✢ C n`, `x`), one word
+    /// ending in `…` (`Channeling…`), or its counter (`15s · ↓ 798 tokens)`).
+    /// ponytail: a real one-character line (a lone `}`) goes too; `check` reads agents, not files
+    static func isDebris(_ l: String) -> Bool {
+        let words = l.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return false }
+        let bare = words.filter { !($0.count == 1 && $0.first.map(spinnerGlyphs.contains) == true) }
+        // single letters with a glyph (`✢ C n`) or alone (`x`); `a b` with no glyph is text
+        if bare.allSatisfy({ $0.count == 1 }), bare.count < words.count || words.count == 1 { return true }
+        if bare.count == 1, bare[0].hasSuffix("…") { return true }
+        return l.wholeMatch(of: /\s*\(?\s*(\d+[hms]\s*)+·\s*[↑↓]\s*[\d.,]+k?\s*tokens?\s*\)?\s*/) != nil
+    }
+
     /// `✻ Wandering… (20s · esc to interrupt)`: a spinner glyph, then a word ending in `…`.
     static func isSpinner(_ l: String) -> Bool {
         let t = l.drop { $0 == " " }

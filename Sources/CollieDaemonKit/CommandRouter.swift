@@ -727,6 +727,8 @@ actor CommandRouter {
                 return Response(id: req.id, ok: true, result: .object(ask.map { ["ask": .string($0)] } ?? [:]))
             case "work.hook":
                 if str(req, "hook") == "tool" { toolCalled(tid); counters.toolCalled(tid) }   // M3d.1: a turn beyond any wait the terminal has open
+                // FIX-F P9: the model Claude names in the payload, so the metrics of the commands that follow carry it
+                if let m = HookPayload.claudeModel(stdinJSON: Data((str(req, "payload") ?? "").utf8)) { await noteModel(tid, m) }
                 if str(req, "hook") == "notification", let m = HookPayload.claudePermissionMessage(stdinJSON: Data((str(req, "payload") ?? "").utf8)) {
                     await asks.hookPermission(tid, message: String(m.prefix(500)))
                 }
@@ -831,14 +833,16 @@ actor CommandRouter {
         return await asks.commandState(id)?.busy ?? false
     }
 
-    /// `check`: the last `lines` lines of the terminal's output as `CheckText` reads them (P3: a TUI's rows, its noise out);
-    /// `truncated` when older output was evicted and all that is left fits.
+    /// `check`: the last `lines` lines of the terminal's output, its noise out (P3). FIX-F P13: read off the rendered grid
+    /// (the daemon's `transcriptRenderer`, at the terminal's size) when there is one, so redraws keep their words; else
+    /// `CheckText` reads the stream. `truncated` when older output was evicted and all that is left fits.
     func checkTail(_ id: UUID, lines: Int) async -> (text: String, truncated: Bool) {
         guard let snap = await registry.scrollback(id)?.snapshot() else { return ("", false) }
-        return Self.checkTail(snap.data, evicted: snap.truncated, lines: lines)
+        let size = await registry.process(id)?.size ?? (120, 40)
+        return Self.checkTail(snap.data, evicted: snap.truncated, lines: lines, rendered: config.transcriptRenderer?(snap.data, size.cols, size.rows))
     }
-    static func checkTail(_ raw: Data, evicted: Bool, lines: Int) -> (text: String, truncated: Bool) {
-        let all = CheckText.lines(raw), n = max(0, lines)
+    static func checkTail(_ raw: Data, evicted: Bool, lines: Int, rendered: [String]? = nil) -> (text: String, truncated: Bool) {
+        let all = rendered.map(CheckText.clean) ?? CheckText.lines(raw), n = max(0, lines)
         return (all.suffix(n).joined(separator: "\n"), evicted && all.count <= n)
     }
 

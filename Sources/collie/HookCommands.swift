@@ -24,7 +24,7 @@ enum HookCommands {
             let env = ProcessInfo.processInfo.environment
             let memory = await MemoryHookClient.output(event: isPrompt ? .userPromptSubmit : .sessionStart, prompt: prompt, source: source,
                                                        transcript: HookPayload.transcriptPath(stdinJSON: stdin),
-                                                       env: env, onError: { log("\(a[0]): \($0)") })
+                                                       model: HookPayload.claudeModel(stdinJSON: stdin), env: env, onError: { log("\(a[0]): \($0)") })
             // h4: the harness's pre-check goes in by UserPromptSubmit (SessionStart fails with EPERM in the sandbox)
             let harness = isPrompt ? await HarnessHookClient.reply(event: .prompt, payload: stdin, env: env, timeout: 8,
                                                                    onError: { log("claude-prompt: \($0)") }) : .none

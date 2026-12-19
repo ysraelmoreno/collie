@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import CollieCore
 import CollieProtocol
+import CollieScreen
 @testable import CollieDaemonKit
 
 /// P3 (watch 2026-12-19): `check` reads a TUI's rows from its cursor moves, drops spinner frames and box borders before
@@ -47,5 +48,47 @@ import CollieProtocol
         #expect(five == "row 57\nrow 58\nrow 59\nrow 60\nrows-end", "\(five)")
         #expect(forty.split(separator: "\n").count == 40 && forty.hasPrefix("row 22\n"), "\(forty)")
         #expect(CommandRouter.checkTail(raw, evicted: true, lines: 100).truncated && !CommandRouter.checkTail(raw, evicted: true, lines: 5).truncated)
+    }
+}
+
+/// FIX-F (watch 2 P13, P10, P11): `check` reads its text off a rendered grid with scrollback, so a TUI's in-place redraws
+/// (cursor moves over cells kept from the last frame) keep their words; debris lines go; `--screen` has no NUL.
+@Suite struct CheckGridTests {
+    private func check(_ raw: String, lines: Int = 200, cols: Int = 80, rows: Int = 24) -> String {
+        let d = Data(raw.utf8)
+        return CommandRouter.checkTail(d, evicted: false, lines: lines, rendered: ScreenRenderer.transcript(d, cols: cols, rows: rows)).text
+    }
+
+    // A Claude TUI frame, then a diff redraw: only changed cells are written, cursor-forward skips the kept ones, SGR between
+    @Test func aRedrawThatSkipsKeptCellsKeepsTheWords() {
+        let frame = "\u{1B}[2J\u{1B}[H• buffers limites, amostrador abaixo de 1% de um núcleo\r\n  se o collied cair ou travar\r\n\r\n✻ Spinning… (3s)"
+        let diff = "\u{1B}[1;3H\u{1B}[1mbuffers\u{1B}[22m \u{1B}[38;5;246mlimi\u{1B}[39m\u{1B}[2Cs, amostrador abaixo de 1% d\u{1B}[1C um"
+            + "\u{1B}[2;16Hc\u{1B}[2Cr\u{1B}[4;1H\u{1B}[2K✻ Channeling… (4s)\u{1B}[3;1H"
+        let out = check(frame + diff)
+        #expect(out.contains("• buffers limites, amostrador abaixo de 1% de um núcleo"), "\(out)")
+        #expect(out.contains("se o collied cair ou travar"), "\(out)")
+        #expect(!out.contains("limi s") && !out.contains("d  um") && !out.contains("c ir") && !out.contains("Spinning"), "\(out)")
+    }
+    @Test func eraseInLineErasesOnlyWhatItSays() {
+        let out = check("keep this tail\u{1B}[1;5H\u{1B}[0K\r\nwhole line\u{1B}[2K\r\nhead cut\u{1B}[3;5H\u{1B}[1K")
+        #expect(out == "keep\n\n     cut", "\(out)")   // EL0 from col 5, EL2 the row, EL1 up to col 5
+    }
+    @Test func scrolledOutputAndWrappedLinesStayLines() {
+        let long = String(repeating: "word ", count: 30)   // 150 columns: wraps on 80
+        let out = check((1...60).map { "line \($0)" }.joined(separator: "\r\n") + "\r\n" + long)
+        let ls = out.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(ls.count == 61 && ls.first == "line 1" && ls.last == Substring(long.trimmingCharacters(in: .whitespaces)), "\(out)")
+        #expect(check((1...60).map { "line \($0)" }.joined(separator: "\r\n"), lines: 5) == "line 56\nline 57\nline 58\nline 59\nline 60")
+    }
+    @Test func debrisLinesAreDropped() {
+        let raw = ["real text", "✶", "✳", " ✢", "Spinning…", "  Channeling…", "15s · ↓ 798 tokens)", "(2m 3s · ↑ 1.2k tokens)", "✢ C n", "x",
+                   "ok", "  ⎿  Done", "1.", "✻ Thinking… (3s)"]
+        #expect(CheckText.clean(raw) == ["real text", "ok", "  ⎿  Done", "1.", "✻ Thinking… (3s)"])
+    }
+    @Test func theScreenHasNoNulBytes() {
+        let s = ScreenRenderer.render(Data("你好 wide\u{1B}[1;30Hgap\u{1B}[3;5Hx\u{1B}[5;1H\u{1B}[@y".utf8), cols: 40, rows: 6)
+        #expect(!s.unicodeScalars.contains { $0.value == 0 }, "\(s.debugDescription)")
+        #expect(s.contains("你好 wide") && s.contains("gap"), "\(s.debugDescription)")
+        #expect(!ScreenRenderer.transcript(Data("你好\u{1B}[1;30Hz".utf8), cols: 40, rows: 6).joined().unicodeScalars.contains { $0.value == 0 })
     }
 }

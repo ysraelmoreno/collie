@@ -12,6 +12,7 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:
 |---|---|---|
 | 1 | 18:30-18:40 | P1-P6 rechecked; loop approved by the owner (Collie Main screen: "Aprovação recebida. O laço roda agora", 6:32 PM); probe not visible from this paddock (P7), asked Collie Main for a leash or relay (ask `01d1a2a3`) |
 | 2 | 18:45-18:50 | Collie Main relays (ask `83ae2670`): A done in 1 counted attempt after 1 uncounted prompt retry, B attempt 1 running, C open; `contextPacket` 468 tok per attempt prompt; `promptRetry 1/2` after "target not accepting input 10s". P1 1h window, P3 5 vs 40 rechecked; P13 found |
+| 3 | 18:55-19:02 | read from Collie Main's screen (`check --screen`, the only window this paddock has): B attempt 2 carries the failure reason "in three places"; B's attempt 1 failure was by design (marker re-armed after the check's first two runs); a real turn end took 15 min (`ctx-stall` investigating); two prompt defects noted (P15, P16) |
 
 ## Checks
 
@@ -23,7 +24,8 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:
 | P4 | `memory dream --dry-run` accepted | gate numbers | accepted, 1.3 s; gate FAILED: 0 days, 0 attempts, 0 works, 0 failures; "Dry run: nothing was queued" | OK |
 | P5 | `memory stats --since 24h` < 30 s, 3 runs | < 30 s | 16.7 s, 3.2 s, 2.2 s (round 1: timeout, 26 s, 23 s) | OK |
 | P6 | MCP `state_show` wording after D9 | no per-project key | "Your work's state: goal, decisions, … Always on" | OK |
-| 1 | Attempt prompt carries goal/check/rules; attempt 2 of B carries the reason | packet + failure reason | not visible (P7) | PENDING |
+| 1 | Attempt prompt carries goal/check/rules; attempt 2 of B carries the reason | packet + failure reason | per Collie Main (screen 7:01 PM): "A tentativa 2 da tarefa B já recebe o motivo da falha em três lugares"; but the prompt does not say the earlier patch was discarded, and the earlier report reads "check passa" right under "check failed" | OK for the reason; P15, P16. Watcher did not read the prompt itself (P7) |
+| 6 | Turn end detected promptly | seconds | per Collie Main: a real turn end took 15 min to be seen; `ctx-stall` assigned | PROBLEM (P17) |
 | P1b | `result get` after wrap is counted | gets per ref | 1h window: wraps 2, `gets {r-0a242545: 2, r-0cd7ad8f: 2}`, readBack 2: this watcher's own reads, exact | OK |
 | P3b | `check --lines 5` vs `--lines 40` | differ, no "0 lines omitted" | 6 lines / 517 B vs 41 lines / 3 505 B; "0 lines omitted" in neither | OK (text loses characters, P13) |
 | 2 | Packet sections, `contextPacket` size, minimal fallback | journal event | relayed: `contextPacket` 468 tokens per attempt prompt; sections and fallback not seen yet | PARTIAL (size OK, small) |
@@ -48,8 +50,9 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:
     spinner and redraw debris on their own lines: `✶`, `✳`, `✢`, `Spinning…`, `Channeling…`, `15s · ↓ 798 t kens)`,
     single letters (`✢ C n`). CheckText drops whole spinner frames but not these fragments. The tail of a 200-line
     `check` is ~25 lines of this.
-11. **P11, `check --screen` output has NUL bytes (minor).** Saved output of `check 'Collie Main' --screen` has NULs in
-    the first 8 KB; tools treat it as binary.
+11. **P11, `check --screen` writes NUL where a blank cell is (minor-major).** Saved output has NULs in the first 8 KB
+    (tools call it binary); stripping them glues words ("Normal:owatcherestáocioso"), so the NULs are the spaces.
+    Fix: render empty cells as U+0020 in the screen text.
 12. **P12, `work usage` has no numbers for today's works (minor, maybe pre-existing).** `ctx-fix-e`, `release-notes`,
     `ctx-native-1`: "tokens: no number".
 13. **P13, `check` text drops characters inside words (major: content corrupted, not just noise).**
@@ -61,3 +64,10 @@ Bundle: `/Applications/Collie.app/Contents/Helpers/collied` mtime 2026-12-19 17:
 14. **P14, first prompt to a fresh attempt terminal can bounce (minor, relayed).** Task A: "target not accepting
     input 10s" → `promptRetry 1/2`, then accepted. Handled (not counted), but each bounce costs ~10 s per attempt.
     Watch whether it repeats for B and C.
+15. **P15, retry prompt does not say the earlier patch was discarded (minor, relayed).** Attempt 2 of B gets the reason
+    but not "your earlier change is gone, start from the base"; an agent may assume its edit is still there.
+16. **P16, earlier attempt report contradicts the check (minor-major, relayed).** The carried report reads "check
+    passa" right below "check failed": the agent's own claim beats the daemon's fact in the prompt. Fix: when the
+    check failed, drop or mark the agent's success claim ("claimed: … / check: failed").
+17. **P17, turn end seen 15 min late (major for loop time, relayed).** One attempt's real turn end took 15 min to be
+    detected; with 3 trivial tasks this dominates wall time. Under investigation by `ctx-stall`.

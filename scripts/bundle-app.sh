@@ -15,6 +15,10 @@ TS=(); [ "${COLLIE_TIMESTAMP:-}" = 1 ] && TS=(--timestamp)
 # then the stdlib's inlined generics they and we both emit (e.g. Clock.sleep(for:)) differ under one weak symbol; the linker mixed
 # one module's body with another's async context size, and collied aborted in swift_task_dealloc on every Task.sleep.
 TARGET=(-Xswiftc -target -Xswiftc "$(uname -m)-apple-macosx15.0")
+# COLLIE_INTERNAL=1 (Package.swift) compiles internal-only code in, for a local bundle; never in a release (COLLIE_VERSION)
+if [ -n "${COLLIE_VERSION:-}" ] && [ -n "${COLLIE_INTERNAL:-}" ]; then
+  echo "error: COLLIE_INTERNAL is set for a release build (COLLIE_VERSION=$COLLIE_VERSION): internal code never ships" >&2; exit 1
+fi
 for p in CollieApp collied collie collie-ctty collie-simhid CollieSimScreen CollieEmuScreen; do swift build -c release "${TARGET[@]}" --product "$p"; done
 BIN="$(swift build -c release --show-bin-path)"
 APP=build/Collie.app

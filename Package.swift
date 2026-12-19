@@ -1,5 +1,6 @@
 // swift-tools-version:6.2
 import PackageDescription
+import Foundation
 
 let package = Package(
     name: "collie",
@@ -92,3 +93,14 @@ let package = Package(
     ],
     swiftLanguageModes: [.v6]
 )
+
+// Debug Mode (#27) is internal and never distributed: its code is compiled in only when COLLIE_INTERNAL=1 is set while
+// this manifest is read (a local bundle or a test build that opts in). scripts/bundle-app.sh refuses it next to
+// COLLIE_VERSION (a release), and the release checks its binaries (scripts/ci/check-no-internal.sh). Flipping it
+// rebuilds these modules: scripts/dev/test-filter.sh gives an internal run its own .build-internal.
+if ProcessInfo.processInfo.environment["COLLIE_INTERNAL"] == "1" {
+    let internalTargets: Set = ["CollieCore", "CollieProtocol", "CollieDaemonKit", "collie", "CollieCoreTests", "CollieProtocolTests", "CollieDaemonKitTests"]
+    for t in package.targets where internalTargets.contains(t.name) {
+        t.swiftSettings = (t.swiftSettings ?? []) + [.define("COLLIE_INTERNAL")]
+    }
+}

@@ -73,7 +73,7 @@ public struct AgentState: Codable, Equatable, Sendable {
         s.decisions = decisions.suffix(Self.decisionsCount).map { f($0, Self.decisionMax) }
         s.done = done.suffix(Self.doneCount).map { f($0, Self.doneMax) }
         s.failed = failed.suffix(Self.failedCount).map { Failure(what: f($0.what, Self.whatMax), why: f($0.why, Self.whyMax)) }
-        s.refs = refs.suffix(Self.refsCount).map { $0.clamped(clean) }
+        s.refs = Array(refs.map { $0.clamped(clean) }.filter(\.isValid).suffix(Self.refsCount))   // task 2: a malformed ref is dropped
         func size() -> Int { (try? Self.encoder.encode(s).count) ?? Int.max }
         while size() > maxBytes {
             if !s.refs.isEmpty { s.refs.removeLast() }

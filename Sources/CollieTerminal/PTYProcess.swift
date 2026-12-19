@@ -35,6 +35,7 @@ public final class PTYProcess: @unchecked Sendable {
     private var running = true
     private var exitCode: Int32?
     private var lastOutput: ContinuousClock.Instant?
+    private var outputTotal = 0
     private var readSource: DispatchSourceRead?
     private var procSource: DispatchSourceProcess?
     private var _onOutput: (@Sendable (Data) -> Void)?
@@ -45,6 +46,8 @@ public final class PTYProcess: @unchecked Sendable {
 
     public var isRunning: Bool { lock.withLock { running } }
     public var lastOutputAt: ContinuousClock.Instant? { lock.withLock { lastOutput } }
+    /// Bytes read from the PTY since spawn: the rotation proxy for agents with no tool hook or transcript (M2).
+    public var outputBytes: Int { lock.withLock { outputTotal } }
     /// Who a write comes from. R16: `.user` only on the app's own paths (keyboard/paste, text the user sent from the app,
     /// the user's approval click); everything else is `.collie` by default, so a new write path counts as not the user's.
     public enum WriteOrigin: Sendable { case user, collie }
@@ -154,7 +157,7 @@ public final class PTYProcess: @unchecked Sendable {
             let n = read(master, &buf, buf.count)
             if n > 0 {
                 let data = Data(bytes: buf, count: n) // owned copy
-                lock.withLock { lastOutput = .now }
+                lock.withLock { lastOutput = .now; outputTotal += n }
                 scrollback.append(data)
                 onOutput?(data)
             } else if n == 0 || (errno != EAGAIN && errno != EINTR) {

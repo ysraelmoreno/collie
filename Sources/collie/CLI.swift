@@ -187,6 +187,8 @@ enum CLI {
                                       out: { print($0) }, err: err)
         }
         do {
+            // D3: whoever asks for --json gets the whole output; the daemon never wraps a call that says so
+            if json, OutputLayers.wrappableCommands.contains(cmd.command) { cmd.args["json"] = .bool(true) }
             let result = try await Client.call(cmd.command, cmd.args)
             if cmd.command == "android.install" && !json { return await followInstall(result) }   // prints the job lines itself
             if cmd.command == "design.engine.install" && !json { return await followInstall(result, status: "design.engine.status") }
@@ -216,7 +218,8 @@ enum CLI {
                 return code
             }
             print(render(cmd.command, result, json: json), terminator: "")
-            if case .object(let o) = result, case .bool(true)? = o["truncated"] { err("output truncated") }
+            // a wrapped read (`ref`) already ends with its own footer; `truncated` alone is the daemon cutting the output
+            if case .object(let o) = result, case .bool(true)? = o["truncated"], o["ref"] == nil { err("output truncated") }
             // the agent exists, its first prompt didn't get there: not a success, and a retried summon would say "already exists"
             if case .object(let o) = result, case .string(let e)? = o["promptError"] {
                 err("agent started, but its first prompt was not delivered: \(e). Send it with `collie ask`")

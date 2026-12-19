@@ -117,6 +117,9 @@ protocol LoopHost: Sendable {
     /// C3b: the paddock's base branch's commit, read now (what the land merges into). nil: the host knows no base (the
     /// tests' fakes, a folder paddock); a throw: git could not say (the land stops, fail closed).
     func baseHead() async throws(ProtocolError) -> String?
+    /// Context layer, module 2: where the work's `AgentState` lives when the project's `context.state` is on; nil: off
+    /// (the default, `StateRecorder.swift`), the loop writes and injects no state.
+    func stateStore() async -> StateStore?
 }
 
 extension LoopHost {
@@ -660,7 +663,8 @@ actor WorkLoop {
             let notes = r.work.notes.filter { $0.text.hasPrefix("[loop \(task.id)] ") }   // its own failures, by id
             var map: String?
             for m in Self.featureMaps where map == nil { if await host.exists(m, in: dir) { map = m } }
-            let prompt = Self.prompt(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: dir, notes: notes, gate: r.loop.gate, map: map)
+            let state = await recordState(id, task: task.id)   // module 2: nil while `context.state` is off
+            let prompt = Self.prompt(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: dir, notes: notes, gate: r.loop.gate, map: map, state: state)
             let turn = Swift.min(r.loop.timeout, await left(id, r.loop, since: r.started))   // the budget bounds the turn too
             // C1 (P2-b): from now, not from the attempt's start: a retried attempt's turn is what the budget has left
             r.deadline = host.now() + Double(turn); r.turnAt = host.now()
@@ -936,6 +940,7 @@ actor WorkLoop {
                 Self.endJob(&x, name, reason, at: at)
                 Self.forget(&x, task.id)
             }
+            await recordState(id, task: task.id, failure: StateRecorder.failure(task, attempt: n, tries: r.loop.tries, reason: LotBoards.scrub(reason)))
         case .uncount:
             let at = host.now()
             await record(id, &r) { x in
@@ -984,6 +989,7 @@ actor WorkLoop {
                 return nil
             }
             await record(id, &r) { Self.markDone(&$0, task.id, n: n, at: at, evidence: found, job: name, head: head) }
+            await recordState(id, task: task.id)
             await reportEnd(id, task.id)
         case .markOpenOrDeferred(let reason, let last):
             let at = r.at, refused = state.facts.review
@@ -1011,9 +1017,21 @@ actor WorkLoop {
                 Self.endJob(&x, name, reason, at: at)
                 Self.forget(&x, task.id)
             }
+            await recordState(id, task: task.id, failure: StateRecorder.failure(task, attempt: n, tries: r.loop.tries, reason: LotBoards.scrub(reason)))
             if last { await reportEnd(id, task.id) }
         }
         return nil
+    }
+
+    /// Context layer, module 2 (task 4): the work's `AgentState` brought up to what the daemon holds now (`failure`
+    /// appended) and returned. `context.state` off (`stateStore` nil) or no work: nil, nothing written. A failed write
+    /// only logs: it never holds the loop.
+    @discardableResult
+    private func recordState(_ id: UUID, task: String, failure: AgentState.Failure? = nil) async -> AgentState? {
+        guard let states = await host.stateStore(), let w = try? await store.get(id) else { return nil }
+        let now = host.now(), derived = StateRecorder.state(from: w, taskId: task, memories: [], now: now)
+        if !states.update(work: id, now: now, { $0 = StateRecorder.merge($0, derived, failure: failure) }) { memoryLog("state: not written") }
+        return states.load(work: id)
     }
 
     /// What an approved task is left as (the loop's own write, and a lane's once it is integrated).
@@ -1496,7 +1514,10 @@ actor WorkLoop {
     static var buildRule: String { tr("`swift build` não compila os testes: use `swift build --build-tests` ou `swift test --filter`.", "`swift build` does not compile the tests: use `swift build --build-tests` or `swift test --filter`.") }
 
     /// The attempt's prompt, in the owner's language.
-    static func prompt(task: WorkTask, spec: String?, attempt: Int, tries: Int, dir: URL, notes: [WorkNote], gate: String? = nil, map: String? = nil) -> String {
+    /// Module 2 (task 6): with `state` (`context.state` on) its rendering takes the place of the previous attempts'
+    /// notes, of which only the newest stays (the check's tail, which the state's 200 B reason cannot carry). nil: as before.
+    static func prompt(task: WorkTask, spec: String?, attempt: Int, tries: Int, dir: URL, notes: [WorkNote], gate: String? = nil, map: String? = nil,
+                       state: AgentState? = nil) -> String {
         var lines = [
             tr("Tarefa \"\(task.title)\", tentativa \(attempt) de \(tries), num laço autônomo: ninguém vai responder perguntas, então decida e registre a decisão no commit.",
                "Task \"\(task.title)\", attempt \(attempt) of \(tries), in an autonomous loop: nobody will answer questions, so decide and record the decision in the commit."),
@@ -1513,7 +1534,10 @@ actor WorkLoop {
         // mb1: what to search the memory for, by the task's subject (no memory text: only the command and the terms)
         let header = spec?.split(separator: "\n", maxSplits: 1).first.flatMap { $0.hasPrefix("#") ? String($0) : nil }
         if let m = TaskMemoryTerms.line(TaskMemoryTerms.terms(title: task.title, specPath: task.spec, scope: task.scope, header: header)) { lines.append(m) }
-        if !notes.isEmpty { lines.append(tr("O que falhou nas tentativas anteriores:", "What failed in the previous attempts:")); lines += promptNotes(notes) }
+        if let state {
+            lines.append(state.render(lang: L10n.current).trimmingCharacters(in: .newlines))
+            if let last = notes.last { lines.append(tr("A última falha, por inteiro:", "The last failure, in full:")); lines += promptNotes([last]) }
+        } else if !notes.isEmpty { lines.append(tr("O que falhou nas tentativas anteriores:", "What failed in the previous attempts:")); lines += promptNotes(notes) }
         lines.append("")
         lines.append(spec ?? task.title)
         return lines.joined(separator: "\n")

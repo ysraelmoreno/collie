@@ -16,7 +16,8 @@ enum Handoff {
         root.appendingPathComponent("handoff/\(paddock.uuidString.lowercased()).md")
     }
 
-    static func text(_ w: Work, memories: [Memory], nextWave: String?, now: Date = Date()) -> String {
+    /// Module 2 (task 5, C4): with `state` (`context.state` on) its rendering comes before `## Tarefas`; nil: as before.
+    static func text(_ w: Work, memories: [Memory], nextWave: String?, state: AgentState? = nil, now: Date = Date()) -> String {
         let ran = w.tasks.filter { t in w.loop?.tasks?.contains(t.id) ?? true }
         let done = ran.filter { $0.state == .done }, deferred = ran.filter { $0.state == .deferred }
         let how = w.loop?.stopReason.map { tr("parou (\(RerailText.clean($0.label)))", "stopped (\(RerailText.clean($0.label)))") } ?? tr("terminou", "ended")
@@ -33,6 +34,7 @@ enum Handoff {
         let shas = commits.compactMap { $0.split(separator: " ").first.map { String($0) } }
             .filter { (4...40).contains($0.count) && $0.allSatisfy(\.isHexDigit) && seen.insert($0).inserted }
         if !shas.isEmpty { lines.append("Commits: " + shas.prefix(30).joined(separator: " ")) }
+        if let state { lines += state.render(lang: L10n.current).split(separator: "\n").map(String.init) }
         if !ran.isEmpty { lines.append(tr("## Tarefas", "## Tasks")) }
         lines += done.map { WorkStatusText.doneLine($0) ?? tr("✓ \(RerailText.clean($0.title)) · marcada à mão, sem check", "✓ \(RerailText.clean($0.title)) · marked by hand, no check") }
         lines += deferred.map { tr("– \(RerailText.clean($0.title)) · adiada: \(RerailText.clean($0.reason ?? $0.lastFailure ?? "sem razão registrada", max: 200))",
@@ -99,7 +101,10 @@ extension CommandRouter {
             }) ?? []
         }
         let next = p.flatMap { $0.isFolder ? nil : Handoff.nextWave(title: w.title, repoRoot: URL(fileURLWithPath: $0.repoRoot)) }
-        let text = Handoff.text(w, memories: mems, nextWave: next)
+        // module 2: the work's state, only while the project's `context.state` is on (a file left from before is not shown)
+        let on = p.map { !$0.isFolder && ContextSwitches.state(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: $0.repoRoot)).get()) } ?? false
+        let state = on ? StateStore(root: config.paths.root).load(work: w.id) : nil
+        let text = Handoff.text(w, memories: mems, nextWave: next, state: state)
         if !Handoff.write(text, to: Handoff.file(root: config.paths.root, paddock: paddock)) { memoryLog("handoff: not written") }
     }
 }

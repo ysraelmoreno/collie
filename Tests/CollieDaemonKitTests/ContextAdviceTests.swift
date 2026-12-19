@@ -16,4 +16,17 @@ import Foundation
         let o = try #require(MemoryHookClient.systemMessage("x").flatMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: String] })
         #expect(o == ["systemMessage": "x"])
     }
+
+    @Test func stateOffLeavesTheLineByteForByte() {
+        for level in [1, 2] {
+            #expect(ContextAdvice.line(tokens: 300_000, level: level, state: nil) == ContextAdvice.line(tokens: 300_000, level: level))
+            #expect(ContextAdvice.line(tokens: 300_000, level: level, state: "") == ContextAdvice.line(tokens: 300_000, level: level))
+        }
+    }
+
+    @Test func stateIsAppendedAfterTheFixedText() {
+        let base = ContextAdvice.line(tokens: 160_000, level: 1)
+        let l = ContextAdvice.line(tokens: 160_000, level: 1, state: "## Work state")
+        #expect(l.hasPrefix(base)); #expect(l.hasSuffix("## Work state"))
+    }
 }

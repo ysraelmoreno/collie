@@ -33,6 +33,10 @@ private let ident: ContextBudget.Cleaner = { s, _ in s }
         #expect(ContextBudget.orientationCharCap(currentCharCap: 2000) == 1600)
         #expect(ContextBudget.orientationCharCap(currentCharCap: 800) == 800)
     }
+    @Test func bytesIsFourPerToken() {
+        for c in ContextChannel.allCases { #expect(ContextBudget.bytes(c) == ContextBudget.limit(c) * 4) }
+        #expect(ContextBudget.bytes(.commandOutput) == 6000)
+    }
     @Test func cutIsUtf8Safe() {
         #expect(ContextBudget.cut("abc", maxBytes: 3) == "abc")
         let c = ContextBudget.cut("éééé", maxBytes: 5)

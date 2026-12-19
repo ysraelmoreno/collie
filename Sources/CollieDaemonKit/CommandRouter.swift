@@ -186,6 +186,8 @@ actor CommandRouter {
     var contextAdvisedAt: [UUID: ContextAdvice.Advised] = [:]
     /// Files each Claude terminal wrote this turn, for the plug-ins' `stop` event (`pluginHook`; dropped with the terminal).
     var pluginTurn = PluginTurn()
+    /// M2: turns and tool calls per terminal, read by the rotation driver (two dictionary increments; `context.state` gates their use, not the count).
+    var counters = TurnCounters(enabled: true)
     /// h4: each Claude session's harness state (Stop blocks, pre-check), by `<terminal>/<session_id>`. ponytail: cleared at 500.
     var harnessSessions: [String: HarnessHook.Session] = [:]
     /// h4: the harness's check runner and card (tests pass fakes); nil: the terminal's sandboxed check runner, and no card yet.
@@ -507,7 +509,8 @@ actor CommandRouter {
         let profile = caller.flatMap { startedOpen($0) && sandboxed($0) ? SandboxLaunch.profileFile($0.id, root: config.paths.root) : nil }
         if let id = caller?.id { requestBegan(id) }
         defer { if let id = caller?.id { requestEnded(id) } }
-        return await GitRunner.$sandbox.withValue(profile) { await Self.$requestPeer.withValue(peer) { await route(req, peer: peer) } }
+        let resp = await GitRunner.$sandbox.withValue(profile) { await Self.$requestPeer.withValue(peer) { await route(req, peer: peer) } }
+        return wrapOutput(req, resp, caller: caller)   // C2: a large read comes back as summary + ref (OutputWrap.swift)
     }
 
     /// r5-7: the client pid of the request in flight (0: unknown), for what holds past the request's own reach (the
@@ -537,6 +540,12 @@ actor CommandRouter {
             }
             if req.command.hasPrefix("panel.") || req.command == "events" {   // same principal rules as paddock.*
                 return Response(id: req.id, ok: true, result: try await panelCommand(req, peer: peer))
+            }
+            if req.command.hasPrefix("result.") {   // a terminal of the paddock that stored it (C1); rules in resultCommand
+                return Response(id: req.id, ok: true, result: try await resultCommand(req, peer: peer))
+            }
+            if req.command.hasPrefix("state.") {   // the caller's active work's AgentState (M2), behind context.state
+                return Response(id: req.id, ok: true, result: try await stateCommand(req, peer: peer))
             }
             if req.command.hasPrefix("memory.") {   // admin or terminal; admin-only ones checked in memoryCommand
                 let out = try await memoryCommand(req, peer: peer)
@@ -680,7 +689,7 @@ actor CommandRouter {
                 } else {
                     if let m = str(req, "message") { lastTurn[tid] = String(m.suffix(500)); await memory.noteTurnCitations(tid, message: m) }
                     let asker = await asks.turnCompleted(terminal: tid, message: str(req, "message"))
-                    turnEnds[tid, default: 0] += 1
+                    turnEnds[tid, default: 0] += 1; counters.turnEnded(tid)
                     noticeTurnEnded(tid, message: str(req, "message"), askedBy: asker)
                     Task { await fieldTurnEnded(tid) }   // F5: ready, or the rebase it owed
                 }
@@ -701,7 +710,7 @@ actor CommandRouter {
                 }
                 return Response(id: req.id, ok: true, result: .object(ask.map { ["ask": .string($0)] } ?? [:]))
             case "work.hook":
-                if str(req, "hook") == "tool" { toolCalled(tid) }   // M3d.1: a turn beyond any wait the terminal has open
+                if str(req, "hook") == "tool" { toolCalled(tid); counters.toolCalled(tid) }   // M3d.1: a turn beyond any wait the terminal has open
                 if str(req, "hook") == "notification", let m = HookPayload.claudePermissionMessage(stdinJSON: Data((str(req, "payload") ?? "").utf8)) {
                     await asks.hookPermission(tid, message: String(m.prefix(500)))
                 }
@@ -929,7 +938,7 @@ actor CommandRouter {
         await registry.remove(id)
         await auth.revoke(id)
         AgentLaunch.removeHooks(for: id, in: hooksDir)
-        pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
+        pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil; counters.reset(terminal: id)
         await memory.endSession(id)
         await design.callerGone(id.uuidString)
         await jobsGone(terminal: id)
@@ -1315,7 +1324,7 @@ actor CommandRouter {
                 if failed, unprovenResumes.remove(id) != nil { ws.terminals[i].session = nil }
                 try? await persist()
             }
-            pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil
+            pluginTurn.drop(id); harnessEvidence.drop(id); harnessTurnStart[id] = nil; counters.reset(terminal: id)
             await memory.endSession(id); await jobsGone(terminal: id); await closeHeadless(of: id)
             await network.terminalGone(id)   // n3: its capture session and its rules close with it
             await cursorTerminalEnded(id)   // Cursor has no session-end hook: the rest of its conversation now

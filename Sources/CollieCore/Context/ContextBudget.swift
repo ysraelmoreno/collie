@@ -19,6 +19,9 @@ public enum ContextBudget {
         }
     }
 
+    /// The channel's limit in bytes (4 bytes per token, the inverse of `tokens`).
+    public static func bytes(_ c: ContextChannel) -> Int { limit(c) * 4 }
+
     /// Revision 1, item 6: the orientation cap in characters is `min(limit, the current character cap)` so the
     /// injected total never goes up. `currentCharCap` is the cap in force today (`CollieOrientation.limit`, 1500).
     public static func orientationCharCap(currentCharCap: Int) -> Int { min(limit(.orientation) * 4, currentCharCap) }

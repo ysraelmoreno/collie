@@ -5,7 +5,9 @@ import CollieCore
 /// The "you are running inside Collie" text injected at session start: only what the terminal reaches (English, short, no secrets).
 /// External plug-ins never appear by name (`morePanels`: one fixed line for a Shepherd when any is loaded).
 enum CollieOrientation {
-    private static let maxName = 40, limit = 1500
+    private static let maxName = 40
+    /// M1 T9: min(400 tokens, the 1500-character cap in force) is 1500 today, so the injected total never rises.
+    static let limit = ContextBudget.orientationCharCap(currentCharCap: 1500)
     /// "Delegate to a terminal" means a Collie terminal (collie summon): agents reach for their own subagents otherwise.
     /// ponytail: a Shepherd is 10-20 characters under the cap; it labels the Team line instead of adding one
     static let delegate = "Delegate (no own subagents):"

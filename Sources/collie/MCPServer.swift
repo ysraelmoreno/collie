@@ -140,8 +140,12 @@ enum MCPServer {
         }
     }
 
-    private static func content(_ text: String, isError: Bool) -> [String: Any] {
-        ["content": [["type": "text", "text": text]], "isError": isError]
+    /// `ref`: the text was cut to a summary and the whole output is stored (`collie result get <ref>`); the answer then
+    /// carries `truncated` and `ref` as explicit fields in `_meta`, whatever the tool's own result type is.
+    private static func content(_ text: String, isError: Bool, ref: String? = nil) -> [String: Any] {
+        var r: [String: Any] = ["content": [["type": "text", "text": text]], "isError": isError]
+        if let ref { r["_meta"] = ["truncated": true, "ref": ref] }
+        return r
     }
 
     /// cr-1: the typed API of the commands this terminal sees, on demand (always listed; reads the catalog only).
@@ -194,7 +198,11 @@ enum MCPServer {
             do throws(ProtocolError) { return try await Client.call(command, args) } catch { throw Sandbox.Failure("\(error.code.rawValue): \(error.message)") }
         }
         Sandbox.record(o, to: Paths().root.appendingPathComponent("metrics/collie-run.jsonl"))
-        return content(o.text, isError: o.isError)
+        // a big output is stored by the daemon (`result.put`, behind `context.budget`) and comes back as summary + ref
+        let big = await RunOverflow.apply(o.text) { source, text in
+            try await Client.call("result.put", ["source": .string(source), "text": .string(text)])
+        }
+        return content(big.text, isError: o.isError, ref: big.ref)
     }
 
     private static func call(name: String, arguments: [String: Any]) async -> [String: Any] {
@@ -219,6 +227,7 @@ enum MCPServer {
             let result = try await Client.call(command, sent)
             if adapted.kind == .askDetached, let note = CursorMCPPolicy.askNote(result: result) { return content(note, isError: false) }
             if case .object(let r) = result, case .string(let out)? = r["output"] {
+                if r["truncated"] == .bool(true), case .string(let ref)? = r["ref"] { return content(out, isError: false, ref: ref) }   // wrapped: the footer says it
                 return content(r["truncated"] == .bool(true) ? out + "\n[collie: output truncated]" : out, isError: false)
             }
             // a summon whose first prompt was not delivered: the agent exists, but the caller must not take it as working

@@ -214,11 +214,15 @@ extension CommandRouter {
             // rule, board post, document, comment nor checklist, all of them text another agent (the one judged) can write
             if reviewerHooksBare(me) {
                 if r.command == "memory.hookContext" { await asks.sessionHooked(me.id) } else { await asks.promptSubmitted(me.id) }
-                return .object(["output": .string(r.command == "memory.hookContext" ? CollieOrientation.reviewer(me.name) : "")])
+                let bare = r.command == "memory.hookContext" ? CollieOrientation.reviewer(me.name) : ""
+                if r.command == "memory.hookContext" { recordInjection(me, source: r.command, where: "start", budgetOn: contextBudgetOn(me), [("orientation", bare)]) }
+                return .object(["output": .string(bare)])
             }
             let text: String
             if r.command == "memory.hookContext" {
                 await asks.sessionHooked(me.id)
+                let budgetOn = contextBudgetOn(me)   // M1: with `context.budget` off the text below is what it always was
+                let place = ["compact", "resume"].contains(str(r, "source") ?? "") ? "compact" : "start"
                 // compact/resume: the work state (first), the board's handoff and status posts, then the memory index, in one 4096-byte budget
                 let recall = ["compact", "resume"].contains(str(r, "source") ?? "")
                 var head: [String] = []
@@ -242,10 +246,16 @@ extension CommandRouter {
                     }
                 }
                 let orientation = await orientationText(for: me, agent: cursor ? "cursor" : "claude", memoryTask: cursor && mode == .full, candidates: candidates)
-                if cursor && mode == .off { text = orientation; return .object(["output": .string(text)]) }   // "Desligada": no memory block
+                if cursor && mode == .off {
+                    text = orientation
+                    recordInjection(me, source: r.command, where: place, budgetOn: budgetOn, [("orientation", orientation)])
+                    return .object(["output": .string(text)])
+                }   // "Desligada": no memory block
                 // Cursor `full`: the time line (≤ 70 B) and the focus block, all under `cursorCap` with the orientation
                 let stamp = cursor && mode == .full ? tr("memória de \(Self.hourMinute.string(from: Date())); novidades e memória da tarefa: memory_task", "memory as of \(Self.hourMinute.string(from: Date())); news and the task's memory: memory_task") : ""
-                let total = Self.cursorCap - orientation.utf8.count - 2 - (stamp.isEmpty ? 0 : stamp.utf8.count + 2)
+                var total = Self.cursorCap - orientation.utf8.count - 2 - (stamp.isEmpty ? 0 : stamp.utf8.count + 2)
+                // M1 T9: the memory block never gets more than the channel budget (6000 B); Claude's 4096 B is already under it
+                if budgetOn { total = Swift.min(total, ContextBudget.bytes(.memory)) }
                 await refreshSkills(me.id)   // a session (re)starts: its skills as the stores are now (a hand edit, a pull)
                 let w = try? await work.active(terminal: me.id)
                 await memory.resetDocs(me.id)
@@ -268,7 +278,12 @@ extension CommandRouter {
                 let capped = cursor ? Self.capped(full, keep: orientation, max: Self.cursorCap) : full
                 // Rules.md: cursor-agent ignored a plugin rule alone (see `delegateBrief`), so the text goes here too, in what is
                 // left under the 10 000 of additional_context (the Shepherd's brief is added by the hook client)
-                text = cursor ? capped + cursorRulesContext(me, used: capped.utf8.count) : capped
+                let rulesPart = cursor ? cursorRulesContext(me, used: capped.utf8.count) : ""
+                text = capped + rulesPart
+                // M1 T10: one line per channel, always (`rules` only measured: its 16 KiB cap is the owner's, not ours)
+                recordInjection(me, source: r.command, where: place, budgetOn: budgetOn,
+                                [("orientation", orientation), ("memory", (mem.isEmpty || mem == MemoryService.header ? "" : mem) + stamp),
+                                 ("rules", cursor ? rulesPart : rulesText(me))])
             } else {
                 // one 2048-byte budget: retractions, the rules pushed to the caller, board posts addressed to it (newest
                 // first), the user's comments on its pages, then memories

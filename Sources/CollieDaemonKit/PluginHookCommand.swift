@@ -24,6 +24,7 @@ extension CommandRouter {
                 files = PluginTurn.isContinued(payload) ? [] : written   // a continued Stop (a plug-in blocked it once) never runs them again
             }
         } else if CommandRouter.agentName(me) == "cursor", event == .edit, let phase = PluginHooks.cursorToolPhase(payload) {
+            counters.cursorTool(tid, phase: phase)
             await asks.cursorTool(tid, running: phase == .pre)   // mid-turn until its post: idle must not close an ask in a long tool
             guard phase == .post, let project = try? await projectRoot(of: me) else { return none }
             files = PluginHooks.editedFiles(toolPayload: payload, project: project)

@@ -17,13 +17,16 @@ enum ContextAdvice {
     static func level(_ tokens: Int) -> Int { tokens >= strong ? 2 : tokens >= warn ? 1 : 0 }
 
     /// The advice line: fixed text per level, only the number (whole thousands) varies.
-    static func line(tokens: Int, level: Int) -> String {
+    /// `state` (M2, `context.state` on): the work's rendered `AgentState`, appended so the new session has it ready.
+    static func line(tokens: Int, level: Int, state: String? = nil) -> String {
         let k = tokens / 1000
-        return level >= 2
+        let base = level >= 2
             ? tr("Contexto muito grande (\(k) mil tokens): cada turno relê esse contexto. Abra uma sessão nova agora e leia a passagem de turno: collie work handoff.",
                  "Very large context (\(k)k tokens): every turn rereads this context. Open a new session now and read the handoff: collie work handoff.")
             : tr("Contexto grande (\(k) mil tokens): cada turno relê esse contexto. Considere uma sessão nova e leia a passagem de turno: collie work handoff.",
                  "Large context (\(k)k tokens): every turn rereads this context. Consider a new session and read the handoff: collie work handoff.")
+        guard let state, !state.isEmpty else { return base }
+        return base + "\n\n" + state
     }
 
     /// The last call's context in tokens, from the transcript's tail; nil: the path is not allowed, it cannot be read, or
@@ -69,6 +72,18 @@ extension CommandRouter {
                                        tokens: tokens))
         guard let a = ContextAdvice.decide(tokens: tokens, isShepherd: true, memoryAsked: false, last: contextAdvisedAt[tid], now: now) else { return nil }
         contextAdvisedAt[tid] = a
-        return ContextAdvice.line(tokens: tokens, level: a.level)
+        return ContextAdvice.line(tokens: tokens, level: a.level, state: await adviceState(me))
+    }
+}
+
+extension CommandRouter {
+    /// M2: the rendered `AgentState` of the terminal's active work, only while the project's `context.state` is on; else nil
+    /// (the advice stays byte for byte what it was).
+    func adviceState(_ me: TerminalRecord) async -> String? {
+        guard let repo = ws.paddocks.first(where: { $0.id == me.paddockId }), !repo.isFolder,
+              ContextSwitches.state(project: try? WorkConfigFile.config(root: URL(fileURLWithPath: repo.repoRoot)).get()),
+              let w = try? await work.active(terminal: me.id),
+              let s = StateStore(root: config.paths.root).load(work: w.id) else { return nil }
+        return s.render(lang: L10n.current)
     }
 }

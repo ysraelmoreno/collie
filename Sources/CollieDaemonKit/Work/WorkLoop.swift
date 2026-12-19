@@ -700,6 +700,8 @@ actor WorkLoop {
             var ended = await talk(agent, prompt, .seconds(turn), work: id)
             // M2.0: it only records (the turn's end, good or bad, is journaled right after)
             if await host.resubmitted(agent) { r.pending.append(entry(.resubmitted, task: task.id, attempt: n, detail: name)) }
+            // #26: how the wait for a background shell went (one per attempt: the nudges' waits are not journaled)
+            if let s = takeShellNote(agent) { r.pending.append(entry(.shellWaited, task: task.id, attempt: n, detail: s)) }
             // C1 (P2-a/c): the screen before the dismiss, and whether the budget holds a retry after its back-off
             if case .promptNotDelivered(let message, let load, _) = ended {
                 r.lostScreen = if let lines = await host.screen(agent) { Self.screenTail(lines, secrets: await host.secrets()) } else { "" }
@@ -716,6 +718,7 @@ actor WorkLoop {
             r.pending.append(entry(.nudged, task: task.id, attempt: n, detail: AskResult.Source.hook.rawValue))
             await record(id, &r)
             r.turnAt = host.now()
+            defer { _ = takeShellNote(agent) }   // #26: one shell note per attempt, the ask's
             return await talk(agent, Self.nudgePrompt, .seconds(rest), work: id)
         case .precheckNudge(let tail):
             // as `nudge`: what is left of the turn, never when the loop or the daemon is stopping
@@ -723,6 +726,7 @@ actor WorkLoop {
             let rest = Int(deadline.timeIntervalSince(host.now()))
             guard rest >= 1 else { return .waitExpired }
             await record(id, &r)
+            defer { _ = takeShellNote(agent) }
             return await talk(agent, Self.precheckPrompt(tail), .seconds(rest), work: id)
         case .promptRetry(let used):
             // P2: the task's count, not the attempt's (it crosses attempts); the note is the summary's line of it
@@ -1250,7 +1254,10 @@ actor WorkLoop {
     /// C5a: a forced stop of `id` ends the turn too (the attempt's interpreter turns it into `stopForced`).
     /// An agent that ended its turn while a background shell runs is not judged: the loop waits for the shell, then tells
     /// the agent to carry on. Polled every `shellPollMax` at most; fixed values, no config.
-    static let shellPollMax: Duration = .seconds(30), shellStuck: Duration = .seconds(1200)
+    /// #26: `shellStuck` (since the turn ended) stays below the default turn timeout (900 s), so it is a real cap; a footer
+    /// that still shows a shell while the agent's screen has not changed for `shellQuiet` is a finished shell Claude keeps
+    /// listed: the agent is told once (`shellDonePrompt`), and if the footer still shows it after that turn, the turn ended.
+    static let shellPollMax: Duration = .seconds(30), shellStuck: Duration = .seconds(300), shellQuiet: Duration = .seconds(120)
     static let shellReasks = 3
     static var shellDonePrompt: String {
         tr("Seu comando em segundo plano terminou. Leia o resultado e continue a tarefa; não encerre o turno esperando aviso.",
@@ -1258,25 +1265,64 @@ actor WorkLoop {
     }
     static let shellTimeoutDetail = "timeout: background shell idle"
 
-    /// The turn after `source` ended: while the footer shows a shell, wait (never past the turn's `deadline`, nor
-    /// `stuck` since the turn ended); when it ends, ask the agent to continue, up to `shellReasks` times. nil: cancelled.
-    static func settleShells(_ agent: UUID, first source: AskResult.Source, host: any LoopHost, poll: Duration, stuck: Duration,
-                             timeout: Duration, since start: ContinuousClock.Instant) async throws(ProtocolError) -> AttemptMachine.Event? {
-        var source = source, reasks = 0
-        let deadline = start.advanced(by: timeout)
-        while (await host.backgroundShells(agent) ?? 0) > 0, reasks < shellReasks {
-            let ended = ContinuousClock.now
-            while (await host.backgroundShells(agent) ?? 0) > 0 {
-                if Task.isCancelled { return nil }
-                let now = ContinuousClock.now
-                if now - ended >= stuck || now >= deadline { return .turnTimedOut(shellTimeoutDetail) }
-                await nap(Swift.min(poll, shellPollMax))
-            }
-            reasks += 1
-            source = try await host.ask(agent, prompt: shellDonePrompt, timeout: max(.seconds(1), ContinuousClock.now.duration(to: deadline)))
-        }
-        return .turnEnded(source: source)
+    /// The clock `settleShells` reads and naps on (the tests move it by hand).
+    struct ShellClock: Sendable {
+        let now: @Sendable () -> ContinuousClock.Instant
+        let nap: @Sendable (Duration) async -> Void
+        static let real = ShellClock(now: { ContinuousClock.now }, nap: { await WorkLoop.nap($0) })
     }
+
+    /// #26 evidence: the footer line that counts the shells (the latest one in the last 10 lines), plain, 120 characters
+    /// at most. Only the footer's own line: never the rest of the screen.
+    static func shellFooter(_ lines: [String]?) -> String {
+        let line = (lines ?? []).suffix(10).last { AskCoordinator.backgroundShells([$0]) > 0 } ?? ""
+        return String(RerailText.plain(ANSI.strip(line)).trimmingCharacters(in: .whitespaces).prefix(120))
+    }
+
+    /// The turn after `source` ended: while the footer shows a shell, wait (never past the turn's `deadline`, nor
+    /// `stuck` since the turn ended, nor `quiet` with the agent's screen unchanged); when it ends, ask the agent to
+    /// continue, up to `shellReasks` times. `note`: one line for the journal when it waited (nil: no shell). nil: cancelled.
+    static func settleShells(_ agent: UUID, first source: AskResult.Source, host: any LoopHost, poll: Duration, stuck: Duration,
+                             quiet: Duration = shellQuiet, timeout: Duration, since start: ContinuousClock.Instant,
+                             clock: ShellClock = .real) async throws(ProtocolError) -> (event: AttemptMachine.Event, note: String?)? {
+        var source = source, reasks = 0, quietAsked = false, note: String?
+        let deadline = start.advanced(by: timeout)
+        func secs(_ d: Duration) -> Int { Int(d.components.seconds) }
+        func noted(_ n: Int, _ why: String) async -> String {
+            let footer = shellFooter(await host.screen(agent))
+            return note ?? "footer \(n): \"\(footer)\"; \(secs(start.duration(to: clock.now())))s after start: \(why)"
+        }
+        while case let n = await host.backgroundShells(agent) ?? 0, n > 0, reasks < shellReasks {
+            // the quiet re-ask was answered and the footer still shows the shell: what Claude keeps listed, the turn ended
+            if quietAsked { note = await noted(n, "still listed after the quiet re-ask, turn ended"); break }
+            let ended = clock.now()
+            var last = await host.screen(agent), still = ended, count = n
+            while count > 0 {
+                if Task.isCancelled { return nil }
+                let now = clock.now()
+                if ended.duration(to: now) >= stuck || now >= deadline {
+                    let why = now >= deadline ? "turn deadline" : "stuck \(secs(stuck))s"
+                    return (.turnTimedOut(shellTimeoutDetail), await noted(count, "gave up waiting (\(why))"))
+                }
+                let screen = await host.screen(agent)
+                if screen != last { last = screen; still = now }
+                else if still.duration(to: now) >= quiet {
+                    note = await noted(count, "screen still \(secs(quiet))s, re-asked once"); quietAsked = true; break
+                }
+                await clock.nap(Swift.min(poll, shellPollMax))
+                count = await host.backgroundShells(agent) ?? 0
+            }
+            if !quietAsked, note == nil { note = await noted(n, "footer cleared after \(secs(ended.duration(to: clock.now())))s") }
+            reasks += 1
+            source = try await host.ask(agent, prompt: shellDonePrompt, timeout: max(.seconds(1), clock.now().duration(to: deadline)))
+        }
+        return (.turnEnded(source: source), note)
+    }
+
+    /// #26: the first `settleShells` journal line per agent, taken once by the attempt (`takeShellNote`).
+    var shellNotes: [UUID: String] = [:]
+    func keepShellNote(_ agent: UUID, _ note: String) { shellNotes[agent] = shellNotes[agent] ?? note }
+    func takeShellNote(_ agent: UUID) -> String? { shellNotes.removeValue(forKey: agent) }
 
     func talk(_ agent: UUID, _ prompt: String, _ timeout: Duration, work id: UUID) async -> AttemptMachine.Event {
         let host = host, poll = poll, stuck = shellStuck
@@ -1289,11 +1335,13 @@ actor WorkLoop {
                 }
                 return nil
             }
-            g.addTask {
+            g.addTask { [weak self] in
                 do throws(ProtocolError) {
                     let start = ContinuousClock.now
                     let source = try await host.ask(agent, prompt: prompt, timeout: timeout)
-                    return try await Self.settleShells(agent, first: source, host: host, poll: poll, stuck: stuck, timeout: timeout, since: start)
+                    guard let settled = try await Self.settleShells(agent, first: source, host: host, poll: poll, stuck: stuck, timeout: timeout, since: start) else { return nil }
+                    if let n = settled.note { await self?.keepShellNote(agent, n) }
+                    return settled.event
                 }
                 // P2/P3: never reached the agent (a timeout before it, or an Enter that never took) / its reply timed out after it did
                 catch where AskCoordinator.promptNotDelivered(error) { return .promptNotDelivered(error.message, load: Self.loadAverage()) }

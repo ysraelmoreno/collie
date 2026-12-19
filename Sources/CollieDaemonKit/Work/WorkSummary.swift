@@ -99,7 +99,10 @@ public struct WorkSummary: Codable, Sendable, Equatable {
         func titled(_ t: WorkTask, _ fallback: String? = nil) -> String {
             c(t.title) + (t.reason.map(c).flatMap { $0.isEmpty ? nil : " — " + $0 } ?? fallback.map { " — " + $0 } ?? "")
         }
-        func jobs(_ s: JobState, _ what: String) -> [String] { w.jobs.filter { $0.state == s }.map { c($0.label) + " — " + what } }
+        // #26: the Shepherd's own `collie work wait` shells (no end signal reaches them) are no open work
+        func jobs(_ s: JobState, _ what: String) -> [String] {
+            w.jobs.filter { $0.state == s && !($0.kind == .shell && $0.label.contains("collie work wait")) }.map { c($0.label) + " — " + what }
+        }
         var done = w.tasks.filter { $0.state == .done }.map { c($0.title) } + w.commits.map(c)
         if w.closedBy == "merge" { done.append(tr("Mergeado", "Merged")) }
         let later = w.tasks.filter { $0.state == .deferred }.map { titled($0) }

@@ -297,7 +297,15 @@ actor LoopFakeHost: LoopHost {
     /// P2: each agent's screen (by name), as `screen` reads it.
     var screens: [String: [String]] = [:]
     func setScreen(_ name: String, _ lines: [String]) { screens[name] = lines }
-    func screen(_ terminal: UUID) async -> [String]? { screens[names[terminal] ?? ""] }
+    /// #26: agents (by name) whose screen changes at every read (a build still printing).
+    var changingScreens: Set<String> = [], screenReads = 0
+    func setChangingScreen(_ name: String) { changingScreens.insert(name) }
+    func screen(_ terminal: UUID) async -> [String]? {
+        let name = names[terminal] ?? ""
+        guard changingScreens.contains(name) else { return screens[name] }
+        screenReads += 1
+        return (screens[name] ?? []) + ["line \(screenReads)"]
+    }
     var precheckNudges: [(name: String, prompt: String)] = []
     /// M2.0: the agents (by name) whose prompt had its Enter sent again.
     var resubmits: Set<String> = []

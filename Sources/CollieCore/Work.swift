@@ -203,6 +203,9 @@ public struct LoopEvent: Codable, Sendable, Equatable {
         /// D8: the turn ended with no commit and the agent's context asked for a rotation: its state was written and the
         /// same attempt goes on with a fresh agent, not counted.
         case rotated
+        /// #26: the turn ended with a background shell in Claude's footer and the loop waited (detail: the footer's count
+        /// and line, when and why the wait ended). One per attempt.
+        case shellWaited
         public init(from d: Decoder) throws { self = Kind(rawValue: try d.singleValueContainer().decode(String.self)) ?? .unknown }
     }
     public static let detailMax = 200

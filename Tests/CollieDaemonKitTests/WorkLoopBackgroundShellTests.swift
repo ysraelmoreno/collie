@@ -50,4 +50,68 @@ import CollieProtocol
         #expect(e == .turnEnded(source: .hook))
         #expect(await r.host.shellReasks["w"] == WorkLoop.shellReasks)
     }
+
+    private func settle(_ r: LoopRig, _ agent: UUID, _ clock: HandClock) async throws -> (event: AttemptMachine.Event, note: String?)? {
+        try await WorkLoop.settleShells(agent, first: .hook, host: r.host, poll: .seconds(15), stuck: WorkLoop.shellStuck,
+                                        timeout: .seconds(900), since: clock.start, clock: clock.shell)
+    }
+
+    // #26: a footer that never clears (Claude keeps a finished shell listed) and a quiet screen: one re-ask, then the
+    // turn ends, far from the turn's deadline. A clock moved by hand: no real wait.
+    @Test func quietFooterReasksOnceThenEnds() async throws {
+        let r = try await LoopRig([WorkTask(id: "a", title: "A", check: "true")]); defer { r.cleanup() }
+        let agent = await r.host.registerTerminal("w"), clock = HandClock()
+        await r.host.setShells("w", Array(repeating: 1, count: 10_000))
+        await r.host.setScreen("w", ["done", "\u{1B}[2m  ⏵⏵ auto mode on · 1 shell · ↓ to manage\u{07}"])
+        let settled = try await settle(r, agent, clock)
+        #expect(settled?.event == .turnEnded(source: .hook))
+        #expect(await r.host.shellReasks["w"] == 1)
+        #expect(clock.elapsed < .seconds(200))
+        let note = try #require(settled?.note)
+        #expect(note.contains("footer 1: \"⏵⏵ auto mode on · 1 shell · ↓ to manage\""), "\(note)")
+        #expect(note.contains("re-asked once") && !note.contains("\u{1B}") && !note.contains("done"), "\(note)")
+    }
+
+    // #26: a long build keeps changing the screen: it stays covered past the quiet window (no re-ask while it runs).
+    @Test func changingScreenKeepsWaiting() async throws {
+        let r = try await LoopRig([WorkTask(id: "a", title: "A", check: "true")]); defer { r.cleanup() }
+        let agent = await r.host.registerTerminal("w"), clock = HandClock()
+        await r.host.setShells("w", Array(repeating: 1, count: 15) + [0])
+        await r.host.setChangingScreen("w")
+        let settled = try await settle(r, agent, clock)
+        #expect(settled?.event == .turnEnded(source: .hook))
+        #expect(await r.host.shellReasks["w"] == 1)
+        #expect(clock.elapsed > WorkLoop.shellQuiet)
+        #expect(settled?.note?.contains("footer cleared") == true, "\(settled?.note ?? "")")
+    }
+
+    // #26: still changing at `shellStuck`: the cap fires, before the turn's deadline.
+    @Test func stuckCapFiresBeforeDeadline() async throws {
+        let r = try await LoopRig([WorkTask(id: "a", title: "A", check: "true")]); defer { r.cleanup() }
+        let agent = await r.host.registerTerminal("w"), clock = HandClock()
+        await r.host.setShells("w", Array(repeating: 1, count: 10_000))
+        await r.host.setChangingScreen("w")
+        let settled = try await settle(r, agent, clock)
+        #expect(settled?.event == .turnTimedOut(WorkLoop.shellTimeoutDetail))
+        #expect(await r.host.shellReasks["w"] == nil)
+        #expect(clock.elapsed >= WorkLoop.shellStuck && clock.elapsed < .seconds(900))
+        #expect(settled?.note?.contains("stuck 300s") == true, "\(settled?.note ?? "")")
+    }
+
+    @Test func constants() {
+        #expect(WorkLoop.shellStuck == .seconds(300) && WorkLoop.shellQuiet == .seconds(120))
+        #expect(WorkLoop.shellQuiet < WorkLoop.shellStuck && WorkLoop.shellStuck < .seconds(900))   // 900 s: the default turn
+    }
+}
+
+/// A clock moved by each nap, never by real time.
+private final class HandClock: @unchecked Sendable {
+    let start = ContinuousClock.now
+    private let lock = NSLock()
+    private var off = Duration.zero
+    var elapsed: Duration { lock.lock(); defer { lock.unlock() }; return off }
+    func advance(_ d: Duration) { lock.lock(); off += d; lock.unlock() }
+    var shell: WorkLoop.ShellClock {
+        WorkLoop.ShellClock(now: { [self] in start.advanced(by: elapsed) }, nap: { [self] d in advance(d) })
+    }
 }

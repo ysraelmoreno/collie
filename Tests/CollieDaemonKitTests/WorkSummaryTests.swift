@@ -16,7 +16,8 @@ import CollieProtocol
                      tasks: [task("T-done", .done), task("T-later", .deferred, "espera a API"), task("T-drop", .abandoned, "não precisa"),
                              task("T-drop2", .abandoned), task("T-open", .open), task("T-prog", .inProgress)],
                      jobs: [WorkJob(id: "1", kind: .shell, label: "build", state: .gone), WorkJob(id: "2", kind: .subagent, label: "review", state: .unknown),
-                            WorkJob(id: "3", kind: .shell, label: "lint", state: .finished)],
+                            WorkJob(id: "3", kind: .shell, label: "lint", state: .finished),
+                            WorkJob(id: "4", kind: .shell, label: "collie work wait --for task-ended", state: .unknown)],   // #26: the Shepherd's own wait
                      notes: [WorkNote(text: "papo"), WorkNote(text: "usar JWT", decision: true)],
                      commits: ["abc123 add form", "def456 add api"])
         let s = make(w)

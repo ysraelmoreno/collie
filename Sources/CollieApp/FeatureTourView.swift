@@ -138,8 +138,8 @@ import CollieCore
     }
 }
 
-/// The canvas' dot grid, behind the illustration.
-private struct DotGrid: View {
+/// The canvas' dot grid, behind the illustration (also the What's new sheet's).
+struct DotGrid: View {
     var body: some View {
         Canvas { ctx, size in
             for x in stride(from: CGFloat(7), to: size.width, by: 14) {
@@ -187,12 +187,17 @@ struct FeatureArt: View {
         case .herds: herds
         case .plugins: plugins
         case .themes: themes
+        case .orient: orient
+        case .factory: factory
+        case .triage: triage
+        case .context: context
+        case .refs: refs
         }
     }
 
     /// A rounded card: surface fill, border outline.
-    private func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> some View {
-        ArtRect(x, y, w, h, fill: sf, stroke: bd)
+    private func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ stroke: Color? = nil) -> some View {
+        ArtRect(x, y, w, h, fill: sf, stroke: stroke ?? bd)
     }
     private func bar(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ c: Color? = nil) -> some View {
         ArtRect(x, y, w, 4, r: 2, fill: c ?? bd)
@@ -357,6 +362,57 @@ struct FeatureArt: View {
                 ArtRect(26, 90, 12, 12, r: 3, fill: sec); bar(46, 94, 60)
                 ArtRect(26, 110, 12, 12, r: 3, fill: att); bar(46, 114, 84)
             }
+        }
+    }
+
+    // MARK: What's new (docs/pages/whatsnew)
+
+    private var orient: some View {
+        ZStack(alignment: .topLeading) {
+            box(14, 20, 98, 110); bar(24, 34, 40, acc); bar(24, 46, 70); bar(24, 58, 56); bar(24, 70, 64)
+            box(124, 40, 54, 34, acc); bar(132, 52, 30, acc); bar(132, 62, 22)
+            ArtInk(path: poly([[(112, 57), (124, 57)]]), stroke: acc)
+            ArtText("codex", 24, 120, 9, .collieMuted); ArtText("cursor", 128, 92, 9, .collieMuted)
+        }
+    }
+
+    private var factory: some View {
+        ZStack(alignment: .topLeading) {
+            box(10, 58, 40, 34); box(76, 18, 40, 30); box(76, 60, 40, 30); box(76, 102, 40, 30); box(142, 58, 40, 34, acc)
+            ArtInk(path: poly([[(50, 75), (60, 75), (60, 33), (76, 33)], [(60, 75), (76, 75)], [(60, 75), (60, 117), (76, 117)],
+                               [(116, 33), (128, 33), (128, 75), (142, 75)], [(116, 75), (142, 75)], [(116, 117), (128, 117), (128, 75)]]), stroke: acc)
+            bar(18, 72, 24, acc); bar(150, 72, 24, acc)
+        }
+    }
+
+    private var triage: some View {
+        ZStack(alignment: .topLeading) {
+            box(10, 58, 44, 34); bar(18, 70, 28, sec); bar(18, 80, 20)
+            ArtInk(path: poly([[(95, 50), (119, 75), (95, 100), (71, 75)]], close: true), stroke: att, fill: .collieRaised, lw: 1.5)
+            ArtInk(path: poly([[(54, 75), (71, 75)], [(119, 75), (129, 75), (129, 36), (143, 36)], [(129, 75), (143, 75)],
+                               [(129, 75), (129, 114), (143, 114)]]), stroke: bd)
+            box(143, 24, 38, 24); box(143, 63, 38, 24, acc); box(143, 102, 38, 24); bar(150, 74, 24, acc)
+            ArtInk(path: poly([[(119, 75), (143, 75)]]), stroke: acc)
+        }
+    }
+
+    private var context: some View {
+        ZStack(alignment: .topLeading) {
+            box(14, 16, 162, 30)
+            ArtRect(24, 28, 142, 6, r: 3, fill: .collieSunken, stroke: bd, lw: 1); ArtRect(24, 28, 92, 6, r: 3, fill: acc)
+            box(14, 58, 76, 76); bar(24, 70, 40, sec); bar(24, 82, 56); bar(24, 94, 48); bar(24, 106, 52)
+            box(100, 58, 76, 76, att); bar(110, 70, 40, att); bar(110, 82, 56); bar(110, 94, 30)
+        }
+    }
+
+    private var refs: some View {
+        ZStack(alignment: .topLeading) {
+            box(14, 14, 110, 96); bar(24, 26, 80); bar(24, 36, 90); bar(24, 46, 70); bar(24, 56, 86)
+            ArtRect(15, 64, 108, 45, r: 0, fill: sf).opacity(0.85)
+            bar(24, 72, 60)
+            poly([[(24, 92), (104, 92)]]).stroke(bd, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            ArtRect(96, 104, 82, 24, r: 12, fill: .collieRaised, stroke: acc)
+            ArtText("r-7f3a91c2", 104, 120, 10, acc)
         }
     }
 

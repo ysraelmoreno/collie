@@ -6,9 +6,9 @@ import CollieCore
 /// L6: ⌘K reaches what left the screen; each entry is a command that runs its own action.
 @MainActor @Suite(.appPT) struct CommandPaletteEntriesTests {
     @Test func everyEntryIsThere() {
-        #expect(PaletteEntry.allCases == [.herds, .lots, .factory, .fabs, .memory, .loops, .work, .tour, .diagnostics])
+        #expect(PaletteEntry.allCases == [.herds, .lots, .factory, .fabs, .memory, .loops, .work, .tour, .whatsNew, .diagnostics])
         let titles = PaletteEntry.allCases.map(\.title)
-        #expect(titles == ["Rebanhos…", "Lotes…", "Auto-land do cercado…", "Fábrica de software…", "Memória", "Laços…", "Trabalho", "Tour das funções", "Diagnóstico"])
+        #expect(titles == ["Rebanhos…", "Lotes…", "Auto-land do cercado…", "Fábrica de software…", "Memória", "Laços…", "Trabalho", "Tour das funções", "Novidades do Collie", "Diagnóstico"])
     }
 
     @Test func titlesAreUnique() {

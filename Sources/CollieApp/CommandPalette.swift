@@ -178,7 +178,7 @@ extension PaletteCommand {
 /// L6: the palette's way to what left the screen (the context panel's sections, the rail's icons, the status bar). Each
 /// entry reaches what already exists; `ContentView` says what (the switch over every case is exhaustive).
 enum PaletteEntry: String, CaseIterable {
-    case herds, lots, factory, fabs, memory, loops, work, tour, diagnostics
+    case herds, lots, factory, fabs, memory, loops, work, tour, whatsNew, diagnostics
 
     var title: String {
         switch self {
@@ -190,6 +190,7 @@ enum PaletteEntry: String, CaseIterable {
         case .loops: tr("Laços…", "Loops…")
         case .work: tr("Trabalho", "Work")
         case .tour: tr("Tour das funções", "Feature tour")
+        case .whatsNew: tr("Novidades do Collie", "What's new in Collie")
         case .diagnostics: tr("Diagnóstico", "Diagnostics")
         }
     }
@@ -204,6 +205,7 @@ enum PaletteEntry: String, CaseIterable {
         case .loops: "repeat"
         case .work: "checklist"
         case .tour: "sparkles"
+        case .whatsNew: "gift"
         case .diagnostics: "waveform.path.ecg"
         }
     }

@@ -141,6 +141,7 @@ enum Config {
             CommandGroup(after: .appTermination) {
                 Button(tr("Parar serviço", "Stop service")) { stopService() }
             }
+            CommandGroup(replacing: .help) { HelpMenu() }   // the app had no Help menu of its own
         }
     }
 
@@ -279,8 +280,11 @@ struct ContentView: View {
         /// ob-4: the first-use AI onboarding (OnboardingFlow.presentation).
         case onboarding
         case fabs
+        /// "Novidades do Collie" on that update (`WhatsNew`).
+        case whatsNew(String)
         var id: String {
             switch self {
+            case .whatsNew(let v): "whatsnew \(v)"
             case .fabs: "fabs"
             case .onboarding: "onboarding"
             case .newBay(let p): "new bay \(p.id)"
@@ -463,6 +467,7 @@ struct ContentView: View {
                 case .loops: { s.onOpenLoops(.history) }
                 case .work: s.openWork
                 case .tour: s.openTour
+                case .whatsNew: { if let u = WhatsNewState(seen: []).latest(in: WhatsNew.runningVersion) { sheet = .whatsNew(u.id) } }
                 case .diagnostics: { openPreferences(on: .diagnostico) }
                 }
             }
@@ -558,6 +563,7 @@ struct ContentView: View {
             }
         }
         .modifier(PastoWatch(client: client, settle: settlePasto))
+        .modifier(WhatsNewHost(canOpen: { sheet == nil && !preferencesOpen && !paletteOpen }, present: { sheet = .whatsNew($0) }, openTour: { sheet = .tour }))
         .onChange(of: client.state) { _, s in
             if s == .connected { error = nil; store.sessionStarted(client.panels) }   // snapshot is mirrored before `.connected`
             presentOnboarding()
@@ -572,6 +578,9 @@ struct ContentView: View {
             case .openPanel(let p): OpenPanelSheet(client: client, canvas: canvas, at: p)
             case .openPanelFor(let id): OpenPanelSheet(client: client, canvas: canvas, initial: id)
             case .tour: FeatureTourView(store: tour) { tourAction = $0 }
+            case .whatsNew(let id):
+                if let u = WhatsNew.update(id) { WhatsNewView(update: u, run: { tourAction = $0 }, closed: { WhatsNewSeen.mark($0) }) }
+                else { Color.clear.onAppear { sheet = nil } }
             case .loops(let tab): LoopsSheet(ctx: shell, initial: tab)
             case .lots: LotsSheet(client: client) { sheet = nil }
             case .newBay(let p): NewBaySheet(actions: bayActions, paddock: p) { sheet = nil }

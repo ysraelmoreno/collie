@@ -22,6 +22,8 @@ enum FeatureTour {
     enum Art: Sendable {
         case canvas, paddock, shepherd, loop, work, palette, browser, device, network, design, preview, diagram, memory,
              sandbox, herds, plugins, themes
+        /// "Novidades do Collie" (`WhatsNew`): the prototype's five, in the same style.
+        case orient, factory, triage, context, refs
     }
 
     /// What a card's button does. Each case is an entry the app already has; `ContentView` runs it once the tour is closed.

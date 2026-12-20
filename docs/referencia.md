@@ -1344,8 +1344,8 @@ agente" e só os números do próprio Collie. O registro fica em `~/Library/Appl
   "aproximação"), **Janela** (o contexto da última chamada contra o limite do modelo) e **Saldo do Collie** (injetado e
   cortado, medidos; evitado pela rotação, estimado; e os totais "só o medido" e "com o estimado"). Valor medido aparece
   cheio; valor estimado aparece hachurado, com borda tracejada e a etiqueta "estimado". Um saldo negativo fica negativo,
-  com a explicação em linguagem simples (numa sessão curta o Collie costuma injetar mais do que corta; ele se paga em
-  sessões longas). Sem nenhuma linha do Collie na sessão, ou com `COLLIE_CONTEXT=off`, o cartão diz isso em vez de
+  com a explicação em linguagem simples (numa sessão curta o Collie costuma injetar mais do que corta; o corte aparece
+  com as saídas longas). Sem nenhuma linha do Collie na sessão, ou com `COLLIE_CONTEXT=off`, o cartão diz isso em vez de
   mostrar zeros. Embaixo, **O que pesou** (chamadas mais pesadas, cache perdido depois de uma pausa, saídas de
   ferramenta grandes) e **Comparada às suas últimas sessões** (a razão contra a sua mediana, ou "sem base ainda" até a
   quinta sessão). No rodapé, "Tudo fica nesta máquina. Só contagens, nunca texto." e o menu **Privacidade**: "Apagar

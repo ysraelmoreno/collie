@@ -1,0 +1,20 @@
+# Token usage: the panel's three cards, Spent (the four kinds), Window (the context against the limit) and
+# Collie's balance (measured rows solid, the estimated ones dashed)
+art 190x150
+box 8 20 54 110
+bar 16 32 24 muted
+rect 16 42 34 8 r=2 fill=text
+list 16 66 38 items 4 gap=13 secondary
+box 68 20 54 110
+bar 76 32 24 muted
+rect 76 42 30 8 r=2 fill=text
+rect 76 62 38 8 r=4 fill=sunken stroke=border lw=1
+rect 76 62 24 8 r=4 fill=attention
+bar 76 82 32; bar 76 94 24
+box 128 20 54 110 accent
+bar 136 32 30 muted
+bar 136 46 22; bar 136 56 26
+rect 136 64 38 8 r=2 fill=raised stroke=secondary lw=1 dash=2,2
+line 136 82 174 82 border lw=1
+bar 136 92 30 accent
+rect 136 100 38 8 r=2 fill=raised stroke=accent lw=1 dash=2,2

@@ -9,6 +9,20 @@ import CollieProtocol
 /// curator). The synthetic cases live here; the real set stays outside git, in the folder `COLLIE_MEMORY_EVAL` names
 /// (`memories.json`, `cases.json`), and only its totals and case ids are printed.
 private struct Case: Decodable { var id: String; var prompt: String; var must: [String]; var may: [String] }
+/// A capture-rate case (spec 2026-12-20, 4.5): decisions the owner said in a session and the ids of the memories saved
+/// from them. In the case file it is an entry with `said` and no `prompt`.
+private struct CaptureCase: Decodable { var id: String; var said: [String]; var savedIds: [String] }
+private struct RawCase: Decodable {
+    var id: String; var prompt: String?; var must: [String]?; var may: [String]?; var said: [String]?; var savedIds: [String]?
+}
+/// Splits one case file into retrieval cases and capture cases.
+private func split(_ raw: [RawCase]) -> (cases: [Case], capture: [CaptureCase]) {
+    (raw.compactMap { r in r.prompt.map { Case(id: r.id, prompt: $0, must: r.must ?? [], may: r.may ?? []) } },
+     raw.compactMap { r in r.said.map { CaptureCase(id: r.id, said: $0, savedIds: r.savedIds ?? []) } })
+}
+private func captureRate(_ cases: [CaptureCase]) -> Double? {
+    MemoryGate.captureRate(cases.map { (said: $0.said.count, saved: $0.savedIds.count) })
+}
 private struct Outcome { var delivered: Set<String>; var bytes: Int }
 
 /// Vectors by text, so a case never depends on the model being loaded within the hook's 150 ms.
@@ -102,6 +116,10 @@ private struct Score {
         bytes = out.map(\.bytes).reduce(0, +) / max(out.count, 1)
     }
 
+    var precision: Double { delivered == 0 ? 0 : Double(right) / Double(delivered) }
+    var coverage: Double { must == 0 ? 0 : Double(found) / Double(must) }
+    var silence: Double { silent == 0 ? 0 : Double(quiet) / Double(silent) }
+
     var rows: [(String, String)] {
         func ratio(_ a: Int, _ b: Int) -> String { b == 0 ? "-" : String(format: "%.3f (%d/%d)", Double(a) / Double(b), a, b) }
         return [("precisão ", ratio(right, delivered)), ("cobertura", ratio(found, must)), ("silêncio ", ratio(quiet, silent)),
@@ -114,16 +132,22 @@ private func report(_ cases: [Case], _ out: [Outcome]) -> String {
     return (s.lines + s.rows.map { "\($0.0) \($0.1)" }).joined(separator: "\n")
 }
 
+/// Nearest-rank quantile of `ms` (0 when empty).
+private func quantile(_ ms: [Double], _ q: Double) -> Double {
+    let s = ms.sorted()
+    return s.isEmpty ? 0 : s[min(s.count - 1, Int((q * Double(s.count)).rounded(.up)) - 1)]
+}
+
 /// p50 and p95 (nearest rank) of `ms`.
 private func percentiles(_ ms: [Double]) -> String {
     guard !ms.isEmpty else { return "recall: sem medidas" }
-    let s = ms.sorted()
-    func at(_ q: Double) -> Double { s[min(s.count - 1, Int((q * Double(s.count)).rounded(.up)) - 1)] }
-    return String(format: "recall (motor novo): p50 %.1f ms, p95 %.1f ms em %d casos", at(0.5), at(0.95), s.count)
+    func at(_ q: Double) -> Double { quantile(ms, q) }
+    return String(format: "recall (motor novo): p50 %.1f ms, p95 %.1f ms em %d casos", at(0.5), at(0.95), ms.count)
 }
 
 /// Both engines on the same set, side by side: `atual` (`off`) and `motor novo` (`on`).
-private func compare(_ cases: [Case], _ now: [Outcome], _ new: [Outcome], ms: [Double]) -> String {
+private func compare(_ cases: [Case], _ now: [Outcome], _ new: [Outcome], ms: [Double],
+                     capture: [CaptureCase]? = nil) -> String {
     let a = Score(cases, now), b = Score(cases, new)
     let w = max(22, a.rows.map(\.1.count).max() ?? 0) + 2
     func pad(_ s: String) -> String { s.padding(toLength: w, withPad: " ", startingAt: 0) }
@@ -131,7 +155,20 @@ private func compare(_ cases: [Case], _ now: [Outcome], _ new: [Outcome], ms: [D
     lines.append("          " + pad("atual") + "motor novo")
     for (x, y) in zip(a.rows, b.rows) { lines.append("\(x.0) " + pad(x.1) + y.1) }
     lines.append(percentiles(ms))
+    lines.append(gate(cases, now, new, ms: ms, capture: capture))
     return lines.joined(separator: "\n")
+}
+
+/// The six criteria of the `on` gate on this run. The new engine's capture rate only exists in live use (shadow), so a
+/// run with the case file alone prints the baseline and leaves that row failing, which is what "not shown yet" is.
+private func gate(_ cases: [Case], _ now: [Outcome], _ new: [Outcome], ms: [Double], capture: [CaptureCase]?) -> String {
+    func numbers(_ s: Score, p95: Double, capture: Double) -> MemoryGate.Numbers {
+        .init(precision: s.precision, coverage: s.coverage, silence: s.silence, bytesPerRequest: s.bytes, p95ms: p95, captureRate: capture)
+    }
+    let base = capture.flatMap(captureRate) ?? 0
+    let v = MemoryGate.evaluate(old: numbers(Score(cases, now), p95: 0, capture: base),
+                                new: numbers(Score(cases, new), p95: quantile(ms, 0.95), capture: 0), baselineCapture: base)
+    return v.rendered + "\ncaptura (linha de base, motor atual): " + (capture.flatMap(captureRate).map { String(format: "%.3f", $0) } ?? "sem casos de captura")
 }
 
 private let evalDir = ProcessInfo.processInfo.environment["COLLIE_MEMORY_EVAL"]
@@ -215,6 +252,16 @@ private let evalDir = ProcessInfo.processInfo.environment["COLLIE_MEMORY_EVAL"]
         #expect(text.contains("silêncio  1.000 (1/1)") && text.contains("custo     50 bytes"))
     }
 
+    /// The invented example file (the real one stays outside git) parses into retrieval and capture cases.
+    @Test func exampleFileHasBothKinds() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/superpowers/specs/memory-eval-examples/cases.example.json")
+        let (cases, capture) = split(try JSONDecoder().decode([RawCase].self, from: Data(contentsOf: url)))
+        #expect(!cases.isEmpty && !capture.isEmpty)
+        #expect(captureRate([CaptureCase(id: "x", said: ["a", "b"], savedIds: ["1"]), CaptureCase(id: "y", said: ["c"], savedIds: ["2"])]) == 2.0 / 3.0)
+        #expect(captureRate([]) == nil)
+    }
+
     /// The owner's set. Paddock memories are read as project ones (the test terminal has no paddock of theirs); usage
     /// scores and tiers are not copied.
     @Test(.enabled(if: evalDir != nil)) func realSet() async throws {
@@ -231,11 +278,11 @@ private let evalDir = ProcessInfo.processInfo.environment["COLLIE_MEMORY_EVAL"]
         }
         var records = try decoder.decode(Memories.self, from: Data(contentsOf: dir.appendingPathComponent("memories.json"))).records
         for i in records.indices where records[i].scope == .paddock { records[i].scope = .project; records[i].paddock = nil }
-        let cases = try decoder.decode([Case].self, from: Data(contentsOf: dir.appendingPathComponent("cases.json")))
+        let (cases, capture) = split(try decoder.decode([RawCase].self, from: Data(contentsOf: dir.appendingPathComponent("cases.json"))))
         let now = try await run(records, cases, embedder: CachedEmbedder()).out
         let dense: (any MemoryEmbedder)? = BenchEmbedder(dir: dir, records: records, cases: cases)
         print("memory quality: new engine with \(dense == nil ? "words only" : "granite vectors")")
         let new = try await run(records, cases, mode: .on, embedder: dense ?? CachedEmbedder())
-        print("memory quality: \(records.count) memórias, \(cases.count) casos\n" + compare(cases, now, new.out, ms: new.ms))
+        print("memory quality: \(records.count) memórias, \(cases.count) casos\n" + compare(cases, now, new.out, ms: new.ms, capture: capture))
     }
 }

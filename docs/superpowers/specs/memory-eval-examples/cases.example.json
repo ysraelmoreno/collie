@@ -1,0 +1,25 @@
+[
+  {
+    "id": "ex-retrieval-1",
+    "prompt": "which database should the invoice queue use?",
+    "must": ["11111111-0000-0000-0000-000000000001"],
+    "may": [],
+    "note": "invented: a request that has an answer in the store"
+  },
+  {
+    "id": "ex-silence-1",
+    "prompt": "write a lunch invitation for the team",
+    "must": [],
+    "may": [],
+    "note": "invented: nothing in the store applies, the engine must stay quiet"
+  },
+  {
+    "id": "ex-capture-1",
+    "said": [
+      "from now on the nightly job runs at 02:00, not midnight",
+      "never use the staging key in the demo script"
+    ],
+    "savedIds": ["11111111-0000-0000-0000-000000000002"],
+    "note": "invented: two decisions said in a session, one became a memory (rate 0.5)"
+  }
+]

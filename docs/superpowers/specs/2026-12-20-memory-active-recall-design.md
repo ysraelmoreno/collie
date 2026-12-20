@@ -169,3 +169,16 @@ Respostas às dúvidas que um construtor teria; as marcadas "minha chamada" não
 **Decidido pelo dono (2026-12-20): o critério numérico para passar de `shadow` a `on`.** no conjunto real e no
 `shadow` vivo, cobertura ≥ 0,393 (a de hoje), precisão ≥ 0,30, silêncio ≥ 0,40, bytes por pedido ≤ os de hoje, `recall` p95
 ≤ 300 ms, e a taxa de gravação pelo menos o dobro da linha de base.
+
+## 11. Resultados da medição (só números; os casos ficam fora do git)
+
+**Linha de base do motor atual (`off`), conjunto real de 30 casos e 1 156 memórias (2026-12-20):** precisão 0,168 (20/119),
+cobertura 0,393 (11/28), silêncio 0,100 (1/10), 1 682 bytes por pedido. Referência do motor novo com vetores granite, na
+mesma execução: precisão 0,388, cobertura 0,393, silêncio 0,900, 1 021 bytes, `recall` p95 231 ms (p50 105 ms). Pelo
+`MemoryGate`, só a linha de captura não passa, por falta de medida.
+
+**Taxa de gravação, linha de base: sem medida.** O conjunto real tem casos de recuperação (`prompt`, `must`, `may`) e
+nenhum caso de captura (`said`, `savedIds`), então não há taxa de gravação para o motor atual. Para construir: o dono
+(ou o construtor, com ele) anota, em sessões reais já gravadas, as decisões ditas e os ids das memórias que dali saíram,
+em `~/Documents/collie-memory-eval/cases.json` (formato em `memory-eval-examples/cases.example.json`); a taxa é gravadas ÷
+ditas. A medida viva (Tarefa 9) usa os carimbos de `memory.stats`.

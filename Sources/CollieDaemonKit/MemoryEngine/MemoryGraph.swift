@@ -9,8 +9,9 @@ struct GraphEdge: Hashable, Sendable { var src: String; var type: String; var ds
 /// Derived from the memory files: deletable, rebuilt by `replace`. Not Sendable: used only on the store's queue.
 final class MemoryGraph {
     static let fileName = "memory-graph.sqlite"
-    /// The edge types `replace` rebuilds from the files; `contradicts`, `helped` and `hurt` are written by others and kept.
-    private static let derived = "('about-file', 'cites', 'supersedes')"
+    /// The edge types `replace` rebuilds from the files (the text, `supersedes` and the declared links); `helped` and
+    /// `hurt` are written by others and kept.
+    private static let derived = "('about-file', 'cites', 'supersedes', 'contradicts', 'relacionada')"
     private let db: OpaquePointer
 
     /// Creates the file 0600; refuses a symlink.
@@ -43,6 +44,10 @@ final class MemoryGraph {
               prev TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(id, repo));
             CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, subject, body, aliases, tokenize='unicode61 remove_diacritics 2');
             """)
+        // `quando` (§4.3): a property of the memory node, not a node; a graph from before it gets the column
+        if try !rows("PRAGMA table_info(nodes)").contains(where: { $0[1] == "quando" }) {
+            try exec("ALTER TABLE nodes ADD COLUMN quando TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     deinit { sqlite3_close_v2(db) }
@@ -63,13 +68,13 @@ final class MemoryGraph {
             try exec("DELETE FROM fts")
             for r in records {
                 let id = r.id.uuidString.lowercased()
-                try exec("INSERT OR IGNORE INTO nodes(kind, id) VALUES ('memory', ?)", [id])
+                try exec("INSERT OR IGNORE INTO nodes(kind, id, quando) VALUES ('memory', ?, ?)", [id, r.quando ?? ""])
                 try exec("INSERT INTO fts(id, title, subject, body, aliases) VALUES (?, ?, ?, ?, ?)",
                          [id, r.title, r.subject, r.body, r.aliases.joined(separator: " ")])
             }
             for e in edges {
-                // what resolves outside this store (a file, a cited memory) depends on the repo: another repo's sync keeps it
-                let scope = e.type == "about-file" || (e.type == "cites" && !ids.contains(e.dst)) ? repo : ""
+                // what resolves outside this store (a file, a memory of another store) depends on the repo: another repo's sync keeps it
+                let scope = ids.contains(e.dst) ? "" : repo
                 try exec("INSERT OR IGNORE INTO edges(src, type, dst, repo) VALUES (?, ?, ?, ?)", [e.src, e.type, e.dst, scope])
                 if e.type == "about-file" {
                     try exec("INSERT OR IGNORE INTO nodes(kind, id, repo) VALUES ('file', ?, ?)", [e.dst, repo])

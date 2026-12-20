@@ -43,11 +43,18 @@ enum MemoryLinks {
         return out
     }
 
+    /// A declared link's edge in the graph (engine §3 names, plus `relacionada` between memories).
+    static let edgeType: [MemoryLink.Kind: String] = [.relacionada: "relacionada", .substitui: "supersedes", .contradiz: "contradicts", .cita: "cites"]
+
     static func edges(of r: MemoryRecord, ids: [String], root: URL?) -> Set<GraphEdge> {
         let id = r.id.uuidString.lowercased()
         var out = Set(citations(of: r, among: ids).map { GraphEdge(src: id, type: "cites", dst: $0) })
         if let root { out.formUnion(files(of: r, root: root).map { GraphEdge(src: id, type: "about-file", dst: $0) }) }
         if let old = r.supersedes { out.insert(GraphEdge(src: id, type: "supersedes", dst: old.uuidString.lowercased())) }
+        // the links the agent declared, to a memory that still exists (a hand edit may name a gone one)
+        for l in r.links where ids.contains(l.id.uuidString.lowercased()) {
+            out.insert(GraphEdge(src: id, type: edgeType[l.type]!, dst: l.id.uuidString.lowercased()))
+        }
         return out
     }
 }

@@ -10,9 +10,9 @@ import CollieProtocol
 private func rule(_ lang: Lang) -> [String] {
     lang == .pt
         ? ["Gravar memória:", "decisão, preferência, restrição ou \"assim não\"", "mesmo sem ele pedir", "em qualquer idioma", "só da tarefa atual",
-           "o que o código já mostra", "collie memory search", "collie memory supersede", "duplicar"]
+           "o que o código já mostra", "collie memory search", "collie memory supersede", "duplicar", "--links", "--quando"]
         : ["Save memory:", "decision, preference, constraint or \"not like that\"", "even if the owner did not ask", "in any language", "only about this task",
-           "what the code already shows", "collie memory search", "collie memory supersede", "duplicate"]
+           "what the code already shows", "collie memory search", "collie memory supersede", "duplicate", "--links", "--quando"]
 }
 /// The orientation every agent gets, from the one place that builds it (hook, launch text and MCP profile all use it).
 private func given(_ d: Daemon, agent: String) async throws -> String {

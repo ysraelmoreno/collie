@@ -79,10 +79,16 @@ extension CommandRouter {
                 throw invalid("scope must be lot|project|paddock|global")
             }
             let origin = caller.map { "\($0.name) (\($0.preset.rawValue))" } ?? "app"
+            // validated before anything is written: a bad link saves nothing
+            let links = try await saveLinks(r.args["links"], among: stores)
+            var quando = str(r, "quando")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if quando?.isEmpty == true { quando = nil }
+            let cut = (quando?.count ?? 0) > MemoryRecord.quandoMax
+            if cut { quando = quando.map { String($0.prefix(MemoryRecord.quandoMax)) } }
             let (saved, target, old) = try await saveMemory(kind, scope: scope, subject: try need(r, "subject"), title: try need(r, "title"),
                                                             body: str(r, "body") ?? "", path: str(r, "path"), repo: project,
                                                             paddock: paddockName, lot: lot, origin: origin,
-                                                            proposed: caller != nil && kind == .procedure)
+                                                            proposed: caller != nil && kind == .procedure, links: links, quando: quando)
             if kind == .pitfall { await enqueuePitfall(saved.id, store: target) }
             if let me = caller { await engineLink(saved.id, store: target, repo: project, me: me) }
             var ev = MemoryEvent(type: .created, terminal: caller?.id, ids: [saved.id], kinds: [kind.rawValue], scopes: [saved.scope.rawValue],
@@ -90,7 +96,7 @@ extension CommandRouter {
             ev.place(store: target.key)
             memory.events.emit(ev)
             return try memJSON(saved, target, ["superseded": old.map { .string($0.id.uuidString) } ?? .null,
-                                               "line": .string(Self.saveLine(saved.title))])
+                                               "line": .string(Self.saveLine(saved.title) + (cut ? tr(" (quando cortado em \(MemoryRecord.quandoMax) caracteres)", " (quando cut to \(MemoryRecord.quandoMax) characters)") : ""))])
 
         case "memory.search":
             let query = try need(r, "query")
@@ -725,7 +731,8 @@ extension CommandRouter {
     /// `proposed`: written as a proposal (R12: an agent's procedure waits for the user), replacing nothing.
     func saveMemory(_ kind: MemoryKind, scope: MemoryScope, subject rawSubject: String, title rawTitle: String, body: String,
                     path rawPath: String?, repo: RepoMemory, paddock paddockName: String?, lot: Lot? = nil,
-                    origin: String, proposed: Bool = false) async throws -> (MemoryRecord, RepoMemory, MemoryRecord?) {
+                    origin: String, proposed: Bool = false, links: [MemoryLink] = [],
+                    quando: String? = nil) async throws -> (MemoryRecord, RepoMemory, MemoryRecord?) {
         func invalid(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
         // memory is never secret-bearing: a live token pasted in is hidden
         let secrets = await auth.secrets()
@@ -751,13 +758,51 @@ extension CommandRouter {
         var path = rawPath
         if let p = path, let root = target.root?.path, p.hasPrefix(root + "/") { path = String(p.dropFirst(root.count + 1)) }
         if let p = path, !isRepoRelative(p) { throw invalid("path must be relative to the repo root (no '..')") }
-        let rec = MemoryRecord(kind: kind, scope: effective, paddock: paddock, lotId: lotId, subject: subject, title: title, body: body,
+        var rec = MemoryRecord(kind: kind, scope: effective, paddock: paddock, lotId: lotId, subject: subject, title: title, body: body,
                                path: path, status: proposed ? .proposed : .active, origin: origin)
+        rec.links = links.map { MemoryLink(id: $0.id, type: $0.type, reason: hide($0.reason)) }
+        rec.quando = quando.map(hide)
+        let new = rec
         let (saved, old) = try await target.run { m -> (saved: MemoryRecord, superseded: MemoryRecord?) in
-            if proposed { try m.store.write(rec); return (rec, nil) }
-            return try m.store.save(rec)
+            if proposed { try m.store.write(new); return (new, nil) }
+            return try m.store.save(new)
         }
         return (saved, target, old)
+    }
+
+    /// `memory.save`'s `links` (an array of {id, type, reason}, or that array as JSON text from the CLI), each id resolved
+    /// among the memories of `stores` (the full id or a unique prefix of 8 or more). Throws on any bad entry.
+    func saveLinks(_ raw: JSONValue?, among stores: [RepoMemory]) async throws -> [MemoryLink] {
+        func invalid(_ m: String) -> ProtocolError { ProtocolError(code: .invalidArgs, message: m) }
+        var items: [JSONValue]
+        switch raw {
+        case nil, .null?: return []
+        case .array(let a)?: items = a
+        case .string(let t)?:
+            guard case .array(let a)? = try? JSONDecoder().decode(JSONValue.self, from: Data(t.utf8)) else {
+                throw invalid("links must be a JSON array of {id, type, reason}")
+            }
+            items = a
+        default: throw invalid("links must be an array of {id, type, reason}")
+        }
+        var ids: [String] = []
+        for s in stores { ids += try await s.run { $0.exists ? $0.store.all().records.map { $0.id.uuidString.lowercased() } : [] } }
+        return try items.map { item throws(ProtocolError) -> MemoryLink in
+            guard case .object(let o) = item, case .string(let rawId)? = o["id"], case .string(let rawType)? = o["type"] else {
+                throw invalid("each link needs id and type")
+            }
+            guard let type = MemoryLink.Kind(rawValue: rawType) else {
+                throw invalid("link type '\(rawType)' must be relacionada|substitui|contradiz|cita")
+            }
+            var reason = ""
+            if case .string(let t)? = o["reason"] { reason = t.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard reason.count <= MemoryLink.reasonMax else { throw invalid("link reason is limited to \(MemoryLink.reasonMax) characters") }
+            let want = rawId.lowercased(), hits = Set(want.count >= 8 ? ids.filter { $0.hasPrefix(want) } : [])
+            guard hits.count == 1, let id = hits.first.flatMap({ UUID(uuidString: $0) }) else {
+                throw invalid("link id '\(rawId)' is no memory you can see (nothing saved)")
+            }
+            return MemoryLink(id: id, type: type, reason: reason)
+        }
     }
 
     /// A project decision, saved as `memory.save` would for a caller whose cwd is `cwd` (nil: the global store);

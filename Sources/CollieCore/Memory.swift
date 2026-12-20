@@ -8,6 +8,22 @@ public enum MemoryScope: String, Codable, Sendable { case project, paddock, glob
 /// `proposed`: captured, not yet reviewed — never injected until approved.
 public enum MemoryStatus: String, Codable, Sendable { case active, superseded, archived, discarded, proposed }
 
+/// A link the agent declared on save (memory active recall §4.2): to another memory, of a type, with a short reason.
+public struct MemoryLink: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable, CaseIterable { case relacionada, substitui, contradiz, cita }
+    public static let reasonMax = 160
+    public var id: UUID
+    public var type: Kind
+    public var reason: String
+    public init(id: UUID, type: Kind, reason: String) { self.id = id; self.type = type; self.reason = reason }
+    private enum CodingKeys: String, CodingKey { case id, type, reason }
+    /// The id lowercase, as every other id in a memory file.
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(id.uuidString.lowercased(), forKey: .id); try c.encode(type, forKey: .type); try c.encode(reason, forKey: .reason)
+    }
+}
+
 public struct MemoryRecord: Codable, Sendable, Equatable, Identifiable {
     public var id: UUID
     public var kind: MemoryKind
@@ -39,9 +55,15 @@ public struct MemoryRecord: Codable, Sendable, Equatable, Identifiable {
     /// Search keywords the curator adds (FTS only, never injected): normalized like `subject`, ≤ 8 of ≤ 40 characters.
     public var aliases: [String] { get { _aliases ?? [] } set { let n = Self.normalizeAliases(newValue); _aliases = n.isEmpty ? nil : n } }
     private var _aliases: [String]?   // nil when none: Codable omits it (rows and entries from before aliases decode)
+    /// The links the agent declared on save; none in records from before them (the key is optional, like `aliases`).
+    public var links: [MemoryLink] { get { _links ?? [] } set { _links = newValue.isEmpty ? nil : newValue } }
+    private var _links: [MemoryLink]?
+    /// When to recall it (§4.3): the situation, error pattern or code it should come back on; ≤ 400 characters. nil: none.
+    public var quando: String?
+    public static let quandoMax = 400
     private enum CodingKeys: String, CodingKey {
         case id, kind, scope, paddock, lotId, unknownScope, subject, title, body, path, status, reviewed, pinned, hits, supersedes,
-             supersededBy, enforcedBy, origin, curatedBy, createdAt, updatedAt, _aliases = "aliases"
+             supersededBy, enforcedBy, origin, curatedBy, createdAt, updatedAt, _aliases = "aliases", _links = "links", quando
     }
     public init(id: UUID = UUID(), kind: MemoryKind, scope: MemoryScope = .project, paddock: String? = nil, lotId: UUID? = nil, subject: String,
                 title: String, body: String = "", path: String? = nil, status: MemoryStatus = .active,
@@ -91,6 +113,8 @@ public enum MemoryFile {
         if let s = r.supersedes { l.append("supersedes: \(s.uuidString.lowercased())") }
         if let s = r.supersededBy { l.append("superseded_by: \(s.uuidString.lowercased())") }
         if let p = r.enforcedBy { l.append("enforced_by: \(str(p))") }
+        if !r.links.isEmpty, let d = try? sorted.encode(r.links), let t = String(data: d, encoding: .utf8) { l.append("links: \(t)") }
+        if let q = r.quando { l.append("quando: \(str(q))") }
         l.append("origin: \(str(r.origin))")
         if let c = r.curatedBy, let d = try? sorted.encode(c), let t = String(data: d, encoding: .utf8) { l.append("curated_by: \(t)") }
         l.append("created: \(iso(r.createdAt))"); l.append("updated: \(iso(r.updatedAt))")
@@ -174,7 +198,18 @@ public enum MemoryFile {
             guard let a = try? JSONDecoder().decode([String].self, from: Data(v.utf8)) else { throw bad("bad 'aliases'") }
             rec.aliases = a
         }
+        // a hand edit never breaks the file: a malformed line or entry (bad id, unknown type) is dropped
+        if let v = kv["links"], let raw = try? JSONDecoder().decode([Lenient].self, from: Data(v.utf8)) {
+            rec.links = raw.compactMap(\.link)
+        }
+        if let v = kv["quando"] { rec.quando = try unstr(v, "quando") }
         return rec
+    }
+
+    /// One entry of `links:` as a hand may have left it.
+    private struct Lenient: Decodable {
+        var link: MemoryLink?
+        init(from d: Decoder) throws { link = try? MemoryLink(from: d) }
     }
 
     /// "<kind>/<slug(subject) up to 48>-<id 8 hex>.md"; slug is [a-z0-9-] only.

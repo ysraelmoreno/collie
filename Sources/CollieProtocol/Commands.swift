@@ -255,6 +255,8 @@ public enum Commands {
                              ParamSpec("title", .string, required: true, help: "One-line summary"),
                              ParamSpec("body", .rest, positional: true, help: "Details (why, trade-offs)"),
                              ParamSpec("path", .string, help: "File or folder, relative to the repo (map)"),
+                             ParamSpec("links", .string, help: "Memories this one links to, as JSON [{\"id\":\"<id or its first 8>\",\"type\":\"relacionada|substitui|contradiz|cita\",\"reason\":\"<= 160 chars\"}] (over MCP also the array itself); an unknown id saves nothing"),
+                             ParamSpec("quando", .string, help: "When to recall it: the situation, error pattern or code it should come back on (<= 400 chars, longer is cut)"),
                              ParamSpec("scope", .string, help: "lot|project|paddock|global (default lot when you are in one, else project)"),
                              ParamSpec("lot", .string, help: "Lot name (yours; another only for the app or a Shepherd reaching all its members)"),
                              ParamSpec("repo", .string, help: "Repository path (admin only)")],

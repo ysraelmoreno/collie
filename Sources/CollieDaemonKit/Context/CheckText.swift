@@ -64,33 +64,6 @@ enum CheckText {
         return out
     }
 
-    /// FIX-G (P23): the grid's lines, after the stream's older ones when the TUI is on the alternate screen (its grid keeps
-    /// no history) and the grid has fewer than `n`. The stream's tail that draws the grid's rows again is cut: walking back from its
-    /// end, every line the grid has, with at most `gap` other lines between two of them (rows the stream read broken).
-    /// ponytail: a seam by equal lines; a screen with none of the stream's lines falls back to dropping as many lines
-    static func withHistory(grid: [String], raw: Data, lines n: Int, gap: Int = 3) -> [String] {
-        guard grid.count < n, onAlternateScreen(raw) else { return grid }
-        let s = lines(raw), seen = Set(grid.filter { !$0.isEmpty })
-        var cut: Int?, misses = 0, j = s.count
-        while j > 0, misses <= gap {
-            j -= 1
-            if seen.contains(s[j]) { cut = j; misses = 0 } else if !s[j].isEmpty { misses += 1 }
-        }
-        let older = s.prefix(cut ?? max(0, s.count - grid.count))
-        var out = Array(older.suffix(n - grid.count))
-        if out.last?.isEmpty == true, grid.first?.isEmpty ?? true { out.removeLast() }
-        return out + grid
-    }
-
-    /// The stream left the terminal on the alternate screen: its last `CSI ? 1049/1047/47 h` comes after its last `l`.
-    static func onAlternateScreen(_ raw: Data) -> Bool {
-        func last(_ c: Character) -> Int {
-            ["1049", "1047", "47"].compactMap { raw.range(of: Data("\u{1B}[?\($0)\(c)".utf8), options: .backwards)?.lowerBound }.max() ?? -1
-        }
-        let on = last("h")
-        return on >= 0 && on > last("l")
-    }
-
     /// Box-drawing and block characters become spaces; a line that had any is trimmed both sides, else only at its end.
     static func unboxed(_ l: String) -> String {
         var boxed = false, v = String.UnicodeScalarView()
@@ -105,7 +78,7 @@ enum CheckText {
 
     private static let spinnerGlyphs: Set<Character> = ["✻", "✶", "✳", "✢", "✽", "·", "*", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     /// FIX-F P10: what a spinner leaves on a line of its own: glyphs and single letters only (`✶`, `✢ C n`, `x`), one word
-    /// ending in `…` (`Channeling…`), or its counter (`15s · ↓ 798 tokens)`).
+    /// ending in `…` (`Channeling…`), a glyph and a number (`✻ 410`, FIX-H P29), or its counter (`15s · ↓ 798 tokens)`).
     /// ponytail: a real one-character line (a lone `}`) goes too; `check` reads agents, not files
     static func isDebris(_ l: String) -> Bool {
         let words = l.split(whereSeparator: \.isWhitespace)
@@ -113,7 +86,7 @@ enum CheckText {
         let bare = words.filter { !($0.count == 1 && $0.first.map(spinnerGlyphs.contains) == true) }
         // single letters with a glyph (`✢ C n`) or alone (`x`); `a b` with no glyph is text
         if bare.allSatisfy({ $0.count == 1 }), bare.count < words.count || words.count == 1 { return true }
-        if bare.count == 1, bare[0].hasSuffix("…") { return true }
+        if bare.count == 1, bare[0].hasSuffix("…") || (bare.count < words.count && bare[0].allSatisfy(\.isNumber)) { return true }
         return l.wholeMatch(of: /\s*\(?\s*(\d+[hms]\s*)+·\s*[↑↓]\s*[\d.,]+k?\s*tokens?\s*\)?\s*/) != nil
     }
 

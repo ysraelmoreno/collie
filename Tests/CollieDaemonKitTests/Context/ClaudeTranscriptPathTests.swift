@@ -1,0 +1,142 @@
+import Testing
+import Foundation
+import CollieCore
+import CollieProtocol
+@testable import CollieDaemonKit
+
+/// Slice 1 of `check` from the transcript: the daemon knows a Claude terminal's transcript from its first hook
+/// (SessionStart), vetted under its Claude projects dir, refreshed by every hook, rebuilt after a restart, and a file two
+/// terminals share after `--resume` goes to the terminal whose hook named it last.
+private struct Env {
+    var d: Daemon, p: Paths, home: URL, repo: URL
+    var projects: URL { home.appendingPathComponent(".claude/projects") }
+    /// A transcript file under the projects dir (made, empty).
+    func file(_ name: String, dir: String = "-tmp-repo") throws -> URL {
+        let u = projects.appendingPathComponent(dir).appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: u)
+        return real(u)
+    }
+    func real(_ u: URL) -> URL {
+        guard let r = realpath(u.path, nil) else { return u }
+        defer { free(r) }
+        return URL(fileURLWithPath: String(cString: r))
+    }
+    func spawn(_ name: String) async throws -> (UUID, String) {
+        var args: [String: JSONValue] = ["name": .string(name), "preset": .string("shell"), "cwd": .string(repo.path)]
+        if !canSandbox { args["sandbox"] = .string("free") }
+        let r = try await send(p, Request(id: "x", token: d.adminToken, command: "admin.spawn", args: args), timeoutSeconds: 60)
+        guard case .object(let o)? = r.result, case .string(let id)? = o["id"], let tid = UUID(uuidString: id) else {
+            throw ProtocolError(code: .internal, message: "\(r)")
+        }
+        return (tid, try await tokenOf(d, id))
+    }
+    @discardableResult
+    func hook(_ t: (UUID, String), _ cmd: String, _ args: [String: String]) async throws -> Response {
+        let r = try await send(p, Request(id: "h", terminalId: t.0.uuidString, token: t.1, command: cmd, args: args.mapValues { .string($0) }),
+                               timeoutSeconds: 60)
+        #expect(r.ok, "\(cmd): \(r)")
+        return r
+    }
+    func start(_ t: (UUID, String), _ path: String, source: String = "startup") async throws {
+        try await hook(t, "memory.hookContext", ["transcript": path, "source": source])
+    }
+    func known(_ t: (UUID, String)) async -> URL? { await d.router.claudeTranscript(t.0).url }
+}
+
+private func withEnv(_ body: (Env) async throws -> Void) async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("ctp-home-\(UUID().uuidString.prefix(8))")
+    try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude/projects"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let repo = try await makeRepo()
+    try await withDaemon(configure: { $0.sandboxHome = home }) { d, p in
+        try await body(Env(d: d, p: p, home: home, repo: repo))
+    }
+}
+
+@Suite(.serialized, .memoryPT) struct ClaudeTranscriptPathTests {
+    @Test func pathKnownBeforeFirstStop() async throws {
+        try await withEnv { e in
+            let t = try await e.spawn("dev"), f = try e.file("s1.jsonl")
+            #expect(await e.known(t) == nil)
+            try await e.start(t, f.path)
+            #expect(await e.known(t) == f)
+        }
+    }
+
+    @Test func everyHookRefreshesAndClearReplacesPath() async throws {
+        try await withEnv { e in
+            let t = try await e.spawn("dev")
+            let a = try e.file("a.jsonl"), b = try e.file("b.jsonl"), c = try e.file("c.jsonl"), s = try e.file("s.jsonl")
+            try await e.start(t, a.path)
+            try await e.start(t, b.path, source: "clear")   // /clear: a new file, the new path
+            #expect(await e.known(t) == b)
+            try await e.hook(t, "memory.hookRelevant", ["prompt": "x", "transcript": c.path])
+            #expect(await e.known(t) == c)
+            try await e.hook(t, "turn.completed", ["transcript": s.path, "message": "ok"])
+            #expect(await e.known(t) == s)
+        }
+    }
+
+    @Test func outsideProjectsRefused() async throws {
+        try await withEnv { e in
+            let t = try await e.spawn("dev"), good = try e.file("good.jsonl")
+            let outside = FileManager.default.temporaryDirectory.appendingPathComponent("ctp-out-\(UUID().uuidString.prefix(8)).jsonl")
+            try Data("{}\n".utf8).write(to: outside)
+            defer { try? FileManager.default.removeItem(at: outside) }
+            let link = e.projects.appendingPathComponent("-tmp-repo/evil.jsonl")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+            for bad in [outside.path, link.path, "/etc/passwd", "relative.jsonl"] {
+                try await e.start(t, good.path)
+                #expect(await e.known(t) == good)
+                try await e.start(t, bad)
+                #expect(await e.known(t) == nil, "\(bad)")   // a refused path is not kept, nor the previous one
+            }
+        }
+    }
+
+    /// After a restart the in-memory paths are gone; the conversation id the terminal record keeps names the file.
+    @Test func rebuiltAfterRestart() async throws {
+        try await withEnv { e in
+            let t = try await e.spawn("dev"), session = UUID().uuidString.lowercased()
+            let dir = String(e.real(e.repo).path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+            let f = try e.file(session + ".jsonl", dir: dir)
+            await e.d.router.noteAgentSession(t.0, id: session)   // as reopened from the workspace, no hook yet
+            #expect(await e.known(t) == f)
+            #expect(await e.d.router.claudeTranscript(t.0).heldBy == nil)
+        }
+    }
+
+    /// Two terminals on one file (`--resume` of the same conversation): it is the one whose hook named it last.
+    @Test func sharedTranscriptGoesToLastHook() async throws {
+        try await withEnv { e in
+            let a = try await e.spawn("A"), b = try await e.spawn("B"), f = try e.file("shared.jsonl")
+            try await e.start(a, f.path)
+            try await e.start(b, f.path, source: "resume")
+            var ta = await e.d.router.claudeTranscript(a.0), tb = await e.d.router.claudeTranscript(b.0)
+            #expect(tb.url == f && tb.heldBy == nil)
+            #expect(ta.url == nil && ta.heldBy == b.0)
+            try await e.hook(a, "memory.hookRelevant", ["prompt": "x", "transcript": f.path])
+            ta = await e.d.router.claudeTranscript(a.0); tb = await e.d.router.claudeTranscript(b.0)
+            #expect(ta.url == f && tb.heldBy == a.0)
+        }
+    }
+
+    /// The hook signals `now:` reads: SessionStart, the last prompt and the last Stop (a continued Stop is no Stop).
+    @Test func hookSignalsRecorded() async throws {
+        try await withEnv { e in
+            let t = try await e.spawn("dev"), f = try e.file("s.jsonl")
+            #expect(await e.d.router.claudeSignals(t.0) == ClaudeHooks())
+            try await e.start(t, f.path)
+            var h = await e.d.router.claudeSignals(t.0)
+            #expect(h.start != nil && h.prompt == nil && h.stop == nil)
+            try await e.hook(t, "memory.hookRelevant", ["prompt": "x", "transcript": f.path])
+            try await e.hook(t, "turn.completed", ["transcript": f.path, "continued": "true"])
+            h = await e.d.router.claudeSignals(t.0)
+            #expect(h.prompt != nil && h.stop == nil)
+            try await e.hook(t, "turn.completed", ["transcript": f.path, "message": "ok"])
+            h = await e.d.router.claudeSignals(t.0)
+            #expect(h.stop.map { $0 >= h.prompt! } == true)
+        }
+    }
+}

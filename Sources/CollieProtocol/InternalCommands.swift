@@ -21,8 +21,11 @@ extension Commands {
         CommandSpec(name: "debug.samples", summary: "Debug Mode: the 1 Hz samples (CPU %, resident memory, threads, fds, processes per terminal, folder sizes)",
                     params: [ParamSpec("since", .string, help: "Only samples this recent: 30s, 10m (default: all kept)")],
                     timeoutSeconds: 10, exposedToMCP: false),
-        CommandSpec(name: "debug.record", summary: "Debug Mode: pause (off) or resume (on) the probes and the sampler; omitted: say which",
-                    params: [ParamSpec("state", .string, positional: true, help: "on|off")],
+        CommandSpec(name: "debug.record", summary: "Debug Mode: start or stop a record file (spans, samples, counters as redacted JSON lines, 0600, under the support folder's debug/), or pause (off) and resume (on) the probes; omitted or status: say which",
+                    params: [ParamSpec("state", .string, positional: true, help: "start|stop|status|on|off"),
+                             ParamSpec("out", .string, help: "With start: write here instead (an absolute path that does not exist)"),
+                             ParamSpec("max-mb", .int, help: "With start: stop at this many MB (default 64, at most 1024)"),
+                             ParamSpec("ttl", .string, help: "With start: stop after this long (default 1h, at most 24h)")],
                     timeoutSeconds: 10, exposedToMCP: false),
     ]
     #else

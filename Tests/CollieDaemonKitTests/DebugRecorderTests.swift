@@ -129,6 +129,40 @@ private final class FakeClock: Sendable {
         #expect(mine?.name == "sleep" && mine?.terminal == "t9" && (mine?.resident ?? 0) > 0 && (mine?.threads ?? 0) > 0, "\(String(describing: mine))")
     }
 
+    /// The record file: private (0600, its folder 0700), redacted at write time, split in segments, stopped at the cap.
+    @Test func recordFileIsPrivateRedactedRotatedAndCapped() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dbg-\(UUID().uuidString)/debug")
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let c = FakeClock(), r = DebugRecorder(now: c.now)
+        r.setOn(true)
+        let sink = try DebugFileSink(dir: dir, out: nil, maxBytes: 8_192, ttl: 3_600_000_000_000, now: c.now, user: ["ysrael"])
+        #expect(r.record(to: sink) == nil)
+        for i in 0..<400 { r.mark("cmd.x", fields: ["hook": "sk-ant-api03-\(i)", "who": "me@example.com", "n": String(i)]) }
+        r.add(DebugSample(at: 1, cpuPercent: 1, residentBytes: 2, threads: 3, fds: 4, children: [:], dirBytes: [:]))
+        let st = sink.status()
+        #expect(st.stopped == "cap" && st.bytes <= 8_192 && st.files.count > 1 && st.files.count <= 5, "\(st)")
+        let text = try st.files.map { try String(contentsOfFile: $0, encoding: .utf8) }.joined()
+        #expect(text.contains("\"cmd.x\"") && text.contains("\"header\""))
+        #expect(!text.contains("sk-ant") && !text.contains("example.com"))
+        let mode = { (p: String) in ((try? FileManager.default.attributesOfItem(atPath: p))?[.posixPermissions] as? Int) ?? -1 }
+        #expect(st.files.allSatisfy { mode($0) == 0o600 } && mode(dir.path) == 0o700)
+    }
+
+    /// A record stops by itself after its TTL, and never writes over a file that exists.
+    @Test func recordStopsAtItsTTLAndRefusesAnExistingFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dbg-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let c = FakeClock()
+        let sink = try DebugFileSink(dir: dir, out: nil, maxBytes: 1 << 20, ttl: 1_000, now: c.now, user: [])
+        #expect(sink.tick())
+        c.advance(2_000)
+        #expect(!sink.tick() && sink.status().stopped == "ttl")
+        let taken = dir.appendingPathComponent("taken.jsonl")
+        try Data("x".utf8).write(to: taken)
+        #expect(throws: ProtocolError.self) { try DebugFileSink(dir: dir, out: taken.path, maxBytes: 1 << 20, ttl: 1_000, now: c.now, user: []) }
+        #expect(throws: ProtocolError.self) { try DebugFileSink(dir: dir, out: "rel.jsonl", maxBytes: 1, ttl: 1, now: c.now, user: []) }
+    }
+
     @Test func liveSourcesReadThisProcess() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("dbg-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("state"), withIntermediateDirectories: true)

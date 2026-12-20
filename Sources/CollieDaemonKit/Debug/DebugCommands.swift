@@ -59,15 +59,56 @@ extension CommandRouter {
             return .object(["samples": .array(try samples.map(Self.json))])
         case "debug.record":
             switch str(r, "state") {
-            case nil: break
+            case nil, "status": break
             case "on": rec.setOn(true)
             case "off": rec.setOn(false)
-            default: throw ProtocolError(code: .invalidArgs, message: "'state' must be on or off")
+            case "start":
+                if let s = rec.recording, s.status().stopped == nil {
+                    throw ProtocolError(code: .conflict, message: "Already recording to \(s.status().files.last ?? "?") (debug record stop)")
+                }
+                let mb = try num(r, "max-mb", max: 1_024) ?? 64
+                let ttl = try Self.duration(r, "ttl", unit: 1_000_000_000) ?? 3_600_000_000_000
+                guard ttl > 0, ttl <= 86_400_000_000_000 else { throw ProtocolError(code: .invalidArgs, message: "'ttl' must be at most 24h") }
+                let sink = try DebugFileSink(dir: debugDir, out: str(r, "out"), maxBytes: Int(mb * 1_048_576), ttl: ttl,
+                                             now: rec.now, header: Self.buildInfo())
+                _ = rec.record(to: sink)
+                Task { while sink.tick() { await WorkLoop.nap(.seconds(1)) } }
+            case "stop": rec.recording?.stop()
+            default: throw ProtocolError(code: .invalidArgs, message: "'state' must be start, stop, status, on or off")
             }
-            return .object(["on": .bool(rec.isOn), "file": .null])   // ponytail: no recording to a file yet (rollout step 5)
+            var o: [String: JSONValue] = ["on": .bool(rec.isOn), "recording": .bool(false), "file": .null]
+            if let st = rec.recording?.status() {
+                o["recording"] = .bool(st.stopped == nil)
+                o["file"] = st.files.last.map(JSONValue.string) ?? .null
+                o["files"] = .array(st.files.map(JSONValue.string))
+                o["bytes"] = .number(Double(st.bytes)); o["maxBytes"] = .number(Double(st.maxBytes))
+                o["ttlLeftS"] = .number(Double(st.ttlLeftNs / 1_000_000_000))
+                o["stopped"] = st.stopped.map(JSONValue.string) ?? .null
+            }
+            return .object(o)
         default: throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
         }
     }
+
+    /// Where record files and exports go: `debug/` in the support root, the user's alone (0700).
+    var debugDir: URL { config.paths.root.appendingPathComponent("debug") }
+
+    /// The header of a record file or an export: what build wrote it. No path, no user, no environment value.
+    static func buildInfo() -> [String: String] {
+        let info = Bundle.main.infoDictionary ?? [:], os = ProcessInfo.processInfo.operatingSystemVersion
+        #if DEBUG
+        let config = "debug"
+        #else
+        let config = "release"
+        #endif
+        return ["process": DebugRedact.value(ProcessInfo.processInfo.processName), "internal": "true", "config": config,
+                "version": DebugRedact.value(info["CFBundleShortVersionString"] as? String ?? "dev"),
+                "build": DebugRedact.value(info["CFBundleVersion"] as? String ?? "dev"),
+                "macOS": "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)", "protocol": String(Protocol.version)]
+    }
+
+    /// One sampler beat now (what `run` does each second): a sample into the recorder and its record file.
+    func debugTick() async { Debug.shared.add(await debugSampler.sample()) }
 
     /// The 1 Hz sampler, for as long as this router lives.
     func debugStartSampler() {

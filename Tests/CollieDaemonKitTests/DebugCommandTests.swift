@@ -57,7 +57,10 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
             _ = try await call(d, p, "debug.top", ["by": .string("rss")])   // reading the process table changes no answer either
             #expect(obj(try await call(d, p, "debug.record", ["state": .string("on")]))["on"] == .bool(true))
             let onAgain = try await round()
-            #expect(on == off && off == onAgain)
+            #expect(try await call(d, p, "debug.record", ["state": .string("start")]).ok)
+            let recording = try await round()   // every span also goes to the record file
+            #expect(try await call(d, p, "debug.record", ["state": .string("stop")]).ok)
+            #expect(on == off && off == onAgain && onAgain == recording)
         }
     }
 
@@ -76,6 +79,35 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
             let subs = array(obj(try await call(d, p, "debug.top"))["subsystems"])
             #expect(subs.contains { if case .object(let o) = $0 { o["name"] == .string("cmd") } else { false } }, "\(subs)")
             #expect(try await call(d, p, "debug.top", ["by": .string("mood")]).error?.code == .invalidArgs)
+        }
+    }
+
+    /// `debug.record start|status|stop`: a private file under the support root's debug/ folder that never holds what
+    /// a hostile caller put in a command (an api key, an email, a home path with the user's name, prompt text).
+    @Test func recordToFileRedactsHostileInput() async throws {
+        try await withDaemon(configure: { $0.debug = true }) { d, p in
+            let start = try await call(d, p, "debug.record", ["state": .string("start"), "max-mb": .number(2)])
+            guard case .string(let file)? = obj(start)["file"] else { Issue.record("\(start)"); return }
+            #expect(file.hasPrefix(p.root.appendingPathComponent("debug").path) && obj(start)["recording"] == .bool(true), "\(start)")
+            #expect(try await call(d, p, "debug.record", ["state": .string("start")]).error?.code == .conflict)
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            _ = try await call(d, p, "work.hook", ["hook": .string("sk-ant-api03-HOSTILEKEY0123456789"), "prompt": .string("SECRET PROMPT TEXT")])
+            _ = try await call(d, p, "plugin.hook", ["event": .string("someone@example.com")])
+            _ = try await call(d, p, "nope.\(home)/notes", ["key": .string("sk-ant-api03-HOSTILEKEY0123456789")])
+            #expect(try await call(d, p, "paddock.list").ok)
+            await d.router.debugTick()   // one sampler tick into the file, without waiting for the 1 Hz beat
+            let stop = try await call(d, p, "debug.record", ["state": .string("stop")])
+            #expect(obj(stop)["recording"] == .bool(false) && obj(stop)["stopped"] == .string("stopped"), "\(stop)")
+            #expect(obj(try await call(d, p, "debug.record", ["state": .string("status")]))["recording"] == .bool(false))
+            let text = try array(obj(stop)["files"]).map { f -> String in
+                guard case .string(let path) = f else { return "" }
+                return try String(contentsOfFile: path, encoding: .utf8)
+            }.joined()
+            #expect(text.contains("cmd.paddock.list") && text.contains("\"sample\""), "\(text.prefix(400))")
+            for bad in ["sk-ant", "HOSTILE", "example.com", "SECRET", home, NSUserName(), "/Users/"] {
+                #expect(!text.contains(bad), "the record holds \(bad)")
+            }
+            #expect(try await call(d, p, "debug.record", ["state": .string("start"), "out": .string("relative.jsonl")]).error?.code == .invalidArgs)
         }
     }
 

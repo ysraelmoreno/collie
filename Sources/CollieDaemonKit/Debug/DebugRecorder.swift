@@ -29,6 +29,8 @@ final class DebugRecorder: Sendable {
         var counters: [String: Int] = [:]
         var gauges: [String: Int] = [:]
         var nextId: UInt64 = 1
+        /// The record file (`debug.record start`); kept once stopped, for `status`.
+        var sink: DebugFileSink?
     }
 
     /// The span a probe nests under when it names no parent: set for the length of `span`/`measure`.
@@ -63,7 +65,8 @@ final class DebugRecorder: Sendable {
         var f = h.fields
         for (k, v) in more() { f[k] = v }
         let s = DebugSpan(id: h.id, parent: h.parent, name: h.name, start: h.start, duration: t >= h.start ? t - h.start : 0, fields: f)
-        state.withLock { $0.spans.append(s, cost: s.cost); $0.counters[s.name, default: 0] += 1 }
+        let sink = state.withLock { st in st.spans.append(s, cost: s.cost); st.counters[s.name, default: 0] += 1; return st.sink }
+        sink?.write(span: s)
     }
 
     /// An instant: a span of no length.
@@ -106,8 +109,18 @@ final class DebugRecorder: Sendable {
 
     func add(_ sample: DebugSample) {
         guard isOn else { return }
-        state.withLock { $0.samples.append(sample, cost: sample.cost) }
+        let (sink, counters, gauges) = state.withLock { s in
+            s.samples.append(sample, cost: sample.cost)
+            return (s.sink, s.sink == nil ? [:] : s.counters, s.sink == nil ? [:] : s.gauges)
+        }
+        sink?.write(sample: sample, counters: counters, gauges: gauges)
     }
+
+    /// Sets the record file; returns the one it replaces.
+    func record(to sink: DebugFileSink?) -> DebugFileSink? {
+        state.withLock { s in defer { s.sink = sink }; return s.sink }
+    }
+    var recording: DebugFileSink? { state.withLock { $0.sink } }
 
     func snapshot() -> Snapshot {
         let on = isOn

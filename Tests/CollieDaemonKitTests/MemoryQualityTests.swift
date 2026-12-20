@@ -147,11 +147,11 @@ private func percentiles(_ ms: [Double]) -> String {
 
 /// Both engines on the same set, side by side: `atual` (`off`) and `motor novo` (`on`).
 private func compare(_ cases: [Case], _ now: [Outcome], _ new: [Outcome], ms: [Double],
-                     capture: [CaptureCase]? = nil) -> String {
+                     capture: [CaptureCase]? = nil, perCase: Bool = true) -> String {
     let a = Score(cases, now), b = Score(cases, new)
     let w = max(22, a.rows.map(\.1.count).max() ?? 0) + 2
     func pad(_ s: String) -> String { s.padding(toLength: w, withPad: " ", startingAt: 0) }
-    var lines = ["atual:"] + a.lines + ["motor novo:"] + b.lines
+    var lines = perCase ? ["atual:"] + a.lines + ["motor novo:"] + b.lines : []
     lines.append("          " + pad("atual") + "motor novo")
     for (x, y) in zip(a.rows, b.rows) { lines.append("\(x.0) " + pad(x.1) + y.1) }
     lines.append(percentiles(ms))
@@ -279,10 +279,15 @@ private let evalDir = ProcessInfo.processInfo.environment["COLLIE_MEMORY_EVAL"]
         var records = try decoder.decode(Memories.self, from: Data(contentsOf: dir.appendingPathComponent("memories.json"))).records
         for i in records.indices where records[i].scope == .paddock { records[i].scope = .project; records[i].paddock = nil }
         let (cases, capture) = split(try decoder.decode([RawCase].self, from: Data(contentsOf: dir.appendingPathComponent("cases.json"))))
+        // the capture baseline (old engine's agents) lives in its own file; entries in cases.json count too
+        let captureFile = dir.appendingPathComponent("capture-cases.json")
+        let extra = (try? decoder.decode([RawCase].self, from: Data(contentsOf: captureFile))).map { split($0).capture } ?? []
+        // The dense loop is deferred: the gate is read without granite vectors, on words alone.
         let now = try await run(records, cases, embedder: CachedEmbedder()).out
-        let dense: (any MemoryEmbedder)? = BenchEmbedder(dir: dir, records: records, cases: cases)
-        print("memory quality: new engine with \(dense == nil ? "words only" : "granite vectors")")
-        let new = try await run(records, cases, mode: .on, embedder: dense ?? CachedEmbedder())
-        print("memory quality: \(records.count) memórias, \(cases.count) casos\n" + compare(cases, now, new.out, ms: new.ms, capture: capture))
+        print("memory quality: new engine with words only (no granite vectors)")
+        let new = try await run(records, cases, mode: .on, embedder: CachedEmbedder())
+        // aggregates only: the repo is public, so no case id and no text of the owner's set is printed
+        print("memory quality: \(records.count) memórias, \(cases.count) casos, \(capture.count + extra.count) casos de captura\n"
+              + compare(cases, now, new.out, ms: new.ms, capture: capture + extra, perCase: false))
     }
 }

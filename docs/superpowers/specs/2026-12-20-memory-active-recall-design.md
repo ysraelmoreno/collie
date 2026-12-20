@@ -186,3 +186,19 @@ nenhum caso de captura (`said`, `savedIds`), então não há taxa de gravação 
 (ou o construtor, com ele) anota, em sessões reais já gravadas, as decisões ditas e os ids das memórias que dali saíram,
 em `~/Documents/collie-memory-eval/cases.json` (formato em `memory-eval-examples/cases.example.json`); a taxa é gravadas ÷
 ditas. A medida viva (Tarefa 9) usa os carimbos de `memory.stats`.
+
+**Passagem da Tarefa 9 (2026-12-20): motor novo sem vetores granite (o laço denso está adiado), com salto de grafo,
+`quando` e gatilhos de empurrar das Tarefas 6 a 8, no mesmo conjunto real (30 casos, 1 156 memórias).** Critérios do
+`MemoryGate` (capturas ≥ 0,85, absoluto):
+
+| critério | motor atual | motor novo (só palavras) | limite | resultado |
+|---|---|---|---|---|
+| cobertura | 0,393 (11/28) | 0,357 (10/28) | ≥ 0,393 | **falha**, 0,036 abaixo (um caso a menos) |
+| precisão | 0,168 (20/119) | 0,271 (19/70) | ≥ 0,30 | **falha**, 0,029 abaixo |
+| silêncio | 0,100 (1/10) | 0,400 (4/10) | ≥ 0,40 | passa, no limite |
+| bytes por pedido | 1 682 | 1 069 | ≤ 1 682 | passa |
+| `recall` p95 | n/a | 237 ms (p50 112 ms) | ≤ 300 ms | passa |
+| taxa de gravação | 0,691 (65/94, 30 casos de captura) | não medida ainda | ≥ 0,85 | só se mede ao vivo em `shadow` |
+
+Sem os vetores granite, cobertura e precisão ficam abaixo do limite; o gate não passa. Com eles (referência acima) os
+cinco critérios medidos passavam. Reabrir o laço denso é decisão do dono. Nenhum modo do motor foi alterado.

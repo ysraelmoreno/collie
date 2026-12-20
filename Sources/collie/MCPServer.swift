@@ -200,7 +200,7 @@ enum MCPServer {
             // a summon whose first prompt was not delivered: the agent exists, but the caller must not take it as working
             var failed = false
             if case .object(let r) = result, r["promptError"] != nil { failed = true }
-            return content(CLI.jsonString(result), isError: failed)
+            return content(command == "memory.save" ? MemorySaveReply.text(result) ?? CLI.jsonString(result) : CLI.jsonString(result), isError: failed)
         } catch {
             if case .waitCapped(let secs)? = adapted.kind, error.code == .timeout {
                 return content(CursorMCPPolicy.waitNote(target: (sent["target"].flatMap { if case .string(let t) = $0 { t } else { nil } }) ?? "agent", seconds: secs), isError: false)

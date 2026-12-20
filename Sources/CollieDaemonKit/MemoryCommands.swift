@@ -89,7 +89,8 @@ extension CommandRouter {
                                  source: caller == nil ? "user" : "agent")
             ev.place(store: target.key)
             memory.events.emit(ev)
-            return try memJSON(saved, target, ["superseded": old.map { .string($0.id.uuidString) } ?? .null])
+            return try memJSON(saved, target, ["superseded": old.map { .string($0.id.uuidString) } ?? .null,
+                                               "line": .string(Self.saveLine(saved.title))])
 
         case "memory.search":
             let query = try need(r, "query")
@@ -774,6 +775,12 @@ extension CommandRouter {
     static func isRegularFile(_ path: String) -> Bool {
         var st = stat()
         return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+    }
+
+    /// The line the owner sees in the terminal ("guardei: <title>" / "saved: <title>", the CLI and the MCP tool print it
+    /// first): one line, whatever the title holds.
+    static func saveLine(_ title: String) -> String {
+        tr("guardei: ", "saved: ") + title.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 
     private func memJSON(_ rec: MemoryRecord, _ s: RepoMemory, _ extra: [String: JSONValue] = [:]) throws -> JSONValue {

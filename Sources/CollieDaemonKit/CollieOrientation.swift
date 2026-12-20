@@ -45,6 +45,17 @@ enum CollieOrientation {
     static func mcpOrientation(_ orientation: String, isShepherd: Bool, agent: String) -> String {
         isShepherd && agent == "cursor" ? orientation + "\n" + cursorDelegate : orientation
     }
+    /// The saving rule (memory active recall §4.1): an instruction to the agent, never a detector (no phrase list in code):
+    /// it saves what the owner states that should outlive the session even when not asked, in any language; it searches
+    /// before saving and supersedes a related memory. ponytail: outside `limit`, as `cursorDelegate` and the memory
+    /// instructions are: the 1500 cap is full (every form's tests pin their lines), and a tight copy of this rule would
+    /// cost the Loop line and the names their room. One text, so every form of every agent carries the same words.
+    static var savingRule: String { tr("Gravar memória: quando o dono declarar algo que deve valer depois da sessão (decisão, preferência, restrição ou \"assim não\"), grave com collie memory save mesmo sem ele pedir, em qualquer idioma e seja qual for o jeito do pedido; não grave o que é só da tarefa atual nem o que o código já mostra. Antes de gravar, rode collie memory search; se houver memória relacionada, substitua-a (collie memory supersede) em vez de duplicar ou criar conflito.",
+                               "Save memory: when the owner states something that should outlive the session (a decision, preference, constraint or \"not like that\"), save it with collie memory save even if the owner did not ask, in any language and however the prompt reads; do not save what is only about this task or what the code already shows. Before saving, run collie memory search; if a related memory exists, supersede it (collie memory supersede) instead of creating a duplicate or a conflicting one.") }
+
+    /// `text` and, after it (outside `limit`), the saving rule: what every agent's orientation is, whatever the preset.
+    static func withSavingRule(_ text: String) -> String { text + "\n" + savingRule }
+
     /// F4: an agent in a field: every form carries it (where it works and how its work goes back).
     static func fieldLine(_ name: String) -> String {
         "- Field \(quote(name)) (branch \(LaneWorktree.fieldBranchPrefix)\(name)): " + tr("commite aqui; o Pastor integra.", "commit here; the Shepherd integrates.")

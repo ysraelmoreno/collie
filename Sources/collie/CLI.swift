@@ -309,6 +309,7 @@ enum CLI {
 
     static func render(_ command: String, _ result: JSONValue, json: Bool) -> String {
         if json { return jsonString(result) + "\n" }
+        if command == "memory.save", let s = MemorySaveReply.text(result) { return s + "\n" }
         if command == "memory.stats", let s = MemoryStatsText.text(result) { return s }
         if command == "tokens.report", let s = TokenReportText.text(result) { return s }
         if command == "tokens.list", let s = TokenReportText.list(result) { return s }

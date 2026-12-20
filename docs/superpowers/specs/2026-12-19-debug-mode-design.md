@@ -26,7 +26,7 @@ It is a **developer tool**: off in release builds, opt-in in dev builds, read-on
 
 - Not a production telemetry or analytics system. Nothing leaves the machine.
 - Not a profiler replacement. It points at the subsystem; Instruments does the deep dive.
-- No agent-facing surface: agents never see or call debug commands.
+- ~~No agent-facing surface: agents never see or call debug commands.~~ Superseded by the owner (2026-12-19): agents read, record and export Debug Mode in internal builds, see [Debug Mode for agents (internal)](#debug-mode-for-agents-internal).
 
 ## Anti-goals (this would be a failure even if it works)
 
@@ -91,7 +91,7 @@ collie debug export [--redact] [--out path]
 ## Security and privacy
 
 - **Dev only:** the whole surface is compiled in under `#if DEBUG`, or enabled only when `collied` starts with `COLLIE_DEBUG=1` in a build flagged as dev. A release bundle never answers `debug.*`.
-- **Admin only:** the commands use the same admin peer check as the other app-only commands; no terminal token can call them (agents included).
+- **Admin or any terminal (internal builds):** the user's admin token keeps its peer check (never from inside a terminal); a terminal calls with its own token. A terminal's `--out` is only a new file name in the daemon's debug folder. See [Debug Mode for agents (internal)](#debug-mode-for-agents-internal).
 - **Redaction by default:** spans carry sizes, ids and names, not text. Prompts, memory bodies, file contents, tokens and environment values are never recorded; the export redacts paths under the home folder and drops `COLLIE_TOKEN`-like values.
 - **Read-only:** no debug command changes engine behavior. A separate, explicit `debug.inject` (force a rotation, drop a ref) is out of scope here.
 
@@ -133,3 +133,22 @@ collie debug export [--redact] [--out path]
 1. Is a panel in the app required for v1, or is the CLI plus export enough to start?
 2. Which resource numbers matter most to you: per terminal, per engine, or the daemon as a whole?
 3. Should `collie debug record` write a file that can be replayed later, or is live view plus export enough?
+
+## Debug Mode for agents (internal)
+
+Added 2026-12-19 by the owner's decision: continuous, automated improvement of Collie needs agents to measure it themselves. Everything here exists only in a `COLLIE_INTERNAL` build whose `collied` started with `COLLIE_DEBUG=1`; a distributed build answers `Unknown command` and lists no debug tool.
+
+**Who may call.** Any Collie terminal (watchers included), with its own token, as well as the user. No other admin command changed. A terminal's `--out` (record, export) is a new file name in the daemon's private `debug/` folder: letters, digits, `. _ -`, no path, no leading dot, never over a file or through a link, written 0600. The user may still give an absolute path. Command spans name the calling terminal; a record's header has `startedBy`, an export's `exportedBy` (`admin` or `terminal:<name>`).
+
+**Order to use the tools** (MCP names; the CLI is `collie debug <verb>`):
+
+1. `debug_why`: start here. At most 12 lines: the daemon's bottleneck, the agent's turn wait (reported apart: the agent's time, not the daemon's), the 3 slowest spans, abnormal waits, deep queues, growing RSS or fds. Each item ends with `[<span id>]`.
+2. `debug_trace <id>`: open one of those ids as a tree.
+3. Only if needed: `debug_spans` (filter by `name`, `since`, `slow`), `debug_top` (processes and subsystems now), `debug_samples` (the 1 Hz series), `debug_status` (on or paused, ring fill and drops).
+4. To measure a run: `debug_record start` … `debug_record stop`. To pause the probes: `debug_record off` / `on`.
+
+**The `why` schema** (`--json`, or `json: true` over MCP): `schema: "collie.debug.why"`, `version: 1`, then `windowS`, `spans`, `bottleneck` (`span, id, command, commandId, ms, totalMs, workMs, engine, unbroken`, or null), `slowestCommand` (`name, id, ms`, when there is no bottleneck), `wait` (`span, id, ms, workMs`, or null), `slowest` (≤ 3 × `name, id, ms, agoS`), `waits` (≤ 10 × `kind, name, id, ms`; kind `turn` over 60 s, `gitWait` over 2 s, `shell`), `queues` (`name, value`), `resources` (`rssFrom, rssTo, fdsFrom, fdsTo, growing`, or null). Every key is always present. Fields are only ever added; a change of meaning bumps `version`. The source of truth is the doc comment on `DebugWhy` (CollieCore), pinned by `DebugWhyTests.jsonSchemaIsStable`.
+
+**Limits.** Read answers over the output budget come back as summary + ref, like other large reads (`collie result get <ref>`). One record at a time (a second `start` is a conflict); a record stops at `--max-mb` (default 64, at most 1024) or `--ttl` (default 1 h, at most 24 h). The rings hold about 2 MB (20 000 spans, an hour of samples) and drop the oldest. Everything written is redacted: names, sizes, durations and ids only; never prompt text, file contents, tokens, user names, emails or home paths.
+
+**Export a bundle for a bug.** `collie debug export --out bug-<issue>.jsonl` (or `debug_export` with `out`) writes the rings now, with the build info and the names of the `COLLIE_*` switches, to `<support>/debug/bug-<issue>.jsonl`. Attach that file. A sandboxed agent cannot read the support folder: give the file's path to the user.

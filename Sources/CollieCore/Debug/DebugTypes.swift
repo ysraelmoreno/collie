@@ -69,6 +69,57 @@ public struct DebugProc: Codable, Sendable, Equatable {
     }
 }
 
+/// What a record file or an export may hold, applied when it is written: names, sizes, durations and ids. Allow-list
+/// first: a value is kept only when it is short and made of letters, digits and `._:-` (no `/`, `@`, `~` or space, so
+/// no path and no email); then it is dropped if a segment starts like a known secret, if it holds a long unbroken run
+/// (a key or a hash), or if it names the user. Dropped values become `mask`; a dropped field name drops the field.
+public enum DebugRedact {
+    public static let mask = "[redacted]"
+    /// The user's login, home folder name and full name parts (3 letters or more), lowercased.
+    public static let currentUser: [String] = {
+        let parts = [NSUserName(), FileManager.default.homeDirectoryForCurrentUser.lastPathComponent]
+            + NSFullUserName().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        return Array(Set(parts.map { $0.lowercased() }.filter { $0.count >= 3 }))
+    }()
+    private static let secretPrefixes = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghs_", "ghu_", "github_pat", "glpat", "xox",
+                                         "akia", "asia", "eyj", "bearer", "token", "secret", "password", "passwd"]
+    private static let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")
+
+    public static func value(_ s: String, user: [String] = currentUser) -> String {
+        guard s.count <= 80, s.allSatisfy(allowed.contains) else { return mask }
+        let lower = s.lowercased()
+        for seg in lower.split(whereSeparator: { $0 == "." || $0 == ":" }) where secretPrefixes.contains(where: seg.hasPrefix) { return mask }
+        var run = 0
+        for ch in s { run = ch.isLetter || ch.isNumber || ch == "_" ? run + 1 : 0; if run >= 32 { return mask } }
+        if user.contains(where: { lower.contains($0.lowercased()) }) { return mask }
+        return s
+    }
+
+    public static func fields(_ f: [String: String], user: [String] = currentUser) -> [String: String] {
+        var out: [String: String] = [:]
+        for (k, v) in f where value(k, user: user) == k { out[k] = value(v, user: user) }
+        return out
+    }
+
+    public static func span(_ s: DebugSpan, user: [String] = currentUser) -> DebugSpan {
+        var s = s
+        s.name = value(s.name, user: user); s.fields = fields(s.fields, user: user)
+        return s
+    }
+
+    public static func sample(_ s: DebugSample, user: [String] = currentUser) -> DebugSample {
+        var s = s
+        s.children = Dictionary(s.children.map { (value($0.key, user: user), $0.value) }, uniquingKeysWith: +)
+        s.procs = s.procs.map { p in var p = p; p.name = value(p.name, user: user); p.terminal = p.terminal.map { value($0, user: user) }; return p }
+        return s
+    }
+
+    /// Counter and gauge names are span names: the same rule, merged under `mask` when dropped.
+    public static func counts(_ c: [String: Int], user: [String] = currentUser) -> [String: Int] {
+        Dictionary(c.map { (value($0.key, user: user), $0.value) }, uniquingKeysWith: +)
+    }
+}
+
 /// A FIFO bounded by count and by bytes: a full ring drops its oldest entries and counts them; an entry bigger than
 /// the whole ring is dropped and counted.
 public struct DebugRing<Element> {

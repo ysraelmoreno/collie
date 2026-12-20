@@ -68,5 +68,23 @@ import Foundation
         #expect(DebugSample.cpuPercent(cpu: 2_000_000_000, wall: 1_000_000_000) == 200)   // two cores
         #expect(DebugSample.cpuPercent(cpu: 10, wall: 0) == 0)
     }
+
+    /// What leaves the process (a record file, an export) keeps names, sizes, durations and ids, and nothing else.
+    @Test func redactionKeepsIdsAndDropsSecretsEmailsPathsAndTheUser() {
+        let user = ["ysrael", "moreno"]
+        for keep in ["cmd.paddock.list", "loop.effect", "1234", "ok", "invalidArgs", "PostToolUse", "turnEnded",
+                     "8F3C2A1B-3D4E-4F5A-9B8C-7D6E5F4A3B2C", "task-add", "0.25"] {
+            #expect(DebugRedact.value(keep, user: user) == keep, "\(keep)")
+        }
+        for drop in ["sk-ant-api03-AbCdEf0123456789", "cmd.sk-live-123", "ghp_abcdefABCDEF", "xoxb-1-2", "AKIAIOSFODNN7EXAMPLE",
+                     "eyJhbGciOiJIUzI1NiJ9", "me@example.com", "/Users/ysrael/notes", "~/x", "hello world", "Bearer abc",
+                     "cmd.ysrael", "MORENO", "aGVsbG8gd29ybGQgdGhpcyBpcyBsb25nZXIgdGhhbg", String(repeating: "a", count: 81)] {
+            #expect(DebugRedact.value(drop, user: user) == DebugRedact.mask, "\(drop)")
+        }
+        let s = DebugRedact.span(DebugSpan(id: 1, parent: nil, name: "cmd.me@x.io", start: 0, duration: 5,
+                                           fields: ["hook": "sk-ant-1", "bytesIn": "12", "me@x.io": "1"]), user: user)
+        #expect(s.name == DebugRedact.mask && s.fields["hook"] == DebugRedact.mask && s.fields["bytesIn"] == "12")
+        #expect(!s.fields.keys.contains("me@x.io") && s.duration == 5)
+    }
 }
 #endif

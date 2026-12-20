@@ -202,3 +202,54 @@ ditas. A medida viva (Tarefa 9) usa os carimbos de `memory.stats`.
 
 Sem os vetores granite, cobertura e precisão ficam abaixo do limite; o gate não passa. Com eles (referência acima) os
 cinco critérios medidos passavam. Reabrir o laço denso é decisão do dono. Nenhum modo do motor foi alterado.
+
+## 12. Revisão do desenho: o que o `shadow` mede ao vivo (2026-12-20)
+
+**Achado.** O §10 diz que o `shadow` dá "comparação pareada, dados vivos" e que cobertura, precisão, silêncio, bytes,
+`recall` p95 e taxa de gravação saem dele. A leitura do código mostrou que isso não era verdade como estava escrito:
+
+- No `shadow` o motor novo só grava um evento `.engine` (ids que entregaria, momento, sessão). `memory.stats` conta só
+  `injected` e `noHit`, então a linha `Engine new` nunca aparece fora do `on`. **Nenhum código lê o evento `.engine`.**
+- O agente nunca vê o que o motor novo escolheu. Sem leitura, não há sinal de uso nessas memórias, e a **precisão no
+  sentido do conjunto offline** (entregue ÷ útil) e a **cobertura** (necessária ÷ entregue) não existem ao vivo.
+- A **taxa de gravação** precisa de "decisões ditas", que ao vivo ninguém anota; só havia a medida por transcrição.
+- A latência de `recall` só existia como span do Debug (build interno), fora do evento.
+
+**Decisão de desenho.** Duas famílias de medida, com papéis separados:
+
+1. **Offline, no conjunto real (`MemoryQuality`)**: continua sendo a única fonte de **precisão, cobertura e silêncio no
+   sentido do gate**, com os limites aprovados em §10 (0,393 / 0,30 / 0,40). Não muda.
+2. **Ao vivo, no `shadow`**: o que o uso real consegue medir. Sai de eventos que o daemon já grava, mais dois campos.
+
+| medida viva | definição | fonte |
+|---|---|---|
+| entrega | fração dos momentos (`start`, `edit`, `failure`) em que o motor novo entregaria algo | eventos `.engine` |
+| silêncio vivo | fração em que ele não entregaria nada, por momento | `.engine` com `ids` vazio |
+| bytes | bytes que ele entregaria por pedido, contra o que o antigo entregou no mesmo pedido | `.engine` (novo: `bytes`) |
+| latência | p50 e p95 de `recall` em produção | `.engine` (novo: `ms`) |
+| sobreposição | do que o antigo entregou, quanto o novo também entregaria; e o que só o novo traz | `.engine` × `injected`, mesma sessão e momento |
+| ruído cortado (proxy de precisão) | das memórias que o antigo entregou **sem** evidência de uso, quantas o novo **não** entregaria | `.engine` × `injected` × `UseEvidence` |
+| uso preservado (proxy de cobertura) | das memórias que o antigo entregou **com** evidência de uso, quantas o novo **também** entregaria | idem |
+| convergência | memórias só do novo que o agente depois buscou sozinho (`memory_search` ou `get`) na mesma sessão | `.engine` × `searched` |
+| taxa de gravação viva | gravadas pelo agente ÷ (gravadas pelo agente + propostas da rede de segurança que o dono aceitou) | `memory.save` × `SessionSweep` |
+
+**Limites desta medida, a declarar no relatório.** É um *proxy*. A evidência de uso (`UseEvidence`) existe só para o que
+o antigo entregou, então "uso preservado" e "ruído cortado" falam do que ele entregou, não de tudo que o novo traria. A
+taxa de gravação viva subestima a perda (o que nem o agente nem a rede pegaram não aparece). Por isso nenhuma delas
+substitui o conjunto offline.
+
+**Critérios de passagem de `shadow` a `on` (revisados).**
+- Continuam valendo, **medidos offline**, os de §10 para cobertura, precisão e silêncio, e a regra do `MemoryGate`.
+- **Ao vivo**: bytes por pedido ≤ os do antigo, e `recall` p95 ≤ 300 ms (agora em produção, não só offline).
+- **Ao vivo**: taxa de gravação ≥ 0,85, pela definição acima. A leitura por transcrições (0,69) fica só como linha de base.
+- **A decidir pelo dono**, sem número proposto por mim: limites para "ruído cortado", "uso preservado" e "convergência".
+  Hoje não há linha de base viva; a primeira semana de leitura dá a linha de base do antigo, e o dono fixa os limites.
+
+**Consequência para a semana em curso.** O `shadow` está ligado desde 2026-12-20 e já gravou eventos `.engine`, sem `ms`
+nem `bytes`. Um leitor novo recupera retroativamente entrega, silêncio, sobreposição e convergência; latência e bytes
+só contam a partir do bundle que gravar os dois campos. A leitura de 27/12 depende desse leitor, que ainda **não
+existe**: foi entregue só o gate offline.
+
+**A construir (Tarefa 10, ainda não feita).** (a) Gravar `ms` e `bytes` no evento `.engine`. (b) `collie memory engine
+report`, que lê `.engine`, `injected`, `UseEvidence`, `searched`, `memory.save` e `SessionSweep` e imprime a tabela
+acima, por momento, para o período. (c) Testes com eventos inventados; nenhum dado real no git.

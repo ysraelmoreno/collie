@@ -10,8 +10,7 @@ enum MCPServer {
     private static var shepherd: Bool { ProcessInfo.processInfo.environment["COLLIE_SHEPHERD"] == "1" }
     /// Every tool this terminal could call; `tools/call` checks against it (the daemon enforces reach).
     private static var tools: [JSONValue] { MCPSchema.tools(shepherd: shepherd) }
-    private nonisolated(unsafe) static var initialized = false, lastReach: Set<String>?   // under `lock`
-    private nonisolated(unsafe) static var lastSpecs: [PluginManifest]?   // under `lock`
+    private nonisolated(unsafe) static var initialized = false   // under `lock`
     /// The daemon's `memory.mcp-profile` (fetched once): memory_task and its instructions only when it says so. An old
     /// daemon (unknown command) or none: neither, silently (no "reinicie o serviço" on every task).
     private nonisolated(unsafe) static var memoryTask: Bool?, agent: String?, orientation: String?   // under `lock`; agent: nil until the profile is fetched or when it says none
@@ -28,49 +27,16 @@ enum MCPServer {
         return on
     }
 
-    /// The daemon's external plug-ins (`plugin.specs`) into this process's registry; true when they changed since the
-    /// last fetch. No answer: nothing changes.
-    /// One at a time, in order (each fetch starts after the previous one registered): an older reply never lands last.
-    private static func refreshPlugins() async -> Bool {
-        let t: Task<Bool, Never> = lock.withLock {
-            let prev = refreshTail
-            let t = Task { _ = await prev?.value; return await fetchPlugins() }
-            refreshTail = t
-            return t
-        }
-        return await t.value
-    }
-    private nonisolated(unsafe) static var refreshTail: Task<Bool, Never>?   // under `lock`
-    private static func fetchPlugins() async -> Bool {
-        guard let r = try? await Client.call("plugin.specs", [:]), let ms = PluginManifest.fromSpecs(r) else { return false }
-        PluginManifest.register(ms)
-        return lock.withLock { defer { lastSpecs = ms }; return (lastSpecs ?? []) != ms }
-    }
-
+    /// External plug-ins and reach, and the idle poll that sends `notifications/tools/list_changed` (`MCPToolWatch`).
+    private static let watch = MCPToolWatch(base: MCPToolWatch.base(env: ProcessInfo.processInfo.environment),
+                                            net: ProcessInfo.processInfo.environment["COLLIE_NET"] == "1",
+                                            call: { try? await Client.call($0, $1) })
     /// Requests run concurrently: a list or call that beats `initialize`'s fetch fetches first.
-    private static func ensurePlugins() async { if lock.withLock({ lastSpecs == nil }) { _ = await refreshPlugins() } }
-
-    /// Plug-in ids of the panels this terminal reaches (the daemon applies the leashes); an error reaches none.
-    /// n3: a `summon --net` terminal (`COLLIE_NET`) gets the network tools for its own session, panel or not.
-    private static func reach() async -> Set<String> {
-        let net: Set<String> = ProcessInfo.processInfo.environment["COLLIE_NET"] == "1" ? ["network"] : []
-        guard case .array(let ps)? = try? await Client.call("panel.list", [:]) else { return net }
-        return net.union(ps.compactMap { if case .object(let o) = $0, case .string(let id)? = o["pluginId"] { id } else { nil } })
-    }
-    /// Sends `notifications/tools/list_changed` when the reached plug-ins change after `initialize`.
-    // ponytail: poll 10 s; trocar por stream de eventos se custar
+    private static func ensurePlugins() async { if !watch.hasSpecs { _ = await watch.refreshPlugins() } }
+    private static func reach() async -> Set<String> { await watch.reach() }
     private static func poll() async {
-        let ms = max(50, ProcessInfo.processInfo.environment["COLLIE_MCP_POLL_MS"].flatMap(Int.init) ?? 10_000)   // tests shorten it
-        while (try? await Task.sleep(for: .milliseconds(ms))) != nil {
-            guard lock.withLock({ initialized }) else { continue }
-            let catalog = await refreshPlugins()   // installed, removed, enabled, disabled
-            let now = await reach()
-            let reached = lock.withLock { () -> Bool in
-                defer { lastReach = now }
-                return lastReach != nil && lastReach != now
-            }
-            if catalog || reached { write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"]) }
-        }
+        await watch.run(sleep: { try await Task.sleep(for: $0) }, ready: { lock.withLock { initialized } },
+                        notify: { write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"]) })
     }
     private static func write(_ o: [String: Any]) {
         guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes]) else { return }
@@ -111,7 +77,7 @@ enum MCPServer {
         guard let id = o["id"], !method.hasPrefix("notifications/") else { return }
         switch method {
         case "initialize":
-            _ = await refreshPlugins()
+            _ = await watch.refreshPlugins()
             lock.withLock { initialized = true }
             var result: [String: Any] = ["protocolVersion": "2025-06-18", "capabilities": ["tools": ["listChanged": true]],
                                          "serverInfo": ["name": "collie", "version": "0.1.0"]]
@@ -122,8 +88,7 @@ enum MCPServer {
         case "ping": reply(id, [String: Any]())
         case "tools/list":
             await ensurePlugins()
-            let now = await reach()
-            lock.withLock { lastReach = now }
+            let now = await watch.reach(remember: true)
             let offer = await offersMemoryTask()
             let cliAgent = ["cursor", "codex"].contains(lock.withLock { agent } ?? "")
             let listed = MCPSchema.tools(shepherd: shepherd, plugins: now).filter { t in
@@ -133,6 +98,7 @@ enum MCPServer {
             let tools = (try? JSONEncoder().encode(listed + [apiTool] + (hasToken ? [runTool] : []))).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
             reply(id, ["tools": tools])
         case "tools/call":
+            watch.touch()
             await ensurePlugins()
             let p = o["params"] as? [String: Any] ?? [:]
             reply(id, await call(name: p["name"] as? String ?? "", arguments: p["arguments"] as? [String: Any] ?? [:]))

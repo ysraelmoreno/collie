@@ -14,8 +14,17 @@ extension CommandRouter {
             for e in await plugins.list() { rows.append(try await pluginRow(e)) }
             return .array(rows)
         case "plugin.specs":
+            // `since` (collie mcp's idle poll): with `reach` folded in, one round trip; unchanged answers no manifests
+            var o: [String: JSONValue] = ["version": .number(Double(pluginsVersion))]
+            if let since = r.args["since"] {
+                // the plug-in ids of what `panel.list` lists this caller
+                let listed = caller.map { ConnectionGraph.reachablePanels(from: $0.id, in: ws) + ConnectionGraph.listedHeadless(from: $0.id, in: ws) } ?? ws.panels
+                o["reach"] = .array(Set(listed.map(\.pluginId)).sorted().map { .string($0) })
+                if since == o["version"] { o["unchanged"] = .bool(true); return .object(o) }
+            }
             // a terminal on a paddock: that paddock's apps (two paddocks may approve different manifests under one id)
-            return .object(["plugins": try isoJSON(await pluginManifests(paddock: caller?.paddockId)), "version": .number(Double(PluginRegistry.catalogVersion))])
+            o["plugins"] = try isoJSON(await pluginManifests(paddock: caller?.paddockId))
+            return .object(o)
         default: break
         }
         guard caller == nil else {
@@ -55,6 +64,7 @@ extension CommandRouter {
         refreshApps()
         await syncAppStreams()
         let ms = await pluginManifests()
+        pluginsVersion += 1
         if atStart && ms.isEmpty { return }   // ponytail: tests run many daemons in one process; one with none must not clear another's
         PluginRegistry.setExternal(ms.map { $0.pluginSpec() })
         if !atStart { await hub.emit(.pluginsChanged(ms)) }

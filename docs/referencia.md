@@ -622,8 +622,10 @@ bloqueados só pelo caminho, Keychain acessível): um agente decidido ainda cons
 - **MCP `collie`:** cada terminal Claude recebe `--mcp-config` com um servidor `collie` (arquivo 0600 por terminal, sem token:
   o `collie mcp` herda `COLLIE_TOKEN` do ambiente do agente). Os MCPs e a configuração global do usuário não são alterados.
   Ferramentas de painel que o terminal não alcança ficam ocultas; as que não dependem de painel (artifacts, arquivos e
-  sistemas de design) aparecem sempre. A lista é revista a cada 10 s (`COLLIE_MCP_POLL_MS` muda o intervalo) e o cliente
-  recebe `tools/list_changed`.
+  sistemas de design) aparecem sempre. A lista é revista a cada 30 s, e o intervalo dobra até 120 s enquanto nada muda
+  (volta a 30 s a cada mudança ou chamada de ferramenta; `COLLIE_MCP_POLL_MS` muda a base e o teto é 4 vezes ela). Cada
+  revisão é uma chamada só: `plugin.specs --since <versão>` responde a versão e os plug-ins dos painéis alcançados
+  (`reach`), e os manifestos só quando a versão mudou. Quando algo muda, o cliente recebe `tools/list_changed`.
   Sem `--strict-mcp-config`, o Claude Code soma os servidores do `--mcp-config` aos do usuário. Qual vence quando o
   usuário já tem um servidor chamado `collie` na própria configuração não foi verificado (a ajuda do `claude` não diz):
   pode haver conflito. Se tiver um, renomeie o seu.

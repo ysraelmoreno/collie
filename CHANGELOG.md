@@ -26,6 +26,9 @@ Every release section starts with `### Highlights`: a few lines for users, `- **
 - **A Shepherd can ask to turn a factory on:** `fab.start` (MCP `fab_start`) from a Shepherd in a paddock of the project only creates the same `fab-run` Allow card, with a red "requested by an agent" line and the Shepherd as requester; the factory turns on only when you allow it in the app. One pending card per flow; after 3 denied requests in a row from the same Shepherd on a flow, its requests are refused until you turn it on or the service restarts.
 - **Examples:** `Examples/factories/` has one factory per source, with a script for `command`, a `.mcp.json` for `mcp` and sample files for `folder`; a test reads each one and validates it.
 
+### Changed
+- **Idle MCP polling is much lighter on the service:** each terminal's `collie mcp` checks its tool list every 30 s, backing off to 120 s while nothing changes, with one `plugin.specs --since <version>` call that brings the manifests only when they changed (it was `plugin.specs` plus `panel.list` every 10 s: ~500 calls/min with 40 terminals, now a few dozen).
+
 ### Security
 - A factory never turns itself on and a Shepherd can't turn it on (only ask), stop it, approve or land for it; a factory card in a terminal's request row opens the full card instead of allowing inline; third-party item text is data, and source commands run outside the agent with a clean environment.
 

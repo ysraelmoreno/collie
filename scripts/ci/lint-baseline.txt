@@ -107,4 +107,4 @@ unsafe-concurrency Sources/CollieDaemonKit/WorkChatCommands.swift 1
 unsafe-concurrency Sources/ColliePlugins/DevicePanel.swift 1
 unsafe-concurrency Sources/CollieTerminal/PTYProcess.swift 1
 unsafe-concurrency Sources/CollieTerminal/ScrollbackBuffer.swift 1
-unsafe-concurrency Sources/collie/MCPServer.swift 4
+unsafe-concurrency Sources/collie/MCPServer.swift 2

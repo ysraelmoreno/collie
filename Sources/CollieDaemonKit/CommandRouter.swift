@@ -218,6 +218,10 @@ actor CommandRouter {
     var cardFlushes: [UUID: Task<Void, Never>] = [:]
     var appWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     var appManifests: [UUID: [String: PluginManifest]] = [:]
+    /// `plugin.specs`' version: bumped by every `publishPlugins` (installed plug-ins and paddock apps alike, so a
+    /// paddock's own manifests changing moves it too). ponytail: starts at random so a restarted daemon's count
+    /// doesn't meet a version `collie mcp` kept from the last one.
+    var pluginsVersion = Int.random(in: 1...(1 << 40))
     /// "Permitir nesta sessão": a confirm command allowed without a card, per caller, app, command and pin (`AppSessionAllow`).
     var appSessionAllows: [AppSessionAllow] = []
     /// Slice 2: SSE subscriptions by panel; app-event notices waiting per terminal, and when each terminal got its last.

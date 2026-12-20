@@ -344,6 +344,35 @@ private func code(_ body: () async throws -> Void) async -> ErrorCode? {
         }
         }
     }
+
+    /// `collie mcp`'s idle poll: `since` the version it holds, an unchanged catalog answers just the version and the
+    /// panels' plug-in ids the caller reaches (what `panel.list` would say), no manifests; a change answers them whole.
+    @Test func specsSinceAnswersCheaply() async throws {
+        try await PluginRegistry.exclusively { () async throws in
+        try await withDaemon { d, p in
+            let src = try source(p.root, "src")
+            #expect(try await send(p, Request(id: "i", token: d.adminToken, command: "plugin.install", args: ["path": .string(src.path)]), timeoutSeconds: 60).ok)
+            let a = try await spawn(d, p, "A")
+            let tok = try await tokenOf(d, a.id)
+            func specs(_ args: [String: JSONValue] = [:]) async throws -> [String: JSONValue] {
+                let r = try await send(p, Request(id: "s", terminalId: a.id, token: tok, command: "plugin.specs", args: args))
+                guard case .object(let o)? = r.result else { Issue.record("\(r)"); return [:] }
+                return o
+            }
+            guard case .number(let v)? = try await specs()["version"] else { Issue.record("no version"); return }
+            #expect(try await send(p, Request(id: "o", token: d.adminToken, command: "panel.open", args: ["plugin": "memory"])).ok)
+            let same = try await specs(["since": .number(v)])
+            #expect(same["unchanged"] == .bool(true) && same["version"] == .number(v) && same["plugins"] == nil, "\(same)")
+            #expect(same["reach"] == .array([.string("memory")]), "\(same)")
+            // a version from before (or another daemon): the whole answer, with the reach too
+            let old = try await specs(["since": .number(v - 1)])
+            #expect(old["unchanged"] == nil && old["plugins"] != nil && old["reach"] == .array([.string("memory")]), "\(old)")
+            #expect(try await send(p, Request(id: "u", token: d.adminToken, command: "plugin.uninstall", args: ["id": .string("notas")])).ok)
+            let after = try await specs(["since": .number(v)])
+            #expect(after["unchanged"] == nil && after["plugins"] == .array([]) && after["version"] != .number(v), "\(after)")
+        }
+        }
+    }
 }
 
 /// M2 (marketplace): where an install came from, and a recalled version staying off.

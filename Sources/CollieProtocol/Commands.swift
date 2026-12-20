@@ -1082,7 +1082,8 @@ public enum Commands {
         // ponytail: off MCP (agents' panel commands already are tools); `collie plugin list` from a shell
         CommandSpec(name: "plugin.list", summary: "Installed external plug-ins [{id,name,version,author,license,enabled,error,commands}]",
                     timeoutSeconds: 10, exposedToMCP: false),
-        CommandSpec(name: "plugin.specs", summary: "The loaded external plug-ins' manifests (for collie and collie mcp) {plugins}",
+        CommandSpec(name: "plugin.specs", summary: "The loaded external plug-ins' manifests (for collie and collie mcp) {plugins,version}; with --since: also {reach}, and {version,unchanged,reach} without the manifests when the version is still that one",
+                    params: [ParamSpec("since", .int, help: "The version you hold (collie mcp's poll): unchanged answers no manifests")],
                     timeoutSeconds: 10, exposedToMCP: false),
         // Apps do cercado (spec 2026-11-08): external plug-ins found in <paddock>/.collie/apps/<id>/; approving is the user's
         CommandSpec(name: "app.list", summary: "Apps of your paddock (.collie/apps/<id>/collie-plugin.json) and whether the user approved them [{id,name,state,base,commands}]",

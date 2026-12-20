@@ -1,6 +1,6 @@
 # Memória: gravação pelo agente, ligações entre memórias e gatilhos de recordação
 
-Data: 2026-12-20. Estado: proposta para aprovação do dono. Continua `2026-12-11-memory-engine-design.md` (motor e1–e5, na
+Data: 2026-12-20. Estado: aprovado pelo dono em 2026-12-20. Continua `2026-12-11-memory-engine-design.md` (motor e1–e5, na
 `feat/trust-roadmap`, padrão `off`). As decisões abaixo foram tomadas em conversa com o dono em 2026-12-20 (Q1–Q17).
 
 ## 1. Intenção
@@ -166,6 +166,6 @@ Respostas às dúvidas que um construtor teria; as marcadas "minha chamada" não
   `~/Documents/collie-memory-eval/`, e o executor `MemoryQuality` com `scripts/check-memory-quality.sh` já está na
   `feat/trust-roadmap`. O passo 1 reaproveita isso.
 
-**Em aberto, do dono:** o critério numérico para passar de `shadow` a `on`. Proposta (a confirmar): no conjunto real e no
+**Decidido pelo dono (2026-12-20): o critério numérico para passar de `shadow` a `on`.** no conjunto real e no
 `shadow` vivo, cobertura ≥ 0,393 (a de hoje), precisão ≥ 0,30, silêncio ≥ 0,40, bytes por pedido ≤ os de hoje, `recall` p95
 ≤ 300 ms, e a taxa de gravação pelo menos o dobro da linha de base.

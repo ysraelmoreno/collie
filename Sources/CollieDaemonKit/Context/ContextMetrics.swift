@@ -58,15 +58,8 @@ enum ContextMetrics {
     /// The newest `maxBytes` of `context.jsonl` summed from `since` (`paddock`: only that paddock's, by name).
     static func stats(root: URL, since: Date, paddock: String? = nil, maxBytes: Int = statsReadBytes) -> Stats {
         var s = Stats()
-        let path = root.appendingPathComponent("metrics/context.jsonl").path
-        guard let h = FileHandle(forReadingAtPath: path) else { return s }
-        defer { try? h.close() }
-        let size = (try? h.seekToEnd()) ?? 0
-        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
-        s.partial = start > 0
-        try? h.seek(toOffset: start)
-        var lines = ((try? h.readToEnd()) ?? Data()).split(separator: 0x0A)
-        if start > 0, !lines.isEmpty { lines.removeFirst() }   // cut mid-line
+        guard let (lines, partial) = tail(root: root, maxBytes: maxBytes) else { return s }
+        s.partial = partial
         let dec = JSONDecoder(), t0 = since.timeIntervalSince1970, mine = paddock.map { hash($0) }
         var wrappedAt: [String: Double] = [:], reads: [(ref: String, at: Double)] = []
         for l in lines {
@@ -87,6 +80,27 @@ enum ContextMetrics {
         s.readBack = gets.count
         s.gets = Dictionary(uniqueKeysWithValues: gets.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(20).map { ($0.key, $0.value) })
         return s
+    }
+
+    /// The entries of the newest `maxBytes` of `context.jsonl` from `since` (the token report's Collie lines).
+    static func entries(root: URL, since: Date, maxBytes: Int = statsReadBytes) -> [Entry] {
+        let dec = JSONDecoder(), t0 = since.timeIntervalSince1970
+        return (tail(root: root, maxBytes: maxBytes)?.lines ?? []).compactMap { l in
+            (try? dec.decode(Entry.self, from: l)).flatMap { e in e.at >= t0 ? e : nil }
+        }
+    }
+
+    /// The lines of the newest `maxBytes` of `context.jsonl` (`partial`: the file was longer); nil when there is none.
+    private static func tail(root: URL, maxBytes: Int) -> (lines: [Data.SubSequence], partial: Bool)? {
+        let path = root.appendingPathComponent("metrics/context.jsonl").path
+        guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        try? h.seek(toOffset: start)
+        var lines = ((try? h.readToEnd()) ?? Data()).split(separator: 0x0A)
+        if start > 0, !lines.isEmpty { lines.removeFirst() }   // cut mid-line
+        return (lines, start > 0)
     }
 
     /// Appends one line (0600, dir 0700, `O_APPEND|O_NOFOLLOW`, same mould as `Sandbox.record`). Never fails the caller.

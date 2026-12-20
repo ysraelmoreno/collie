@@ -80,16 +80,20 @@ private func entry(_ session: String = "sess-raw-1", at: TimeInterval = t0, turn
         #expect(await again.entries(since: nil).count == 1)
     }
 
-    @Test func clearRemovesLedgerAndOffsets() async throws {
+    /// The lead's call: clear drops the lines but keeps the read marks, so a re-read (or a restart) never brings the
+    /// cleared history back.
+    @Test func clearKeepsOffsetsSoHistoryDoesNotReturn() async throws {
         let r = Root(); defer { r.cleanup() }
         let line = try JSONEncoder().encode(entry()).count + 1
         let l = TokenLedger(root: r.url, now: { Date(timeIntervalSince1970: t0) }, maxBytes: line * 2)
         await l.append([entry(id: "a"), entry(id: "b")]); await l.append([entry(id: "c")])   // .1 exists
         await l.setOffset(session: "sess-raw-1", offset: 99, userTurn: 3)
         await l.clear()
-        for p in [r.ledger.path, r.ledger.path + ".1", r.offsets.path] { #expect(!FileManager.default.fileExists(atPath: p), "\(p)") }
+        for p in [r.ledger.path, r.ledger.path + ".1"] { #expect(!FileManager.default.fileExists(atPath: p), "\(p)") }
         #expect(await l.entries(since: nil).isEmpty)
-        #expect(await l.offset(session: "sess-raw-1") == nil)
+        #expect(await l.offset(session: "sess-raw-1")?.offset == 99)
+        let reopened = TokenLedger(root: r.url)
+        #expect(await reopened.offset(session: "sess-raw-1")?.offset == 99)   // a restart rereads from the mark, never from 0
     }
 
     @Test func offsetsSurviveReopen() async throws {

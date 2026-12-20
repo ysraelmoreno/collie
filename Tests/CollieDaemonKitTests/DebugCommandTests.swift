@@ -30,6 +30,19 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
         }
     }
 
+    /// A forged token with a real terminal's id: the command is refused and its span names no terminal (the name
+    /// comes only after the token check).
+    @Test func forgedTokenSpanNamesNoTerminal() async throws {
+        try await withDaemon(configure: { $0.debug = true }) { d, p in
+            let a = try await spawn(d, p, "victim", preset: "custom", command: "exec sleep 300")
+            let tid = try #require(UUID(uuidString: a.id))
+            #expect(try await call(d, p, "debug.status", terminal: (tid, "forged")).error?.code == .unauthorized)
+            let spans = array(obj(try await call(d, p, "debug.spans", ["name": .string("cmd.debug.status")]))["spans"])
+            guard case .object(let s)? = spans.last, case .object(let f)? = s["fields"] else { Issue.record("no span: \(spans)"); return }
+            #expect(f["caller"] == .string("terminal") && f["terminal"] == nil, "\(f)")
+        }
+    }
+
     /// #27 agent access: any terminal reads, records, pauses and exports (agents measure Collie themselves); its `out`
     /// is only a file name in the daemon's debug folder, and a record or export says who made it. Every other admin
     /// command still refuses a terminal.

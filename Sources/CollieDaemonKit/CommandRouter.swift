@@ -168,6 +168,8 @@ actor CommandRouter {
     var capturing: Set<UUID> = []
     /// Each Claude terminal's transcript (from its own hooks) and its pending idle capture (ConversationCapture).
     var conversations = ConversationTriggers()
+    /// `check` for Claude: each terminal's vetted transcript and hook signals (`ClaudeTranscripts`).
+    var claudeChecks = ClaudeTranscripts()
     // ponytail: not persisted. After a restart a closed work written again can be saved a second time (re-marking the
     // record unreviewed), and a crash between the close and the save loses that summary. Persist it if that matters.
     // ponytail: savedClose grows by one entry per closed work for the daemon's lifetime (tiny); prune with the works
@@ -530,7 +532,13 @@ actor CommandRouter {
         let profile = caller.flatMap { startedOpen($0) && sandboxed($0) ? SandboxLaunch.profileFile($0.id, root: config.paths.root) : nil }
         if let id = caller?.id { requestBegan(id) }
         defer { if let id = caller?.id { requestEnded(id) } }
-        return await Debug.command(req, terminal: caller?.name) {   // #27: one span per command (a no-op without Debug Mode)
+        #if COLLIE_INTERNAL   // #27: the span names a terminal only once its token checks out (a forged id names no one)
+        var named: String?
+        if config.debug, let c = caller, let t = req.token, await auth.verify(terminal: c.id, token: t) { named = c.name }
+        #else
+        let named: String? = nil
+        #endif
+        return await Debug.command(req, terminal: named) {   // #27: one span per command (a no-op without Debug Mode)
             let resp = await GitRunner.$sandbox.withValue(profile) { await Self.$requestPeer.withValue(peer) { await route(req, peer: peer) } }
             return wrapOutput(req, resp, caller: caller)   // C2: a large read comes back as summary + ref (OutputWrap.swift)
         }
@@ -580,6 +588,9 @@ actor CommandRouter {
             }
             if req.command == "report" {   // a loop worker's report of its own attempt (M3), always on (D9)
                 return Response(id: req.id, ok: true, result: try await reportCommand(req, peer: peer))
+            }
+            if req.command.hasPrefix("tokens.") || req.command == "token.usage" {   // reads: any terminal; clear/pause: the app's alone
+                return Response(id: req.id, ok: true, result: try await tokensCommand(req, peer: peer))
             }
             if req.command.hasPrefix("memory.") {   // admin or terminal; admin-only ones checked in memoryCommand
                 let out = try await memoryCommand(req, peer: peer)
@@ -725,6 +736,7 @@ actor CommandRouter {
                     Debug.mark("session.turnContinued", ["terminal": tid.uuidString])
                     await captureContinued(tid)
                 } else {
+                    await claudeHook(tid, transcript: str(req, "transcript"), .stop)
                     if let m = str(req, "message") { lastTurn[tid] = String(m.suffix(500)); await memory.noteTurnCitations(tid, message: m) }
                     let asker = await asks.turnCompleted(terminal: tid, message: str(req, "message"))
                     turnEnds[tid, default: 0] += 1; counters.turnEnded(tid)

@@ -11,6 +11,13 @@ struct Comparison: Codable, Equatable, Sendable {
     var medianIndex: Double?
     var ratio: Double?
     var state: String   // "ok" | "sem-base"
+
+    /// The stable schema: an absent value is `null`, never a missing key.
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(baseSessions, forKey: .baseSessions); try c.encode(medianIndex, forKey: .medianIndex)
+        try c.encode(ratio, forKey: .ratio); try c.encode(state, forKey: .state)
+    }
 }
 
 /// Token cost visualizer: one session, counts only. `session` is the ledger's hash. `relativeIndex`: an approximation
@@ -33,6 +40,18 @@ struct SessionReport: Codable, Equatable, Sendable {
     var comparison: Comparison
     var balance: TokenBalance?
     var usage: String
+
+    /// Schema 1 of `tokens.report` and `collie tokens --json`: every key always there, an absent value is `null`.
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(schema, forKey: .schema); try c.encode(session, forKey: .session); try c.encode(agent, forKey: .agent)
+        try c.encode(model, forKey: .model); try c.encode(turns, forKey: .turns); try c.encode(totals, forKey: .totals)
+        try c.encode(relativeIndex, forKey: .relativeIndex); try c.encode(window, forKey: .window)
+        try c.encode(windowLimit, forKey: .windowLimit); try c.encode(windowFraction, forKey: .windowFraction)
+        try c.encode(heaviest, forKey: .heaviest); try c.encode(cacheMisses, forKey: .cacheMisses)
+        try c.encode(bigToolOutputs, forKey: .bigToolOutputs); try c.encode(comparison, forKey: .comparison)
+        try c.encode(balance, forKey: .balance); try c.encode(usage, forKey: .usage)
+    }
 }
 
 struct SessionSummary: Codable, Equatable, Sendable {

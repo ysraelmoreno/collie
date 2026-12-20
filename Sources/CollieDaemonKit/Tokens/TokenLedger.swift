@@ -111,10 +111,10 @@ actor TokenLedger {
         if FileManager.default.createFile(atPath: tmp, contents: data, attributes: [.posixPermissions: 0o600]) { _ = rename(tmp, marksFile.path) }
     }
 
-    /// The ledger and the read marks removed (the pause switch stays as it is).
+    /// The ledger's lines removed. The read marks stay, so a re-read or a restart never brings the cleared history back
+    /// (the pause switch stays as it is too).
     func clear() {
-        for p in [file.path, file.path + ".1", marksFile.path] { unlink(p) }
-        marks = [:]
+        for p in [file.path, file.path + ".1"] { unlink(p) }
     }
 
     private func loadMarks() -> [String: Mark] {

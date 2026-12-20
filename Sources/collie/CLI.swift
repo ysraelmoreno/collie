@@ -164,6 +164,7 @@ enum CLI {
         let end = argv.firstIndex(of: "--") ?? argv.count
         if let i = argv[..<end].firstIndex(of: "--json") { argv.remove(at: i); json = true }
         argv = AgentCardFile.cliArgv(argv)   // cd2-1: `collie ui show|update|close|list` is `card.*` on the wire
+        if argv.first == "tokens", argv.count == 1 || argv[1].hasPrefix("--") { argv.insert("report", at: 1) }   // `collie tokens [--session x]`
         if argv.first == "plugin", argv.count > 1, argv[1] == "validate" { return await PluginPublishCLI.validate(Array(argv.dropFirst(2))) }
         if argv.first == "plugin", argv.count > 1, PluginPublishCLI.commands.contains(argv[1]) {
             return PluginPublishCLI.run(Array(argv.dropFirst()))
@@ -309,6 +310,8 @@ enum CLI {
     static func render(_ command: String, _ result: JSONValue, json: Bool) -> String {
         if json { return jsonString(result) + "\n" }
         if command == "memory.stats", let s = MemoryStatsText.text(result) { return s }
+        if command == "tokens.report", let s = TokenReportText.text(result) { return s }
+        if command == "tokens.list", let s = TokenReportText.list(result) { return s }
         if command == "memory.dream", case .object(let o) = result, case .string(let t)? = o["text"] { return t + "\n" }
         func str(_ v: JSONValue?) -> String { if case .string(let s)? = v { return s }; return "" }
         switch (command, result) {

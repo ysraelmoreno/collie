@@ -1306,6 +1306,27 @@ A busca `collie memory doc-search --kind doc,spec,attempt,memory` também está 
 procura nos specs e planos do repositório, nas tentativas que falharam e nos títulos das memórias. As medições (bytes, sem
 texto) vão para `~/Library/Application Support/Collie/metrics/context.jsonl`.
 
+### Uso de tokens
+
+Quantos tokens uma sessão de agente gastou, se isso é muito para você e se o Collie se pagou. Só contagens, nunca
+dinheiro: o índice relativo é uma aproximação com pesos fixos (entrada 1, cache gravado 1,25, cache lido 0,1, saída 5).
+Só o Claude informa o uso real (lido do transcript no fim de cada turno); nos outros agentes aparece "sem dados de uso do
+agente" e só os números do próprio Collie. O registro fica em `~/Library/Application Support/Collie/metrics/tokens.jsonl`
+(sem texto, sem nomes; sessão e cercado viram ids curtos), girado em 8 MiB e com 90 dias.
+
+- **`collie tokens [--session <terminal|id>] [--since 7d|24h|2w|<data ISO>] [--json]`.** O relatório de uma sessão,
+  resumo primeiro: índice e comparação com a mediana das suas sessões anteriores do mesmo agente e modelo (pede 5;
+  antes disso, "sem base ainda"), janela de contexto, uso medido, o saldo do Collie (medido: o que cortou menos o que
+  acrescentou, pode ser negativo; estimado: o que as rotações evitaram, sempre marcado "estimado") e as chamadas mais
+  pesadas. `--session` aceita o nome de um terminal (a sessão mais recente dele), o id de sessão do Claude ou o id curto
+  do `collie tokens list`; sem ele, a sessão mais recente do seu terminal (no app, a mais recente de todas). `--json` é o
+  esquema estável (`schema: 1`, toda chave sempre presente, `null` quando falta) e nunca é cortado.
+- **`collie tokens list [--limit 20]`.** As sessões do registro, a mais recente primeiro.
+- **`collie tokens pause on|off`** e **`collie tokens clear`.** Só o app e o seu CLI (nunca um terminal): pausar para de
+  gravar (vale até depois de reiniciar); limpar apaga o histórico, e uma releitura nunca o traz de volta.
+- **Ferramenta MCP `token_usage`.** A mesma leitura em texto curto para o agente (somente leitura); passa pelo orçamento
+  de saída como as outras leituras.
+
 ## Backup dos dados
 
 Menu **Arquivo → Exportar dados do Collie…** gera um `.zip` (0600) com `manifest.json` na raiz.

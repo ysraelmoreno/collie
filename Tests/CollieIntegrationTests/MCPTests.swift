@@ -112,6 +112,7 @@ private func lines(_ s: String) -> [[String: Any]] {
         "memory_checklist",
         "memory_promote",
         "memory_stats",
+        "token_usage",
         "memory_supersede",
         "memory_enforce",
         "memory_flag",

@@ -120,7 +120,7 @@ private func summary(_ session: String, last: Double = t0) -> SessionSummary {
         let net = try #require(TokensModel.balanceFigures(short).totals.first)
         #expect(net.value == -1_200 && TokensModel.signed(net.value) == "−1 mil")
         let note = TokensModel.balanceNote(short)
-        #expect(note.negative && note.text == "Sessão curta: o Collie injetou mais do que cortou. Costuma se pagar em sessões longas.")
+        #expect(note.negative && note.text == "Sessão curta: o Collie injetou mais do que cortou; o corte aparece com saídas longas.")
         await m.select("bbbb0002")
         let long = try #require(m.selected)
         #expect(TokensModel.balanceNote(long).negative && !TokensModel.balanceNote(long).text.contains("Sessão curta"))

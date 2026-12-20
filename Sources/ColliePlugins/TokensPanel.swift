@@ -293,7 +293,7 @@ struct TokensPanelView: View {
     private func weighed(_ r: TokensModel.Report) -> some View {
         let items = TokensModel.weighed(r)
         return VStack(alignment: .leading, spacing: 6) {
-            Text(tr("O que pesou", "What weighed")).font(.collieUI(12, .semibold)).foregroundStyle(Color.collieText)
+            Text(tr("O que pesou", "What weighed most")).font(.collieUI(12, .semibold)).foregroundStyle(Color.collieText)
             if r.usage != "real" {
                 Text(tr("Precisa do uso do agente.", "Needs the agent's usage.")).font(.collieUI(12)).foregroundStyle(Color.collieMuted)
             } else if items.isEmpty {

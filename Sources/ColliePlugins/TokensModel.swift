@@ -161,13 +161,13 @@ import CollieProtocol
         }
         if b.measuredNet < 0 {
             return Note(text: r.turns < shortSession
-                        ? tr("Sessão curta: o Collie injetou mais do que cortou. Costuma se pagar em sessões longas.", "Short session: Collie injected more than it cut. It usually pays off in long sessions.")
+                        ? tr("Sessão curta: o Collie injetou mais do que cortou; o corte aparece com saídas longas.", "Short session: Collie injected more than it cut; the cut shows with long outputs.")
                         : tr("Nesta sessão o Collie injetou mais do que cortou: houve pouca saída longa para embrulhar.", "In this session Collie injected more than it cut: there was little long output to wrap."),
                         negative: true)
         }
         if b.measuredNet == 0 { return Note(text: tr("O Collie cortou o mesmo que injetou.", "Collie cut as much as it injected."), negative: false) }
         return Note(text: b.rotations > 0
-                    ? tr("O Collie cortou bem mais do que injetou, e as rotações seguraram a janela.", "Collie cut far more than it injected, and rotations kept the window in check.")
+                    ? tr("O Collie cortou mais do que injetou; as rotações evitaram mais (estimado).", "Collie cut more than it injected; rotations avoided more (estimated).")
                     : tr("O Collie cortou mais do que injetou.", "Collie cut more than it injected."), negative: false)
     }
 

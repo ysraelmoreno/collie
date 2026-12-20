@@ -144,6 +144,15 @@
 - [ ] **Step 2:** Run to see failures; implement; every delivery carries the Task 2 stamp with `engine: "new"` and its moment.
 - [ ] **Step 3:** Run the three suites; commit. Check the hook latency with Debug internal (`memory.recall` span) that no hook waits on recall.
 
+**What each agent exposes (checked 2026-12-20 in `AgentLaunch`'s hook files and the Cursor spike §11; the table also sits
+above the hooks in `MemoryEngineDelivery.swift`):** Claude: prompt (`UserPromptSubmit`), edit and its content
+(`PreToolUse` Edit/Write/MultiEdit/NotebookEdit), failure (`PostToolUseFailure`, `PostToolUse` exit code). Cursor: edit
+and the whole file's content (`postToolUse` Write, after the write, only with "Memória no Cursor: completa"); no
+per-prompt hook (`sessionStart` only), no failure (the spike recorded no failed Shell's payload). Codex: none (`notify`
+at a turn's end only). Where the event is missing nothing fires and nothing fails; the agent keeps `start` where it has
+a prompt hook and always `query`. **Push weight:** kind decision, feedback or pitfall **and** (earned or long-term, or
+the provenance's origin is the app, i.e. the owner wrote it); everything else only through `memory_search`/`memory.task`.
+
 ### Task 9: Shadow run and the gate report (no switch flipped)
 
 **Files:**

@@ -53,8 +53,48 @@ enum MemoryRecall {
 
     struct Stamp: Equatable { var updatedAt: Date; var bytes: Int }
     static func stamp(of r: MemoryRecord) -> Stamp {
-        Stamp(updatedAt: r.updatedAt, bytes: r.body.utf8.count + r.title.utf8.count + r.subject.utf8.count + r.aliases.joined().utf8.count)
+        Stamp(updatedAt: r.updatedAt, bytes: r.body.utf8.count + r.title.utf8.count + r.subject.utf8.count + r.aliases.joined().utf8.count
+                + (r.quando?.utf8.count ?? 0))
     }
+
+    /// Up to this many memories whose words are not known yet, a hook's recall computes them in place (milliseconds);
+    /// past it the store is cold (seconds at ~1 000) and the hook gets nothing while they warm off its path (active
+    /// recall §6: a hook never waits for load).
+    static let coldMax = 50
+    static func known(_ r: MemoryRecord) -> Bool { cache.withLock { $0[r.id] }?.stamp == stamp(of: r) }
+
+    /// `quando`'s code-looking tokens (active recall §4.3, "um `quando` de código"): 3+ characters with one of `(){}[];=<>`,
+    /// `::` or `->`, a `.` or `_` between letters or digits, or a lower-to-upper turn (camelCase); a trailing `,;:.` is
+    /// prose. ponytail: a shape heuristic, no parser; a dotted word such as "v1.2" counts as code.
+    static func codeTokens(_ quando: String) -> [String] {
+        quando.split(whereSeparator: \.isWhitespace).map { w -> String in
+            var s = String(w)
+            while let l = s.last, ",;:.".contains(l) { s.removeLast() }
+            return s
+        }.filter { t in
+            let c = Array(t)
+            guard c.count >= 3 else { return false }
+            if t.contains(where: { "(){}[];=<>".contains($0) }) || t.contains("::") || t.contains("->") { return true }
+            for i in 1..<(c.count - 1) where (c[i] == "." || c[i] == "_") && (c[i - 1].isLetter || c[i - 1].isNumber)
+                && (c[i + 1].isLetter || c[i + 1].isNumber) { return true }
+            return (1..<c.count).contains { c[$0 - 1].isLowercase && c[$0].isUppercase }
+        }
+    }
+
+    /// `text` holds every code token of `quando` (none: a prose `quando`, matched by its words only).
+    static func codeMatch(_ quando: String?, in text: String) -> Bool {
+        let tokens = quando.map(codeTokens) ?? []
+        return !tokens.isEmpty && tokens.allSatisfy(text.contains)
+    }
+
+    /// What Collie pushes at a hook (active recall §10, "alto peso"): a decision, feedback or pitfall that earned its place
+    /// (earned or long-term) or that the owner wrote (`ownerDeclared`: the provenance's origin is the app). The rest the
+    /// agent pulls (`memory_search`, `memory.task`).
+    static func pushes(_ r: MemoryRecord, tier: LifecycleTier?, ownerDeclared: Bool) -> Bool {
+        [.decision, .feedback, .pitfall].contains(r.kind) && (tier == .earned || tier == .longTerm || ownerDeclared)
+    }
+    /// A record's `origin` when saved with no terminal: the owner, from the app or the CLI (`memory.save`).
+    static let ownerOrigin = "app"
 
     /// A record's `dense` vector as last read from its index, until the record changes (a changed file loses its vector
     /// row until it is embedded again, so a vector read after the change is the new one). A recall used to read ~1 000
@@ -67,7 +107,8 @@ enum MemoryRecall {
     private static let cache = OSAllocatedUnfairLock<[UUID: (stamp: Stamp, words: Set<String>)]>(initialState: [:])
 
     private static func computeWords(of r: MemoryRecord) -> Set<String> {
-        let text = [r.subject, r.title, r.body, r.aliases.joined(separator: " ")].joined(separator: "\n")
+        // `quando` is the memory's own text too (active recall §4.3): its words match like the title's
+        let text = [r.subject, r.title, r.body, r.aliases.joined(separator: " "), r.quando ?? ""].joined(separator: "\n")
         var out = Set<String>()
         for t in Set(text.split(whereSeparator: { !($0.isLetter || $0.isNumber || "_./-".contains($0)) })) {
             out.formUnion(words(String(t)))
@@ -163,8 +204,8 @@ enum MemoryRecall {
 
 extension MemoryService {
     /// `memory.engine recall`: the ids (lowercase, in order) of the memories for `moment` among `stores`.
-    /// Order: `edit` file links then text; `failure` text then the files the error cites; `start`/`query` text then one
-    /// hop in the graph. Today's filters stay: active, visible, the daemon's own text, not enforced, near copies joined
+    /// Order: `edit` file links, code `quando`s its content holds, then text; `failure` code `quando`s, text, then the files
+    /// the error cites; `start`/`query` code `quando`s, text, then one relevant hop in the graph. Today's filters stay: active, visible, the daemon's own text, not enforced, near copies joined
     /// (by vector only in `vectorOnlyLangs`), at most 5 in 2 048 bytes.
     func recall(_ moment: RecallMoment, text: String, path: String?, cwd: String, paddock: String?, stores: [RepoMemory]) async -> [String] {
         await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: stores).kept
@@ -172,8 +213,14 @@ extension MemoryService {
     }
 
     /// `recall` with the records and the near copies each kept one stands for; `excluding`: what the session already got.
+    /// `content`: an edit's new text (matched against code `quando`s only). `push`: Collie hands it unasked, so only high
+    /// weight (`MemoryRecall.pushes`). `hook`: a hook waits on it, so a cold store gives nothing and warms off the hook.
     func recalled(_ moment: RecallMoment, text: String, path: String?, cwd: String, paddock: String?, stores: [RepoMemory],
-                  excluding: Set<UUID> = []) async -> EngineRecall {
+                  excluding: Set<UUID> = [], content: String = "", push: Bool = false, hook: Bool = false) async -> EngineRecall {
+        // Debug Mode `memory.recall`: moment, candidates, kept, cold; never the text
+        let span = Debug.begin("memory.recall", ["moment": moment.rawValue, "push": push ? "1" : "0"])
+        var spanEnd = ["cold": "0"]
+        defer { Debug.end(span, spanEnd) }
         let project = await repo(for: cwd)
         let repoKey = project.root?.path ?? ""
         var bases = [repoKey].filter { !$0.isEmpty }
@@ -200,6 +247,21 @@ extension MemoryService {
         }
         recs.sort { $0.id.uuidString < $1.id.uuidString }
         let ids = recs.map { $0.id.uuidString.lowercased() }
+        spanEnd["n"] = String(recs.count)
+
+        if hook {
+            let cold = recs.filter { !MemoryRecall.known($0) }
+            if cold.count > MemoryRecall.coldMax {
+                spanEnd["cold"] = "1"
+                // detached: not under the hook's span nor on its task; the next hook finds the words known
+                recallWarm = Task.detached {
+                    let h = Debug.begin("memory.recall.warm", ["n": String(cold.count)])
+                    for r in cold { _ = MemoryRecall.words(of: r) }
+                    Debug.end(h)
+                }
+                return EngineRecall()
+            }
+        }
 
         let docs = recs.map(MemoryRecall.words(of:))
         var wordHits = MemoryRecall.textHits(text, docs: docs).map { ids[$0.i] }
@@ -243,24 +305,43 @@ extension MemoryService {
             byFile = ids.filter { linked.contains($0) }
         }
 
+        // a code `quando` the text holds (an edit: its content) is a direct signal, like a file link
+        let codeText = moment == .edit ? content : text
+        let byQuando = codeText.isEmpty ? [] : ids.indices.filter { MemoryRecall.codeMatch(recs[$0].quando, in: codeText) }.map { ids[$0] }
+
+        // one hop from what was found; the neighbour still needs a word of the request of its own (the edge stands for
+        // the second word of the relevance filter), so a linked memory about something else never comes.
+        // ponytail: one shared word, no weight floor; contradicts edges count too (rebuilt on every sync, never relied on)
         var hop: [String] = []
-        if moment == .start || moment == .query, !byText.isEmpty {
+        let found = byQuando + byText
+        if moment == .start || moment == .query, !found.isEmpty {
             var near = Set<String>()
             for s in stores {
-                near.formUnion((try? await s.run { m in m.exists ? try m.graph().neighbors(byText, repo: repoKey) : [] }) ?? [])
+                near.formUnion((try? await s.run { m in m.exists ? try m.graph().neighbors(found, repo: repoKey) : [] }) ?? [])
             }
-            hop = ids.filter { near.contains($0) }
+            let q = MemoryRecall.words(text)
+            hop = ids.indices.filter { near.contains(ids[$0]) && !docs[$0].isDisjoint(with: q) }.map { ids[$0] }
         }
 
         let parts: [[String]] = switch moment {
-        case .edit: [byFile, byText]
-        case .failure: [byText, byFile]
-        case .start, .query: [byText, hop]
+        case .edit: [byFile, byQuando, byText]
+        case .failure: [byQuando, byText, byFile]
+        case .start, .query: [byQuando, byText, hop]
         }
         var order: [String] = []
         let seen = Set(excluding.map { $0.uuidString.lowercased() })
         for id in parts.joined() where !order.contains(id) && !seen.contains(id) { order.append(id) }
-        return await capped(order, recs: Dictionary(uniqueKeysWithValues: zip(ids, recs)), from: from)
+        let byId = Dictionary(uniqueKeysWithValues: zip(ids, recs))
+        if push {
+            let entries = await lifecycle.all()
+            order.removeAll { id in
+                let r = byId[id]!
+                return !MemoryRecall.pushes(r, tier: entries[r.id]?.tier, ownerDeclared: prov.trustedEntry(r)?.origin == MemoryRecall.ownerOrigin)
+            }
+        }
+        let out = await capped(order, recs: byId, from: from)
+        spanEnd["kept"] = String(out.kept.count)
+        return out
     }
 
     private static let collapseWindow = 30

@@ -20,16 +20,32 @@ extension CommandRouter {
             return r.result
         }
         func mode(_ m: String) async throws { _ = try await admin("memory.engine", ["action": .string("mode"), "mode": .string(m)]) }
-        func save(_ subject: String, _ title: String, body: String = "") async throws -> String {
-            let r = try await send(p, Request(id: "s", terminalId: terminal, token: env["COLLIE_TOKEN"]!, command: "memory.save",
-                                              args: ["kind": .string("pitfall"), "subject": .string(subject), "title": .string(title),
-                                                     "body": .string(body)]), timeoutSeconds: 60)
+        /// A pitfall. `owner`: saved from the app (the owner's, high weight: pushed at once); otherwise by the terminal's
+        /// agent (provisional: only pulled until it earns its place).
+        func save(_ subject: String, _ title: String, body: String = "", quando: String? = nil, owner: Bool = true) async throws -> String {
+            var args: [String: JSONValue] = ["kind": .string("pitfall"), "subject": .string(subject), "title": .string(title), "body": .string(body)]
+            if let quando { args["quando"] = .string(quando) }
+            if owner { args["cwd"] = .string(repo.path) }
+            let r = try await send(p, Request(id: "s", terminalId: owner ? nil : terminal, token: owner ? d.adminToken : env["COLLIE_TOKEN"]!,
+                                              command: "memory.save", args: args), timeoutSeconds: 60)
             guard r.ok, case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
             return id.lowercased()
         }
-        func pretool(_ path: String, session: String = "s1") async -> String {
-            let payload = #"{"session_id":"\#(session)","tool_name":"Edit","tool_input":{"file_path":"\#(path)"}}"#
-            return await HarnessHookClient.reply(event: .pretool, payload: Data(payload.utf8), env: env, timeout: 30).json(.pretool) ?? ""
+        /// Claude's PreToolUse of an `Edit`; `content`: its `new_string`.
+        func pretool(_ path: String, session: String = "s1", content: String? = nil) async -> String {
+            var input: [String: Any] = ["file_path": path]
+            if let content { input["new_string"] = content }
+            let payload = try! JSONSerialization.data(withJSONObject: ["session_id": session, "tool_name": "Edit", "tool_input": input])
+            return await HarnessHookClient.reply(event: .pretool, payload: payload, env: env, timeout: 30).json(.pretool) ?? ""
+        }
+        /// The context a pretool reply hands the agent.
+        func context(_ reply: String) -> String {
+            let o = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any]
+            return (o?["hookSpecificOutput"] as? [String: Any])?["additionalContext"] as? String ?? ""
+        }
+        func injected() async -> [MemoryEvent] {
+            await d.router.memory.events.flush()
+            return d.router.memory.events.read(since: .distantPast).filter { $0.type == .injected }
         }
         func tool(_ payload: String) async -> String {
             await PluginHookClient.toolOutput(hook: "claude-tool", payload: Data(payload.utf8), env: env, timeout: 30) ?? ""
@@ -50,7 +66,7 @@ extension CommandRouter {
     }
 
     /// `agent`: the stand-in's name (`claude`, `cursor-agent`): which agent the daemon takes the terminal for.
-    private func withRig(agent: String = "claude", _ body: (Rig) async throws -> Void) async throws {
+    private func withRig(agent: String = "claude", debug: Bool = false, _ body: (Rig) async throws -> Void) async throws {
         let repo = try await makeRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
         try FileManager.default.createDirectory(at: repo.appendingPathComponent("Sources"), withIntermediateDirectories: true)
@@ -62,7 +78,7 @@ extension CommandRouter {
         let claude = bin.appendingPathComponent(agent)
         try "#!/bin/sh\nexec /bin/sh -i\n".write(to: claude, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
-        try await withDaemon { d, p in
+        try await withDaemon(configure: { $0.debug = debug }) { d, p in
             let r = try await send(p, Request(id: "a", token: d.adminToken, command: "admin.spawn",
                 args: ["name": .string("E"), "preset": .string("custom"), "command": .string(claude.path), "cwd": .string(repo.path)]))
             guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
@@ -251,7 +267,7 @@ extension CommandRouter {
                 let path = rig.repo.appendingPathComponent("Sources/F\(n).swift").path
                 _ = await rig.tool(#"{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"\#(path)"}}"#)
             }
-            let id = try await rig.save("fila", "A fila perde ordem")
+            let id = try await rig.save("fila", "A fila perde ordem", owner: false)
             _ = try await rig.admin("memory.engine", ["action": .string("sync")])
             let links = "\(try await rig.admin("memory.engine", ["action": .string("links"), "id": .string(id)]) ?? .null)"
             #expect(links.contains("Sources/F6.swift") && links.contains("Sources/F2.swift") && !links.contains("Sources/F1.swift"), "\(links)")
@@ -266,10 +282,128 @@ extension CommandRouter {
             let r = try await send(rig.p, Request(id: "w", terminalId: rig.terminal, token: rig.env["COLLIE_TOKEN"]!, command: "work.hook",
                                                   args: ["hook": .string("session-end"), "payload": .string(#"{"session_id":"s1"}"#)]))
             #expect(r.ok, "\(r)")
-            let id = try await rig.save("fila", "A fila perde ordem")
+            let id = try await rig.save("fila", "A fila perde ordem", owner: false)
             _ = try await rig.admin("memory.engine", ["action": .string("sync")])
             let links = "\(try await rig.admin("memory.engine", ["action": .string("links"), "id": .string(id)]) ?? .null)"
             #expect(!links.contains("Sources/Queue.swift"), "\(links)")
         }
     }
+
+    private static let mainSync = "DispatchQueue.main.sync { reload() }"
+
+    /// Task 8: an edit whose content matches a code `quando` brings that memory, also on a file already edited, once; the
+    /// delivery carries the new engine's stamp and its moment.
+    @Test func editContentMatchingQuandoDelivers() async throws {
+        try await withRig { rig in
+            _ = try await rig.save("main", "Nunca travar a thread principal", quando: "DispatchQueue.main.sync")
+            try await rig.mode("on")
+            let file = try rig.file("View.swift")
+            #expect(await rig.pretool(file) == "")
+            #expect(await rig.pretool(file, content: "let a = 1") == "")
+            #expect(rig.context(await rig.pretool(file, content: Self.mainSync)).contains("Nunca travar a thread principal"))
+            #expect(!rig.context(await rig.pretool(try rig.file("Other.swift"), content: Self.mainSync)).contains("Nunca travar"))
+            let stamped = await rig.injected().filter { $0.where == "edit" }
+            #expect(stamped.count == 1 && stamped.allSatisfy { $0.engine == "new" && $0.moment == "edit" }, "\(stamped)")
+        }
+    }
+
+    /// Cursor's write carries the whole file: a code `quando` in it brings the memory.
+    @Test func cursorWriteContentMatchingQuandoDelivers() async throws {
+        try await withRig(agent: "cursor-agent") { rig in
+            _ = try await rig.save("main", "Nunca travar a thread principal", quando: "DispatchQueue.main.sync")
+            try await rig.mode("on")
+            let file = try rig.file("View.swift")
+            let payload = try JSONSerialization.data(withJSONObject: ["conversation_id": "c1", "hook_event_name": "postToolUse", "tool_name": "Write",
+                                                                      "tool_input": ["file_path": file, "content": Self.mainSync]])
+            let out = await PluginHookClient.cursorToolOutput(payload: payload, env: rig.env, timeout: 30) ?? ""
+            #expect(out.contains("Nunca travar a thread principal"), "\(out)")
+        }
+    }
+
+    /// Codex exposes no edit or failure event (only `notify` at a turn's end): the same edit and failure bring nothing,
+    /// raise nothing, and the memory still comes when the agent asks (`memory.task`, the query moment).
+    @Test func agentWithoutEditEventGetsNothingAndStillPulls() async throws {
+        try await withRig(agent: "codex") { rig in
+            _ = try await rig.save("main", "Nunca travar a thread principal", quando: "DispatchQueue.main.sync")
+            try await rig.mode("on")
+            let file = try rig.file("View.swift")
+            #expect(!(await rig.pretool(file, content: Self.mainSync)).contains("Nunca travar"))
+            let write = try JSONSerialization.data(withJSONObject: ["session_id": "s1", "hook_event_name": "PostToolUse", "tool_name": "Edit",
+                                                                    "tool_input": ["file_path": file, "new_string": Self.mainSync]])
+            #expect(await rig.tool(String(decoding: write, as: UTF8.self)) == "")
+            #expect(await rig.tool(#"{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"x"},"error":"DispatchQueue.main.sync"}"#) == "")
+            #expect(await rig.injected().isEmpty)
+            let r = try await send(rig.p, Request(id: "t", terminalId: rig.terminal, token: rig.env["COLLIE_TOKEN"]!, command: "memory.task",
+                                                  args: ["task": .string("travar a thread principal")]), timeoutSeconds: 60)
+            guard r.ok, case .object(let o)? = r.result, case .string(let out)? = o["output"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+            #expect(out.contains("Nunca travar a thread principal"), "\(out)")
+        }
+    }
+
+    /// Design §10: an agent's provisional pitfall is not pushed at an edit; the agent still pulls it.
+    @Test func lowWeightIsNotPushedButPulled() async throws {
+        try await withRig { rig in
+            _ = try await rig.save("envio", "Nunca bloquear o envio", body: "vale em Sources/Queue.swift", owner: false)
+            try await rig.mode("on")
+            #expect(await rig.pretool(rig.repo.appendingPathComponent("Sources/Queue.swift").path) == "")
+            let r = try await send(rig.p, Request(id: "t", terminalId: rig.terminal, token: rig.env["COLLIE_TOKEN"]!, command: "memory.task",
+                                                  args: ["task": .string("bloquear o envio")]), timeoutSeconds: 60)
+            guard r.ok, case .object(let o)? = r.result, case .string(let out)? = o["output"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+            #expect(out.contains("Nunca bloquear o envio"), "\(out)")
+        }
+    }
+
+    /// Many memories matching one edit: at most 5, in 2 048 bytes.
+    @Test func deliveryStaysWithin2048Bytes() async throws {
+        try await withRig { rig in
+            for n in 0..<7 {
+                _ = try await rig.save("main \(n)", "Nunca travar a thread principal t\(n)zz", body: String(repeating: "corpo\(n) ", count: 60),
+                                       quando: "DispatchQueue.main.sync")
+            }
+            try await rig.mode("on")
+            let out = rig.context(await rig.pretool(try rig.file("View.swift"), content: Self.mainSync))
+            #expect(out.contains("Nunca travar") && out.utf8.count <= 2048, "\(out.utf8.count)")
+            #expect(out.components(separatedBy: "Nunca travar").count - 1 <= 5)
+        }
+    }
+
+    /// The hook never waits for the words of a cold store: it gets nothing, the words warm off the hook, the next one gets it.
+    @Test func coldStoreSkipsTheHookAndWarms() async throws {
+        try await withRig { rig in
+            let store = await rig.d.router.memory.repo(for: rig.repo.path)
+            for n in 0..<(MemoryRecall.coldMax + 5) {
+                let r = MemoryRecord(kind: .decision, subject: "nota \(n)", title: "Nota \(n) q\(n)zz")
+                try await store.run { try $0.store.write(r) }
+            }
+            _ = try await rig.save("main", "Nunca travar a thread principal", quando: "DispatchQueue.main.sync")
+            try await rig.mode("on")
+            #expect(await rig.pretool(try rig.file("A.swift"), content: Self.mainSync) == "")
+            await rig.d.router.memory.recallWarm?.value
+            #expect(rig.context(await rig.pretool(try rig.file("B.swift"), content: Self.mainSync)).contains("Nunca travar a thread principal"))
+        }
+    }
+
+    #if COLLIE_INTERNAL   // COLLIE_INTERNAL=1 scripts/dev/test-filter.sh MemoryEngineHookDeliveryTests
+    /// Debug Mode: the hook's recall is a `memory.recall` span with its moment; a cold one is marked and skipped, and the
+    /// warming runs outside the hook's span (no parent).
+    @Test func recallSpanAndTheWarmingOffTheHook() async throws {
+        try await withRig(debug: true) { rig in
+            let store = await rig.d.router.memory.repo(for: rig.repo.path)
+            for n in 0..<(MemoryRecall.coldMax + 5) {
+                let r = MemoryRecord(kind: .decision, subject: "nota \(n)", title: "Nota \(n) d\(n)zz")
+                try await store.run { try $0.store.write(r) }
+            }
+            _ = try await rig.save("main", "Nunca travar a thread principal", quando: "DispatchQueue.main.sync")
+            try await rig.mode("on")
+            #expect(await rig.pretool(try rig.file("A.swift"), content: Self.mainSync) == "")
+            await rig.d.router.memory.recallWarm?.value
+            #expect(rig.context(await rig.pretool(try rig.file("B.swift"), content: Self.mainSync)).contains("Nunca travar"))
+            let spans = Debug.shared.snapshot().spans
+            let recalls = spans.filter { $0.name == "memory.recall" && $0.fields["moment"] == "edit" }
+            #expect(recalls.contains { $0.fields["cold"] == "1" } && recalls.contains { $0.fields["cold"] == "0" }, "\(recalls)")
+            let warm = spans.filter { $0.name == "memory.recall.warm" }
+            #expect(!warm.isEmpty && warm.allSatisfy { $0.parent == nil }, "\(warm)")
+        }
+    }
+    #endif
 }

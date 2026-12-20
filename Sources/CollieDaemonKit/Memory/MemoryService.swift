@@ -914,14 +914,15 @@ actor MemoryService {
         if eligible.isEmpty { _ = await lifecycle.takePending(session: s) } else { await lifecycle.setPending(session: s, ids: eligible.map(\.id)) }
     }
 
-    /// `memory.engine` in `on`: the engine's memories for `moment`, not yet in the session, within `limit` bytes.
+    /// `memory.engine` in `on`: the engine's memories for `moment`, not yet in the session, within `limit` bytes. Unasked
+    /// (`pull` false): high weight only, and a cold store gives the hook nothing (`recalled`'s `push`, `hook`).
     func engineHits(_ moment: RecallMoment, for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, work: UUID? = nil,
-                    text: String, path: String? = nil, limit: Int = MemoryRecall.maxBytes, pull: Bool = false) async -> String {
+                    text: String, path: String? = nil, content: String = "", limit: Int = MemoryRecall.maxBytes, pull: Bool = false) async -> String {
         let t0 = ContinuousClock.now
         sync(terminal, lot: lot)
         let project = await repo(for: cwd).root?.path
         let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: await readable(cwd, lot: lot),
-                                   excluding: await alreadySeen(terminal))
+                                   excluding: await alreadySeen(terminal), content: content, push: !pull, hook: !pull)
         let (lines, chosen) = Self.engineFit(found.kept, await lifecycle.all(), limit: limit)
         let prompt = moment == .start
         guard !chosen.isEmpty else {
@@ -941,18 +942,20 @@ actor MemoryService {
 
     /// The last shadow computation (tests await it).
     private(set) var shadowRun: Task<Void, Never>?
+    /// The last warming of a cold store's words, off a hook (`recalled`; tests await it).
+    var recallWarm: Task<Void, Never>?
     /// `shadow`: what the engine would already have delivered in each terminal's session.
     private var shadowSeen: [UUID: Set<UUID>] = [:]
 
     /// `memory.engine` in `shadow`: what `on` would deliver (same exclusion and byte `limit`) goes to the event log only,
     /// off the hook's response. `shadowSeen`, not `injected` (the `off` path's): what the engine itself would have given.
     func shadow(_ moment: RecallMoment, for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, text: String, path: String? = nil,
-                limit: Int = MemoryRecall.maxBytes) {
+                content: String = "", push: Bool = true, limit: Int = MemoryRecall.maxBytes) {
         let session = sessions[terminal]
         shadowRun = Task {
             let stores = await readable(cwd, lot: lot)
             let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: stores,
-                                       excluding: shadowSeen[terminal] ?? [])
+                                       excluding: shadowSeen[terminal] ?? [], content: content, push: push)
             let chosen = Self.engineFit(found.kept, await lifecycle.all(), limit: limit).chosen
             guard sessions[terminal] == session else { return }   // ponytail: a session changed meanwhile: dropped, not logged
             shadowSeen[terminal, default: []].formUnion((chosen + found.collapsed).map(\.record.id))

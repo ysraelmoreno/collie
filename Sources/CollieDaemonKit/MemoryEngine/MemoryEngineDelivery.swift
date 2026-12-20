@@ -28,6 +28,16 @@ enum EngineHooks {
         return (input["file_path"] ?? input["notebook_path"]) as? String
     }
 
+    /// The new text a write tool carries (Claude: `new_string`, `content`, `edits[].new_string`, `new_source`; Cursor's
+    /// `Write`: `content`, the whole file), at most `maxContent` characters: what a code `quando` is matched against.
+    static func editedContent(_ o: [String: Any]) -> String {
+        guard let input = o["tool_input"] as? [String: Any] else { return "" }
+        var parts = [input["new_string"], input["content"], input["new_source"]].compactMap { $0 as? String }
+        parts += (input["edits"] as? [[String: Any]] ?? []).compactMap { $0["new_string"] as? String }
+        return String(parts.joined(separator: "\n").prefix(maxContent))
+    }
+    static let maxContent = 20_000
+
     /// A shell command that failed (not one the user interrupted): the command and the end of what it printed.
     static func failure(_ o: [String: Any]) -> (command: String, error: String)? {
         guard o["tool_name"] as? String == "Bash", o["is_interrupt"] as? Bool != true,
@@ -43,8 +53,18 @@ enum EngineHooks {
 }
 
 /// `memory.engine` at the agents' hooks (spec memory-engine §7). A loop reviewer gets nothing (both hooks already turn
-/// it away; this is the second door). ponytail: no deadline of its own: recall reads files and SQLite, loads no model
-/// and runs no sync.
+/// it away; this is the second door). No deadline of its own: recall reads files and SQLite, loads no model and runs no
+/// sync, and a cold store gives the hook nothing while its words warm off the hook (`MemoryRecall.coldMax`).
+///
+/// What each agent's hooks expose to the engine (active recall §10; checked 2026-12-20 against `AgentLaunch`'s hook
+/// files and the Cursor spike's §11, `cursor-agent` 2026.11.22). Where an event is missing nothing is triggered and
+/// nothing fails: the agent has `start` where it has a prompt hook and always `query` (`memory_search`, `memory.task`).
+///
+/// | agent  | start (prompt)     | edit (file)                                 | edit content                                   | failure                                           |
+/// |--------|--------------------|---------------------------------------------|------------------------------------------------|---------------------------------------------------|
+/// | claude | `UserPromptSubmit` | `PreToolUse` Edit/Write/MultiEdit/NotebookEdit | `new_string`, `content`, `edits`, `new_source` | `PostToolUseFailure`, `PostToolUse` exit code (Bash) |
+/// | cursor | none (`sessionStart` only) | `postToolUse` Write, after the write (Memória no Cursor: completa) | `tool_input.content` (the whole file) | none (the spike recorded no failed Shell's payload) |
+/// | codex  | none (`notify` at a turn's end only) | none                              | none                                           | none                                              |
 extension CommandRouter {
     private var engineMode: MemoryEngineMode { CollieSettings.load(config.paths.root).memoryEngineMode }
 
@@ -56,7 +76,7 @@ extension CommandRouter {
 
     /// `edit` or `failure`, once per session per `key`: the memories (`on`), or only the event (`shadow`).
     private func engineDeliver(_ me: TerminalRecord, _ moment: RecallMoment, session: String, key: String,
-                               text: String = "", path: String? = nil) async -> String {
+                               text: String = "", path: String? = nil, content: String = "") async -> String {
         let mode = engineMode
         guard mode != .off, !reviewerHooksBare(me) else { return "" }
         var s = engineSession(me.id, session)
@@ -65,11 +85,21 @@ extension CommandRouter {
         guard first else { return "" }
         let paddock = me.paddockId.flatMap { id in ws.paddocks.first { $0.id == id }?.name }, lot = ws.lot(of: me.id)?.id
         if mode == .shadow {
-            await memory.shadow(moment, for: me.id, cwd: me.cwd, paddock: paddock, lot: lot, text: text, path: path)
+            await memory.shadow(moment, for: me.id, cwd: me.cwd, paddock: paddock, lot: lot, text: text, path: path, content: content)
             return ""
         }
-        let found = await memory.engineHits(moment, for: me.id, cwd: me.cwd, paddock: paddock, lot: lot, text: text, path: path)
+        let found = await memory.engineHits(moment, for: me.id, cwd: me.cwd, paddock: paddock, lot: lot, text: text, path: path, content: content)
         return found.isEmpty ? "" : LotBoards.scrub(found, secrets: await auth.secrets())
+    }
+
+    /// An edit: the file's first in the session asks by its path and content; a later one, by its content alone (a code
+    /// `quando` it holds), once per distinct content. ponytail: every later edit with content runs one recall.
+    private func engineEdit(_ me: TerminalRecord, session: String, path: String, content: String) async -> String {
+        if !engineSession(me.id, session).asked.contains("edit:" + path) {
+            return await engineDeliver(me, .edit, session: session, key: "edit:" + path, path: path, content: content)
+        }
+        guard !content.isEmpty else { return "" }
+        return await engineDeliver(me, .edit, session: session, key: "code:\(path):\(content.hashValue)", content: content)
     }
 
     /// Claude's `claude-pretool`: the first edit of a file adds its memories as context; a refusal or an `ask` goes as is.
@@ -81,7 +111,7 @@ extension CommandRouter {
         guard str(r, "event") == HarnessHook.Event.pretool.rawValue, let me = ws.terminals.first(where: { $0.id == tid }),
               AgentLaunch.isClaude(me), let o = str(r, "payload").flatMap({ EngineHooks.object(Data($0.utf8)) }),
               let path = EngineHooks.editedPath(o) else { return reply }
-        let found = await engineDeliver(me, .edit, session: EngineHooks.session(o), key: "edit:" + path, path: path)
+        let found = await engineEdit(me, session: EngineHooks.session(o), path: path, content: EngineHooks.editedContent(o))
         guard !found.isEmpty else { return reply }
         return .context([reply.text, found].compactMap { $0 }.joined(separator: "\n\n"))
     }
@@ -102,7 +132,8 @@ extension CommandRouter {
             engineSessions[me.id] = s
             // the user's "Memória no Cursor" preference: only `full` gets memory after the start
             let asks = cursor && CollieSettings.load(config.paths.root).cursorMemoryMode == .full
-            return asks ? await engineDeliver(me, .edit, session: session, key: "edit:" + path, path: path) : ""
+            // the content from Cursor's own payload: the translated one keeps only the path
+            return asks ? await engineEdit(me, session: session, path: path, content: EngineHooks.editedContent(o)) : ""
         }
         guard !cursor, let f = EngineHooks.failure(tool) else { return "" }
         return await engineDeliver(me, .failure, session: session, key: "fail:" + f.command, text: f.error)

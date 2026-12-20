@@ -135,7 +135,8 @@ private func int(_ v: JSONValue?) -> Int {
     @Test func queryHopsOneLink() async throws {
         try await withRig { rig in
             let a = try await rig.save("decision", "fila", "Pagamentos entram por fila no Postgres")
-            let b = try await rig.save("pitfall", "retentativa", "Retentativa duplica o débito", body: "ligada a \(a.prefix(8))")
+            // active recall Task 8: a neighbour needs one word of the request of its own (the link is the other)
+            let b = try await rig.save("pitfall", "retentativa", "Retentativa de pagamento duplica o débito", body: "ligada a \(a.prefix(8))")
             let ids = try await rig.recall("query", "fila de pagamentos no Postgres")
             #expect(ids.first == a && ids.contains(b), "\(ids)")
         }

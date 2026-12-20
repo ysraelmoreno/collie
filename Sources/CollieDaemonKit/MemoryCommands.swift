@@ -966,7 +966,7 @@ extension CommandRouter {
         if left > 0 { add(await commentsInject(to: me.id, limit: left)) }   // the user's comments on its pages, also outside a lot
         let w = try? await work.active(terminal: me.id)
         let engine = CollieSettings.load(config.paths.root).memoryEngineMode
-        if engine == .shadow, left > 0 { await memory.shadow(.start, for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, text: query, limit: left) }
+        if engine == .shadow, left > 0 { await memory.shadow(.start, for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, text: query, push: !pull, limit: left) }
         if left > 0 { add(await memory.relevant(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, work: w?.id, prompt: query, limit: left, pull: pull, engine: engine == .on)) }
         if left > 0 { add(await memory.docHits(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, prompt: query, limit: min(left, 1_800))) }
         return parts.joined(separator: "\n\n").scrubbed(await auth.secrets())

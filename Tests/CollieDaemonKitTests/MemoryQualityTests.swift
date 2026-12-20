@@ -162,12 +162,12 @@ private func compare(_ cases: [Case], _ now: [Outcome], _ new: [Outcome], ms: [D
 /// The six criteria of the `on` gate on this run. The new engine's capture rate only exists in live use (shadow), so a
 /// run with the case file alone prints the baseline and leaves that row failing, which is what "not shown yet" is.
 private func gate(_ cases: [Case], _ now: [Outcome], _ new: [Outcome], ms: [Double], capture: [CaptureCase]?) -> String {
-    func numbers(_ s: Score, p95: Double, capture: Double) -> MemoryGate.Numbers {
+    func numbers(_ s: Score, p95: Double, capture: Double?) -> MemoryGate.Numbers {
         .init(precision: s.precision, coverage: s.coverage, silence: s.silence, bytesPerRequest: s.bytes, p95ms: p95, captureRate: capture)
     }
     let base = capture.flatMap(captureRate) ?? 0
     let v = MemoryGate.evaluate(old: numbers(Score(cases, now), p95: 0, capture: base),
-                                new: numbers(Score(cases, new), p95: quantile(ms, 0.95), capture: 0), baselineCapture: base)
+                                new: numbers(Score(cases, new), p95: quantile(ms, 0.95), capture: nil))
     return v.rendered + "\ncaptura (linha de base, motor atual): " + (capture.flatMap(captureRate).map { String(format: "%.3f", $0) } ?? "sem casos de captura")
 }
 

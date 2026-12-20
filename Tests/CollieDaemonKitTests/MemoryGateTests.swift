@@ -3,14 +3,14 @@ import Testing
 
 /// The owner's `on` gate (spec 2026-12-20, 4.5 and 10): six criteria, a pure function of the old and new numbers.
 @Suite struct MemoryGateTests {
-    private let old = MemoryGate.Numbers(precision: 0.168, coverage: 0.393, silence: 0.10, bytesPerRequest: 1_000, p95ms: 0, captureRate: 0.1)
+    private let old = MemoryGate.Numbers(precision: 0.168, coverage: 0.393, silence: 0.10, bytesPerRequest: 1_000, p95ms: 0, captureRate: 0.69)
     /// Passes every criterion with room to spare.
     private var good: MemoryGate.Numbers {
-        .init(precision: 0.388, coverage: 0.5, silence: 0.9, bytesPerRequest: 900, p95ms: 120, captureRate: 0.3)
+        .init(precision: 0.388, coverage: 0.5, silence: 0.9, bytesPerRequest: 900, p95ms: 120, captureRate: 0.9)
     }
     private func verdict(_ edit: (inout MemoryGate.Numbers) -> Void) -> MemoryGate.Verdict {
         var n = good; edit(&n)
-        return MemoryGate.evaluate(old: old, new: n, baselineCapture: old.captureRate)
+        return MemoryGate.evaluate(old: old, new: n)
     }
 
     @Test func allSixPass() {
@@ -21,7 +21,7 @@ import Testing
     @Test func eachOneFailingAloneFailsTheVerdict() {
         let cases: [(String, (inout MemoryGate.Numbers) -> Void)] = [
             ("coverage", { $0.coverage = 0.3 }), ("precision", { $0.precision = 0.2 }), ("silence", { $0.silence = 0.3 }),
-            ("bytes", { $0.bytesPerRequest = 1_001 }), ("p95", { $0.p95ms = 301 }), ("capture", { $0.captureRate = 0.19 })]
+            ("bytes", { $0.bytesPerRequest = 1_001 }), ("p95", { $0.p95ms = 301 }), ("capture", { $0.captureRate = 0.849 })]
         for (name, edit) in cases {
             let v = verdict(edit)
             #expect(!v.passed, "\(name)")
@@ -37,13 +37,14 @@ import Testing
         #expect(verdict { $0.silence = 0.40 }.passed && !verdict { $0.silence = 0.399 }.passed)
         #expect(verdict { $0.bytesPerRequest = 1_000 }.passed)
         #expect(verdict { $0.p95ms = 300 }.passed)
-        #expect(verdict { $0.captureRate = 0.2 }.passed, "exactly twice the baseline")
+        #expect(verdict { $0.captureRate = 0.85 }.passed && !verdict { $0.captureRate = 0.849 }.passed, "absolute 0.85, not relative to the baseline")
     }
 
-    @Test func zeroBaselineNeedsAnyCapture() {
-        #expect(MemoryGate.evaluate(old: old, new: good, baselineCapture: 0).passed)
-        var none = good; none.captureRate = 0
-        #expect(!MemoryGate.evaluate(old: old, new: none, baselineCapture: 0).passed)
+    @Test func captureNotMeasuredYetFailsAndSaysSo() {
+        var n = good; n.captureRate = nil
+        let v = MemoryGate.evaluate(old: old, new: n)
+        #expect(!v.passed && v.criteria.filter { !$0.pass }.map(\.name) == ["capture"])
+        #expect(v.rendered.contains("não medido ainda"))
     }
 
     @Test func captureRateIsSavedOverSaid() {

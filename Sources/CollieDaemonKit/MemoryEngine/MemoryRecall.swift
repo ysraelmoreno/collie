@@ -87,11 +87,16 @@ enum MemoryRecall {
         return !tokens.isEmpty && tokens.allSatisfy(text.contains)
     }
 
-    /// What Collie pushes at a hook (active recall §10, "alto peso"): a decision, feedback or pitfall that earned its place
-    /// (earned or long-term) or that the owner wrote (`ownerDeclared`: the provenance's origin is the app). The rest the
-    /// agent pulls (`memory_search`, `memory.task`).
+    /// What Collie pushes at a hook (active recall §10, "alto peso"): an active decision or feedback at any tier (an agent's
+    /// provisional one too), or a pitfall that earned its place (earned or long-term) or that the owner wrote
+    /// (`ownerDeclared`: the provenance's origin is the app). The rest the agent pulls (`memory_search`, `memory.task`).
     static func pushes(_ r: MemoryRecord, tier: LifecycleTier?, ownerDeclared: Bool) -> Bool {
-        [.decision, .feedback, .pitfall].contains(r.kind) && (tier == .earned || tier == .longTerm || ownerDeclared)
+        guard r.status == .active else { return false }
+        switch r.kind {
+        case .decision, .feedback: return true
+        case .pitfall: return tier == .earned || tier == .longTerm || ownerDeclared
+        default: return false
+        }
     }
     /// A record's `origin` when saved with no terminal: the owner, from the app or the CLI (`memory.save`).
     static let ownerOrigin = "app"

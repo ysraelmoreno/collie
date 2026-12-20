@@ -150,8 +150,8 @@ above the hooks in `MemoryEngineDelivery.swift`):** Claude: prompt (`UserPromptS
 and the whole file's content (`postToolUse` Write, after the write, only with "Memória no Cursor: completa"); no
 per-prompt hook (`sessionStart` only), no failure (the spike recorded no failed Shell's payload). Codex: none (`notify`
 at a turn's end only). Where the event is missing nothing fires and nothing fails; the agent keeps `start` where it has
-a prompt hook and always `query`. **Push weight:** kind decision, feedback or pitfall **and** (earned or long-term, or
-the provenance's origin is the app, i.e. the owner wrote it); everything else only through `memory_search`/`memory.task`.
+a prompt hook and always `query`. **Push weight:** an active decision or feedback at any tier (a provisional one an agent
+saved too), or a pitfall that is earned/long-term or whose provenance origin is the app (the owner wrote it); everything else only through `memory_search`/`memory.task`.
 
 ### Task 9: Shadow run and the gate report (no switch flipped)
 

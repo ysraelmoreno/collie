@@ -99,7 +99,21 @@ private func linked(_ r: MemoryRecord, to other: MemoryRecord) -> MemoryRecord {
         #expect(!MemoryRecall.codeMatch(nil, in: "x"))
     }
 
-    /// Design §10: kind decision/feedback/pitfall and (earned or long-term, or written by the owner).
+    /// A provisional decision/feedback an agent saved is pushed; a provisional pitfall is not; a superseded decision is not.
+    @Test func provisionalAgentDecisionIsPushed() {
+        for kind in [MemoryKind.decision, .feedback] {
+            let r = MemoryRecord(kind: kind, subject: "d", title: "D")
+            #expect(MemoryRecall.pushes(r, tier: .provisional, ownerDeclared: false))
+            #expect(MemoryRecall.pushes(r, tier: nil, ownerDeclared: false))
+            var gone = r; gone.status = .superseded
+            #expect(!MemoryRecall.pushes(gone, tier: .earned, ownerDeclared: true))
+            gone.status = .archived
+            #expect(!MemoryRecall.pushes(gone, tier: .longTerm, ownerDeclared: false))
+        }
+        #expect(!MemoryRecall.pushes(MemoryRecord(kind: .pitfall, subject: "p", title: "P"), tier: .provisional, ownerDeclared: false))
+    }
+
+    /// Design §10: active decision/feedback, or a pitfall that is earned/long-term or written by the owner.
     @Test func onlyHighWeightIsPushed() {
         let pitfall = MemoryRecord(kind: .pitfall, subject: "a", title: "A")
         #expect(!MemoryRecall.pushes(pitfall, tier: nil, ownerDeclared: false))

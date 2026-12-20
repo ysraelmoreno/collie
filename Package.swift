@@ -99,7 +99,8 @@ let package = Package(
 // COLLIE_VERSION (a release), and the release checks its binaries (scripts/ci/check-no-internal.sh). Flipping it
 // rebuilds these modules: scripts/dev/test-filter.sh gives an internal run its own .build-internal.
 if ProcessInfo.processInfo.environment["COLLIE_INTERNAL"] == "1" {
-    let internalTargets: Set = ["CollieCore", "CollieProtocol", "CollieDaemonKit", "collie", "CollieCoreTests", "CollieProtocolTests", "CollieDaemonKitTests"]
+    let internalTargets: Set = ["CollieCore", "CollieProtocol", "CollieDaemonKit", "collie", "CollieApp", "CollieCoreTests", "CollieProtocolTests",
+                                 "CollieDaemonKitTests", "CollieAppTests"]
     for t in package.targets where internalTargets.contains(t.name) {
         t.swiftSettings = (t.swiftSettings ?? []) + [.define("COLLIE_INTERNAL")]
     }

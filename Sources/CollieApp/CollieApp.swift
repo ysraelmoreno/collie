@@ -534,6 +534,9 @@ struct ContentView: View {
                 }
                 .overlay(alignment: .top) { CanvasChrome(ctx: shell) { banners } }
             }
+            #if COLLIE_INTERNAL
+            .debugDrawer(client: client)   // Debug Mode (#27): internal builds only, never distributed
+            #endif
         }
         .sheet(isPresented: $preferencesOpen, onDismiss: { if tourAfterPreferences { tourAfterPreferences = false; sheet = .tour } }) {
             PreferencesView(client: client, remembered: $preferencesPage, openTour: { tourAfterPreferences = true; preferencesOpen = false }) {

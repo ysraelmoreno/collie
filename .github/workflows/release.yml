@@ -107,7 +107,7 @@ jobs:
       # internal-only code (Debug Mode, compiled in with COLLIE_INTERNAL=1) never ships: this workflow never sets the
       # variable, bundle-app.sh refuses it next to COLLIE_VERSION, and the built binaries are checked here before publishing
       - name: Sem código interno
-        run: scripts/ci/check-no-internal.sh build/Collie.app/Contents/Helpers/collied build/Collie.app/Contents/Helpers/collie
+        run: scripts/ci/check-no-internal.sh build/Collie.app/Contents/Helpers/collied build/Collie.app/Contents/Helpers/collie build/Collie.app/Contents/MacOS/Collie
 
       # update.json for the app's updater (docs/release.md): sha256/size of the dmg release.sh already notarized and
       # stapled; the stapler check makes sure nothing is hashed before the ticket is inside.

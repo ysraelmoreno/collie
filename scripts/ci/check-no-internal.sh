@@ -1,12 +1,13 @@
 #!/bin/bash
 # Fails when a binary carries internal-only code (Debug Mode, #27: compiled in only with COLLIE_INTERNAL=1, Package.swift).
-# The release runs it on the bundle's collied and collie before anything is published.
+# The release runs it on the bundle's collied, collie and the app (Contents/MacOS/Collie) before anything is published.
 #   scripts/ci/check-no-internal.sh <binary>...
 set -euo pipefail
 [ $# -ge 1 ] || { echo "usage: $0 <binary>..." >&2; exit 2; }
 [ -z "${COLLIE_INTERNAL:-}" ] || { echo "check-no-internal: COLLIE_INTERNAL is set in a release environment" >&2; exit 1; }
-# markers: a debug.* command name, the runtime switch, the recorder's and the gate's type names (Swift metadata)
-MARKERS='debug\.status|debug\.spans|COLLIE_DEBUG|DebugRecorder|DebugGate|DebugSampler'
+# markers: a debug.* command name, the runtime switch, the recorder's and the gate's type names (Swift metadata), and
+# the app panel's type names and badge
+MARKERS='debug\.status|debug\.spans|COLLIE_DEBUG|DebugRecorder|DebugGate|DebugSampler|DebugPanelModel|DebugDrawerHost|DebugEnginesMap|INTERNAL BUILD'
 rc=0
 for b in "$@"; do
   [ -f "$b" ] || { echo "check-no-internal: $b: no such file" >&2; rc=1; continue; }

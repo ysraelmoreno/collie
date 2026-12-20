@@ -63,6 +63,22 @@ import CollieScreen
     }
 }
 
+/// Each row: its kept cells skipped with `CSI n C`, the rest written, `CSI K` when the old row was longer.
+fileprivate func frameDiff(_ a: [String], _ b: [String]) -> String {
+    var s = ""
+    for r in a.indices where a[r] != b[r] {
+        let x = Array(a[r]), y = Array(b[r])
+        s += "\u{1B}[\(r + 1);1H"
+        var skip = 0
+        for (c, ch) in y.enumerated() {
+            if c < x.count, x[c] == ch { skip += 1; continue }
+            if skip > 0 { s += "\u{1B}[\(skip)C"; skip = 0 }
+            s += "\u{1B}[1m" + String(ch) + "\u{1B}[22m"
+        }
+        if x.count > y.count { s += (skip > 0 ? "\u{1B}[\(skip)C" : "") + "\u{1B}[K" }
+    }
+    return s
+}
 /// FIX-H (watch 3 P29, P30): Claude's fullscreen TUI on the alternate screen, each frame in a synchronized update drawn
 /// as a diff of the one before (a row's kept cells skipped with cursor-forward), the conversation scrolled by the TUI
 /// itself (rows rewritten one up), a spinner and a token counter under it. The history above the screen is the grid's
@@ -77,22 +93,7 @@ import CollieScreen
     ]
     static func said(_ i: Int) -> String { "\(templates[i % templates.count]) #\(i)" }
 
-    /// Each row: its kept cells skipped with `CSI n C`, the rest written, `CSI K` when the old row was longer.
-    private func diff(_ a: [String], _ b: [String]) -> String {
-        var s = ""
-        for r in 0..<rows where a[r] != b[r] {
-            let x = Array(a[r]), y = Array(b[r])
-            s += "\u{1B}[\(r + 1);1H"
-            var skip = 0
-            for (c, ch) in y.enumerated() {
-                if c < x.count, x[c] == ch { skip += 1; continue }
-                if skip > 0 { s += "\u{1B}[\(skip)C"; skip = 0 }
-                s += "\u{1B}[1m" + String(ch) + "\u{1B}[22m"
-            }
-            if x.count > y.count { s += (skip > 0 ? "\u{1B}[\(skip)C" : "") + "\u{1B}[K" }
-        }
-        return s
-    }
+    private func diff(_ a: [String], _ b: [String]) -> String { frameDiff(a, b) }
     private func frame(_ i: Int, header: Bool) -> [String] {
         var f = [String](repeating: "", count: rows)
         let top = header ? 1 : 0, body = rows - 4 - top
@@ -146,5 +147,143 @@ import CollieScreen
     @Test func theScreenIsTheLastFrame() {
         let screen = ScreenRenderer.render(Data(claude(300).utf8), cols: cols, rows: rows)
         #expect(screen == frame(300, header: false).joined(separator: "\n"), "\(screen)")
+    }
+}
+
+/// FIX-J (watch 4 P32, P33, P34): Claude's live region (the tool status, the queued-message hint, the footer) is not
+/// history, and a frame that did not move whole keeps the order of what it scrolled off: a row that vanished under rows
+/// still on the screen goes to the history after them, not at the frame it vanished.
+@Suite struct CheckChromeHistoryTests {
+    private let rows = 24, cols = 80
+    static let footer = "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 6 agents"
+    static let reply = [
+        "  O rótulo dev.collie.daemon é o padrão do código.",
+        "  Ele vale para o app instalado e para o de dev.",
+        "  - A variável precisa estar no ambiente do app. Nesse caso,",
+        "  feche o app, faça o setenv de novo e abra o app.",
+    ] + (1...12).map { "  linha \($0) da resposta, antes do comando" }
+    static let after = (1...40).map { "  depois \($0), a resposta continua" }
+
+    /// The conversation's last rows above the live region, the TUI's own scroll.
+    private func frame(_ convo: [String], live: [String]) -> [String] {
+        let area = rows - live.count, shown = Array(convo.suffix(area))
+        return shown + [String](repeating: "", count: area - shown.count) + live
+    }
+    /// Fullscreen, each frame a diff of the one before in a synchronized update.
+    private func play(_ frames: [[String]]) -> String {
+        var s = "\u{1B}[?1049h\u{1B}[2J\u{1B}[H", last = [String](repeating: "", count: rows)
+        for f in frames { s += "\u{1B}[?2026h" + frameDiff(last, f) + "\u{1B}[?2026l"; last = f }
+        return s
+    }
+    private func check(_ raw: String) -> [String] {
+        let d = Data(raw.utf8)
+        let out = CommandRouter.checkTail(d, evicted: false, lines: 3000, rendered: ScreenRenderer.transcript(d, cols: cols, rows: rows)).text
+        return out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+    /// A tool block under the reply; then a frame that did not move whole (the reply re-rendered: a blank row after its
+    /// 4th row) scrolls the first 3 rows off and replaces the block with its result; then the reply goes on.
+    private func session(block: [String]) -> String {
+        let a = frame(Self.reply, live: [""] + block + ["", Self.footer])
+        let convo = Array(Self.reply[3...3]) + [""] + Self.reply[4...] + ["", "⏺ Ran 1 shell command"]
+        return play([a] + (0...Self.after.count).map { frame(convo + Self.after.prefix($0), live: ["", "❯ ", Self.footer]) })
+    }
+
+    @Test func aStatusBlockDoesNotSplitTheReplyAndIsNotHistory() {
+        let block = ["⏺ Running 1 shell command…", "  ⎿  $ cd /tmp; uptime | head -1", "     (ctrl+b to run in background)"]
+        let out = check(session(block: block))
+        let said = out.filter { !$0.isEmpty }
+        #expect(Array(said.prefix(Self.reply.count + 1)) == Self.reply + ["⏺ Ran 1 shell command"], "\(said.prefix(20))")
+        #expect(!out.contains { l in block.contains { l.contains($0.trimmingCharacters(in: .whitespaces)) } }, "\(out.prefix(25))")
+        // the screen part still shows the live region
+        #expect(out.last == Self.footer && out.filter { $0 == Self.footer }.count == 1)
+    }
+    @Test func rowsThatVanishedUnderTheReplyComeAfterIt() {
+        // a real tool block (not chrome) collapsed in the frame that scrolled: it was below the reply, so it follows it
+        let block = ["⏺ Bash(cd /tmp; uptime)", "  ⎿  10:00  up 3 days, 2 users"]
+        let said = check(session(block: block)).filter { !$0.isEmpty }
+        #expect(Array(said.prefix(Self.reply.count + 3)) == Self.reply + block + ["⏺ Ran 1 shell command"], "\(said.prefix(20))")
+    }
+    @Test func aReplacedFrameLeavesNoChromeOrOverstruckFooter() {
+        let r = (1...10).map { "  resposta \($0) antes da troca" }, n = (1...20).map { "  tela nova \($0)" }
+        let chrome = ["  Calling collie…", "  ⎿  Queued · ctrl+enter to send now", "❯ Press up to edit queued messages",
+                      "  [CAVEMAN]ode on (shift+tab to cycle) · ← 6 agents", "  3 shells"]
+        let out = check(play([frame(r, live: [""] + chrome), frame(n, live: ["", "❯ ", Self.footer])]))
+        #expect(out.filter { !$0.isEmpty } == r + n + [Self.footer], "\(out)")
+    }
+    @Test func theChromeRule() {
+        for l in ["⏺ Running 1 shell command…", "  Calling collie…", "  ⎿  Queued · ctrl+enter to send now", "❯ Press up to edit queued messages",
+                  "     (ctrl+b to run in background)", Self.footer, "  [CAVEMAN]ode on (shift+tab to cycle) · ← 6 agents", "  3 shells",
+                  "  ⏸ plan mode on", "  ✻ Wandering… (20s · esc to interrupt)"] {
+            #expect(ScreenRenderer.isChrome(l), "\(l)")
+        }
+        for l in ["  feche o app, faça o setenv de novo e abra o app.", "⏺ Ran 1 shell command", "⏺ Bash(cd /tmp; uptime)",
+                  "  Running the tests now, then the build", "  The 3 shells we open are closed…  and reopened", "  esc closes the panel"] {
+            #expect(!ScreenRenderer.isChrome(l), "\(l)")
+        }
+    }
+
+    /// P33: `claude --resume` clears the screen and prints the conversation again at the new width. The screen before it
+    /// is the same text wrapped another way: it is not history (it was the lossy first copy), the reprint is.
+    @Test func aReprintAfterAClearDropsTheOldWrapNotItsLines() {
+        let earlier = (1...30).map { "earlier line \($0)" }
+        let paragraphs = ["Dá para você fazer num terminal normal:", "", "launchctl kickstart -k gui/$(id -u)/dev.collie.daemon", "",
+                          "Dois pontos:", "- Isso fecha todos os terminais que o app abriu e os reabre depois, com a sessão de cada um.",
+                          "- A variável precisa estar no ambiente do app antes de ele abrir. Nesse caso, feche o app, faça o setenv de novo e abra o app."]
+        func wrap(_ w: Int) -> [String] {
+            paragraphs.flatMap { p -> [String] in
+                guard !p.isEmpty else { return [""] }
+                var out: [String] = [], cur = ""
+                for word in p.split(separator: " ") {
+                    if !cur.isEmpty, cur.count + 1 + word.count > w - 2 { out.append("  " + cur); cur = "" }
+                    cur += (cur.isEmpty ? "" : " ") + word
+                }
+                return out + ["  " + cur]
+            }
+        }
+        let old = wrap(50), new = wrap(76)
+        let raw = (earlier + old).joined(separator: "\r\n") + "\r\n❯ " + "\u{1B}[2J\u{1B}[3J\u{1B}[H" + (earlier + new).joined(separator: "\r\n") + "\r\n❯ "
+        let out = check(raw)
+        let stale = Set(old).subtracting(new)
+        #expect(!out.contains { stale.contains($0) }, "\(out.filter { stale.contains($0) })")
+        // the reprint whole and in one piece: the command the user must run is there
+        let at = out.firstIndex(of: new[0])
+        #expect(at.map { Array(out[$0..<min(out.count, $0 + new.count)]) } == new, "\(out.suffix(new.count + 2))")
+        #expect(out.filter { $0 == "  launchctl kickstart -k gui/$(id -u)/dev.collie.daemon" }.count == 1)
+    }
+    /// P35 and P32 on a long answer: paragraphs streamed under a changing live region, a tool block in the middle (its
+    /// status while it runs), the view scrolled back twice (the `Jump to bottom` overlay written over a content row), the
+    /// last time at the end. The history is the answer once, in order, with no overlay and no chrome.
+    @Test func aLongAnswerScrolledBackIsInTheHistoryOnceInOrder() {
+        var convo = ["  (resumo primeiro…)", ""]
+        for p in 1...9 {
+            convo += (1...6).map { "  parágrafo \(p), linha \($0): o texto segue sem repetir" } + [""]
+            if p == 4 { convo += ["⏺ Bash(collie summon w4-throwaway --model haiku)", "  ⎿  collie: 'summon' is Shepherd-only; ask whoever summoned you", ""] }
+        }
+        convo += ["  Uma decisão sua: sigo com o w4-throwaway ou paro aqui?"]
+        let tool = convo.firstIndex { $0.hasPrefix("⏺ Bash") }!
+        let running = ["⏺ Running 1 shell command…", "  ⎿  $ collie summon w4-throwaway --model haiku", "     (ctrl+b to run in background)", "", Self.footer]
+        func scrolled(_ k: Int, back: Int) -> [String] {
+            var f = frame(Array(convo.prefix(k - back)), live: ["", "❯ ", Self.footer])
+            var row = Array(f[rows - 5].padding(toLength: 60, withPad: " ", startingAt: 0))
+            row.replaceSubrange(20..<44, with: "Jump to bottom (click) ↓")
+            f[rows - 5] = String(row)
+            return f
+        }
+        var frames: [[String]] = []
+        for k in 1...convo.count {
+            frames.append(frame(Array(convo.prefix(k)), live: (tool - 3..<tool).contains(k) ? running : ["", "❯ ", Self.footer]))
+            if k == 60 { frames += [scrolled(k, back: 15), scrolled(k, back: 30), scrolled(k, back: 8)] }
+        }
+        frames += [scrolled(convo.count, back: 20)]
+        let out = check(play(frames))
+        #expect(!out.contains { $0.contains("Jump to bottom") || $0.contains("Running") || $0.contains("ctrl+b") }, "\(out.filter { $0.contains("Jump") })")
+        #expect(out.filter { !$0.isEmpty } == convo.filter { !$0.isEmpty } + [Self.footer], "\(out.count) lines; first wrong: \(zip(out.filter { !$0.isEmpty }, convo.filter { !$0.isEmpty }).first { $0 != $1 }.map { "\($0)" } ?? "-")")
+    }
+    /// Dedupe drops a redraw, not a line said twice: the same line a screenful apart is there twice.
+    @Test func theSameLineFarApartIsKeptTwice() {
+        let convo = (1...100).map { $0 == 10 || $0 == 90 ? "  ok, feito." : "  passo \($0) do plano" }
+        let out = check(play((1...convo.count).map { frame(Array(convo.prefix($0)), live: ["", "❯ ", Self.footer]) }))
+        #expect(out.filter { $0 == "  ok, feito." }.count == 2, "\(out.count)")
+        #expect(out.filter { $0.hasPrefix("  passo ") }.count == 98)
     }
 }

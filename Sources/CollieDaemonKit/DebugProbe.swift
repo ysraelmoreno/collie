@@ -21,6 +21,15 @@ enum Debug {
         #endif
     }
 
+    /// The span a probe off the task (a dispatch queue) nests under: the one open on the calling task; nil without Debug Mode.
+    static var current: UInt64? {
+        #if COLLIE_INTERNAL
+        DebugRecorder.current
+        #else
+        nil
+        #endif
+    }
+
     @inline(__always)
     static func begin(_ name: @autoclosure () -> String, parent: UInt64? = nil, _ fields: @autoclosure () -> [String: String] = [:]) -> Handle? {
         #if COLLIE_INTERNAL

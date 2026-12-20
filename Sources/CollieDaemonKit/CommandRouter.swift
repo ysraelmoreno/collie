@@ -526,7 +526,9 @@ actor CommandRouter {
     }
 
     /// `peer`: pid of the connecting process (0 = unknown).
-    func handle(_ req: Request, peer: pid_t = 0) async -> Response {
+    /// `queued`: Debug Mode's `router.wait`, begun when the request was read; it ends here, the first thing on the actor.
+    func handle(_ req: Request, peer: pid_t = 0, queued: Debug.Handle? = nil) async -> Response {
+        Debug.end(queued)
         // R4: the daemon's git for an open terminal's request runs under its profile (a forged id only narrows)
         let caller = req.terminalId.flatMap(UUID.init(uuidString:)).flatMap { id in ws.terminals.first { $0.id == id } }
         let profile = caller.flatMap { startedOpen($0) && sandboxed($0) ? SandboxLaunch.profileFile($0.id, root: config.paths.root) : nil }

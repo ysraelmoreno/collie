@@ -237,14 +237,15 @@ extension CommandRouter {
 
         case "memory.hookContext", "memory.hookRelevant":
             guard var me = caller else { throw ProtocolError(code: .unauthorized, message: "'\(r.command)' is for terminals only") }
-            if let tr = str(r, "transcript") { await memory.noteSession(me.id, transcript: tr) }   // the session its events name
-            await claudeHook(me.id, transcript: str(r, "transcript"), r.command == "memory.hookContext" ? .start : .prompt)   // `check` reads it
+            // Debug Mode (internal): `hook.*` times each step of the hook before the memory is read; counts and durations only
+            if let tr = str(r, "transcript") { await Debug.span("hook.noteSession") { await memory.noteSession(me.id, transcript: tr) } }   // the session its events name
+            await Debug.span("hook.transcript") { await claudeHook(me.id, transcript: str(r, "transcript"), r.command == "memory.hookContext" ? .start : .prompt) }   // `check` reads it
             // FIX-F P9: the model SessionStart names, recorded before this start's metrics
-            if let m = str(r, "model").flatMap(HookPayload.modelId) { await noteModel(me.id, m); me.model = m }
+            if let m = str(r, "model").flatMap(HookPayload.modelId) { await Debug.span("hook.model") { await noteModel(me.id, m) }; me.model = m }
             // the conversation to reopen: Cursor names it, Claude's transcript file is named after it
             if Self.agentName(me) == "claude", let tr = str(r, "transcript") {
-                await noteAgentSession(me.id, id: URL(fileURLWithPath: tr).deletingPathExtension().lastPathComponent)
-            } else if Self.agentName(me) == "cursor", let id = str(r, "session") { await noteAgentSession(me.id, id: id) }
+                await Debug.span("hook.agentSession") { await noteAgentSession(me.id, id: URL(fileURLWithPath: tr).deletingPathExtension().lastPathComponent) }
+            } else if Self.agentName(me) == "cursor", let id = str(r, "session") { await Debug.span("hook.agentSession") { await noteAgentSession(me.id, id: id) } }
             // F2 Z1 (reviewerHooksBare): a loop reviewer gets only who it is and what it may not do: no memory, pitfall,
             // rule, board post, document, comment nor checklist, all of them text another agent (the one judged) can write
             if reviewerHooksBare(me) {
@@ -255,7 +256,7 @@ extension CommandRouter {
             }
             let text: String
             if r.command == "memory.hookContext" {
-                await asks.sessionHooked(me.id)
+                await Debug.span("hook.asks") { await asks.sessionHooked(me.id) }
                 let budgetOn = config.contextEngine   // M1 + D9: always on; only the daemon's brake leaves the text as it was
                 let place = ["compact", "resume"].contains(str(r, "source") ?? "") ? "compact" : "start"
                 // compact/resume: the work state (first), the board's handoff and status posts, then the memory index, in one 4096-byte budget
@@ -269,7 +270,7 @@ extension CommandRouter {
                 let used = head.reduce(0) { $0 + $1.utf8.count + 2 }
                 // only Claude and Cursor run this hook
                 let cursor = Self.agentName(me) == "cursor"
-                if cursor { await cursorSessionStarted(me.id, transcript: str(r, "transcript"), session: str(r, "session")) }
+                if cursor { await Debug.span("hook.cursor") { await cursorSessionStarted(me.id, transcript: str(r, "transcript"), session: str(r, "session")) } }
                 let mode: CursorMemoryMode = cursor ? CollieSettings.load(config.paths.root).cursorMemoryMode : .start
                 // PRD B3 req. 4: a Shepherd hears of the recurring pitfalls no check enforces yet
                 var candidates = 0
@@ -280,7 +281,7 @@ extension CommandRouter {
                             .filter { MemoryService.visible($0, paddock: paddockName, lot: s.lotId) }.count
                     }
                 }
-                let orientation = await orientationText(for: me, agent: cursor ? "cursor" : "claude", memoryTask: cursor && mode == .full, candidates: candidates)
+                let orientation = await Debug.span("hook.orientation") { await orientationText(for: me, agent: cursor ? "cursor" : "claude", memoryTask: cursor && mode == .full, candidates: candidates) }
                 if cursor && mode == .off {
                     text = orientation
                     recordInjection(me, source: r.command, where: place, budgetOn: budgetOn, [("orientation", orientation)])
@@ -291,20 +292,23 @@ extension CommandRouter {
                 var total = Self.cursorCap - orientation.utf8.count - 2 - (stamp.isEmpty ? 0 : stamp.utf8.count + 2)
                 // M1 T9: the memory block never gets more than the channel budget (6000 B); Claude's 4096 B is already under it
                 if budgetOn { total = Swift.min(total, ContextBudget.bytes(.memory)) }
-                await refreshSkills(me.id)   // a session (re)starts: its skills as the stores are now (a hand edit, a pull)
-                let w = try? await work.active(terminal: me.id)
-                await memory.resetDocs(me.id)
-                let docs = await memory.docsLine(cwd: me.cwd, paddock: paddockName, lot: myLot?.id)
+                await Debug.span("hook.skills") { await refreshSkills(me.id) }   // a session (re)starts: its skills as the stores are now (a hand edit, a pull)
+                let w = await Debug.span("hook.work") { try? await work.active(terminal: me.id) }
+                await Debug.span("hook.resetDocs") { await memory.resetDocs(me.id) }
+                let docs = await Debug.span("hook.docs") { await memory.docsLine(cwd: me.cwd, paddock: paddockName, lot: myLot?.id) }
                 let docsRoom = docs.isEmpty ? 0 : docs.utf8.count + 2
-                let rest = await memory.context(for: me.id, cwd: me.cwd, paddock: paddockName, lot: myLot?.id, work: w?.id,
-                                                limit: Swift.min(4096, total) - used - docsRoom,
-                                                source: str(r, "source"), workTitle: w?.title,
-                                                openTasks: (w?.tasks ?? []).filter { [.open, .inProgress].contains($0.state) }.map(\.title),
-                                                lotGoal: myLot?.goal,
-                                                focusBlock: mode == .full && cursor ? (Self.focusBudget, Self.focusMax, total - used - docsRoom) : nil)
+                let rest = await Debug.span("memory.context") {
+                    await memory.context(for: me.id, cwd: me.cwd, paddock: paddockName, lot: myLot?.id, work: w?.id,
+                                         limit: Swift.min(4096, total) - used - docsRoom,
+                                         source: str(r, "source"), workTitle: w?.title,
+                                         openTasks: (w?.tasks ?? []).filter { [.open, .inProgress].contains($0.state) }.map(\.title),
+                                         lotGoal: myLot?.goal,
+                                         focusBlock: mode == .full && cursor ? (Self.focusBudget, Self.focusMax, total - used - docsRoom) : nil)
+                }
+                let secrets = await Debug.span("hook.secrets") { await auth.secrets() }
                 let mem = (head + [rest == MemoryService.header ? "" : rest, docs]).filter { !$0.isEmpty }.joined(separator: "\n\n")
                     // P2: a secret in a memory (a hand-written file skips `memory.save`'s hiding) never reaches the agent
-                    .scrubbed(await auth.secrets())
+                    .scrubbed(secrets)
                 // ponytail: the bare header (no memories) counts as empty
                 var full = mem.isEmpty || mem == MemoryService.header ? orientation : orientation + "\n\n" + mem
                 if !stamp.isEmpty { full += "\n\n" + stamp }

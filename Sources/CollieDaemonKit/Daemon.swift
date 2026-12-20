@@ -257,7 +257,12 @@ public final class Daemon: Sendable {
             return Response(id: r.id, ok: false, error: ProtocolError(code: .unauthorized, message: Self.notAppMessage))
         }
         self.server = UnixSocketServer(path: config.paths.socket,
-                                       peerHandler: { r, p in if let no = await notApp(r, p) { return no }; return await router.handle(r, peer: p.pid) },
+                                       peerHandler: { r, p in
+                                           if let no = await notApp(r, p) { return no }
+                                           // Debug Mode `router.wait`: from the socket read to the router actor starting the command
+                                           let queued = Debug.begin("router.wait", ["cmd": r.command])
+                                           return await router.handle(r, peer: p.pid, queued: queued)
+                                       },
                                        streamHandler: { r, p, c in if let no = await notApp(r, p) { return no }; return await router.stream(r, peer: p.pid, conn: c) })
     }
 

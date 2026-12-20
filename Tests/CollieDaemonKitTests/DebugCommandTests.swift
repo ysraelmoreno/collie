@@ -295,6 +295,37 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
         }
     }
 
+    /// The session-start hook's probes: where `cmd.memory.hookContext` spends its time. The steps nest under the command,
+    /// the router's mailbox wait is its own span, and the fields are counts and flags: no text, no terminal name.
+    @Test func hookContextLeavesItsProbes() async throws {
+        try await withDaemon(configure: { $0.debug = true }) { d, p in
+            let a = try await spawn(d, p, "probed", preset: "custom", command: "exec sleep 300")
+            let tid = try #require(UUID(uuidString: a.id))
+            let token = await d.router.auth.issue(for: tid)
+            #expect(try await call(d, p, "memory.hookContext", terminal: (tid, token)).ok)
+            let root = array(obj(try await call(d, p, "debug.spans", ["name": .string("cmd.memory.hookContext")]))["spans"])
+            guard case .object(let s)? = root.last, case .string(let id)? = s["id"] else { Issue.record("no cmd span: \(root)"); return }
+            func names(_ v: JSONValue?) -> [String] {
+                guard case .object(let o)? = v, case .string(let n)? = o["name"] else { return [] }
+                return [n] + array(o["children"]).flatMap { names($0) }
+            }
+            let tree = Set(names(obj(try await call(d, p, "debug.trace", ["id": .string(id)]))["tree"]))
+            for n in ["hook.transcript", "hook.asks", "hook.orientation", "hook.skills", "hook.docs", "memory.context", "memory.seen",
+                      "memory.focus", "memory.parts", "memory.render", "memory.wait", "memory.load"] {
+                #expect(tree.contains(n), "\(n) not under cmd.memory.hookContext: \(tree.sorted())")
+            }
+            let wait = array(obj(try await call(d, p, "debug.spans", ["name": .string("router.wait")]))["spans"])
+            #expect(!wait.isEmpty)
+            let allowed: Set<String> = ["scope", "n", "step", "bytes", "bounded", "vector", "pinned", "pool", "rest", "failed", "cmd"]
+            for name in ["memory.wait", "memory.load", "memory.render", "memory.rank", "memory.search", "memory.embed", "router.wait"] {
+                for case .object(let sp) in array(obj(try await call(d, p, "debug.spans", ["name": .string(name)]))["spans"]) {
+                    guard case .object(let f)? = sp["fields"] else { continue }
+                    #expect(Set(f.keys).isSubset(of: allowed), "\(name): \(f)")
+                }
+            }
+        }
+    }
+
     /// One span per command, with caller kind, sizes and result kind; a trace opens its tree.
     @Test func commandsLeaveSpansAndTraces() async throws {
         try await withDaemon(configure: { $0.debug = true }) { d, p in

@@ -41,9 +41,40 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
     func file(_ r: MemoryRecord) -> String { store.dir.appendingPathComponent(MemoryFile.fileName(r)).path }
 
     func run<T: Sendable>(_ body: @escaping @Sendable (RepoMemory) throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { c in
-            queue.async { c.resume(with: Result { try self.refuseSymlinks(); return try body(self) }) }
+        // Debug Mode: `memory.wait` (the call queued behind this store's other work) then `memory.load` (the body: index
+        // open/refresh, SQLite, store reads); the scope only, never a path or a record
+        let wait = Debug.begin("memory.wait", ["scope": scope.rawValue]), parent = Debug.current
+        return try await withCheckedThrowingContinuation { c in
+            queue.async {
+                Debug.end(wait)
+                let load = Debug.begin("memory.load", parent: parent, ["scope": self.scope.rawValue])
+                #if COLLIE_INTERNAL
+                self.probeParent = load?.id
+                #endif
+                let r = Result { try self.refuseSymlinks(); return try body(self) }
+                Debug.end(load)
+                c.resume(with: r)
+            }
         }
+    }
+
+    #if COLLIE_INTERNAL
+    private var probeParent: UInt64?   // queue only: the `memory.load` of the `run` in flight (the queue has no task-local)
+    #endif
+
+    /// Queue only (inside `run`): `body` as a Debug Mode span `name` under that `run`'s `memory.load`, with `count` of
+    /// its result (a number, never text). Without Debug Mode: `body`.
+    @inline(__always)
+    func probe<T>(_ name: String, count: (T) -> Int = { _ in -1 }, _ body: () throws -> T) rethrows -> T {
+        #if COLLIE_INTERNAL
+        let h = Debug.begin(name, parent: probeParent)
+        let r: T
+        do { r = try body() } catch { Debug.end(h, ["failed": "1"]); throw error }
+        Debug.end(h, count(r) >= 0 ? ["n": String(count(r))] : [:])
+        return r
+        #else
+        return try body()
+        #endif
     }
 
     /// Queue only: a symlinked store or cache dir could point the files and the index anywhere.
@@ -72,7 +103,7 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
         }
         if idx == nil, lastOpenAttempt.map({ Date().timeIntervalSince($0) >= Self.reopenDelay }) ?? true {
             lastOpenAttempt = Date()
-            do { idx = try MemoryIndex(dbFile: dbFile, store: store, repoRoot: root, embedder: embedder); indexError = nil } catch {
+            do { idx = try probe("memory.open") { try MemoryIndex(dbFile: dbFile, store: store, repoRoot: root, embedder: embedder) }; indexError = nil } catch {
                 indexError = (error as? ProtocolError)?.message ?? "\(error)"
                 memoryLog(indexError ?? "")
             }
@@ -82,7 +113,7 @@ final class RepoMemory: @unchecked Sendable {   // the mutable state below is to
         let sig = signature(), now = now()
         if sig != lastSignature || lastRefresh.map({ now.timeIntervalSince($0) >= refreshEvery }) ?? true {
             lastSignature = sig; lastRefresh = now; refreshes += 1
-            do { try idx.refresh() } catch { memoryLog("refresh \(path): \(error)") }   // stale but usable
+            do { try probe("memory.refresh") { try idx.refresh() } } catch { memoryLog("refresh \(path): \(error)") }   // stale but usable
             startBackfill(idx)
         }
         return idx
@@ -279,6 +310,15 @@ actor MemoryService {
     /// A query's vector: its first 1 000 characters (the prompt hook's 5 s budget); nil without a model for its language.
     /// Async and nonisolated: runs off this actor (a model load or another embed never blocks the other terminals).
     nonisolated func embed(_ text: String, wait: Duration? = nil) async -> (lang: String, vector: [Float])? {
+        guard embedder != nil else { return nil }
+        // Debug Mode `memory.embed`: sizes and whether a vector came back (past `wait` it doesn't), never the text
+        let h = Debug.begin("memory.embed", ["bytes": String(min(text.utf8.count, 1_000)), "bounded": wait == nil ? "0" : "1"])
+        let v = await embedNow(text, wait: wait)
+        Debug.end(h, ["vector": v == nil ? "0" : "1"])
+        return v
+    }
+
+    private nonisolated func embedNow(_ text: String, wait: Duration?) async -> (lang: String, vector: [Float])? {
         guard let embedder else { return nil }
         let t = String(text.prefix(1_000))
         guard let wait else { return embedder.embed(t) }
@@ -299,9 +339,11 @@ actor MemoryService {
     func repo(for cwd: String) async -> RepoMemory {
         if let r = byCwd[cwd] { return r }
         // only a found repo is cached: a cwd outside git may `git init` later, and a git failure may be transient
-        guard cwd != globalDir.path, let g = try? await GitRunner.run(
-            ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], in: URL(fileURLWithPath: cwd)),
-              g.status == 0 else { return global }
+        guard cwd != globalDir.path else { return global }
+        let git = await Debug.span("memory.repo") {   // Debug Mode: the one `git rev-parse` a cache miss runs
+            try? await GitRunner.run(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], in: URL(fileURLWithPath: cwd))
+        }
+        guard let g = git, g.status == 0 else { return global }
         let lines = g.stdout.split(separator: "\n").map(String.init)
         guard lines.count == 2 else { return global }
         // a3: a bay's worktree keys on its paddock's (store, db, cache); commonDir/dir stay the repository's, the same for both
@@ -376,9 +418,9 @@ actor MemoryService {
                  focusBlock: (budget: Int, max: Int, total: Int)? = nil) async -> String {
         sessionStarted[terminal] = Date()
         // ma1 3a: a compact empties the agent's context: what it got may come back, once per id
-        let prior = await alreadySeen(terminal)
-        let focus = await sessionFocus(cwd: cwd, paddock: paddock, workTitle: workTitle, openTasks: openTasks, lotGoal: lotGoal)
-        let c = await contextParts(cwd: cwd, paddock: paddock, lot: lot, limit: limit, focus: focus, focusBlock: focusBlock)
+        let prior = await Debug.span("memory.seen") { await alreadySeen(terminal) }
+        let focus = await Debug.span("memory.focus") { await sessionFocus(cwd: cwd, paddock: paddock, workTitle: workTitle, openTasks: openTasks, lotGoal: lotGoal) }
+        let c = await Debug.span("memory.parts") { await contextParts(cwd: cwd, paddock: paddock, lot: lot, limit: limit, focus: focus, focusBlock: focusBlock) }
         // M10.4: near-duplicates left out count as seen (they don't come back), never as injected
         // ma1 3a: a session start adds to what the session got, never replaces it (a new session: `noteSession` clears)
         let now = c.ids.merging(skills[terminal]?.ids ?? [:]) { a, _ in a }.merging(c.collapsed) { a, _ in a }
@@ -388,8 +430,8 @@ actor MemoryService {
             reinjected[terminal, default: []].formUnion(again.intersection(now.keys))
             reinjectable[terminal, default: []].formUnion(again.subtracting(now.keys))
         } else { consumed(terminal, now.keys) }
-        if let work { await scores.noteInjected(Set(c.ids.keys), work: work) }
-        if let s = sessions[terminal], !c.ids.isEmpty { await lifecycle.noteInjected(session: s, ids: Array(c.ids.keys), now: Date()) }
+        if let work { await Debug.span("memory.scores") { await scores.noteInjected(Set(c.ids.keys), work: work) } }
+        if let s = sessions[terminal], !c.ids.isEmpty { await Debug.span("memory.lifecycle") { await lifecycle.noteInjected(session: s, ids: Array(c.ids.keys), now: Date()) } }
         if !c.text.isEmpty {
             let project = await repo(for: cwd).root?.path
             let main = c.recs.filter { c.checklist[$0.id] == nil }, list = c.recs.filter { c.checklist[$0.id] != nil }
@@ -445,11 +487,11 @@ actor MemoryService {
                               focusBlock: (budget: Int, max: Int, total: Int)? = nil) async -> ContextParts {
         var pinned: [MemoryRecord] = [], rest: [MemoryRecord] = [], pool: [MemoryRecord] = [], owner: [UUID: String] = [:]
         var unverified = Set<UUID>()   // P1: not what the daemon wrote: a title in the index, marked, never in full
-        let (keep, asked) = await proposalState?() ?? ([], [])
+        let (keep, asked) = await Debug.span("memory.proposals") { await proposalState?() ?? ([], []) }
         for s in await readable(cwd, lot: lot) {
             let recs = (try? await s.run { m -> [MemoryRecord] in
                 _ = m.index()   // refresh first: resolves two actives a land (or a hand edit) left behind
-                try? MemoryCleanup.expireProposals(store: m.store, keep: keep, asked: asked)
+                try? m.probe("memory.expire") { try MemoryCleanup.expireProposals(store: m.store, keep: keep, asked: asked) }
                 // a map whose path is gone from disk stays out
                 // B3.5: enforced by a check: out of pinned, long-term and the index alike (whoever enforced it decided)
                 return m.store.all().records.filter { $0.status == .active && $0.enforcedBy == nil
@@ -462,25 +504,29 @@ actor MemoryService {
             if lot == nil || s.lotId != nil { rest += recs.filter { !$0.pinned || odd.contains($0.id) } }
             pool += ok.filter { !$0.pinned }   // longTerm reaches a lot member too, as pinned does
         }
-        let entries = await lifecycle.all()
+        let entries = await Debug.span("memory.lifecycle") { await lifecycle.all() }
+        let render = Debug.begin("memory.render", ["pinned": String(pinned.count), "pool": String(pool.count), "rest": String(rest.count)])
         var (text, ids) = Self.renderContext(pinned, limit: Self.pinnedLimit(limit), entries: entries)
-        guard !text.isEmpty else { return ContextParts() }
+        guard !text.isEmpty else { Debug.end(render); return ContextParts() }
         let overflow = pinned.filter { !ids.contains($0.id) }   // past the cap: a marked index line, never dropped
         let lt = Self.renderLongTerm(pool, entries: entries, limit: limit - text.utf8.count)
         text += lt.text; ids.formUnion(lt.ids)
+        Debug.end(render)
         var owned = owner.filter { ids.contains($0.key) }
         let room = Swift.min(Self.checklistMax, limit - text.utf8.count - 2)
-        let cl = room > 0 ? await checklistParts(cwd: cwd, lot: lot, limit: room, exclude: ids, focus: focus) : (text: "", ids: [:], recs: [], collapsed: [:])
+        let cl = room > 0 ? await Debug.span("memory.checklist") { await checklistParts(cwd: cwd, lot: lot, limit: room, exclude: ids, focus: focus) } : (text: "", ids: [:], recs: [], collapsed: [:])
         if !cl.text.isEmpty { text += "\n\n" + cl.text; owned.merge(cl.ids) { a, _ in a } }
         var fb = (text: "", ids: [UUID: String](), recs: [MemoryRecord](), collapsed: [UUID: String]())
         if let focusBlock, !focus.isEmpty {
             let room = Swift.min(focusBlock.budget, focusBlock.total - text.utf8.count - 2)
-            fb = await focusParts(cwd: cwd, paddock: paddock, lot: lot, focus: focus, limit: room, max: focusBlock.max,
-                                  exclude: Set(owned.keys).union(cl.ids.keys))
+            fb = await Debug.span("memory.focusBlock") { await focusParts(cwd: cwd, paddock: paddock, lot: lot, focus: focus, limit: room, max: focusBlock.max,
+                                                                          exclude: Set(owned.keys).union(cl.ids.keys)) }
             if !fb.text.isEmpty { text += "\n\n" + fb.text; owned.merge(fb.ids) { a, _ in a } }
         }
-        Self.appendIndex(&text, overflow + rest.filter { cl.ids[$0.id] == nil && fb.ids[$0.id] == nil && !ids.contains($0.id) },
-                         limit: focusBlock?.total ?? limit, unverified: unverified, entries: entries, pinned: Set(overflow.map(\.id)))
+        Debug.measure("memory.index") {
+            Self.appendIndex(&text, overflow + rest.filter { cl.ids[$0.id] == nil && fb.ids[$0.id] == nil && !ids.contains($0.id) },
+                             limit: focusBlock?.total ?? limit, unverified: unverified, entries: entries, pinned: Set(overflow.map(\.id)))
+        }
         return ContextParts(text: text, ids: owned, recs: (pinned + pool).filter { ids.contains($0.id) } + cl.recs, checklist: cl.ids,
                             checklistText: cl.text.isEmpty ? "" : "\n\n" + cl.text, focused: fb.recs, focusText: fb.text,
                             collapsed: cl.collapsed.merging(fb.collapsed) { a, _ in a }, checklistCollapsed: Array(cl.collapsed.keys),
@@ -498,23 +544,23 @@ actor MemoryService {
         let q = Self.significantTerms(focus).joined(separator: " ")
         guard !q.isEmpty, max > 0, limit > Self.focusHeader.utf8.count + 40 else { return ("", [:], [], [:]) }
         let vector = await embed(focus, wait: Self.promptEmbedWait)
-        let factors = await scores.all()
+        let factors = await Debug.span("memory.scores") { await scores.all() }
         var cands: [MemoryIndex.Candidate] = [], from: [UUID: RepoMemory] = [:]
         for s in await readable(cwd, lot: lot) {
-            let found = (try? await s.run { m in (m.index()?.candidates(q, vector: vector, limit: 50) ?? []).filter { m.present($0.record) } }) ?? []
+            let found = (try? await s.run { m in m.probe("memory.search", count: { $0.count }) { (m.index()?.candidates(q, vector: vector, limit: 50) ?? []).filter { m.present($0.record) } } }) ?? []
             for var c in found where c.record.status == .active && !c.record.pinned && !exclude.contains(c.record.id)
                 && c.record.enforcedBy == nil && Self.visible(c.record, paddock: paddock, lot: s.lotId) && provenance.isVerified(c.record) {
                 c.m *= (s.lotId != nil ? Self.lotBoost : 1) * (factors[c.record.id] ?? 1)
                 cands.append(c); from[c.record.id] = s
             }
         }
-        let ranked = MemoryIndex.rank(cands, lang: vector?.lang)
+        let ranked = Debug.measure("memory.rank", ["n": String(cands.count)]) { MemoryIndex.rank(cands, lang: vector?.lang) }
         guard let top = ranked.first?.score, top > 0 else { return ("", [:], [], [:]) }
-        let entries = await lifecycle.all()
+        let entries = await Debug.span("memory.lifecycle") { await lifecycle.all() }
         let near = ranked.filter { $0.score >= top * Self.minRelativeScore && from[$0.record.id] != nil }
         let score = Dictionary(near.map { ($0.record.id, $0.score) }, uniquingKeysWith: { a, _ in a })
-        let vecs = vector == nil ? [:] : await dedupVectors(near.map { ($0.record.id, from[$0.record.id]!) })
-        let groups = InjectionDedup.collapse(near.map(\.record), score: { score[$0.id] ?? 0 }, vectors: vecs)
+        let vecs = vector == nil ? [:] : await Debug.span("memory.dedup") { await dedupVectors(near.map { ($0.record.id, from[$0.record.id]!) }) }
+        let groups = Debug.measure("memory.rank", ["n": String(near.count), "step": "dedup"]) { InjectionDedup.collapse(near.map(\.record), score: { score[$0.id] ?? 0 }, vectors: vecs) }
         var out = Self.focusHeader, ids: [UUID: String] = [:], recs: [MemoryRecord] = []
         for r in groups.kept where recs.count < max {
             let line = "\n" + Self.relevantLine(r, entries)
@@ -568,7 +614,7 @@ actor MemoryService {
     private func checklistParts(cwd: String, lot: UUID?, limit: Int, max: Int = 7, exclude: Set<UUID> = [], focus: String = "") async -> (text: String, ids: [UUID: String], recs: [MemoryRecord], collapsed: [UUID: String]) {
         var sections = [(Self.checklistHeader, await repo(for: cwd))]
         if let lot { sections.append((Self.lotChecklistHeader, lotStore(lot))) }
-        let factors = await scores.all(), now = Date(), prov = provenance
+        let factors = await Debug.span("memory.scores") { await scores.all() }, now = Date(), prov = provenance
         let focusTerms = Self.significantTerms(focus).joined(separator: " ")
         let focusVector = focusTerms.isEmpty ? nil : await embed(focus, wait: Self.promptEmbedWait)
         func rank(_ r: MemoryRecord) -> Double {
@@ -583,14 +629,15 @@ actor MemoryService {
             var relevance: [UUID: Double] = [:]
             if !focusTerms.isEmpty {
                 let recIds = Set(recs.map(\.id))
-                let found = (try? await s.run { m in (m.index()?.candidates(focusTerms, vector: focusVector, limit: 50, kinds: [.pitfall]) ?? []).filter { m.present($0.record) } }) ?? []
-                for h in MemoryIndex.rank(found, lang: focusVector?.lang) where recIds.contains(h.record.id) { relevance[h.record.id] = h.score }
+                let found = (try? await s.run { m in m.probe("memory.search", count: { $0.count }) { (m.index()?.candidates(focusTerms, vector: focusVector, limit: 50, kinds: [.pitfall]) ?? []).filter { m.present($0.record) } } }) ?? []
+                let hits = Debug.measure("memory.rank", ["n": String(found.count)]) { MemoryIndex.rank(found, lang: focusVector?.lang) }
+                for h in hits where recIds.contains(h.record.id) { relevance[h.record.id] = h.score }
             }
             var started = false
-            let ordered = ChecklistRanking.pick(recs, relevance: relevance, focus: focus, max: recs.count, hitRank: rank)
+            let ordered = Debug.measure("memory.rank", ["n": String(recs.count), "step": "pick"]) { ChecklistRanking.pick(recs, relevance: relevance, focus: focus, max: recs.count, hitRank: rank) }
             let pos = Dictionary(ordered.enumerated().map { ($1.id, Double(ordered.count - $0)) }, uniquingKeysWith: { a, _ in a })
-            if focusVector != nil { vecs.merge(await dedupVectors(ordered.map { ($0.id, s) })) { a, _ in a } }   // earlier sections' kept stay in
-            let groups = InjectionDedup.collapse(ordered, score: { pos[$0.id] ?? 0 }, vectors: vecs, against: picked)
+            if focusVector != nil { vecs.merge(await Debug.span("memory.dedup") { await dedupVectors(ordered.map { ($0.id, s) }) }) { a, _ in a } }   // earlier sections' kept stay in
+            let groups = Debug.measure("memory.rank", ["n": String(ordered.count), "step": "dedup"]) { InjectionDedup.collapse(ordered, score: { pos[$0.id] ?? 0 }, vectors: vecs, against: picked) }
             for r in groups.kept where ids.count < max {
                 let ex = PitfallClasses.examples(r.body).first.map { ": " + Self.oneLine($0, max: 120) } ?? ""
                 var line = "- [\(Self.shortId(r.id))] \(Self.oneLine(r.title, max: 200)) (\(r.hits ?? 0)×)\(ex)"
@@ -765,7 +812,7 @@ actor MemoryService {
     /// The documents this terminal can search (≤ 8 names), one line for the session start; "" when there are none.
     func docsLine(cwd: String, paddock: String?, lot: UUID?) async -> String {
         var names = Set<String>()
-        for s in await readable(cwd, lot: lot) { names.formUnion((try? await s.run { m in m.index()?.chunkSources(paddock: paddock) ?? [] }) ?? []) }
+        for s in await readable(cwd, lot: lot) { names.formUnion((try? await s.run { m in m.probe("memory.docs", count: { $0.count }) { m.index()?.chunkSources(paddock: paddock) ?? [] } }) ?? []) }
         guard !names.isEmpty else { return "" }
         let shown = names.sorted().prefix(8).joined(separator: ", ")
         let list = shown + (names.count > 8 ? ", …" : "")

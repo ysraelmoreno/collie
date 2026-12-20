@@ -763,9 +763,13 @@ public actor AskCoordinator {
     /// A fresh terminal takes input: it printed and then stayed quiet `readyQuiet`, or `readyMax` after attach. P14: a
     /// Claude also needs an input signal (bracketed paste on, or its SessionStart hook came); without one it is forced
     /// ready only after `claudeReadyMax`, never by `readyMax` alone (a prompt written while it boots bounces).
+    /// A Cursor also needs its input bar on screen (`inputBar`, or bracketed paste on): cursor-agent pauses at boot, and a
+    /// prompt typed before its TUI draws is wiped by that draw. Without one it is forced ready only after `readyMax`.
     static func isReady(now: ContinuousClock.Instant, attachedAt: ContinuousClock.Instant, lastOutputAt: ContinuousClock.Instant?,
-                        claudeTUI: Bool, pasteEnabled: Bool, sessionHooked: Bool, limits: AskLimits) -> Bool {
+                        claudeTUI: Bool, pasteEnabled: Bool, sessionHooked: Bool, cursorTUI: Bool = false, inputBar: Bool = false,
+                        limits: AskLimits) -> Bool {
         let quiet = lastOutputAt.map { now - $0 >= limits.readyQuiet } ?? false
+        if cursorTUI { return quiet && (pasteEnabled || inputBar) || now - attachedAt >= limits.readyMax }
         // Claude quiet before an input signal is still opening (a pause in its boot)
         return quiet && (!claudeTUI || pasteEnabled || sessionHooked) || now - attachedAt >= (claudeTUI ? limits.claudeReadyMax : limits.readyMax)
     }
@@ -774,7 +778,9 @@ public actor AskCoordinator {
     private func pollReady(_ terminal: UUID, _ process: ObjectIdentifier) -> Bool {
         guard let t = targets[terminal], ObjectIdentifier(t.process) == process, t.process.isRunning else { return false }
         guard Self.isReady(now: .now, attachedAt: t.attachedAt, lastOutputAt: t.process.lastOutputAt, claudeTUI: t.claudeTUI,
-                           pasteEnabled: t.paste.enabled, sessionHooked: t.sessionHooked, limits: limits) else { return true }
+                           pasteEnabled: t.paste.enabled, sessionHooked: t.sessionHooked, cursorTUI: t.cursorTUI,
+                           inputBar: t.cursorTUI && Self.cursorInputDrawn(ApprovalTracker.lines(t.scrollback, 10)),
+                           limits: limits) else { return true }
         targets[terminal]?.ready = true
         pump(terminal)
         return false
@@ -1096,8 +1102,11 @@ public actor AskCoordinator {
     /// it, then all of it (8, 4, 8 s), each only while nothing proves the submit, the agent prints nothing and no dialog
     /// is pending; then `submitConfirm` more and the failure carries `submitDiagnosis`. No SessionStart yet is no proof
     /// either way: the wait goes on `readyMax` more for it, then decides as above. All of it is bounded by the ask's timeout.
-    private func confirmSubmit(_ id: UUID, _ to: UUID, after submits: Int, busy: Bool = false, ends: Int = 0) async {
-        var start = ContinuousClock.now, resent = 0, unhooked: ContinuousClock.Instant?
+    /// A Cursor gets one Enter more, then its screen decides (`cursorInput`): the prompt above the bar is submitted; gone
+    /// (wiped by a TUI that drew after it) it is pasted once more and entered; still in the bar, or lost twice, the
+    /// ask fails `didNotSubmit` with the diagnosis, as Claude's. `text`: what was typed (the prefixed prompt).
+    private func confirmSubmit(_ id: UUID, _ to: UUID, after submits: Int, busy: Bool = false, ends: Int = 0, text: String) async {
+        var start = ContinuousClock.now, resent = 0, unhooked: ContinuousClock.Instant?, repasted = false
         let gaps = [submitConfirm, submitConfirm / 2, submitConfirm]   // the wait before each retry
         while true {
             await tick(.milliseconds(100))
@@ -1135,8 +1144,31 @@ public actor AskCoordinator {
                 start = .now
                 continue
             }
-            // Cursor: no footer is no proof (a fast turn ends before a poll sees it): idle/reply decide from here
-            if t.cursorTUI { submitted(id, to); return }
+            // Cursor: no footer is no proof (a fast turn ends before a poll sees it): its screen decides
+            if t.cursorTUI {
+                switch Self.cursorInput(screen: cursorScreen(t), text: text) {
+                case .accepted: submitted(id, to); return
+                case .lost where !repasted:
+                    switch t.approval.inputIfClear(echo: text) {
+                    case .pending: submitted(id, to); return
+                    case .window: continue
+                    case .written: break
+                    }
+                    repasted = true
+                    askEvents.emit(MemoryEvent(type: .submitRetried, terminal: to, ask: id))
+                    let user = waiters[id]?.user == true, mark = t.scrollback.mark()
+                    if let error = await write(t.process, PromptInjector.payload(text, raw: false, bracketed: t.paste.enabled), user: user) {
+                        finish(id, .failure(Self.writeFailure(error, t.name))); return
+                    }
+                    await waitEcho(id, to, mark: mark, text: text)
+                    guard let p = targets[to]?.process, targets[to]?.inflight?.id == id else { return }
+                    if let error = await writeEnter(p, user: user) { finish(id, .failure(Self.writeFailure(error, t.name))); return }
+                    targets[to]?.enters.append(.now)
+                    start = .now
+                    continue
+                case .lost, .inBox: break
+                }
+            }
             finish(id, .failure(ProtocolError(code: .unavailable, message:
                 "'\(t.name)' \(ErrorTag.didNotSubmit); it may still be in its input. Check it with `collie check`. " + Self.submitDiagnosis(t))))
             return
@@ -1147,12 +1179,30 @@ public actor AskCoordinator {
     private func tick(_ d: Duration) async { try? await Task.sleep(for: d) }
 
     /// PTYProcess.write may spin 2 s on a target that isn't reading: off the actor and the cooperative pool.
-    private func writeEnter(_ process: PTYProcess, user: Bool) async -> Error? {
+    private func writeEnter(_ process: PTYProcess, user: Bool) async -> Error? { await write(process, PromptInjector.submit, user: user) }
+    private func write(_ process: PTYProcess, _ data: Data, user: Bool) async -> Error? {
         await withCheckedContinuation { (c: CheckedContinuation<Error?, Never>) in
             DispatchQueue.global().async {
-                do { try process.write(PromptInjector.submit, origin: user ? .user : .collie); c.resume(returning: nil) }
+                do { try process.write(data, origin: user ? .user : .collie); c.resume(returning: nil) }
                 catch { c.resume(returning: error) }
             }
+        }
+    }
+
+    private static func writeFailure(_ error: Error, _ name: String) -> ProtocolError {
+        (error as? PTYError) == .stalled
+            ? ProtocolError(code: .timeout, message: "target '\(name)' is \(ErrorTag.notAcceptingInput)")
+            : ProtocolError(code: .notRunning, message: "Terminal '\(name)' is not running")
+    }
+
+    /// `submitDelay` at least, then until the paste written after `mark` shows on screen, or `limits.echoMax` passed.
+    private func waitEcho(_ id: UUID, _ to: UUID, mark: Int, text: String) async {
+        let pasted = ContinuousClock.now
+        await tick(.seconds(PromptInjector.submitDelay))
+        while ContinuousClock.now - pasted < limits.echoMax {
+            guard let t = targets[to], t.inflight?.id == id else { return }
+            if PromptInjector.echoed(text, in: t.scrollback.text(since: mark).text) { return }
+            await tick(.milliseconds(50))
         }
     }
 
@@ -1161,23 +1211,12 @@ public actor AskCoordinator {
     /// echoes is not waited on for ever). Then its submit is confirmed (`confirm`) or it is delivered.
     // ponytail: a dialog drawn within this wait takes the Enter; the input's window hides it from us (as before)
     private func sendEnter(_ id: UUID, _ to: UUID, mark: Int, text: String, user: Bool, confirm: (submits: Int, busy: Bool, ends: Int)?) async {
-        let pasted = ContinuousClock.now
-        targets[to]?.pastedAt = pasted; targets[to]?.enters = []
-        await tick(.seconds(PromptInjector.submitDelay))
-        while ContinuousClock.now - pasted < limits.echoMax {
-            guard let t = targets[to], t.inflight?.id == id else { return }
-            if PromptInjector.echoed(text, in: t.scrollback.text(since: mark).text) { break }
-            await tick(.milliseconds(50))
-        }
+        targets[to]?.pastedAt = .now; targets[to]?.enters = []
+        await waitEcho(id, to, mark: mark, text: text)
         guard let t = targets[to], t.inflight?.id == id else { return }
-        if let error = await writeEnter(t.process, user: user) {
-            let e = (error as? PTYError) == .stalled
-                ? ProtocolError(code: .timeout, message: "target '\(t.name)' is \(ErrorTag.notAcceptingInput)")
-                : ProtocolError(code: .notRunning, message: "Terminal '\(t.name)' is not running")
-            finish(id, .failure(e)); return
-        }
+        if let error = await writeEnter(t.process, user: user) { finish(id, .failure(Self.writeFailure(error, t.name))); return }
         targets[to]?.enters.append(.now)
-        if let c = confirm { await confirmSubmit(id, to, after: c.submits, busy: c.busy, ends: c.ends) } else { delivered(id) }
+        if let c = confirm { await confirmSubmit(id, to, after: c.submits, busy: c.busy, ends: c.ends, text: text) } else { delivered(id) }
     }
 
     /// rv-1: why a prompt was not submitted, short and clean: the load, the terminal's age, its SessionStart, each Enter's
@@ -1209,6 +1248,41 @@ public actor AskCoordinator {
         let lines = ApprovalTracker.lines(sb, 10)
         guard let bar = lines.lastIndex(where: { $0.contains("→") }) else { return lines.last?.contains(cursorWorking) == true }
         return lines[bar].contains(cursorWorking)
+    }
+
+    /// cursor-agent's empty input bar (`→ Plan, search, build anything`) before its first turn.
+    static let cursorPlaceholder = "Plan, search, build"
+    /// cursor-agent's input bar once a turn ran.
+    static let cursorFollowUp = "Add a follow-up"
+    private static func isCursorBar(_ line: String) -> Bool { line.drop(while: \.isWhitespace).hasPrefix("→ ") }
+
+    /// Cursor's TUI drew its input bar: a `→ ` line, or the empty bar's placeholder (`lines`: the latest on screen).
+    /// What it prints before (Collie's `[model: …]` line, its boot) is not an input yet.
+    static func cursorInputDrawn(_ lines: [String]) -> Bool {
+        lines.contains { $0.contains(cursorPlaceholder) || isCursorBar($0) }
+    }
+
+    /// Where a prompt typed into a Cursor is, on its screen, when no working footer showed after its Enters.
+    enum CursorInput: Equatable { case accepted, inBox, lost }
+    /// `inBox`: the input bar still holds it (the Enter never took). `accepted`: it shows above the bar (its turn's echo),
+    /// or the bar asks for a follow-up (a turn ran; its answer may have scrolled the echo off). `lost`: nowhere (typed
+    /// before the TUI drew, and wiped by it).
+    static func cursorInput(screen: String, text: String) -> CursorInput {
+        var lines = screen.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if let bar = lines.lastIndex(where: isCursorBar) {
+            let box = lines.remove(at: bar)
+            if PromptInjector.echoed(text, in: box) { return .inBox }
+            if box.contains(cursorFollowUp) { return .accepted }
+        }
+        return PromptInjector.echoed(text, in: lines.joined(separator: "\n")) ? .accepted : .lost
+    }
+
+    /// `t`'s screen now: rendered (the daemon's `screenRenderer`), or its last 40 lines of scrollback.
+    // ponytail: without a renderer (tests) a repaint that wiped the prompt still shows its echo in the scrollback
+    private func cursorScreen(_ t: Target) -> String {
+        guard let render = screenRenderer else { return ApprovalTracker.lines(t.scrollback, 40).joined(separator: "\n") }
+        let size = t.process.size ?? (120, 40)
+        return render(t.scrollback.snapshot().data, size.cols, size.rows)
     }
 
     /// Claude Code's footer counts its background shells (`· 1 shell`, `2 shells`). Only the latest frame counts (last 10

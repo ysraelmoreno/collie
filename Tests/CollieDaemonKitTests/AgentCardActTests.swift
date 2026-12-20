@@ -254,7 +254,7 @@ private func call(_ p: Paths, _ t: Term, _ cmd: String, _ args: [String: JSONVal
             var terms: [Term] = []
             for n in ["B", "C"] {
                 let s = try await admin(d, p, "admin.spawn", ["name": .string(n), "preset": .string("cursor"), "paddock": .string("k"),
-                                                             "command": .string("echo T=$COLLIE_TOKEN; exec cat")])
+                                                             "command": .string("echo T=$COLLIE_TOKEN; echo 'Plan, search, build anything'; exec cat")])
                 guard case .object(let so)? = s.result, case .string(let id)? = so["id"] else { Issue.record("\(s)"); return }
                 terms.append(Term(id: id, token: try await tokenOf(d, id, echo: false)))
             }

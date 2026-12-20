@@ -655,7 +655,18 @@ bloqueados só pelo caminho, Keychain acessível): um agente decidido ainda cons
   ociosidade, o Collie gera o `stop` dos plug-ins com os arquivos escritos no turno: um `block` vira **um** prompt de
   continuação por turno; `guide` é ignorado. Não suportado: `afterFileEdit` (o `postToolUse` já traz o caminho), edições que
   não passem por `Write`, `stop` de turnos que não vieram de um `ask`.
+  **Entrada** (2026.12.15): o cursor-agent para no boot e apaga o que foi digitado antes de desenhar a TUI. Um prompt (de
+  `ask` ou o do `summon`) só é digitado quando a barra de entrada (`→ …`, "Plan, search, build") está na tela, ou depois de
+  10 s. Sem o rodapé de trabalho depois do Enter, o Collie manda mais um Enter e olha a tela: o prompt acima da barra foi
+  enviado; sumido, é colado mais uma vez; ainda na barra, ou sumido de novo, o `ask` falha "did not submit the prompt"
+  com o diagnóstico, como no Claude.
   Detalhes: `docs/superpowers/spikes/2026-10-22-cursor/REPORT.md`.
+
+### `ask --raw`
+
+`collie ask <alvo> --raw "<bytes>"` digita os bytes exatos (escapes `\n`, `\t`, `\e`, `\\`, `\xHH`) e **não manda Enter**:
+o texto fica na entrada do agente, sem envio. Serve para teclas e diálogos; para enviar, o Enter é `\x0d`. Para um pedido
+normal, sem `--raw`.
 
 ### Sub-Pastor (`summon --shepherd`)
 

@@ -18,7 +18,7 @@ import CollieProtocol
     /// An ask to a Cursor that printed a finished frame and went silent; `during` runs once the prompt is in.
     private func ask(_ d: Daemon, _ p: Paths, timeout: Int, during: @escaping (Term, Paths) async throws -> Void) async throws -> Response {
         let a = try await term(d, p, "A", preset: "shell")
-        let b = try await term(d, p, "B", preset: "cursor", command: "echo T=$COLLIE_TOKEN; read x; \(doneFrame); exec sleep 999")
+        let b = try await term(d, p, "B", preset: "cursor", command: "echo T=$COLLIE_TOKEN; echo 'Plan, search, build anything'; read x; \(doneFrame); exec sleep 999")
         _ = try await send(p, Request(id: "c", token: d.adminToken, command: "admin.leash", args: ["a": .string("A"), "b": .string("B")]))
         async let r = send(p, Request(id: "a", terminalId: a.id, token: a.token, command: "ask",
                                       args: ["target": .string("B"), "prompt": .string("go"), "timeout": .number(Double(timeout))]),

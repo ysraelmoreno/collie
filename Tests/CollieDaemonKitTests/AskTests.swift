@@ -369,7 +369,7 @@ private let silentTarget = "echo T=$COLLIE_TOKEN; exec sleep 999"
     @Test func cursorAskCompletesOnIdle() async throws {
         try await withFastIdleDaemon { d, p in
             let a = try await term(d, p, "A")
-            _ = try await term(d, p, "B", preset: "cursor", command: fakeAgent(hook: false))
+            _ = try await term(d, p, "B", preset: "cursor", command: "echo 'Plan, search, build anything'; " + fakeAgent(hook: false))
             try await connect(d, p, "A", "B")
             let res = result(try await ask(p, a, "B", "hello", timeout: 15))
             #expect(res.output.contains("answer:hello") && res.source == "idle", "\(res)")
@@ -1052,7 +1052,7 @@ extension AskTests {
 private func cursorTarget(_ asks: AskCoordinator, _ name: String) async throws -> UUID {
     let rec = TerminalRecord(id: UUID(), name: name, preset: .cursor, command: "cat", cwd: "/tmp", isShepherd: false, paddockId: nil, projectRoot: nil)
     let sb = ScrollbackBuffer(spillURL: nil)
-    let p = try PTYProcess(spec: LaunchSpec(executable: "/bin/sh", arguments: ["-c", "printf ready; exec cat >/dev/null"], environment: [:], cwd: "/tmp"), scrollback: sb)
+    let p = try PTYProcess(spec: LaunchSpec(executable: "/bin/sh", arguments: ["-c", "printf 'Plan, search, build anything'; exec cat >/dev/null"], environment: [:], cwd: "/tmp"), scrollback: sb)
     await asks.attach(rec, process: p, scrollback: sb)
     return rec.id
 }
@@ -1145,7 +1145,7 @@ extension AskTests {
     @Test func replyCommandAnswersTheAsker() async throws {
         try await withDaemon(configure: { $0.idleQuietSeconds = 15 }) { d, p in
             let a = try await term(d, p, "A")
-            let b = try await term(d, p, "B", preset: "cursor", command: quietAgent)
+            let b = try await term(d, p, "B", preset: "cursor", command: "echo 'Plan, search, build anything'; " + quietAgent)
             try await connect(d, p, "A", "B")
             let pending = Task { try await ask(p, a, "B", "crie o slugify", timeout: 20) }
             #expect(await onChange(d.changed) { await d.askBusy(UUID(uuidString: b.id)!) })
@@ -1165,7 +1165,7 @@ private func fakeCursorCommand() throws -> String {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("a1-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let exe = dir.appendingPathComponent("cursor-agent")
-    try "#!/bin/sh\necho T=$COLLIE_TOKEN\nexec cat >/dev/null\n".write(to: exe, atomically: true, encoding: .utf8)
+    try "#!/bin/sh\necho T=$COLLIE_TOKEN\necho 'Plan, search, build anything'\nexec cat >/dev/null\n".write(to: exe, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
     return exe.path + " --model composer-2.5"
 }
@@ -1180,7 +1180,7 @@ extension AskTests {
         let rec = TerminalRecord(id: UUID(), name: "B", preset: .custom, command: "cursor-agent --model composer-2.5", cwd: "/tmp",
                                  isShepherd: false, paddockId: nil, projectRoot: nil)
         let sb = ScrollbackBuffer(spillURL: nil)
-        let p = try PTYProcess(spec: LaunchSpec(executable: "/bin/sh", arguments: ["-c", "printf ready; exec cat >'\(out)'"], environment: [:], cwd: "/tmp"), scrollback: sb)
+        let p = try PTYProcess(spec: LaunchSpec(executable: "/bin/sh", arguments: ["-c", "printf 'Plan, search, build anything'; exec cat >'\(out)'"], environment: [:], cwd: "/tmp"), scrollback: sb)
         await asks.attach(rec, process: p, scrollback: sb)
         let t = Task { try await asks.ask(from: a, to: rec.id, prompt: "crie o slugify", raw: false, timeout: .seconds(10)) }
         defer { t.cancel() }

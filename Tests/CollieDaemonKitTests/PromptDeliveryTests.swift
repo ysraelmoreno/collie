@@ -131,7 +131,7 @@ import CollieTerminal
     /// A (asker) and B (a shell that reads and stays quiet: the ask finishes on idle).
     private func pair(_ asks: AskCoordinator, preset: Preset = .shell, command: String? = nil) async throws -> (a: UUID, b: UUID, writes: Writes) {
         let (a, _) = try await start(asks, preset: .claude, script: "printf ready; exec cat >/dev/null", name: "A", command: "cat")
-        let (b, w) = try await start(asks, preset: preset, script: "printf ready; exec cat >/dev/null", name: "B", command: command)
+        let (b, w) = try await start(asks, preset: preset, script: "printf 'Plan, search, build anything'; exec cat >/dev/null", name: "B", command: command)
         return (a, b, w)
     }
 

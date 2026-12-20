@@ -52,7 +52,7 @@ public enum Commands {
         CommandSpec(name: "ask", summary: "Send a prompt to an agent; wait for its reply, or --no-wait",
                     params: [ParamSpec("target", .string, positional: true, required: true, help: "Agent name"),
                              ParamSpec("prompt", .rest, positional: true, required: true, help: "Prompt text"),
-                             ParamSpec("raw", .flag, help: "Return raw output"),
+                             ParamSpec("raw", .flag, help: "Type the prompt's exact bytes (\\n, \\t, \\e, \\xHH escapes) and NO Enter: the text is left in the agent's input, not submitted (for keys and dialogs; Enter is \\x0d)"),
                              ParamSpec("timeout", .int, help: "Timeout in seconds (default 1800)"),
                              ParamSpec("no-wait", .flag, help: "Return at once with an ask id; the reply is typed into your terminal when you are idle"),
                              ParamSpec("check", .string, help: "Command the daemon runs when the target ends its turn; the ask ends only when it passes (or --tries run out)"),

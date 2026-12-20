@@ -261,7 +261,7 @@ private final class EventService: @unchecked Sendable {
                     return Term(id: id, token: try await tokenOf(d, id, echo: args["command"] == nil))
                 }
                 // an agent stand-in that shows what is typed into it (cursor: its turn ends on quiet, no hook needed)
-                let b = try await spawn("B", ["preset": .string("cursor"), "command": .string("echo T=$COLLIE_TOKEN; exec cat")])
+                let b = try await spawn("B", ["preset": .string("cursor"), "command": .string("echo T=$COLLIE_TOKEN; echo 'Plan, search, build anything'; exec cat")])
                 let a = try await spawn("A", ["preset": .string("shell")])
                 #expect(try await admin(d, p, "app.approve", ["id": .string("kube"), "paddock": .string("k")]).ok)
                 #expect(svc.live == 0)   // no panel yet
@@ -334,7 +334,7 @@ private final class EventService: @unchecked Sendable {
                 await d.router.setNoticeGap(.seconds(1))   // cd2-4: this daemon's own gap, not a global
                 #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
                 let s = try await admin(d, p, "admin.spawn", ["name": .string("B"), "preset": .string("cursor"), "paddock": .string("k"),
-                                                              "command": .string("echo T=$COLLIE_TOKEN; exec cat")])
+                                                              "command": .string("echo T=$COLLIE_TOKEN; echo 'Plan, search, build anything'; exec cat")])
                 guard case .object(let so)? = s.result, case .string(let id)? = so["id"] else { Issue.record("\(s)"); return }
                 let b = Term(id: id, token: try await tokenOf(d, id, echo: false))
                 #expect(try await admin(d, p, "app.approve", ["id": .string("kube"), "paddock": .string("k")]).ok)
@@ -379,7 +379,7 @@ private final class EventService: @unchecked Sendable {
                 await d.router.setNoticeGap(.seconds(1))   // cd2-4: this daemon's own gap, not a global
                 #expect(try await admin(d, p, "paddock.create", ["name": .string("k"), "folder": .string(dir.path)]).ok)
                 let s = try await admin(d, p, "admin.spawn", ["name": .string("B"), "preset": .string("cursor"), "paddock": .string("k"),
-                                                              "command": .string("echo T=$COLLIE_TOKEN; exec cat")])
+                                                              "command": .string("echo T=$COLLIE_TOKEN; echo 'Plan, search, build anything'; exec cat")])
                 guard case .object(let so)? = s.result, case .string(let id)? = so["id"] else { Issue.record("\(s)"); return }
                 let b = Term(id: id, token: try await tokenOf(d, id, echo: false))
                 #expect(try await admin(d, p, "app.approve", ["id": .string("kube"), "paddock": .string("k")]).ok)

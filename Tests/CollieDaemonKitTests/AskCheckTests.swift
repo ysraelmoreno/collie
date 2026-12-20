@@ -17,7 +17,7 @@ import CollieTerminal
     private func terminal(_ asks: AskCoordinator, _ name: String, preset: Preset) async throws -> (id: UUID, sb: ScrollbackBuffer) {
         let rec = TerminalRecord(id: UUID(), name: name, preset: preset, command: "cat", cwd: "/tmp", isShepherd: false, paddockId: nil, projectRoot: nil)
         let sb = ScrollbackBuffer(spillURL: nil)
-        let p = try PTYProcess(spec: LaunchSpec(executable: "/bin/sh", arguments: ["-c", "printf ready; exec cat >/dev/null"], environment: [:], cwd: "/tmp"), scrollback: sb)
+        let p = try PTYProcess(spec: LaunchSpec(executable: "/bin/sh", arguments: ["-c", "printf 'Plan, search, build anything'; exec cat >/dev/null"], environment: [:], cwd: "/tmp"), scrollback: sb)
         await asks.attach(rec, process: p, scrollback: sb)
         return (rec.id, sb)
     }

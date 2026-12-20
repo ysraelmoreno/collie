@@ -12,7 +12,7 @@ extension AskTests {
         /// Reads the prompt, repaints the whole screen 50 times (answer, bar, footer, working marker), then a last frame
         /// without the marker and stays silent.
         private static func script(echo: Bool) -> String { """
-        printf "> "; read x
+        printf "Plan, search, build anything\\n> "; read x
         frame() { printf '\\033[H\\033[J'; \(echo ? "printf '   \\n  go\\n   \\n\\n'; " : "")for n in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '  Answer line %s\\n' $n; done; printf '\\n\\n\\n  → Add a follow-up\\n\\n  Composer 2.5 · 7%%\\n  /tmp%s' "$1"; }
         i=0; while [ $i -lt 50 ]; do frame ' ctrl+c to stop'; i=$((i+1)); done
         frame ''

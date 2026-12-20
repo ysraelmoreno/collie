@@ -15,7 +15,7 @@ import CollieProtocol
     }
 
     /// Reads the prompt, prints `frames`, then stays silent.
-    private func agent(_ frames: String) -> String { "echo T=$COLLIE_TOKEN; read x; \(frames); exec sleep 999" }
+    private func agent(_ frames: String) -> String { "echo T=$COLLIE_TOKEN; echo 'Plan, search, build anything'; read x; \(frames); exec sleep 999" }
     /// A repaint without the footer, taller than the 10 lines the check looks at.
     private let doneFrame = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo done$i; done"
 

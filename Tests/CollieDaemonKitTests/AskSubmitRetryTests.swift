@@ -97,7 +97,7 @@ import CollieTerminal
     /// A Cursor TUI in raw mode: draws its bar, counts the Enters it gets and shows the working footer from the
     /// `accepting`-th one on (the ones before are lost, as when Ink is still mounting).
     private static func cursorScript(accepting: Int) -> String {
-        "stty raw -echo; printf '> '; n=0; while :; do "
+        "stty raw -echo; printf 'Plan, search, build anything\\n> '; n=0; while :; do "
         + "c=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' '); "
         + "if [ \"$c\" = 0d ]; then n=$((n+1)); [ $n -ge \(accepting) ] && printf '\\nctrl+c to stop\\n'; fi; done"
     }

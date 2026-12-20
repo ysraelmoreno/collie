@@ -98,6 +98,30 @@ import CollieProtocol
         #expect(settled?.note?.contains("stuck 300s") == true, "\(settled?.note ?? "")")
     }
 
+    // #26: a shell wait is journaled on every turn of the attempt (the ask's, the nudge's, the pre-check nudge's), not
+    // only the first one
+    @Test func everyTurnsShellWaitIsJournaled() async throws {
+        let r = try await LoopRig([WorkTask(id: "a", title: "A", check: "test -f done.txt")], precheck: "test -f pre.txt"); defer { r.cleanup() }
+        await r.host.set("w-a-t1", LoopScript(nudged: { try await commit("done.txt", "ok\n", in: $0) },
+                                                   prechecked: { try await commit("pre.txt", "ok\n", in: $0) }))
+        await r.host.setShells("w-a-t1", [1, 0, 0, 1, 0, 0, 1, 0, 0])   // each turn: a shell, cleared, none after the re-ask
+        #expect(await r.run() == .finished)
+        let events = try await r.get().loop?.events ?? [], waits = events.filter { $0.kind == .shellWaited }
+        #expect(waits.count == 3 && waits.allSatisfy { $0.attempt == 1 && $0.task == "a" }, "\(events.map { "\($0.kind) \($0.detail ?? "")" })")
+        #expect(WorkLoop.shellWaitsMax == 3)
+    }
+
+    // #26: the agent's own input box (a line starting with the prompt marker) is no footer: "I typed 1 shell" counts no
+    // shell and is never the journal's footer line
+    @Test func inputBoxIsNoFooter() {
+        let footer = "  ⏵⏵ accept edits on · 1 shell · ↓ to manage"
+        #expect(AskCoordinator.backgroundShells(["❯ I typed 1 shell", "  ? for shortcuts"]) == 0)
+        #expect(AskCoordinator.backgroundShells(["│ > run 2 shells please            │"]) == 0)
+        #expect(AskCoordinator.backgroundShells(["> 3 shells"]) == 0)
+        #expect(AskCoordinator.backgroundShells([footer]) == 1)
+        #expect(WorkLoop.shellFooter([footer, "❯ I typed 1 shell"]) == footer.trimmingCharacters(in: .whitespaces))
+    }
+
     @Test func constants() {
         #expect(WorkLoop.shellStuck == .seconds(300) && WorkLoop.shellQuiet == .seconds(120))
         #expect(WorkLoop.shellQuiet < WorkLoop.shellStuck && WorkLoop.shellStuck < .seconds(900))   // 900 s: the default turn

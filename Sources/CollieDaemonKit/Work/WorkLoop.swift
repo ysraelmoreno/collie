@@ -548,6 +548,8 @@ actor WorkLoop {
         let n: Int, name: String, started: Date, before: String, branch: String
         /// Untracked files that were there before the attempt: never the attempt's, the discard must not delete them.
         let keep: [String]
+        /// #26: the `shellWaited` lines this attempt journaled.
+        var shellWaits = 0
         /// R1: the loop's `bins`, what the runners' folders held before (`tampered`).
         let bins: [String]
         var agent: UUID?
@@ -702,8 +704,8 @@ actor WorkLoop {
             var ended = await talk(agent, prompt, .seconds(turn), work: id)
             // M2.0: it only records (the turn's end, good or bad, is journaled right after)
             if await host.resubmitted(agent) { r.pending.append(entry(.resubmitted, task: task.id, attempt: n, detail: name)) }
-            // #26: how the wait for a background shell went (one per attempt: the nudges' waits are not journaled)
-            if let s = takeShellNote(agent) { r.pending.append(entry(.shellWaited, task: task.id, attempt: n, detail: s)) }
+            // #26: how the wait for a background shell went (every turn's, `shellWaitsMax` an attempt)
+            journalShell(&r, agent)
             // C1 (P2-a/c): the screen before the dismiss, and whether the budget holds a retry after its back-off
             if case .promptNotDelivered(let message, let load, _) = ended {
                 r.lostScreen = if let lines = await host.screen(agent) { Self.screenTail(lines, secrets: await host.secrets()) } else { "" }
@@ -720,16 +722,18 @@ actor WorkLoop {
             r.pending.append(entry(.nudged, task: task.id, attempt: n, detail: AskResult.Source.hook.rawValue))
             await record(id, &r)
             r.turnAt = host.now()
-            defer { _ = takeShellNote(agent) }   // #26: one shell note per attempt, the ask's
-            return await talk(agent, Self.nudgePrompt, .seconds(rest), work: id)
+            let ended = await talk(agent, Self.nudgePrompt, .seconds(rest), work: id)
+            journalShell(&r, agent)
+            return ended
         case .precheckNudge(let tail):
             // as `nudge`: what is left of the turn, never when the loop or the daemon is stopping
             guard let agent = r.agent, let deadline = r.deadline, !Task.isCancelled, !stopping.contains(id) else { return .waitExpired }
             let rest = Int(deadline.timeIntervalSince(host.now()))
             guard rest >= 1 else { return .waitExpired }
             await record(id, &r)
-            defer { _ = takeShellNote(agent) }
-            return await talk(agent, Self.precheckPrompt(tail), .seconds(rest), work: id)
+            let ended = await talk(agent, Self.precheckPrompt(tail), .seconds(rest), work: id)
+            journalShell(&r, agent)
+            return ended
         case .promptRetry(let used):
             // P2: the task's count, not the attempt's (it crosses attempts); the note is the summary's line of it
             let at = host.now(), text = tr("[loop] \"\(task.title)\", tentativa \(n): prompt não entregue, agente descartado; refeita \(used) sem contar tentativa (agente \(name))",
@@ -1093,6 +1097,8 @@ actor WorkLoop {
                                     state: state, memories: await host.packetMemories(task, header: PacketBuilder.header(spec)), prior: prior, report: report,
                                     discarded: prior.flatMap { PacketBuilder.discarded(r.work.loop?.events, task: task.id, attempt: $0.attempt) })
         let fits = c.tokens <= ContextBudget.limit(.packet)
+        Debug.mark("loop.packet", ["work": id.uuidString, "task": task.id, "attempt": String(n), "tokens": String(c.tokens), "fits": String(fits),
+                                   "cut": c.cut.map { Debug.caseName($0) }.joined(separator: ":"), "memories": String(c.injected.count)])   // #27
         let text = fits ? PacketBuilder.line(c)
             : tr("context: packet mínimo (\(c.tokens) tok acima de \(ContextBudget.limit(.packet)))", "context: packet minimal (\(c.tokens) tok over \(ContextBudget.limit(.packet)))")
         // L7: on the journal (written with the attempt's next write), never a note: notes are capped and feed the prompt
@@ -1262,6 +1268,8 @@ actor WorkLoop {
     /// listed: the agent is told once (`shellDonePrompt`), and if the footer still shows it after that turn, the turn ended.
     static let shellPollMax: Duration = .seconds(30), shellStuck: Duration = .seconds(300), shellQuiet: Duration = .seconds(120)
     static let shellReasks = 3
+    /// #26: `shellWaited` journal lines one attempt keeps at most (one per turn: the ask, a nudge, a pre-check nudge; rotations cannot flood).
+    static let shellWaitsMax = 3
     static var shellDonePrompt: String {
         tr("Seu comando em segundo plano terminou. Leia o resultado e continue a tarefa; não encerre o turno esperando aviso.",
            "Your background command finished. Read its result and carry on; do not end the turn waiting for a notice.")
@@ -1326,6 +1334,12 @@ actor WorkLoop {
     var shellNotes: [UUID: String] = [:]
     func keepShellNote(_ agent: UUID, _ note: String) { shellNotes[agent] = shellNotes[agent] ?? note }
     func takeShellNote(_ agent: UUID) -> String? { shellNotes.removeValue(forKey: agent) }
+    /// #26: the turn's shell note on the attempt's journal, up to `shellWaitsMax` an attempt (past it, taken and dropped).
+    private func journalShell(_ r: inout Run, _ agent: UUID) {
+        guard let s = takeShellNote(agent), r.shellWaits < Self.shellWaitsMax else { return }
+        r.shellWaits += 1
+        r.pending.append(entry(.shellWaited, task: r.task.id, attempt: r.n, detail: s))
+    }
 
     func talk(_ agent: UUID, _ prompt: String, _ timeout: Duration, work id: UUID) async -> AttemptMachine.Event {
         let host = host, poll = poll, stuck = shellStuck

@@ -1189,11 +1189,18 @@ public actor AskCoordinator {
 
     /// Claude Code's footer counts its background shells (`· 1 shell`, `2 shells`). Only the latest frame counts (last 10
     /// non-empty lines, same window as `cursorIsWorking`): the largest number found, 0 for none.
+    /// #26: the agent's own input box (a line that, past a box border, starts with the prompt marker `❯` or `>`) is
+    /// what was typed, never the footer: "I typed 1 shell" counts none.
     static func backgroundShells(_ lines: [String]) -> Int {
-        let found = lines.suffix(10).flatMap { line in
+        let found = lines.suffix(10).filter { !isInputLine($0) }.flatMap { line in
             line.matches(of: /(\d+) shells?\b/).compactMap { Int($0.1) }
         }
         return found.max() ?? 0
+    }
+
+    static func isInputLine(_ line: String) -> Bool {
+        let head = line.drop { $0.isWhitespace || $0 == "│" }
+        return head.first == "❯" || head.first == ">"
     }
 
     /// The background shells in a Claude terminal's footer. nil: the terminal is gone or not a Claude TUI.

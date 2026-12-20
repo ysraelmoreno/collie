@@ -383,7 +383,11 @@ extension CommandRouter {
             let agent = Self.agentName(me)
             let on = ["cursor", "codex"].contains(agent) && CollieSettings.load(config.paths.root).cursorMemoryMode == .full
             var profile: [String: JSONValue] = ["agent": .string(agent), "memoryTask": .bool(on)]
-            if ["cursor", "codex"].contains(agent) { profile["orientation"] = .string(await orientationText(for: me, agent: agent, memoryTask: on)) }
+            if ["cursor", "codex"].contains(agent) {
+                // a Cursor Shepherd's delegation rides here: its rule file and sessionStart context never reach the model (2026.12.15)
+                profile["orientation"] = .string(CollieOrientation.mcpOrientation(await orientationText(for: me, agent: agent, memoryTask: on),
+                                                                                  isShepherd: me.isShepherd, agent: agent))
+            }
             return .object(profile)
 
         case "memory.task":

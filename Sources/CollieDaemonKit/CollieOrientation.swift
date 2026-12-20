@@ -34,6 +34,17 @@ enum CollieOrientation {
     static let fieldsHint = "- summon --field; field list|land|drop."
     /// collie-run measure (metrics/collie-run.jsonl): a Shepherd chains reads in one script; after the fields hint, only where it fits.
     static let runHint = "- 3+ reads: one collie_run."
+    /// A Cursor Shepherd's delegation, short form of `AgentLaunch.delegateBrief`: cursor-agent 2026.12.15 loads neither the
+    /// plugin rule nor sessionStart's `additional_context`, but the MCP `instructions` arrive. It keeps the step the
+    /// Delegate line has no room for: hand the task over, then stop.
+    static let cursorDelegate = "- Asked to open a terminal/agent: collie summon <name> (no --preset), then hand it the whole task: collie ask <name> \"<task>\" --no-wait. Don't do the work yourself (no shell commands or file reads for it, no own subagents); end your turn: the reply arrives as a message. You only summon, ask, check, review, report."
+
+    /// `memory.mcp-profile`'s orientation (the MCP `instructions`): `text`'s, and for a Cursor Shepherd `cursorDelegate`
+    /// after it. ponytail: outside `limit`, as the memory instructions are: a paddock Cursor Shepherd's text is ~60
+    /// characters under the cap, and the block inside it would cost the Loop line and the names their room.
+    static func mcpOrientation(_ orientation: String, isShepherd: Bool, agent: String) -> String {
+        isShepherd && agent == "cursor" ? orientation + "\n" + cursorDelegate : orientation
+    }
     /// F4: an agent in a field: every form carries it (where it works and how its work goes back).
     static func fieldLine(_ name: String) -> String {
         "- Field \(quote(name)) (branch \(LaneWorktree.fieldBranchPrefix)\(name)): " + tr("commite aqui; o Pastor integra.", "commit here; the Shepherd integrates.")

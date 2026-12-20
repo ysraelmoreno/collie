@@ -98,12 +98,14 @@ final class MemoryGraph {
         for p in paths { try exec("INSERT OR IGNORE INTO touched(src, dst, repo) VALUES (?, ?, ?)", [id, p, repo]) }
     }
 
-    func counts(repo: String) throws -> (memories: Int, edges: Int) {
+    /// `memoryEdges`: the edges between memories (every type but `about-file`), the ones recall can hop along.
+    func counts(repo: String) throws -> (memories: Int, edges: Int, memoryEdges: Int) {
         let r = try rows("""
             SELECT (SELECT COUNT(*) FROM nodes WHERE kind = 'memory'), (SELECT COUNT(*) FROM (
-              SELECT src, type, dst FROM edges WHERE repo IN ('', ?) UNION SELECT src, 'about-file', dst FROM touched WHERE repo = ?))
-            """, [repo, repo])[0]
-        return (Int(r[0]) ?? 0, Int(r[1]) ?? 0)
+              SELECT src, type, dst FROM edges WHERE repo IN ('', ?) UNION SELECT src, 'about-file', dst FROM touched WHERE repo = ?)),
+              (SELECT COUNT(*) FROM edges WHERE type <> 'about-file' AND repo IN ('', ?))
+            """, [repo, repo, repo])[0]
+        return (Int(r[0]) ?? 0, Int(r[1]) ?? 0, Int(r[2]) ?? 0)
     }
 
     /// The memories with an `about-file` edge to one of `paths`, resolved in `repo`.

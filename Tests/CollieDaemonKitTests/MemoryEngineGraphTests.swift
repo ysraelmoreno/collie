@@ -149,4 +149,57 @@ extension MemoryEngineStoreTests {
             #expect(try graph.rows("SELECT id, body FROM fts") == [[key(kept), "novo"]])
         }
     }
+
+    /// Task 7: sync links only what is provable, immediately, and never by similar words.
+    @Test func syncLinksOnlyWhatIsProvableAndIsIdempotent() async throws {
+        try await withRepo { d, p, repo, store in
+            try write(repo, "Sources/Queue.swift")
+            let target = record("Entrega", body: "fila de entrega assincrona com retentativa")
+            let citing = record("Pedido", body: "veja \(key(target).prefix(8)) antes de mexer")
+            let sharedA = record("Fila A", body: "ajuste em Sources/Queue.swift")
+            let sharedB = record("Fila B", body: "outro ajuste em `Sources/Queue.swift:40`")
+            let old = try store.save(record("Retentativa", body: "fila de entrega assincrona com retentativa")).saved
+            let new = try store.save(record("Retentativa", body: "agora com backoff")).saved
+            for r in [target, citing, sharedA, sharedB] { try store.write(r) }
+            func status() async throws -> (edges: JSONValue?, memoryEdges: JSONValue?) {
+                let o = try await admin(d, p, "memory.engine", ["action": "status", "cwd": repo.path])
+                return (o["edges"], o["memoryEdges"])
+            }
+            func snapshot() throws -> [String: Data] {
+                let dir = repo.appendingPathComponent(".collie/memory")
+                let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.pathExtension == "md" } ?? []
+                return try Dictionary(uniqueKeysWithValues: files.map { ($0.path, try Data(contentsOf: $0)) })
+            }
+            let before = try snapshot()
+            #expect(before.count == 6)
+
+            #expect(try await status().edges == .number(0))
+            for _ in 0..<2 {   // twice: same edges, no duplicates
+                _ = try await admin(d, p, "memory.engine", ["action": "sync", "cwd": repo.path])
+                #expect(try await links(d, p, repo, citing) == ["cites \(key(target))"])
+                #expect(try await links(d, p, repo, sharedA) == ["about-file Sources/Queue.swift"])
+                #expect(try await links(d, p, repo, sharedB) == ["about-file Sources/Queue.swift"])
+                #expect(try await links(d, p, repo, new) == ["supersedes \(key(old))"])
+                // same words as `old`, but no proof: no edge
+                #expect(try await links(d, p, repo, target) == [])
+                #expect(try await links(d, p, repo, old) == [])
+                let s = try await status()
+                #expect(s.edges == .number(4))        // cites, supersedes, and one about-file per memory that cites the file
+                #expect(s.memoryEdges == .number(2))  // cites + supersedes
+            }
+            #expect(try snapshot() == before)
+        }
+    }
+
+    @Test func aRecordedSupersessionOnlyOnTheOldSideStillLinks() async throws {
+        try await withRepo { d, p, repo, store in
+            let new = record("Nova")
+            var old = record("Antiga")
+            old.supersededBy = new.id
+            try store.write(new)
+            try store.write(old)
+            _ = try await admin(d, p, "memory.engine", ["action": "sync", "cwd": repo.path])
+            #expect(try await links(d, p, repo, new) == ["supersedes \(key(old))"])
+        }
+    }
 }

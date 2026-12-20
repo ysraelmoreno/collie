@@ -51,6 +51,8 @@ enum MemoryLinks {
         var out = Set(citations(of: r, among: ids).map { GraphEdge(src: id, type: "cites", dst: $0) })
         if let root { out.formUnion(files(of: r, root: root).map { GraphEdge(src: id, type: "about-file", dst: $0) }) }
         if let old = r.supersedes { out.insert(GraphEdge(src: id, type: "supersedes", dst: old.uuidString.lowercased())) }
+        // a supersession recorded only on the old side (`supersededBy`) is the same proof, seen from the other end
+        if let by = r.supersededBy?.uuidString.lowercased(), ids.contains(by) { out.insert(GraphEdge(src: by, type: "supersedes", dst: id)) }
         // the links the agent declared, to a memory that still exists (a hand edit may name a gone one)
         for l in r.links where ids.contains(l.id.uuidString.lowercased()) {
             out.insert(GraphEdge(src: id, type: edgeType[l.type]!, dst: l.id.uuidString.lowercased()))

@@ -30,14 +30,16 @@ extension CommandRouter {
             return .object(["mode": .string(settings.memoryEngineMode.rawValue)])
 
         case "status":
-            var memories = 0, edges = 0
+            var memories = 0, edges = 0, memoryEdges = 0
             for s in stores {
-                let n = try await s.run { m in m.exists ? try m.graph().counts(repo: repo) : (memories: 0, edges: 0) }
+                let n = try await s.run { m in m.exists ? try m.graph().counts(repo: repo) : (memories: 0, edges: 0, memoryEdges: 0) }
                 memories += n.memories
                 edges += n.edges
+                memoryEdges += n.memoryEdges
             }
             return .object(["mode": .string(CollieSettings.load(config.paths.root).memoryEngineMode.rawValue),
-                            "memories": .number(Double(memories)), "edges": .number(Double(edges))])
+                            "memories": .number(Double(memories)), "edges": .number(Double(edges)),
+                            "memoryEdges": .number(Double(memoryEdges))])
 
         case "sync":
             // first pass: only the ids a citation may resolve to

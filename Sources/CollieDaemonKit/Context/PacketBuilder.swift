@@ -21,12 +21,20 @@ enum PacketBuilder {
     /// spec when there is one (else the whole spec, cut to what is left).
     static func build(task: WorkTask, spec: String?, attempt: Int, tries: Int, dir: URL, notes: [WorkNote], gate: String? = nil, map: String? = nil,
                       state: AgentState? = nil, memories: [MemoryRef] = [], prior: AttemptRecord? = nil, report: WorkerReport? = nil,
-                      budget: Int = ContextBudget.limit(.packet)) -> TaskPacket.Composed {
+                      discarded: Bool? = nil, budget: Int = ContextBudget.limit(.packet)) -> TaskPacket.Composed {
         let slice = SliceScope.slice(task: task, spec: spec, gate: gate)
         return Debug.measure("ctx.packet", ["task": task.id, "attempt": String(attempt)]) { TaskPacket.build(task: task, spec: slice.spec.isEmpty ? spec : slice.spec, attempt: attempt, tries: tries, state: state,
                                 memories: memories, priorAttempt: prior, budget: budget, dir: dir.path, gate: gate,
                                 rules: rules(task: task, spec: spec, map: map), slice: SliceScope.render(slice, enabled: true),
-                                prior: .init(report: report, note: notes.last.map { note(WorkLoop.promptNotes([$0]).joined()) }), clean: StateStore.clean) }
+                                prior: .init(report: report, note: notes.last.map { note(WorkLoop.promptNotes([$0]).joined()) }, discarded: discarded),
+                                clean: StateStore.clean) }
+    }
+
+    /// P16: from the loop's journal, whether `attempt` of `task` had its patch discarded (`discard` always journals
+    /// `.discarded`): true; the journal holds that attempt with no discard: false (kept); not in the journal (a ring): nil.
+    static func discarded(_ events: [LoopEvent]?, task: String, attempt: Int) -> Bool? {
+        let mine = (events ?? []).filter { $0.task == task && $0.attempt == attempt }
+        return mine.isEmpty ? nil : mine.contains { $0.kind == .discarded }
     }
 
     /// What the packet keeps of a note: its tail of `TaskPacket`'s 1200 B (ponytail: that value; it is internal to CollieCore).

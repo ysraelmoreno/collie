@@ -81,6 +81,18 @@ private func logged(_ r: LoopRig, memories: Bool = false) -> () -> Void {
         #expect((w.loop?.events ?? []).filter { $0.kind == .contextPacket && $0.detail?.hasPrefix("context: packet ") == true }.map(\.attempt) == [1, 2])
     }
 
+    // P16: a failed attempt's patch is discarded, and the retry's packet says so (the first one says nothing)
+    @Test func retrySaysThePatchWasDiscarded() async throws {
+        let r = try await LoopRig([task("a", "test -f done.txt")], tries: 2); defer { r.cleanup() }
+        let off = logged(r); defer { off() }
+        await r.host.set("w-task-a-t1", LoopScript(act: { try await commit("wrong.txt", "bad\n", in: $0) }))
+        await r.host.set("w-task-a-t2", LoopScript(act: { try await commit("done.txt", "ok\n", in: $0) }))
+        #expect(await r.run() == .finished)
+        let p1 = try #require(await r.host.prompts["w-task-a-t1"]), p2 = try #require(await r.host.prompts["w-task-a-t2"])
+        let said = { (p: String) in p.contains("changes were discarded: the worktree is back at the base") || p.contains("foram descartadas: o worktree voltou à base") }
+        #expect(!said(p1) && said(p2))
+    }
+
     // task 11 (c), D7: a packet whose fixed sections pass the budget is sent anyway, in its minimal body (goal, check,
     // rules): no other prompt, the journal says so
     @Test func overBudgetSendsTheMinimalPacket() async throws {

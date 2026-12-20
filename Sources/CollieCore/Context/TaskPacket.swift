@@ -17,10 +17,13 @@ public enum TaskPacket {
     static let priority: [Section] = [.slice, .prior, .memories, .report]
 
     /// What the previous attempt left (`AttemptRecord.failure`, the worker's report, the last failure note of the loop).
+    /// P16: `discarded`, whether the loop threw that attempt's patch away (true), kept its commits (false) or cannot say (nil).
     public struct Prior: Sendable, Equatable {
-        public var failure: String?; public var report: WorkerReport?; public var note: String?
-        public init(failure: String? = nil, report: WorkerReport? = nil, note: String? = nil) { self.failure = failure; self.report = report; self.note = note }
-        var isEmpty: Bool { failure == nil && report == nil && note == nil }
+        public var failure: String?; public var report: WorkerReport?; public var note: String?; public var discarded: Bool?
+        public init(failure: String? = nil, report: WorkerReport? = nil, note: String? = nil, discarded: Bool? = nil) {
+            self.failure = failure; self.report = report; self.note = note; self.discarded = discarded
+        }
+        var isEmpty: Bool { failure == nil && report == nil && note == nil && discarded == nil }
     }
 
     /// The composed text, the sections cut (dropped or shortened) and the memories it carries (`AttemptRecord.injected`).
@@ -110,11 +113,23 @@ public enum TaskPacket {
     static func priorText(_ a: AttemptRecord?, _ p: Prior, _ state: AgentState?, _ clean: @escaping ContextBudget.Cleaner) -> String {
         var lines: [String] = []
         if let state { lines.append(state.render(lang: L10n.current).trimmingCharacters(in: .newlines)) }
-        if let f = a?.failure ?? p.failure, !f.isEmpty {
+        let failure = a?.failure ?? p.failure, failed = failure?.isEmpty == false || (a.map { $0.outcome != AttemptRecord.Outcome.done.rawValue } ?? false)
+        if let f = failure, !f.isEmpty {
             lines.append(tr("A tentativa anterior falhou: ", "The previous attempt failed: ") + ContextBudget.field(f, AttemptRecord.failureMax, clean))
         }
         if let r = p.report?.clamped(clean: clean) {
-            lines.append(tr("Relatório dela (\(r.status.rawValue)): ", "Its report (\(r.status.rawValue)): ") + r.summary + (r.next.map { tr(" Próximo: ", " Next: ") + $0 } ?? ""))
+            // P16: after a failed verdict the report is only what the agent said; the loop's verdict above wins
+            let label = failed ? tr("Relatório dela (\(r.status.rawValue)), a alegação do próprio agente (o veredito do laço prevalece): ",
+                                    "Its report (\(r.status.rawValue)), the agent's own claim (the loop's verdict overrides it): ")
+                : tr("Relatório dela (\(r.status.rawValue)): ", "Its report (\(r.status.rawValue)): ")
+            lines.append(label + r.summary + (r.next.map { tr(" Próximo: ", " Next: ") + $0 } ?? ""))
+        }
+        switch p.discarded {
+        case true?: lines.append(tr("As mudanças da tentativa anterior foram descartadas: o worktree voltou à base; refaça o trabalho.",
+                                    "The previous attempt's changes were discarded: the worktree is back at the base; redo the work."))
+        case false?: lines.append(tr("Os commits da tentativa anterior foram mantidos no worktree: parta deles.",
+                                     "The previous attempt's commits were kept in the worktree: build on them."))
+        case nil: break
         }
         if let n = p.note, !n.isEmpty {
             let c = clean(n, n.utf8.count)

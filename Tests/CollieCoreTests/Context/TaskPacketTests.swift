@@ -112,3 +112,31 @@ private func mem(_ i: Int, _ kind: MemoryKind = .pitfall, line: String? = nil) -
                                                                                  priorAttempt: nil, budget: 3000, dir: "/r", clean: clean).text)
     }
 }
+
+/// P16: a failed attempt's report is the agent's claim, not a fact; and the retry says whether its patch is gone.
+@Suite struct TaskPacketPriorVerdictTests {
+    private let failed = AttemptRecord(work: UUID(), task: "a", attempt: 1, agent: "claude", outcome: "failed", failure: "check failed (exit 1)",
+                                       startedAt: t0, endedAt: t0)
+
+    @Test func failedAttemptsReportIsMarkedAsAClaimAndTheDiscardIsSaid() {
+        let t = compose(prior: failed, p: .init(report: WorkerReport(status: .done, summary: "check-b passes"), discarded: true)).text
+        #expect(t.contains("check-b passes"))
+        #expect(t.contains("the agent's own claim (the loop's verdict overrides it)") || t.contains("a alegação do próprio agente (o veredito do laço prevalece)"))
+        #expect(!t.contains("Its report (done): check-b passes") && !t.contains("Relatório dela (done): check-b passes"))
+        #expect(t.contains("The previous attempt's changes were discarded: the worktree is back at the base; redo the work.")
+                || t.contains("As mudanças da tentativa anterior foram descartadas: o worktree voltou à base; refaça o trabalho."))
+    }
+
+    @Test func keptCommitsAreSaidAndNothingWhenUnknown() {
+        let kept = compose(prior: failed, p: .init(discarded: false)).text
+        #expect(kept.contains("were kept") || kept.contains("foram mantidos"))
+        #expect(!kept.contains("discarded") && !kept.contains("descartadas"))
+        let unknown = compose(prior: failed).text
+        #expect(!unknown.contains("discarded") && !unknown.contains("descartadas") && !unknown.contains("were kept") && !unknown.contains("foram mantidos"))
+    }
+
+    @Test func aPassedReportStaysAsItIs() {
+        let t = compose(p: .init(report: WorkerReport(status: .done, summary: "all good"))).text
+        #expect(t.contains("Its report (done): all good") || t.contains("Relatório dela (done): all good"))
+    }
+}

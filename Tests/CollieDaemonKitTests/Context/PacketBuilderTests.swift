@@ -32,6 +32,17 @@ private func mem(_ i: Int, _ kind: MemoryKind, body: String = "first body line\n
         #expect(c.injected == ["abcd1234"] && c.tokens <= ContextBudget.limit(.packet))
     }
 
+    /// P16: the journal says whether the prior attempt's patch was discarded: `.discarded` for it, kept when the
+    /// journal holds that attempt with no discard, unknown when it does not hold it.
+    @Test func discardedFromTheJournal() {
+        let ev = [LoopEvent(at: t0, kind: .attemptStarted, task: "a", attempt: 1), LoopEvent(at: t0, kind: .discarded, task: "a", attempt: 1, detail: "a-1.patch"),
+                  LoopEvent(at: t0, kind: .attemptStarted, task: "a", attempt: 2), LoopEvent(at: t0, kind: .verdict, task: "a", attempt: 2)]
+        #expect(PacketBuilder.discarded(ev, task: "a", attempt: 1) == true)
+        #expect(PacketBuilder.discarded(ev, task: "a", attempt: 2) == false)
+        #expect(PacketBuilder.discarded(ev, task: "a", attempt: 3) == nil && PacketBuilder.discarded(nil, task: "a", attempt: 1) == nil)
+        #expect(PacketBuilder.discarded(ev, task: "b", attempt: 1) == nil)
+    }
+
     @Test func journalLine() {
         let c = TaskPacket.Composed(text: String(repeating: "a", count: 400), cut: [.spec], injected: ["a", "b"])
         #expect(PacketBuilder.line(c).hasPrefix("context: packet 100 tok (spec ") && PacketBuilder.line(c).hasSuffix(", 2 mem)"))

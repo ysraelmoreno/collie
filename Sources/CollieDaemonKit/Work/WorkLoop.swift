@@ -1090,7 +1090,8 @@ actor WorkLoop {
         let task = r.task, n = r.n, id = r.work.id, prior = await host.attemptLog()?.last(work: id, task: task.id)
         let report = if let prior { await host.priorReport(work: id, task: task.id, attempt: prior.attempt) } else { WorkerReport?.none }
         let c = PacketBuilder.build(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: r.dir, notes: notes, gate: r.loop.gate, map: map,
-                                    state: state, memories: await host.packetMemories(task, header: PacketBuilder.header(spec)), prior: prior, report: report)
+                                    state: state, memories: await host.packetMemories(task, header: PacketBuilder.header(spec)), prior: prior, report: report,
+                                    discarded: prior.flatMap { PacketBuilder.discarded(r.work.loop?.events, task: task.id, attempt: $0.attempt) })
         let fits = c.tokens <= ContextBudget.limit(.packet)
         let text = fits ? PacketBuilder.line(c)
             : tr("context: packet mínimo (\(c.tokens) tok acima de \(ContextBudget.limit(.packet)))", "context: packet minimal (\(c.tokens) tok over \(ContextBudget.limit(.packet)))")

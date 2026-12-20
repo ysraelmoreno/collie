@@ -54,7 +54,7 @@ enum NeedsYou {
 }
 
 /// The sidebar's foot: disconnection warning (only while it lasts), "Precisa de você" with its count (only with n > 0),
-/// "Uso" with n% and "Preferências ⌘,". Collapsed: icons with their numbers.
+/// "Tokens ⌘⇧T", "Uso" with n% and "Preferências ⌘,". Collapsed: icons with their numbers.
 struct SidebarFooter: View {
     let ctx: ShellContext
     let collapsed: Bool
@@ -67,6 +67,7 @@ struct SidebarFooter: View {
         VStack(alignment: collapsed ? .center : .leading, spacing: CollieSpace.xxs) {
             if case .disconnected(let reason) = client.state { disconnected(reason) }
             if !items.isEmpty { needs(items) }
+            tokens
             usage
             preferences
         }
@@ -125,6 +126,18 @@ struct SidebarFooter: View {
                 UsagePopover(client: ctx.client, feed: ctx.usage)
             }
             .frame(width: 280)
+        }
+    }
+
+    /// The Tokens panel (token cost visualizer), docked in the main window.
+    private var tokens: some View {
+        row(help: tr("Tokens das sessões e o saldo do Collie (⌘⇧T)", "Session tokens and Collie's balance (⌘⇧T)"), action: ctx.openTokens) {
+            Image(systemName: "chart.bar.xaxis").collieText(.small).accessibilityHidden(true)
+            if !collapsed {
+                Text(verbatim: "Tokens").collieText(.small).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(verbatim: "⌘⇧T").collieText(.caption).foregroundStyle(CollieRole.muted)
+            }
         }
     }
 

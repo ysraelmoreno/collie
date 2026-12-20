@@ -62,6 +62,7 @@ enum Config {
              PluginViews.register("diagram", DiagramPanel.self); PluginViews.register("preview", PreviewPanel.self)
              PluginViews.register("designsystems", DesignSystemsPanel.self)
              PluginViews.register("artifacts", ArtifactsPanel.self); PluginViews.register("work", WorkPanel.self)   // before any panel view is made
+             PluginViews.register("tokens", TokensPanel.self)
              ThemeGalleryModel.shared.start()   // before the first window: the saved theme is on screen from the start
              #if DEBUG
              // Unbundled `.build/debug/CollieApp` from a shell: no Dock icon and the window stays behind; make it a regular app.
@@ -137,6 +138,8 @@ enum Config {
             }
             CommandMenu("Canvas") {
                 Button(tr("Rebanhos…", "Herds…")) { if !NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) { herdsOpen = true } }
+                // the Tokens panel, docked in the main window (ContentView opens or brings it forward)
+                Button(tr("Tokens", "Tokens")) { NotificationCenter.default.post(name: .collieOpenTokens, object: nil) }.keyboardShortcut("t", modifiers: [.command, .shift])
             }
             CommandGroup(after: .appTermination) {
                 Button(tr("Parar serviço", "Stop service")) { stopService() }
@@ -395,7 +398,7 @@ struct ContentView: View {
                      fit: { canvas.fitAll(viewport: viewport) }, openPalette: { paletteOpen = true },
                      herds: herds, openHerds: { sheet = .herds(nil, $0) },
                      focus: { notifier.onFocus?($0) }, edit: { sheet = .edit($0) }, openPreferences: openPreferences,
-                     tour: tour, openTour: { sheet = .tour }, openWork: { showPanel("work") },
+                     tour: tour, openTour: { sheet = .tour }, openWork: { showPanel("work") }, openTokens: { showPanel("tokens") },
                      onOpenHistory: { id in
                          if historyOpener == nil { historyOpener = .live(client: client, focus: { notifier.onFocus?($0) }) }
                          await historyOpener?.show(id) },
@@ -688,7 +691,13 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 480, minHeight: 320)
+        .onReceive(NotificationCenter.default.publisher(for: .collieOpenTokens)) { _ in showPanel("tokens") }
     }
+}
+
+extension Notification.Name {
+    /// ⌘⇧T: open the Tokens panel in the main window, or bring it forward.
+    static let collieOpenTokens = Notification.Name("collie.openTokens")
 }
 
 /// Arquivo ▸ Exportar / Importar dados do Collie (`admin.data.export` / `admin.data.import`, app only). An import is

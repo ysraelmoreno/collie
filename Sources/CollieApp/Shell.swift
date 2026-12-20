@@ -30,6 +30,8 @@ import CollieTheme
     var openTour: () -> Void = {}
     /// Brings the Work panel forward (opens it where it was not).
     var openWork: () -> Void = {}
+    /// Brings the Tokens panel forward (opens it docked in the main window where it was not).
+    var openTokens: () -> Void = {}
     /// "Abrir no canvas" of a closed work (its id): returns once the Prévia opened or failed (M9.1: the modal waits).
     var onOpenHistory: @MainActor (String) async -> Void = { _ in }
     /// The short warning the Laços modal shows when the Prévia could not be opened (nil: it opened).

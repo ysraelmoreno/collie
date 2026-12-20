@@ -178,6 +178,18 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 - **Arquivos:** `Sources/ColliePlugins/PreviewPanel.swift`, `Sources/ColliePlugins/PreviewComments.swift`.
 - **Como verificar:** `collie artifact new doc` abre uma Prévia; `collie comment list`.
 
+### Tokens (`TokensPanel`)
+
+- **Nome na UI:** "Tokens" (rodapé da lateral, ⌘⇧T, menu "Canvas" → "Tokens"). Coluna "Sessões"; cartões "Gasto",
+  "Janela" e "Saldo do Collie"; seções "O que pesou" e "Comparada às suas últimas sessões"; rodapé "Tudo fica nesta
+  máquina. Só contagens, nunca texto." com o menu "Privacidade" ("Apagar histórico de tokens", "Pausar a captura").
+- **Para que serve:** quanto cada sessão de agente gastou em tokens, se é muito para você (mediana das suas sessões) e se
+  o Collie compensou: injetado e cortado medidos, evitado pela rotação estimado (hachurado, marcado "estimado"). Nunca
+  dinheiro. Docado na janela principal (à direita), atualiza a cada 2 s enquanto aparece.
+- **Arquivos:** `Sources/ColliePlugins/TokensPanel.swift`, `Sources/ColliePlugins/TokensModel.swift`,
+  `Sources/CollieDaemonKit/Tokens/`.
+- **Como verificar:** `collie tokens`, `collie tokens list`; o painel, à mão, ao lado de uma sessão do Claude.
+
 ### Trabalho (`WorkPanel`)
 
 - **Nome na UI:** "Trabalho" (subtítulo "N ativos"). Selo "em laço: <tarefa> (tentativa n/m)"; seção "Fechados (N)".
@@ -340,7 +352,7 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
 ### Barra de menus
 
 - **Nome na UI:** "Exportar dados do Collie…", "Importar dados do Collie…", "Comandos…" (⌘K), menu "Canvas" →
-  "Rebanhos…", "Parar serviço".
+  "Rebanhos…" e "Tokens" (⌘⇧T), "Parar serviço".
 - **Para que serve:** backup dos dados, abrir a paleta e os rebanhos, parar o serviço em segundo plano.
 - **Arquivos:** `Sources/CollieApp/CollieApp.swift`.
 - **Como verificar:** à mão.

@@ -41,7 +41,7 @@ public struct PluginSpec: Sendable, Equatable {
 
 public enum PluginRegistry {
     /// The plug-ins compiled into Collie, in palette order.
-    public static let builtIn: [PluginSpec] = [browser, memory, device, network, design, diagram, preview, designsystems, artifacts, work]
+    public static let builtIn: [PluginSpec] = [browser, memory, device, network, design, diagram, preview, designsystems, artifacts, work, tokens]
     /// Built-ins, then the external plug-ins this process knows (`setExternal`).
     public static var all: [PluginSpec] { builtIn + external.withLock { $0.specs } }
     public static var externalSpecs: [PluginSpec] { external.withLock { $0.specs } }
@@ -146,6 +146,15 @@ extension PluginRegistry {
     /// The Memory review panel: no agent commands (agents use `collie memory ...`); the app view talks to `memory.*` directly.
     static let memory = PluginSpec(
         id: "memory", title: "Memória",
+        placements: [.dockRight, .dockLeft, .dockBottom], defaultPlacement: .dockRight,
+        commands: [], events: [])
+}
+
+extension PluginRegistry {
+    /// The Tokens panel (token cost visualizer): no agent commands (agents use `collie tokens` / `token_usage`); the app
+    /// view talks to `tokens.*` directly. Docked in the main window (right by default), never a window of its own.
+    static let tokens = PluginSpec(
+        id: "tokens", title: "Tokens",
         placements: [.dockRight, .dockLeft, .dockBottom], defaultPlacement: .dockRight,
         commands: [], events: [])
 }

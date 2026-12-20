@@ -1337,6 +1337,20 @@ agente" e só os números do próprio Collie. O registro fica em `~/Library/Appl
   gravar (vale até depois de reiniciar); limpar apaga o histórico, e uma releitura nunca o traz de volta.
 - **Ferramenta MCP `token_usage`.** A mesma leitura em texto curto para o agente (somente leitura); passa pelo orçamento
   de saída como as outras leituras.
+- **Painel Tokens (app).** Abre docado na janela principal, à direita, pelo item "Tokens" no rodapé da lateral, por ⌘⇧T
+  ou pelo menu Canvas › Tokens; enquanto aparece, atualiza a cada 2 s (escondido, não lê nada). À esquerda, as sessões
+  (agente · modelo, id curto, há quanto tempo, turnos e o índice; "só Collie" quando o agente não informa uso). Três
+  cartões: **Gasto** (entrada nova, saída, cache lido, cache escrito e o índice de custo relativo, marcado
+  "aproximação"), **Janela** (o contexto da última chamada contra o limite do modelo) e **Saldo do Collie** (injetado e
+  cortado, medidos; evitado pela rotação, estimado; e os totais "só o medido" e "com o estimado"). Valor medido aparece
+  cheio; valor estimado aparece hachurado, com borda tracejada e a etiqueta "estimado". Um saldo negativo fica negativo,
+  com a explicação em linguagem simples (numa sessão curta o Collie costuma injetar mais do que corta; ele se paga em
+  sessões longas). Sem nenhuma linha do Collie na sessão, ou com `COLLIE_CONTEXT=off`, o cartão diz isso em vez de
+  mostrar zeros. Embaixo, **O que pesou** (chamadas mais pesadas, cache perdido depois de uma pausa, saídas de
+  ferramenta grandes) e **Comparada às suas últimas sessões** (a razão contra a sua mediana, ou "sem base ainda" até a
+  quinta sessão). No rodapé, "Tudo fica nesta máquina. Só contagens, nunca texto." e o menu **Privacidade**: "Apagar
+  histórico de tokens" (pede confirmação; as transcrições do agente não são tocadas) e "Pausar a captura" / "Retomar a
+  captura". O painel nunca mostra dinheiro.
 
 ## Backup dos dados
 

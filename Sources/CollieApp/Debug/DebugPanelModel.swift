@@ -406,6 +406,9 @@ enum DebugPanel {
     var detail: Detail?
     var showPath = false
     var commandFilter = ""
+    /// A cross-link's focus: Loop shows only this work, Sessions only this terminal (nil: all).
+    var focusWork: String?
+    var focusTerminal: String?
     var slowOnly = false
     var topSort = "cpu" {
         didSet { if topSort != oldValue { Task { await refreshTop() } } }
@@ -485,6 +488,15 @@ enum DebugPanel {
             if traceId == id { trace = t.tree }
         } catch let e as ProtocolError { traceError = e.message } catch { traceError = "\(error)" }
     }
+
+    /// A work id anywhere: the Loop tab on that work.
+    func openLoop(work: String) { focusWork = work; detail = nil; tab = .loop }
+
+    /// A terminal id anywhere: the Sessions tab on that terminal.
+    func openSessions(terminal: String) { focusTerminal = terminal; detail = nil; tab = .sessions }
+
+    /// A map node's tab.
+    func open(_ e: DebugPanel.Engine) { detail = nil; tab = DebugPanel.tab(for: e) }
 
     /// A wire's "Commands": the Commands tab filtered by what travelled it.
     func jump(to w: DebugPanel.Wire) {

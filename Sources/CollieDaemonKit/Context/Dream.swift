@@ -160,25 +160,29 @@ extension CommandRouter {
     /// queued. The curator's own cap and priority still apply.
     @discardableResult
     func dreamIfDue(_ store: RepoMemory, now: Date = Date(), ignoreNewAttempts: Bool = false, engineOn: Bool? = nil) async -> Int {
-        guard store.root != nil, engineOn ?? config.contextEngine, await curator.queuedCount < Curator.queueMax / 4 else { return 0 }
+        func gate(_ outcome: String) -> Int { Debug.mark("dream.gate", ["outcome": outcome]); return 0 }   // #27
+        guard store.root != nil else { return gate("noRoot") }
+        guard engineOn ?? config.contextEngine else { return gate("engineOff") }
+        guard await curator.queuedCount < Curator.queueMax / 4 else { return gate("curatorBusy") }
         let day = Self.dreamDay(now), start = dreamMarks()
         let room = start.day == day ? DreamLimits.jobsPerDay - start.today : DreamLimits.jobsPerDay
         let last = start.last[store.key]
-        guard room > 0, last.map({ now.timeIntervalSince($0) >= Consolidation.every }) ?? true else { return 0 }
+        guard room > 0 else { return gate("dayCap") }
+        guard last.map({ now.timeIntervalSince($0) >= Consolidation.every }) ?? true else { return gate("notDue") }
 
         // ponytail: a record without `store` (written before module 3 kept it) doesn't count; the work-based fallback if it matters
         let mine = dreamAttempts(store, now: now)
         let windowStart = now.addingTimeInterval(-Double(DreamLimits.attemptsWindowDays) * 86_400)
-        guard ignoreNewAttempts || mine.filter({ $0.endedAt >= windowStart && $0.endedAt > (last ?? .distantPast) }).count >= DreamLimits.minNewAttempts else { return 0 }
+        guard ignoreNewAttempts || mine.filter({ $0.endedAt >= windowStart && $0.endedAt > (last ?? .distantPast) }).count >= DreamLimits.minNewAttempts else { return gate("fewAttempts") }
         // the gate in code (D1): what `--dry-run` calls "not ready" never spends a curator call
         let g = await dreamGather(store, now: now, attempts: mine)
-        guard g.readiness.ready else { return 0 }
+        guard g.readiness.ready else { return gate("notReady") }
         // D5: what the owner has not reviewed yet (and what is still queued) caps what the pass adds
         let openRecords = (try? await store.run { m in
             m.store.all().records.filter { $0.status == .proposed && !$0.reviewed && $0.origin == MemoryLearning.dreamOrigin }.count
         }) ?? 0
         let openRoom = DreamLimits.openProposalsMax - openRecords - (await curator.queued(kind: .dream)).filter { $0.store == store.key }.count
-        guard openRoom > 0 else { return 0 }
+        guard openRoom > 0 else { return gate("openProposals") }
         updateDreamMarks(day: day) { $0.last[store.key] = now }   // the pass runs now, with or without proposals
 
         let prefix = store.key + "|"
@@ -200,6 +204,7 @@ extension CommandRouter {
                 updateDreamMarks(day: day) { m in m.today = max(0, m.today - 1); m.seen.removeAll { $0 == key } }
             }
         }
+        Debug.mark("dream.gate", ["outcome": "ran", "queued": String(queued)])   // #27
         return queued
     }
 }

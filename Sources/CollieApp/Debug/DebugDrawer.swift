@@ -194,8 +194,10 @@ struct DebugDrawer: View {
             case .commands: DebugCommandsTab(model: model)
             case .resources: DebugResourcesTab(model: model)
             case .trace: DebugTraceTab(model: model)
-            case .loop, .sessions, .memory, .timeline:
-                DebugNotice(title: model.tab.title, message: "Not built yet: rollout step 4, slice 2.")
+            case .loop: DebugLoopTab(model: model)
+            case .sessions: DebugSessionsTab(model: model)
+            case .memory: DebugMemoryTab(model: model)
+            case .timeline: DebugTimelineTab(model: model)
             }
         }
     }

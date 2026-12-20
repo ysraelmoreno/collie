@@ -265,5 +265,83 @@ private let scene: [DebugPanel.Span] = [
         m.openTrace("1")
         #expect(m.tab == .trace && m.traceId == "1")
     }
+
+    @Test func crossLinksSetTheTabAndTheFocus() {
+        let d = FakeDaemon()
+        let m = DebugPanelModel(call: { c, a throws(ProtocolError) in try d.call(c, a) }, ticks: { AsyncStream { _ in } })
+        m.detail = .engine(.loop)
+        m.openLoop(work: "w1")
+        #expect(m.tab == .loop && m.focusWork == "w1" && m.detail == nil)
+        m.openSessions(terminal: "t1")
+        #expect(m.tab == .sessions && m.focusTerminal == "t1")
+        m.open(.dreaming)
+        #expect(m.tab == .memory)
+        m.open(.router)
+        #expect(m.tab == .commands)
+    }
+}
+
+/// Slice 2: Loop, Sessions, Memory and context, Timeline, read out of the ring.
+@Suite struct DebugPanelEngineTabsTests {
+    @Test func attemptsGatherTheirChildrenAndARunningOne() {
+        let spans = [
+            span("a", "loop.attempt", ms: 5_000, ago: 9_000, ["work": "w1", "task": "t1", "attempt": "1"]),
+            span("e1", "loop.effect", ms: 30, ago: 8_900, parent: "a", ["effect": "summon"]),
+            span("p1", "loop.packet", ms: 0, ago: 8_890, parent: "e1", ["tokens": "900", "fits": "true"]),
+            span("v1", "loop.event", ms: 0, ago: 4_100, parent: "a", ["event": "checkPassed", "to": "done"]),
+            // attempt 2 still runs: no loop.attempt span yet, its packet names it
+            span("e2", "loop.effect", ms: 20, ago: 3_000, parent: "b", ["effect": "summon"]),
+            span("p2", "loop.packet", ms: 0, ago: 2_990, parent: "e2", ["work": "w1", "task": "t1", "attempt": "2", "tokens": "1200"]),
+            span("v2", "loop.event", ms: 0, ago: 2_000, parent: "b", ["event": "summoned", "to": "working"]),
+        ]
+        let a = DebugPanel.attempts(spans)
+        #expect(a.map(\.id) == ["b", "a"])
+        #expect(a[0].running && a[0].attempt == "2" && a[0].work == "w1" && a[0].phase == "working" && a[0].packet?.fields["tokens"] == "1200")
+        #expect(!a[1].running && a[1].effects.map(\.id) == ["e1"] && a[1].packet?.id == "p1" && a[1].phase == "done")
+    }
+
+    @Test func sessionsMergeProbesAndProcesses() {
+        let spans = [
+            span("1", "session.turnEnd", ms: 0, ago: 5_000, ["terminal": "t1"]),
+            span("2", "session.turnEnd", ms: 0, ago: 1_000, ["terminal": "t1"]),
+            span("3", "session.turnGitWait", ms: 300, ago: 1_100, ["terminal": "t1"]),
+            span("4", "ctx.rotation", ms: 0, ago: 900, ["terminal": "t1", "outcome": "advised"]),
+            span("5", "memory.inject", ms: 0, ago: 800, ["terminal": "t2", "channel": "orientation", "tokens": "120"]),
+            span("6", "cmd.list", ms: 3, ago: 700),
+        ]
+        let sample = DebugSample(at: 0, cpuPercent: 1, residentBytes: 1, threads: 1, fds: 1, children: [:], dirBytes: [:],
+                                 procs: [DebugProc(pid: 9, name: "claude", terminal: "t2", cpuPercent: 4.5, residentBytes: 2_000, threads: 3, fds: 9)])
+        let s = DebugPanel.sessions(spans, latest: sample)
+        #expect(s.map(\.id) == ["t1", "t2"])
+        #expect(s[0].turns == 2 && s[0].lastTurnAgoMs == 1_000 && s[0].gitWaitMs == [300] && s[0].lastRotation == "advised")
+        #expect(s[1].injectedTokens == 120 && s[1].cpu == 4.5 && s[1].rss == 2_000)
+    }
+
+    @Test func contextCountsTheEnginesProbes() {
+        let spans = [
+            span("1", "ctx.wrap", ms: 10), span("2", "ctx.wrap", ms: 30),
+            span("3", "ctx.result.put", ms: 0, ["bytes": "4000"]), span("4", "ctx.result.evict", ms: 0),
+            span("5", "ctx.rotation", ms: 0, ["outcome": "rotated"]),
+            span("6", "memory.inject", ms: 0, ["channel": "orientation", "tokens": "50"]),
+            span("7", "memory.inject", ms: 0, ["channel": "orientation", "tokens": "70"]),
+            span("8", "dream.gate", ms: 0, ago: 9_000, ["outcome": "notDue"]),
+            span("9", "dream.gate", ms: 0, ago: 2_000, ["outcome": "ran"]),
+        ]
+        let c = DebugPanel.context(spans)
+        #expect(c.wraps == 2 && c.resultPuts == 1 && c.resultBytes == 4_000 && c.evictions == 1 && c.rotations == ["rotated": 1])
+        #expect(c.injections["orientation"]?.count == 2 && c.injections["orientation"]?.tokens == 120)
+        #expect(c.dreamGates == ["notDue": 1, "ran": 1] && c.lastDream?.id == "9")
+    }
+
+    @Test func timelineLanesByEngineInTheWindow() {
+        let spans = [
+            span("1", "cmd.memory.stats", ms: 200, ago: 5_000), span("2", "ctx.wrap", ms: 5, ago: 4_900, parent: "1"),
+            span("3", "loop.attempt", ms: 9_000, ago: 9_500), span("4", "session.turnEnd", ms: 0, ago: 40_000),
+        ]
+        let lanes = Dictionary(uniqueKeysWithValues: DebugPanel.lanes(spans, window: 30_000).map { ($0.engine, $0.bars) })
+        #expect(lanes[.router]?.map(\.id) == ["1"] && lanes[.context]?.map(\.id) == ["2"])
+        #expect(lanes[.loop]?.isEmpty == true && lanes[.sessions]?.isEmpty == true && lanes[.app] == nil)
+        #expect(lanes[.router]?.first?.end == 4_800)
+    }
 }
 #endif

@@ -101,6 +101,13 @@ struct DebugTraceTab: View {
                     .font(.collieMono(10)).foregroundStyle(Color.collieMuted).lineLimit(2)
                     .padding(.leading, CGFloat(depth) * 12)
             }
+            if n.fields["work"] != nil || n.fields["terminal"] != nil {
+                HStack(spacing: CollieSpace.m) {
+                    if let w = n.fields["work"] { DebugLink(text: "Loop: work \(DebugLink.short(w)) →") { model.openLoop(work: w) } }
+                    if let t = n.fields["terminal"] { DebugLink(text: "Sessions: \(DebugLink.short(t)) →") { model.openSessions(terminal: t) } }
+                }
+                .padding(.leading, CGFloat(depth) * 12)
+            }
         }
         .padding(.vertical, 2)
     }
@@ -201,6 +208,9 @@ struct DebugDetailLayer: View {
             .frame(maxHeight: 180)
             if case .wire(let w) = detail, !calls.isEmpty {
                 Button { model.jump(to: w) } label: { Text(verbatim: "Show in Commands →") }.buttonStyle(CollieButtonStyle(.secondary))
+            }
+            if case .engine(let e) = detail, e != .app {
+                Button { model.open(e) } label: { Text(verbatim: "Open \(DebugPanel.tab(for: e).title) →") }.buttonStyle(CollieButtonStyle(.secondary))
             }
         }
         .padding(CollieSpace.l)

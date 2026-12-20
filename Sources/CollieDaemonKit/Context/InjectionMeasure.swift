@@ -9,6 +9,8 @@ extension CommandRouter {
     func recordInjection(_ me: TerminalRecord, source: String, where w: String, budgetOn: Bool, _ channels: [(channel: String, text: String)]) {
         let paddock = me.paddockId.flatMap { id in ws.paddocks.first { $0.id == id }?.name }
         for c in channels {
+            Debug.mark("memory.inject", ["terminal": me.id.uuidString, "channel": c.channel, "where": w, "bytes": String(c.text.utf8.count),
+                                         "tokens": String(ContextBudget.tokens(c.text)), "budget": String(budgetOn)])   // #27
             ContextMetrics.record(ContextMetrics.entry(channel: c.channel, where: c.channel == "rules" ? "rules" : w, source: source,
                                                        agent: Self.agentName(me), model: me.model, paddock: paddock,
                                                        textIn: c.text, textOut: c.text, wrapped: false, budgetOn: budgetOn),

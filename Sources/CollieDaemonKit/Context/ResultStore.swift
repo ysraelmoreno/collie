@@ -62,6 +62,7 @@ struct ResultStore: Sendable {
         let file = d.appendingPathComponent("\(ref.id).json")
         try enc.encode(Disk(r: r, m: Meta(creator: creator))).write(to: file, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o600, .modificationDate: stamp], ofItemAtPath: file.path)
+        Debug.mark("ctx.result.put", ["source": src, "bytes": String(r.bytes), "polled": String(polled)])   // #27
         return r
     }
 
@@ -111,6 +112,7 @@ struct ResultStore: Sendable {
         let pinned = pinnedRefs()   // read only when something must go
         for o in live.sorted(by: { $0.at < $1.at }) where over > 0 && !pinned.contains(o.id) {
             retire(d.appendingPathComponent("\(o.id).json"), in: d, id: o.id); over -= 1
+            Debug.mark("ctx.result.evict")   // #27
         }
     }
 

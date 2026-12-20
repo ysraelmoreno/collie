@@ -245,6 +245,20 @@ extension CommandRouter {
         #expect(shadow.out == off.out)
         #expect(shadow.events.map { $0.where } == ["start"], "\(shadow.events)")
         #expect(shadow.events.first?.ids?.map { $0.uuidString.lowercased() } == [shadow.id])
+        // the report's two live measures: the engine's own duration and the bytes its lines would take
+        #expect((shadow.events.first?.ms ?? -1) >= 0, "\(shadow.events)")
+        #expect((shadow.events.first?.bytes ?? 0) > "Nunca bloquear o envio da fila".utf8.count, "header and line: \(shadow.events)")
+    }
+
+    /// A shadow with nothing to say still carries its duration, and 0 bytes: silence is a measure, not a missing one.
+    @Test func shadowSilenceCarriesMsAndZeroBytes() async throws {
+        try await withRig { rig in
+            try await rig.mode("shadow")
+            #expect(await rig.pretool(rig.repo.appendingPathComponent("Sources/Nada.swift").path) == "")
+            await rig.d.router.memory.shadowRun?.value
+            let logged = await rig.engineEvents()
+            #expect(logged.count == 1 && logged[0].ids == [] && logged[0].bytes == 0 && (logged[0].ms ?? -1) >= 0, "\(logged)")
+        }
     }
 
     /// `shadow` hands the agent nothing at these moments and logs what it would have.

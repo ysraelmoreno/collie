@@ -29,7 +29,8 @@ struct MemoryEvent: Codable, Sendable, Equatable {
         /// mb1: a loop summoned `terminal` for a task's attempt (`noteLoopTerminal`): `memory stats` counts its active
         /// searches (`searched`, a `pull`) as the task's.
         case loopTask
-        /// `memory.engine` in `shadow`: `ids` are what it would have delivered, `where` the moment (start|edit|failure).
+        /// `memory.engine` in `shadow`: `ids` are what it would have delivered, `where` the moment (start|edit|failure),
+        /// `bytes` what those lines would take and `ms` the recall's duration (lines from before have neither: `memory engine report`).
         case engine
         /// The session sweep (spec 2026-12-20 active recall §4.1) proposed `ids` (`hits` of them, `kinds`): no text.
         case sweep

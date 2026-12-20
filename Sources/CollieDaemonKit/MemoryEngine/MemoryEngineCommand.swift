@@ -104,8 +104,19 @@ extension CommandRouter {
             }
             throw ProtocolError(code: .notFound, message: "no memory \(id.uuidString.lowercased())")
 
+        case "report":
+            // the shadow's live table from the event log (spec 2026-12-20 §12); `output` is what the terminal prints
+            let now = Date()
+            guard let since = MemoryEngineReport.window(str(r, "since"), now: now) else {
+                throw ProtocolError(code: .invalidArgs, message: "since must be like 7d, 24h, 2w or an ISO 8601 date")
+            }
+            let report = MemoryEngineReport.compute(memory.events.read(since: since).filter { $0.at >= since && $0.at <= now })
+            guard case .object(var out) = try isoJSON(report) else { throw ProtocolError(code: .internal, message: "report") }
+            out["output"] = .string(report.text(english: L10n.current == .en))
+            return .object(out)
+
         case let action:
-            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (status|mode|sync|links|recall|tick|state)")
+            throw ProtocolError(code: .invalidArgs, message: "unknown action '\(action)' (status|mode|sync|links|recall|tick|state|report)")
         }
     }
 

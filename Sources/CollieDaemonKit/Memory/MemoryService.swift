@@ -953,14 +953,18 @@ actor MemoryService {
                 content: String = "", push: Bool = true, limit: Int = MemoryRecall.maxBytes) {
         let session = sessions[terminal]
         shadowRun = Task {
+            let t0 = ContinuousClock.now
             let stores = await readable(cwd, lot: lot)
             let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: stores,
                                        excluding: shadowSeen[terminal] ?? [], content: content, push: push)
-            let chosen = Self.engineFit(found.kept, await lifecycle.all(), limit: limit).chosen
+            let fit = Self.engineFit(found.kept, await lifecycle.all(), limit: limit)
+            let chosen = fit.chosen
+            let ms = Self.millis(since: t0)   // production recall time, before the log bookkeeping below
             guard sessions[terminal] == session else { return }   // ponytail: a session changed meanwhile: dropped, not logged
             shadowSeen[terminal, default: []].formUnion((chosen + found.collapsed).map(\.record.id))
             events.emit(MemoryEvent(type: .engine, terminal: terminal, session: session, lot: lot, project: await repo(for: cwd).root?.path,
-                                    ids: chosen.map(\.record.id), where: moment.rawValue))
+                                    ids: chosen.map(\.record.id), bytes: chosen.isEmpty ? 0 : fit.lines.joined(separator: "\n").utf8.count,
+                                    where: moment.rawValue, ms: ms))   // bytes: what `on` would hand over (nothing: 0)
         }
     }
 

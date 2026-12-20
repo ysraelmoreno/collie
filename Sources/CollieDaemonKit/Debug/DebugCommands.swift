@@ -65,6 +65,40 @@ extension CommandRouter {
                                          windowS: Double(since / 1_000_000_000))
             if flag(r, "json") { report.output = nil }
             return try Self.json(report)
+        case "debug.baseline":   // agents: "did my change make Collie slower": save a summary now, diff it later
+            let action = try need(r, "action"), base = try need(r, "name")
+            guard DebugFileSink.validName(base) else {
+                throw ProtocolError(code: .invalidArgs, message: "'name' is a plain name: letters, digits, . _ - (no path, no leading dot), at most 80")
+            }
+            let since = try Self.duration(r, "since", unit: 1_000_000_000) ?? 600_000_000_000
+            let snap = rec.snapshot()
+            let current = DebugBaseline.summary(spans: DebugQuery.filter(snap.spans, now: now, since: since).map { DebugBottleneck.Span($0, now: now) },
+                                            samples: snap.samples.filter { $0.at >= now &- since }, windowS: Double(since / 1_000_000_000), at: Date())
+            let file = debugDir.appendingPathComponent("baseline-\(base).json")
+            switch action {
+            case "save":
+                try DebugFileSink.privateDir(debugDir)
+                do {   // atomic: a rename replaces a link at the name, never writes through it
+                    try JSONEncoder().encode(current).write(to: file, options: .atomic)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+                } catch { throw ProtocolError(code: .internal, message: "debug: cannot write the baseline: \(error.localizedDescription)") }
+                return .object(["file": .string(file.path), "commands": .number(Double(current.commands.count)), "savedBy": .string(by)])
+            case "diff":
+                var st = stat()
+                guard lstat(file.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, let data = FileManager.default.contents(atPath: file.path) else {
+                    throw ProtocolError(code: .notFound, message: "No baseline '\(base)' (debug baseline save \(base))")
+                }
+                guard let old = try? JSONDecoder().decode(DebugBaseline.Summary.self, from: data), old.version == DebugBaseline.version else {
+                    throw ProtocolError(code: .invalidArgs, message: "Baseline '\(base)' is not a version \(DebugBaseline.version) baseline: save it again")
+                }
+                let d = DebugBaseline.diff(old, current, name: base)
+                var o: [String: JSONValue] = ["schema": .string(DebugBaseline.diffSchema), "version": .number(Double(DebugBaseline.version)),
+                                              "name": .string(base), "slower": .bool(d.slower), "changes": try Self.json(d.changes),
+                                              "then": try Self.json(old), "now": try Self.json(current)]
+                if !flag(r, "json") { o["output"] = .string(d.text) }
+                return .object(o)
+            default: throw ProtocolError(code: .invalidArgs, message: "'action' must be save or diff")
+            }
         case "debug.samples":
             let since = try Self.duration(r, "since", unit: 1_000_000_000)
             let samples = rec.snapshot().samples.filter { s in since.map { s.at >= now &- $0 } ?? true }

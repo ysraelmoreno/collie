@@ -6,8 +6,8 @@ set -euo pipefail
 [ $# -ge 1 ] || { echo "usage: $0 <binary>..." >&2; exit 2; }
 [ -z "${COLLIE_INTERNAL:-}" ] || { echo "check-no-internal: COLLIE_INTERNAL is set in a release environment" >&2; exit 1; }
 # markers: a debug.* command name, the runtime switch, the recorder's and the gate's type names (Swift metadata), and
-# the app panel's type names and badge; agent access (#27): debug.why, its schema and types, record attribution
-MARKERS='debug\.status|debug\.spans|debug\.why|collie\.debug\.why|DebugWhy|DebugBottleneck|startedBy|exportedBy|COLLIE_DEBUG|DebugRecorder|DebugGate|DebugSampler|DebugPanelModel|DebugDrawerHost|DebugEnginesMap|INTERNAL BUILD'
+# the app panel's type names and badge; agent access (#27): debug.why and debug.baseline, their schemas and types, record attribution
+MARKERS='debug\.status|debug\.spans|debug\.why|collie\.debug\.why|DebugWhy|DebugBottleneck|debug\.baseline|collie\.debug\.baseline|DebugBaseline|startedBy|exportedBy|COLLIE_DEBUG|DebugRecorder|DebugGate|DebugSampler|DebugPanelModel|DebugDrawerHost|DebugEnginesMap|INTERNAL BUILD'
 rc=0
 for b in "$@"; do
   [ -f "$b" ] || { echo "check-no-internal: $b: no such file" >&2; rc=1; continue; }

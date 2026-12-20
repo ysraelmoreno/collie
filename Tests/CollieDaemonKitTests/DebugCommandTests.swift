@@ -115,7 +115,7 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
     /// MCP: the debug tools, internal builds only (DebugAbsentTests: none in a normal build), each description saying
     /// when to use it, debug_why first. The real `collie mcp` lists them too.
     @Test func mcpListsTheDebugToolsStartingWithWhy() throws {
-        let names = ["debug_why", "debug_status", "debug_top", "debug_spans", "debug_trace", "debug_samples", "debug_record", "debug_export"]
+        let names = ["debug_why", "debug_status", "debug_top", "debug_spans", "debug_trace", "debug_samples", "debug_record", "debug_export", "debug_baseline"]
         var desc: [String: String] = [:]
         for t in MCPSchema.tools() {
             if case .object(let o) = t, case .string(let n)? = o["name"], case .string(let d)? = o["description"] { desc[n] = d }
@@ -136,6 +136,33 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         pr.waitUntilExit()
         for n in names { #expect(text.contains("\"\(n)\""), "\(n) not listed by collie mcp") }
+    }
+
+    /// `debug.baseline save|diff <name>`: a redacted summary in the debug folder, later compared ("did my change make
+    /// Collie slower"); a terminal may use it, with a plain name only.
+    @Test func baselineSavesAndDiffs() async throws {
+        try await withDaemon(configure: { $0.debug = true }) { d, p in
+            let a = try await spawn(d, p, "watcher", preset: "custom", command: "exec sleep 300")
+            let tid = try #require(UUID(uuidString: a.id)), me = (tid, await d.router.auth.issue(for: tid))
+            #expect(try await call(d, p, "paddock.list").ok)
+            await d.router.debugTick()
+            let save = try await call(d, p, "debug.baseline", ["action": .string("save"), "name": .string("before-fix")], terminal: me)
+            let file = p.root.appendingPathComponent("debug/baseline-before-fix.json").path
+            #expect(save.ok && obj(save)["file"] == .string(file), "\(save)")
+            #expect((try FileManager.default.attributesOfItem(atPath: file))[.posixPermissions] as? Int == 0o600)
+            #expect(try String(contentsOfFile: file, encoding: .utf8).contains("cmd.paddock.list"))
+            #expect(try await call(d, p, "debug.baseline", ["action": .string("save"), "name": .string("before-fix")], terminal: me).ok)   // a new save replaces it
+            let diff = try await call(d, p, "debug.baseline", ["action": .string("diff"), "name": .string("before-fix")], terminal: me)
+            guard case .string(let text)? = obj(diff)["output"] else { Issue.record("\(diff)"); return }
+            #expect(text.hasPrefix("baseline before-fix") && text.split(separator: "\n").count <= 12 && obj(diff)["slower"] != nil, "\(text)")
+            let j = try await call(d, p, "debug.baseline", ["action": .string("diff"), "name": .string("before-fix"), "json": .bool(true)], terminal: me)
+            #expect(obj(j)["output"] == nil && obj(j)["schema"] == .string("collie.debug.baseline.diff"), "\(j)")
+            #expect(try await call(d, p, "debug.baseline", ["action": .string("diff"), "name": .string("never")], terminal: me).error?.code == .notFound)
+            for bad in ["../x", "a/b", ".h", ""] {
+                #expect(try await call(d, p, "debug.baseline", ["action": .string("save"), "name": .string(bad)], terminal: me).error?.code == .invalidArgs, "\(bad)")
+            }
+            #expect(try await call(d, p, "debug.baseline", ["action": .string("drop"), "name": .string("x")], terminal: me).error?.code == .invalidArgs)
+        }
     }
 
     /// The CLI inside a Collie terminal sends its own token for `debug ...`: never the admin file, never the refusal.

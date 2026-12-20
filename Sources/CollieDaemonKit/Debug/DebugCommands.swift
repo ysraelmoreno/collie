@@ -57,6 +57,14 @@ extension CommandRouter {
                 throw ProtocolError(code: .notFound, message: "No span \(id) (the ring may have dropped it)")
             }
             return .object(["tree": Self.view(tree, now: now)])
+        case "debug.why":   // agents: "what is slow right now", the panel's bottleneck rule (DebugBottleneck), a summary first
+            let since = try Self.duration(r, "since", unit: 1_000_000_000) ?? 300_000_000_000
+            let snap = rec.snapshot()
+            let spans = DebugQuery.filter(snap.spans, now: now, since: since).map { DebugBottleneck.Span($0, now: now) }
+            var report = DebugWhy.report(spans: spans, samples: snap.samples.filter { $0.at >= now &- since }, gauges: snap.gauges,
+                                         windowS: Double(since / 1_000_000_000))
+            if flag(r, "json") { report.output = nil }
+            return try Self.json(report)
         case "debug.samples":
             let since = try Self.duration(r, "since", unit: 1_000_000_000)
             let samples = rec.snapshot().samples.filter { s in since.map { s.at >= now &- $0 } ?? true }

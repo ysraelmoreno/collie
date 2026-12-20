@@ -26,7 +26,7 @@ private let collieBin = URL(fileURLWithPath: #filePath).deletingLastPathComponen
     }
 
     /// Every internal command name: a new one goes here (and into check-no-internal.sh's markers).
-    static let commands = ["debug.status", "debug.top", "debug.spans", "debug.trace", "debug.samples", "debug.record", "debug.export"]
+    static let commands = ["debug.status", "debug.top", "debug.spans", "debug.trace", "debug.samples", "debug.record", "debug.export", "debug.why"]
 
     @Test func helpHasNoDebugLines() throws {
         let pr = Process(), out = Pipe()

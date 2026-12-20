@@ -29,22 +29,11 @@ enum DebugPanel {
         static func forKey(_ key: String) -> Tab? { Int(key).flatMap { Tab(rawValue: $0 - 1) } }
     }
 
-    /// The map's nodes: the client (app and CLI) and the six engines.
-    enum Engine: String, CaseIterable, Sendable, Hashable {
-        case app, router, loop, sessions, memory, context, dreaming
-        var title: String { self == .app ? "app · CLI" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    }
-
-    /// Who calls whom.
-    struct Wire: Hashable, Sendable, Identifiable {
-        let from: Engine, to: Engine
-        init(_ from: Engine, _ to: Engine) { self.from = from; self.to = to }
-        var id: String { "\(from.rawValue)>\(to.rawValue)" }
-        /// The wires the map always draws (the approved prototype's), idle while nothing travels them.
-        static let known: [Wire] = [Wire(.app, .router), Wire(.router, .loop), Wire(.router, .sessions), Wire(.router, .memory),
-                                    Wire(.router, .context), Wire(.loop, .sessions), Wire(.loop, .context), Wire(.context, .memory),
-                                    Wire(.memory, .dreaming), Wire(.router, .dreaming)]
-    }
+    /// The map's nodes and wires, the spans, the stalls: `DebugBottleneck` (CollieCore), shared with `debug.why`.
+    typealias Engine = DebugBottleneck.Engine
+    typealias Wire = DebugBottleneck.Wire
+    typealias Span = DebugBottleneck.Span
+    typealias Stall = DebugBottleneck.Stall
 
     /// p95 health: green under 500 ms, amber under 5 s, red from 5 s; the agent's time is never red (a wait, not a fault).
     enum Health: Int, Comparable, Sendable {
@@ -56,19 +45,6 @@ enum DebugPanel {
     }
 
     // MARK: decoded answers (`DebugCommands.swift`'s shapes)
-
-    /// One span of `debug.spans` (ids as strings, times in ms, `agoMs`: how long before the answer it began).
-    struct Span: Decodable, Equatable, Identifiable, Sendable {
-        var id: String
-        var parent: String?
-        var name: String
-        var ms: Double
-        var agoMs: Double
-        var fields: [String: String]
-        var isCommand: Bool { name.hasPrefix("cmd.") }
-        /// `cmd.memory.stats` → `memory.stats`.
-        var command: String { isCommand ? String(name.dropFirst(4)) : name }
-    }
 
     /// `debug.trace`'s tree.
     struct TraceNode: Decodable, Equatable, Identifiable, Sendable {
@@ -125,56 +101,15 @@ enum DebugPanel {
 
     // MARK: engines, wires, bottleneck
 
-    /// The engine a span runs in, by its probe's name (`cmd.`, `loop.`, `session.`, `ctx.`, as the probes record them).
-    /// ponytail: memory and dreaming have no probes yet; `memory.`/`dream.` are claimed here for when they get some.
-    static func engine(span name: String) -> Engine {
-        switch name.prefix(while: { $0 != "." }) {
-        case "loop": .loop
-        case "session": .sessions
-        case "ctx": .context
-        case "memory", "mem": .memory
-        case "dream": .dreaming
-        default: .router
-        }
-    }
-
-    /// The engine the router hands a command to (the prototype's wire table); `.router`: answered by the router itself.
-    static func engine(command c: String) -> Engine {
-        if c == "memory.dream" || c == "memory.consolidate" { return .dreaming }
-        if c.hasPrefix("memory.") { return .memory }
-        if c.hasPrefix("work.") { return .loop }
-        if c.hasPrefix("result.") || c.hasPrefix("state.") || c == "check" { return .context }
-        if ["ask", "summon", "wait", "list", "events", "reply", "turn.completed"].contains(c) { return .sessions }
-        return .router
-    }
-
-    /// Loop effects that hand work to a session (`AttemptMachine.Effect`, `loop.effect`'s `effect` field).
-    static let sessionEffects: Set = ["summon", "ask", "nudge", "precheckNudge", "waitForCommit", "awaitOthers", "dismiss"]
-    /// Of those, the ones that wait for the agent's turn: the agent's time, never the daemon's.
-    static let agentWaitEffects: Set = ["ask", "nudge", "precheckNudge", "waitForCommit", "awaitOthers"]
-    /// Effects that run a check, gate, accept or review: an outside process's time, not the daemon's own work.
-    static let externalEffects: Set = ["runCheck", "runGate", "runAccept", "runPrecheck", "runReview"]
-    /// Commands that wait for an agent by design: long, but never the daemon's bottleneck.
-    static let agentWaitCommands: Set = ["wait", "work.wait"]
-
-    static func isAgentWait(_ s: Span) -> Bool { s.name == "loop.effect" && agentWaitEffects.contains(s.fields["effect"] ?? "") }
-
-    /// The wire a span arrived by: a command comes from the app or the CLI; a span under a parent of another engine
-    /// came from that engine; a loop effect that hands work to a session goes loop → sessions. nil: no wire (a root
-    /// that is not a command, or a child in its parent's engine).
-    static func incoming(_ s: Span, byId: [String: Span]) -> Wire? {
-        if s.isCommand { return Wire(.app, .router) }
-        if s.name == "loop.effect", sessionEffects.contains(s.fields["effect"] ?? "") { return Wire(.loop, .sessions) }
-        guard let p = s.parent.flatMap({ byId[$0] }) else { return nil }
-        let pe = engine(span: p.name), e = engine(span: s.name)
-        return pe == e ? nil : Wire(pe, e)
-    }
-
-    /// The wire a leaf span is reached by: its own, or (nested in its own engine) the router's into that engine.
-    static func reach(_ s: Span, byId: [String: Span]) -> Wire? {
-        let e = engine(span: s.name)
-        return incoming(s, byId: byId) ?? (e == .router ? nil : Wire(.router, e))
-    }
+    static func engine(span name: String) -> Engine { DebugBottleneck.engine(span: name) }
+    static func engine(command c: String) -> Engine { DebugBottleneck.engine(command: c) }
+    static var sessionEffects: Set<String> { DebugBottleneck.sessionEffects }
+    static var agentWaitEffects: Set<String> { DebugBottleneck.agentWaitEffects }
+    static var externalEffects: Set<String> { DebugBottleneck.externalEffects }
+    static var agentWaitCommands: Set<String> { DebugBottleneck.agentWaitCommands }
+    static func isAgentWait(_ s: Span) -> Bool { DebugBottleneck.isAgentWait(s) }
+    static func incoming(_ s: Span, byId: [String: Span]) -> Wire? { DebugBottleneck.incoming(s, byId: byId) }
+    static func reach(_ s: Span, byId: [String: Span]) -> Wire? { DebugBottleneck.reach(s, byId: byId) }
 
     /// Each wire's spans. A command counts on app → router and, when the router hands it on, on router → its engine;
     /// a child span counts on the wire it arrived by, unless that is the wire its command already counts on.
@@ -217,58 +152,11 @@ enum DebugPanel {
                     errors: spans.filter { $0.fields["result"] == "error" }.count, health: .of(p95: p95, agent: agent), agent: agent)
     }
 
-    /// One span that holds up a piece of work (`stall`) against the daemon's own work around it.
-    struct Stall: Equatable, Sendable {
-        var engine: Engine
-        var wire: Wire?
-        var span: String
-        var stall: Double, total: Double, work: Double
-        /// The agent's turn: shown as a wait, never the bottleneck.
-        var agent: Bool
-        /// The command it held (nil for the loop's wait), its id for Trace.
-        var command: Span?
-        /// The command has no probe inside: its whole time is the stall, not broken down.
-        var unbroken = false
-        var ratio: Double { stall / max(1, work) }
-    }
-
     /// A bottleneck must hold its command at least this long (the amber line): below it nothing is slow.
-    static let bottleneckFloorMs: Double = 500
-
-    /// The prototype's rule. Daemon: the slowest command (not one that waits for an agent by design); its longest leaf
-    /// span is the stall, the rest of the command is the daemon's work. Agent: the loop's longest turn wait, against the
-    /// attempt's other effects (checks and gates excluded: an outside process's time). Ranked by stall ÷ work.
-    static func stalls(_ spans: [Span]) -> [Stall] {
-        let byId = Dictionary(spans.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let kids = Dictionary(grouping: spans.filter { $0.parent != nil }, by: { $0.parent ?? "" })
-        var out: [Stall] = []
-        if let c = spans.filter({ $0.isCommand && !agentWaitCommands.contains($0.command) }).max(by: { $0.ms < $1.ms }) {
-            let leaves = descendants(c, kids).filter { (kids[$0.id] ?? []).isEmpty }
-            if let dom = leaves.max(by: { $0.ms < $1.ms }), dom.ms > 0 {
-                let e = engine(span: dom.name)
-                out.append(Stall(engine: e, wire: reach(dom, byId: byId),
-                                 span: dom.name, stall: dom.ms, total: c.ms, work: max(0, c.ms - dom.ms), agent: false, command: c))
-            } else {
-                let e = engine(command: c.command)
-                out.append(Stall(engine: e, wire: e == .router ? nil : Wire(.router, e), span: c.name, stall: c.ms, total: c.ms, work: 0,
-                                 agent: false, command: c, unbroken: true))
-            }
-        }
-        let effects = Dictionary(grouping: spans.filter { $0.name == "loop.effect" && $0.parent != nil }, by: { $0.parent ?? "" })
-        let waits = effects.compactMap { attempt, es in es.filter(isAgentWait).max(by: { $0.ms < $1.ms }).map { (attempt, es, $0) } }
-        if let (attempt, es, w) = waits.max(by: { $0.2.ms < $1.2.ms }) {
-            let work = es.filter { !isAgentWait($0) && !externalEffects.contains($0.fields["effect"] ?? "") }.reduce(0) { $0 + $1.ms }
-            out.append(Stall(engine: .loop, wire: Wire(.loop, .sessions), span: "loop.effect " + (w.fields["effect"] ?? ""), stall: w.ms,
-                             total: byId[attempt]?.ms ?? es.reduce(0) { $0 + $1.ms }, work: work, agent: true))
-        }
-        return out.sorted { $0.ratio > $1.ratio }
-    }
-
-    static func bottleneck(_ ss: [Stall]) -> Stall? { ss.first { !$0.agent && $0.stall >= bottleneckFloorMs } }
-
-    static func descendants(_ s: Span, _ kids: [String: [Span]]) -> [Span] {
-        (kids[s.id] ?? []).flatMap { [$0] + descendants($0, kids) }
-    }
+    static var bottleneckFloorMs: Double { DebugBottleneck.floorMs }
+    static func stalls(_ spans: [Span]) -> [Stall] { DebugBottleneck.stalls(spans) }
+    static func bottleneck(_ ss: [Stall]) -> Stall? { DebugBottleneck.bottleneck(ss) }
+    static func descendants(_ s: Span, _ kids: [String: [Span]]) -> [Span] { DebugBottleneck.descendants(s, kids) }
 
     /// The engines one command's leaf spans ran in, in start order, consecutive ones merged.
     struct Hop: Equatable, Sendable { var engine: Engine; var ms: Double; var top: String }

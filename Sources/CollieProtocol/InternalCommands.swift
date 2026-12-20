@@ -4,6 +4,10 @@
 extension Commands {
     #if COLLIE_INTERNAL
     static let internalSpecs: [CommandSpec] = [
+        CommandSpec(name: "debug.why", summary: "Debug Mode: what is slow right now, in at most 12 lines: the daemon's bottleneck, the agent's turn wait (apart), the 3 slowest spans, abnormal waits, deep queues, growing memory or fds, each with a span id for debug trace",
+                    params: [ParamSpec("since", .string, help: "Look back this long: 1m, 5m (default), 1h"),
+                             ParamSpec("json", .flag, help: "The versioned schema (collie.debug.why, version 1) instead of the summary")],
+                    timeoutSeconds: 10, exposedToMCP: false),
         CommandSpec(name: "debug.status", summary: "Debug Mode: on or paused, ring sizes and drops, counters and gauges (COLLIE_DEBUG=1 dev daemon)",
                     timeoutSeconds: 10, exposedToMCP: false),
         CommandSpec(name: "debug.top", summary: "Debug Mode: the daemon and each child process (CPU, memory, threads, fds, terminal), wall time per subsystem and the slowest spans of the last minute",

@@ -93,6 +93,25 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
         }
     }
 
+    /// `debug.why`: one call, a summary of at most 12 lines with span ids (through the normal output budget for a
+    /// terminal), or the versioned schema with `json`.
+    @Test func whyAnswersInAFewLinesOrTheSchema() async throws {
+        try await withDaemon(configure: { $0.debug = true }) { d, p in
+            let a = try await spawn(d, p, "watcher", preset: "custom", command: "exec sleep 300")
+            let tid = try #require(UUID(uuidString: a.id)), me = (tid, await d.router.auth.issue(for: tid))
+            #expect(try await call(d, p, "paddock.list").ok)
+            await d.router.debugTick(); await d.router.debugTick()
+            let r = try await call(d, p, "debug.why", terminal: me)
+            guard case .string(let text)? = obj(r)["output"] else { Issue.record("\(r)"); return }
+            #expect(text.split(separator: "\n").count <= 12 && text.hasPrefix("why: last 300s") && text.contains("resources: rss"), "\(text)")
+            #expect(obj(r)["schema"] == .string("collie.debug.why") && obj(r)["version"] == .number(1))
+            let j = try await call(d, p, "debug.why", ["json": .bool(true), "since": .string("1m")], terminal: me)
+            #expect(obj(j)["output"] == nil && obj(j)["windowS"] == .number(60) && obj(j).keys.contains("bottleneck"), "\(j)")
+            #expect(OutputLayers.wrappableCommands.isSuperset(of: ["debug.why", "debug.spans", "debug.top", "debug.samples", "debug.trace"]))
+            #expect(try await call(d, p, "debug.why", ["since": .string("soon")], terminal: me).error?.code == .invalidArgs)
+        }
+    }
+
     /// The CLI inside a Collie terminal sends its own token for `debug ...`: never the admin file, never the refusal.
     /// An admin command there still meets the refusal.
     @Test func cliInsideTerminalSendsItsTokenForDebug() throws {

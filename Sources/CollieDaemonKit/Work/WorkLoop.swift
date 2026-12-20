@@ -1339,6 +1339,7 @@ actor WorkLoop {
         guard let s = takeShellNote(agent), r.shellWaits < Self.shellWaitsMax else { return }
         r.shellWaits += 1
         r.pending.append(entry(.shellWaited, task: r.task.id, attempt: r.n, detail: s))
+        Debug.mark("loop.shellWaited", ["task": r.task.id, "attempt": String(r.n)])   // #27: debug.why counts it as a wait (ids only, never the note)
     }
 
     func talk(_ agent: UUID, _ prompt: String, _ timeout: Duration, work id: UUID) async -> AttemptMachine.Event {

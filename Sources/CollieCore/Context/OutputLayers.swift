@@ -12,10 +12,15 @@ public enum OutputLayers {
     /// C2, the closed list of reads that may come back wrapped (Revision 1, item 5). Out on purpose: `work.wait`
     /// (structured, cancelled by hangup), `memory.hook*`/`memory.task` (the injection channel), `result.*` (no loop of
     /// refs) and every write. Lives here so the CLI can send `json: true` only for these (D3).
-    public static let wrappableCommands: Set<String> = [
+    public static let wrappableCommands: Set<String> = Set([
         "memory.search", "memory.list", "memory.doc-search", "check", "work.status", "work.history", "work.list",
         "events", "lot.board", "comment.list",
-    ]
+    ]).union(internalReads)
+    #if COLLIE_INTERNAL   // Debug Mode (#27): an agent's debug reads come back as summary + ref when large
+    static let internalReads: Set<String> = ["debug.why", "debug.spans", "debug.top", "debug.samples", "debug.trace"]
+    #else
+    static let internalReads: Set<String> = []
+    #endif
     /// R1: reads whose newest lines are at the end (a terminal's scrollback): their summary keeps the tail.
     public static let tailSources: Set<String> = ["check"]
 

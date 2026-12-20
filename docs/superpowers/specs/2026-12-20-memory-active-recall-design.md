@@ -168,7 +168,11 @@ Respostas às dúvidas que um construtor teria; as marcadas "minha chamada" não
 
 **Decidido pelo dono (2026-12-20): o critério numérico para passar de `shadow` a `on`.** no conjunto real e no
 `shadow` vivo, cobertura ≥ 0,393 (a de hoje), precisão ≥ 0,30, silêncio ≥ 0,40, bytes por pedido ≤ os de hoje, `recall` p95
-≤ 300 ms, e a taxa de gravação pelo menos o dobro da linha de base.
+≤ 300 ms, e a taxa de gravação ≥ 0,85.
+
+**Revisão de 2026-12-20 (dono):** o critério original, "pelo menos o dobro da linha de base", era inatingível: a linha de base medida
+nas transcrições (30 sessões) é 0,69 (65 de 94 afirmações duráveis com memória salva), e dobrar daria 1,38. O critério
+passou a ser taxa ≥ 0,85, isto é, as perdas caem de 31% para no máximo 15%.
 
 ## 11. Resultados da medição (só números; os casos ficam fora do git)
 

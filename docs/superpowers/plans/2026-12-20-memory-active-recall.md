@@ -22,7 +22,7 @@
 - Tests: only changed or created suites, `COLLIE_BUILD_LOCK=<lock> scripts/dev/test-filter.sh '<regex>'`; never the full suite, never `swift build`/`swift test`. No sleeps and no `Date + interval` in tests. `scripts/ci/lint.sh --tests` and `scripts/ci/check-architecture.sh` pass. One terminal builds at a time.
 - `context.budget` off must stay byte-identical to today **except** for the deliberate orientation rule of Task 4 (its golden is updated in that task and nowhere else).
 - Commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
-- The `on` gate (owner decision): coverage ≥ 0.393, precision ≥ 0.30, silence ≥ 0.40, bytes per request ≤ today's, `recall` p95 ≤ 300 ms, capture rate ≥ 2× the baseline.
+- The `on` gate (owner decision): coverage ≥ 0.393, precision ≥ 0.30, silence ≥ 0.40, bytes per request ≤ today's, `recall` p95 ≤ 300 ms, capture rate ≥ 0.85 (revised by the owner on 2026-12-20: the measured baseline is 0.69, 65 of 94, so "2× the baseline" was unreachable).
 
 ## Review Focus
 
@@ -153,6 +153,7 @@
 **Interfaces:**
 - Consumes: Task 2 counters, Task 3 `MemoryGate` and baseline, Task 8 recall.
 
+- [ ] **Step 0:** `MemoryGate` still encodes "capture ≥ 2× baseline": change it to capture ≥ 0.85 (comparison at three decimals), update `MemoryGateTests` (0.85 passes, 0.849 fails; the baseline-zero rule goes away) and commit, **before** the report below.
 - [ ] **Step 1:** Run the quality executor on the real set with the new engine; run `shadow` on live use for a stretch the owner chooses; print the gate verdict (six criteria with values).
 - [ ] **Step 2:** Write the numbers (not the cases) into the spec's results section and commit. **Do not set `mode on`**: the owner decides after reading the verdict.
 - [ ] **Step 3:** If a criterion fails, record which, and stop: the dense embedding loop (design §9) is re-opened by the owner, not by this plan.

@@ -3,6 +3,7 @@ import Foundation
 /// One line of `<root>/metrics/tokens.jsonl`: one API call of one session, counts only. `session` and `paddock` are
 /// short hashes (`ContextMetrics.hash`), never the raw id or name. `turn`: the user turn the call answers. `window`: what
 /// that call put in the context (input + cache read + cache write). `src`: `transcript` (the agent's real usage).
+/// `terminal`: the terminal's short hash (`TokenLedger.terminalKey`), "" in lines from before the field.
 struct LedgerEntry: Codable, Equatable, Sendable {
     var at: Double
     var session: String
@@ -13,14 +14,29 @@ struct LedgerEntry: Codable, Equatable, Sendable {
     var input: Int, output: Int, cacheRead: Int, cacheWrite: Int, window: Int, toolOut: Int
     var src: String
     var sidechain: Bool
+    var terminal: String = ""
 }
 
 extension LedgerEntry {
-    /// A transcript call of `session` (raw id, hashed here) in `paddock` (name, hashed here).
-    init(_ t: TokenTurn, session: String, agent: String, paddock: String?) {
-        self.init(at: t.at, session: ContextMetrics.hash(session), agent: agent, model: t.model, paddock: ContextMetrics.hash(paddock),
+    /// A transcript call of `session` (raw id, hashed here) in `paddock` (name, hashed here) on `terminal`.
+    init(_ t: TokenTurn, session: String, agent: String, paddock: String?, terminal: UUID? = nil) {
+        self.init(at: t.at, session: TokenLedger.sessionKey(raw: session), agent: agent, model: t.model, paddock: ContextMetrics.hash(paddock),
                   turn: t.userTurn, input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite,
-                  window: t.input + t.cacheRead + t.cacheWrite, toolOut: t.toolOut, src: "transcript", sidechain: t.sidechain)
+                  window: t.input + t.cacheRead + t.cacheWrite, toolOut: t.toolOut, src: "transcript", sidechain: t.sidechain,
+                  terminal: terminal.map(TokenLedger.terminalKey) ?? "")
+    }
+
+    /// Old lines have no `terminal`: decoded as "".
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        self.init(at: try c.decode(Double.self, forKey: .at), session: try c.decode(String.self, forKey: .session),
+                  agent: try c.decode(String.self, forKey: .agent), model: try c.decodeIfPresent(String.self, forKey: .model),
+                  paddock: try c.decode(String.self, forKey: .paddock), turn: try c.decode(Int.self, forKey: .turn),
+                  input: try c.decode(Int.self, forKey: .input), output: try c.decode(Int.self, forKey: .output),
+                  cacheRead: try c.decode(Int.self, forKey: .cacheRead), cacheWrite: try c.decode(Int.self, forKey: .cacheWrite),
+                  window: try c.decode(Int.self, forKey: .window), toolOut: try c.decode(Int.self, forKey: .toolOut),
+                  src: try c.decode(String.self, forKey: .src), sidechain: try c.decode(Bool.self, forKey: .sidechain),
+                  terminal: try c.decodeIfPresent(String.self, forKey: .terminal) ?? "")
     }
 }
 
@@ -30,6 +46,10 @@ extension LedgerEntry {
 /// the file `tokens.paused`, so it survives a restart and a `clear`. Every method takes the raw session id.
 actor TokenLedger {
     static let retention: TimeInterval = 90 * 86_400
+    /// The ledger's key of a raw agent session id (what `LedgerEntry.session` holds): callers with a raw id use this.
+    static func sessionKey(raw: String) -> String { ContextMetrics.hash(raw) }
+    /// The ledger's key of a terminal (`LedgerEntry.terminal`), never the raw id.
+    static func terminalKey(_ id: UUID) -> String { ContextMetrics.hash(id.uuidString) }
     struct Mark: Codable { var offset: UInt64; var userTurn: Int }
 
     private let root: URL, now: @Sendable () -> Date, maxBytes: Int
@@ -78,12 +98,12 @@ actor TokenLedger {
     }
 
     func offset(session: String) -> (offset: UInt64, userTurn: Int)? {
-        loadMarks()[ContextMetrics.hash(session)].map { ($0.offset, $0.userTurn) }
+        loadMarks()[Self.sessionKey(raw: session)].map { ($0.offset, $0.userTurn) }
     }
 
     func setOffset(session: String, offset: UInt64, userTurn: Int) {
         var m = loadMarks()
-        m[ContextMetrics.hash(session)] = Mark(offset: offset, userTurn: userTurn)
+        m[Self.sessionKey(raw: session)] = Mark(offset: offset, userTurn: userTurn)
         marks = m
         guard let data = try? ContextMetrics.encoder.encode(m) else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

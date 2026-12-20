@@ -118,4 +118,17 @@ private func entry(_ session: String = "sess-raw-1", at: TimeInterval = t0, turn
         let attrs = try FileManager.default.attributesOfItem(atPath: r.ledger.path)
         #expect((attrs[.posixPermissions] as? Int) == 0o600)
     }
+
+    @Test func terminalIsHashedAndOldLinesDecode() throws {
+        let tid = UUID()
+        let e = LedgerEntry(TokenTurn(messageId: "m", at: t0, model: nil, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, toolOut: 0,
+                                      userTurn: 1, sidechain: false), session: "raw-s", agent: "claude", paddock: "collie", terminal: tid)
+        #expect(e.terminal == TokenLedger.terminalKey(tid) && e.terminal.count == 8)
+        #expect(e.session == TokenLedger.sessionKey(raw: "raw-s"))
+        let json = String(decoding: try ContextMetrics.encoder.encode(e), as: UTF8.self)
+        #expect(!json.contains(tid.uuidString))
+        // a line written before the field existed
+        let old = #"{"agent":"claude","at":1,"cacheRead":0,"cacheWrite":0,"input":1,"output":1,"paddock":"0f0f0f0f","session":"a1b2c3d4","sidechain":false,"src":"transcript","toolOut":0,"turn":1,"window":1}"#
+        #expect(try JSONDecoder().decode(LedgerEntry.self, from: Data(old.utf8)).terminal == "")
+    }
 }

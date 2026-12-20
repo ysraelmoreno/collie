@@ -54,8 +54,9 @@ enum TokenReportMath {
         Double(e.input) + 1.25 * Double(e.cacheWrite) + 0.1 * Double(e.cacheRead) + 5 * Double(e.output)
     }
 
-    /// `now` is unused for now: every rule reads the ledger's own times.
-    static func make(session: String, ledger: [LedgerEntry], context: [ContextMetrics.Entry], now: Date) -> SessionReport? {
+    /// `session`: the ledger key (`TokenLedger.sessionKey(raw:)` of the raw agent session id). `events`: the journal's, for
+    /// the rotations. `now` is unused for now: every rule reads the ledger's own times.
+    static func make(session: String, ledger: [LedgerEntry], context: [ContextMetrics.Entry], events: [MemoryEvent], now: Date) -> SessionReport? {
         let calls = ledger.filter { e in e.session == session }.sorted { a, b in a.at < b.at }
         guard let first = calls.first, let last = calls.last else { return nil }
         let me = summary(calls)
@@ -70,7 +71,7 @@ enum TokenReportMath {
         // add the session to context.jsonl if that skews balances
         let mine = context.filter { e in e.paddock == first.paddock && e.agent == first.agent && e.at >= first.at - leadIn && e.at <= last.at }
         let balance = mine.isEmpty ? nil
-            : TokenBalanceMath.make(session: calls, context: mine, rotationAt: TokenBalanceMath.rotationPoints(session: calls))
+            : TokenBalanceMath.make(session: calls, context: mine, events: events, ledger: ledger)
         return SessionReport(session: session, agent: me.agent, model: me.model, turns: me.turns, totals: totals,
                              relativeIndex: me.relativeIndex, window: window, windowLimit: limit,
                              windowFraction: limit.map { l in Double(window) / Double(l) }, heaviest: Array(heaviest),

@@ -196,4 +196,13 @@ private extension CommandRouter {
             #expect(all.count == 1 && all.first?.session == ContextMetrics.hash("s"))   // the transcript's stem when no session id
         }
     }
+
+    @Test func entriesCarryTheTerminalsHash() async throws {
+        let e = try Env(); defer { e.cleanup() }
+        let path = try e.transcript([prompt, assistant("m1")])
+        let (c, l) = capture(e), tid = UUID()
+        await c.enqueue(session: "s1", transcript: path, agent: "claude", paddock: "p", terminal: tid, projectsDir: e.projects)
+        await c.drain()
+        #expect(await l.entries(since: nil).map(\.terminal) == [TokenLedger.terminalKey(tid)])
+    }
 }

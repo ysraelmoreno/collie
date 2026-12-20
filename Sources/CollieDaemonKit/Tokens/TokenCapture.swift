@@ -6,7 +6,7 @@ import CollieCore
 /// (`TranscriptChunk.allowed`), reads the new part off the actor (`TokenUsageReader`) and appends to the ledger. Every
 /// failure is silent: a refused path, an unreadable or too big file add nothing. `gate`: a test's hold before each read.
 actor TokenCapture {
-    struct Job: Sendable { var transcript: String, agent: String, paddock: String?, projectsDir: URL }
+    struct Job: Sendable { var transcript: String, agent: String, paddock: String?, terminal: UUID?, projectsDir: URL }
 
     let ledger: TokenLedger
     private let autoDrain: Bool, gate: (@Sendable () async -> Void)?
@@ -22,8 +22,8 @@ actor TokenCapture {
 
     var pendingCount: Int { pending.count }
 
-    func enqueue(session: String, transcript: String, agent: String, paddock: String?, projectsDir: URL) {
-        pending[session] = Job(transcript: transcript, agent: agent, paddock: paddock, projectsDir: projectsDir)
+    func enqueue(session: String, transcript: String, agent: String, paddock: String?, terminal: UUID? = nil, projectsDir: URL) {
+        pending[session] = Job(transcript: transcript, agent: agent, paddock: paddock, terminal: terminal, projectsDir: projectsDir)
         if autoDrain, worker == nil { worker = Task { await self.run() } }
     }
 
@@ -61,7 +61,7 @@ actor TokenCapture {
         seen[session] = r.seen
         // rewritten while no ids of it were in memory (a daemon restart): its calls cannot be told from the counted ones
         if known != nil || r.end >= offset {
-            await ledger.append(r.turns.map { LedgerEntry($0, session: session, agent: job.agent, paddock: job.paddock) })
+            await ledger.append(r.turns.map { LedgerEntry($0, session: session, agent: job.agent, paddock: job.paddock, terminal: job.terminal) })
         }
         await ledger.setOffset(session: session, offset: r.end, userTurn: r.userTurn)
     }
@@ -75,6 +75,6 @@ extension CommandRouter {
         let projects = await claudeProjectsDir(me)
         let s = session ?? URL(fileURLWithPath: transcript).deletingPathExtension().lastPathComponent
         await tokenCapture.enqueue(session: s, transcript: transcript, agent: Self.agentName(me),
-                                   paddock: ws.paddocks.first { $0.id == me.paddockId }?.name, projectsDir: projects)
+                                   paddock: ws.paddocks.first { $0.id == me.paddockId }?.name, terminal: tid, projectsDir: projects)
     }
 }

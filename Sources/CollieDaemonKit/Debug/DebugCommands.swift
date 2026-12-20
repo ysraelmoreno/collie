@@ -19,8 +19,19 @@ extension CommandRouter {
                             "counters": .object(s.counters.mapValues { .number(Double($0)) }),
                             "gauges": .object(s.gauges.mapValues { .number(Double($0)) })])
         case "debug.top":
+            let keys: [String: (DebugProc) -> Double] = ["cpu": \.cpuPercent, "rss": { Double($0.residentBytes) },
+                                                         "fds": { Double($0.fds) }, "threads": { Double($0.threads) }]
+            guard let key = keys[str(r, "by") ?? "cpu"] else { throw ProtocolError(code: .invalidArgs, message: "'by' must be cpu, rss, fds or threads") }
             let sample = await debugSampler.sample()
             let minute = DebugQuery.filter(rec.snapshot().spans, now: now, since: 60_000_000_000)
+            let me = DebugProc(pid: Int(getpid()), name: "collied", terminal: nil, cpuPercent: sample.cpuPercent,
+                               residentBytes: sample.residentBytes, threads: sample.threads, fds: sample.fds)
+            var procs: [JSONValue] = []
+            for p in ([me] + sample.procs).sorted(by: { key($0) > key($1) }) {
+                guard case .object(var o) = try Self.json(p) else { continue }
+                if p.pid == me.pid { o["self"] = .bool(true) }
+                procs.append(.object(o))
+            }
             var rows: [(name: String, count: Int, total: UInt64, max: UInt64)] = []
             for (name, ss) in Dictionary(grouping: minute, by: \.name) {
                 rows.append((name, ss.count, ss.reduce(UInt64(0)) { $0 + $1.duration }, ss.map(\.duration).max() ?? 0))
@@ -29,7 +40,8 @@ extension CommandRouter {
             let slowest: [JSONValue] = rows.prefix(20).map { r in
                 .object(["name": .string(r.name), "count": .number(Double(r.count)), "totalMs": Self.ms(r.total), "maxMs": Self.ms(r.max)])
             }
-            return .object(["sample": try Self.json(sample), "slowest": .array(slowest)])
+            return .object(["sample": try Self.json(sample), "slowest": .array(slowest), "processes": .array(procs),
+                            "subsystems": .array(Self.subsystems(minute))])
         case "debug.spans":
             let since = try Self.duration(r, "since", unit: 1_000_000_000), slow = try Self.duration(r, "slow", unit: 1_000_000)
             let limit = Int(try num(r, "limit", max: 20_000) ?? 200)
@@ -115,7 +127,23 @@ extension CommandRouter {
         return .object(o)
     }
 
-    private static func json(_ s: DebugSample) throws(ProtocolError) -> JSONValue {
+    /// Wall time per subsystem (the span name before its first dot: cmd, loop, session, ctx), largest first. A span
+    /// nested in one of its own subsystem is inside its parent's time already and is not added again. Wall time, not CPU:
+    /// the daemon's threads are shared, so CPU per subsystem has no reading of its own.
+    static func subsystems(_ spans: [DebugSpan]) -> [JSONValue] {
+        func sub(_ name: String) -> String { String(name.prefix { $0 != "." }) }
+        let names = Dictionary(spans.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        var rows: [String: (count: Int, total: UInt64)] = [:]
+        for s in spans where s.parent.flatMap({ names[$0] }).map({ sub($0) != sub(s.name) }) ?? true {
+            rows[sub(s.name), default: (0, 0)].count += 1
+            rows[sub(s.name), default: (0, 0)].total += s.duration
+        }
+        return rows.sorted { $0.value.total > $1.value.total }.map { k, v in
+            .object(["name": .string(k), "count": .number(Double(v.count)), "totalMs": ms(v.total)])
+        }
+    }
+
+    private static func json<T: Encodable>(_ s: T) throws(ProtocolError) -> JSONValue {
         do { return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(s)) }
         catch { throw ProtocolError(code: .internal, message: "sample: \(error)") }
     }

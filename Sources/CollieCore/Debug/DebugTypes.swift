@@ -38,15 +38,34 @@ public struct DebugSample: Codable, Sendable, Equatable {
     public var fds: Int
     public var children: [String: Int]
     public var dirBytes: [String: Int]
-    public init(at: UInt64, cpuPercent: Double, residentBytes: Int, threads: Int, fds: Int, children: [String: Int], dirBytes: [String: Int]) {
+    /// `collied`'s child processes (terminals' PTY trees, helpers), at most `DebugSampler.maxProcs`.
+    public var procs: [DebugProc]
+    public init(at: UInt64, cpuPercent: Double, residentBytes: Int, threads: Int, fds: Int, children: [String: Int], dirBytes: [String: Int],
+                procs: [DebugProc] = []) {
         self.at = at; self.cpuPercent = cpuPercent; self.residentBytes = residentBytes; self.threads = threads; self.fds = fds
-        self.children = children; self.dirBytes = dirBytes
+        self.children = children; self.dirBytes = dirBytes; self.procs = procs
     }
-    public var cost: Int { 96 + children.count * 48 + dirBytes.count * 24 }
+    public var cost: Int { 96 + children.count * 48 + dirBytes.count * 24 + procs.reduce(0) { $0 + 72 + $1.name.utf8.count } }
 
     /// CPU time spent over wall time passed, in percent of one core (over 100 with several cores busy).
     public static func cpuPercent(cpu: UInt64, wall: UInt64) -> Double {
         wall == 0 ? 0 : (Double(cpu) / Double(wall) * 1000).rounded() / 10
+    }
+}
+
+/// One child process of `collied` in a sample: its executable's name (never its arguments), the terminal whose PTY tree
+/// holds it (nil: a helper), CPU % since the last sample, resident bytes, threads, open fds.
+public struct DebugProc: Codable, Sendable, Equatable {
+    public var pid: Int
+    public var name: String
+    public var terminal: String?
+    public var cpuPercent: Double
+    public var residentBytes: Int
+    public var threads: Int
+    public var fds: Int
+    public init(pid: Int, name: String, terminal: String?, cpuPercent: Double, residentBytes: Int, threads: Int, fds: Int) {
+        self.pid = pid; self.name = name; self.terminal = terminal; self.cpuPercent = cpuPercent
+        self.residentBytes = residentBytes; self.threads = threads; self.fds = fds
     }
 }
 

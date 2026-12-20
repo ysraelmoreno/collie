@@ -6,7 +6,8 @@ extension Commands {
     static let internalSpecs: [CommandSpec] = [
         CommandSpec(name: "debug.status", summary: "Debug Mode: on or paused, ring sizes and drops, counters and gauges (COLLIE_DEBUG=1 dev daemon, app only)",
                     timeoutSeconds: 10, exposedToMCP: false),
-        CommandSpec(name: "debug.top", summary: "Debug Mode: the daemon's CPU, memory, threads and fds now, processes per terminal, the slowest spans of the last minute",
+        CommandSpec(name: "debug.top", summary: "Debug Mode: the daemon and each child process (CPU, memory, threads, fds, terminal), wall time per subsystem and the slowest spans of the last minute",
+                    params: [ParamSpec("by", .string, help: "Sort the processes by cpu (default), rss, fds or threads")],
                     timeoutSeconds: 10, exposedToMCP: false),
         CommandSpec(name: "debug.spans", summary: "Debug Mode: recent spans (commands, loop, sessions, context engines), oldest first",
                     params: [ParamSpec("since", .string, help: "Only spans begun this long ago: 30s, 5m, 1h"),

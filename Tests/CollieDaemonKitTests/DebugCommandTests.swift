@@ -54,9 +54,28 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
             let on = try await round()
             #expect(obj(try await call(d, p, "debug.record", ["state": .string("off")]))["on"] == .bool(false))
             let off = try await round()
+            _ = try await call(d, p, "debug.top", ["by": .string("rss")])   // reading the process table changes no answer either
             #expect(obj(try await call(d, p, "debug.record", ["state": .string("on")]))["on"] == .bool(true))
             let onAgain = try await round()
             #expect(on == off && off == onAgain)
+        }
+    }
+
+    /// `debug.top --by`: the daemon and its child processes sorted by the column asked for, and wall time per subsystem.
+    @Test func topSortsProcessesByTheColumnAsked() async throws {
+        try await withDaemon(configure: { $0.debug = true }) { d, p in
+            #expect(try await call(d, p, "paddock.list").ok)
+            for by in ["cpu", "rss", "fds", "threads"] {
+                let r = try await call(d, p, "debug.top", ["by": .string(by)])
+                let rows = array(obj(r)["processes"])
+                let key = ["cpu": "cpuPercent", "rss": "residentBytes", "fds": "fds", "threads": "threads"][by]!
+                let values: [Double] = rows.compactMap { if case .object(let o) = $0, case .number(let n)? = o[key] { n } else { nil } }
+                #expect(!rows.isEmpty && values.count == rows.count && values == values.sorted(by: >), "\(by): \(r)")
+                #expect(rows.contains { if case .object(let o) = $0 { o["self"] == .bool(true) } else { false } })
+            }
+            let subs = array(obj(try await call(d, p, "debug.top"))["subsystems"])
+            #expect(subs.contains { if case .object(let o) = $0 { o["name"] == .string("cmd") } else { false } }, "\(subs)")
+            #expect(try await call(d, p, "debug.top", ["by": .string("mood")]).error?.code == .invalidArgs)
         }
     }
 

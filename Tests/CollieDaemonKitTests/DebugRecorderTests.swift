@@ -95,6 +95,40 @@ private final class FakeClock: Sendable {
         #expect(dirReads.withLock { $0 } == 2)
     }
 
+    /// Per child process: CPU % from its own CPU-time deltas, pids that left are forgotten, at most `maxProcs` kept.
+    @Test func samplerComputesPerProcessCPUAndStaysBounded() async {
+        let c = FakeClock()
+        func r(_ pid: pid_t, _ ns: UInt64, rss: Int = 100) -> DebugProcReading {
+            DebugProcReading(pid: pid, name: "p\(pid)", terminal: pid == 10 ? "t1" : nil, cpuNs: ns, resident: rss, threads: 1, fds: 3)
+        }
+        let readings = Mutex<[DebugProcReading]>([r(10, 0), r(11, 0)])
+        let sources = DebugSources(now: c.now, cpuNs: { 0 }, resident: { 1 }, threads: { 1 }, fds: { 1 }, children: { [:] },
+                                   dirBytes: { [:] }, processes: { readings.withLock { $0 } })
+        let s = DebugSampler(sources: sources)
+        let first = await s.sample()
+        #expect(first.procs.map(\.cpuPercent) == [0, 0] && first.procs.first { $0.pid == 10 }?.terminal == "t1")
+        c.advance(1_000_000_000)
+        readings.withLock { $0 = [r(10, 500_000_000), r(12, 9_000_000_000)] }   // 11 left, 12 is new: no baseline yet
+        let second = await s.sample()
+        #expect(second.procs.first { $0.pid == 10 }?.cpuPercent == 50)
+        #expect(second.procs.first { $0.pid == 12 }?.cpuPercent == 0 && !second.procs.contains { $0.pid == 11 })
+        readings.withLock { $0 = (0..<200).map { r(pid_t(100 + $0), 0, rss: $0) } }
+        let many = await s.sample()
+        #expect(many.procs.count == DebugSampler.maxProcs && many.procs.contains { $0.pid == 299 })   // the biggest kept
+    }
+
+    /// The live source walks this process's children with the kernel's calls: a child `sleep` shows with its name.
+    @Test func liveProcessesSeeAChild() async throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sleep"); p.arguments = ["5"]
+        try p.run()
+        defer { p.terminate() }
+        let pid = p.processIdentifier
+        let live = DebugSources.live(root: FileManager.default.temporaryDirectory, terminals: { ["t9": pid] })
+        let mine = await live.processes().first { $0.pid == pid }
+        #expect(mine?.name == "sleep" && mine?.terminal == "t9" && (mine?.resident ?? 0) > 0 && (mine?.threads ?? 0) > 0, "\(String(describing: mine))")
+    }
+
     @Test func liveSourcesReadThisProcess() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("dbg-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("state"), withIntermediateDirectories: true)

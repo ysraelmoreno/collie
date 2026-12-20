@@ -342,6 +342,9 @@ public actor AskCoordinator {
         var turnEnds = 0            // Stop hooks seen (not continued)
         /// The in-flight prompt written to this Claude whose UserPromptSubmit hasn't come: a Stop now ends an earlier turn.
         var awaitingSubmit: UUID?
+        /// `awaitingSubmit` was written with no turn running: a Stop before its UserPromptSubmit is its own turn's (a short
+        /// turn, the hook late to a slow daemon), and that late hook is owed (`submitOwed`): it starts no turn.
+        var awaitingIdle = false, submitOwed = false
         /// M2.0: a prompt written to it had its Enter sent again (`confirmSubmit`). Never reset: the loop reads it
         /// after its ask, and a loop's agent lives for one attempt.
         var submitRetried = false
@@ -631,7 +634,11 @@ public actor AskCoordinator {
             }
         }
         targets[terminal] = t
-        guard let (id, mark) = t.inflight, t.awaitingSubmit != id else { return nil }   // queued behind this turn: not its reply
+        guard let (id, mark) = t.inflight else { return nil }
+        if t.awaitingSubmit == id {
+            guard t.awaitingIdle else { return nil }   // queued behind this turn: not its reply
+            targets[terminal]?.submitOwed = true
+        }
         let asker = waiters[id].flatMap { $0.inject || $0.user ? nil : $0.from }
         if let message { finish(id, .success(AskResult(output: message, source: .hook, truncated: false))) }
         else {
@@ -908,7 +915,7 @@ public actor AskCoordinator {
         // A3: Cursor too (no hook: its working footer is the confirmation)
         let confirm = (t.claudeTUI || t.cursorTUI) && !w.raw && t.approval.pending == nil && !w.prompt.hasPrefix("/") && !w.prompt.hasPrefix("!")
         let submits = t.submits, raw = w.raw, busy = t.inTurn, ends = t.turnEnds
-        if confirm { targets[to]?.awaitingSubmit = id }
+        if confirm { targets[to]?.awaitingSubmit = id; targets[to]?.awaitingIdle = !busy }
         // PTYProcess.write may spin up to 2 s on a target that isn't reading: keep it off the actor and
         // off the cooperative pool, report failures back through finish.
         // the prompt kept (w.prompt) stays bare: the hook's echo/signature checks look for its last line
@@ -1071,7 +1078,13 @@ public actor AskCoordinator {
     /// Hook: this Claude's SessionStart reached the daemon.
     func sessionHooked(_ terminal: UUID) { targets[terminal]?.sessionHooked = true }
     /// Hook: this Claude submitted a prompt.
-    func promptSubmitted(_ terminal: UUID) { targets[terminal]?.submits += 1; targets[terminal]?.inTurn = true }
+    /// ponytail: a Bool; an owed hook that never comes swallows the next real one (that prompt then goes by the printing fallback).
+    func promptSubmitted(_ terminal: UUID) {
+        guard let t = targets[terminal] else { return }
+        if t.submitOwed { targets[terminal]?.submitOwed = false; return }
+        if t.awaitingSubmit != nil, t.awaitingSubmit == t.inflight?.id { targets[terminal]?.awaitingSubmit = nil }   // its Stop is its reply now
+        targets[terminal]?.submits += 1; targets[terminal]?.inTurn = true
+    }
 
     /// A Claude prompt was written: an inject's caller hears of it only once submitted. No UserPromptSubmit and a quiet
     /// agent: it is stuck in the input, no turn will end, so the queue is freed and the caller told, instead of holding

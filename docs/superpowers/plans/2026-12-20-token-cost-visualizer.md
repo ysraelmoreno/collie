@@ -125,6 +125,8 @@
 **Interfaces:**
 - Produces: `tokens.report {session?, since?}` → `SessionReport` (the latest session when omitted), `tokens.list {limit?}` → `[SessionSummary]`, both readable by any terminal; `tokens.clear` and `tokens.pause {on: Bool}` admin only. CLI: `collie tokens [--session <name>] [--since <period>] [--json]`, `collie tokens list`. MCP tool `token_usage` (read only). `--json` is never wrapped by the output budget; the text form is summary first.
 
+> Wave 1 facts (as built): the owner of capture and ledger is `lazy var tokenCapture` in `CommandRouter.swift` (the ledger is `tokenCapture.ledger`), not `Daemon.swift`. `tokens.clear` decision (lead's call): clear deletes the ledger lines but KEEPS the read offsets and the in-memory seen ids, so cleared history never comes back from a re-read; a restart after a clear rereads from the saved offsets, never from 0. Today `TokenLedger.clear()` also deletes `tokens-offsets.json`: change it to keep that file, with a test `clearKeepsOffsetsSoHistoryDoesNotReturn`.
+
 - [ ] **Step 1: Write failing tests**: `reportJSONSchemaIsStable` (version 1, exact key set), `anyTerminalCanRead`, `clearAndPauseRefuseATerminal`, `pauseStopsTheLedger`, `unknownSessionIsAnError`, `textFormHasNoMoneyWord` (no `$`, "preço", "price", "USD", "R$"), `mcpListsTokenUsage` (and the tool list otherwise unchanged).
 - [ ] **Step 2: Run** `TokenCommandsTests|MCPTests|CommandsTests`; expect failure.
 - [ ] **Step 3: Implement** handlers and specs; update `docs/referencia.md` with the new commands.

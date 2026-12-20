@@ -482,4 +482,35 @@ extension JSONDecoder {
         #expect(r.trends.current.evidence == 0.5 && r.trends.previous.evidence == nil)
         #expect(compute(base()).usage.evidence == MemoryObservability.Evidence())
     }
+
+    @Test func countersSplitByEngine() {
+        let es = [
+            ev(.injected, ago(1)) { $0.engine = "old"; $0.bytes = 100; $0.ms = 10 },
+            ev(.injected, ago(1)) { $0.bytes = 50 },   // a line from before the stamp: the old engine's
+            ev(.noHit, ago(1)) { $0.engine = "old" },
+            ev(.injected, ago(1)) { $0.engine = "new"; $0.bytes = 10; $0.ms = 10 },
+            ev(.injected, ago(1)) { $0.engine = "new"; $0.bytes = 20; $0.ms = 20 },
+            ev(.injected, ago(1)) { $0.engine = "new"; $0.bytes = 30; $0.ms = 30 },
+            ev(.injected, ago(1)) { $0.engine = "new"; $0.bytes = 40; $0.ms = 40 },
+            ev(.noHit, ago(1)) { $0.engine = "new" }, ev(.noHit, ago(1)) { $0.engine = "new" },
+            ev(.injected, ago(20)) { $0.engine = "new"; $0.bytes = 999 },   // before the period
+        ]
+        let by = compute(es).byEngine
+        #expect(by.keys.sorted() == ["new", "old"])
+        let n = by["new"]!, o = by["old"]!
+        #expect(n.deliveries == 4 && n.bytes == 100 && n.silent == 2 && n.p50 == 20 && n.p95 == 40)
+        #expect(o.deliveries == 2 && o.bytes == 150 && o.silent == 1 && o.p50 == 10 && o.p95 == 10)
+        #expect(compute([]).byEngine.isEmpty)
+    }
+
+    @Test func textShowsOneRowPerEngine() {
+        var r = compute([])
+        r.byEngine = ["old": .init(deliveries: 3, bytes: 300, silent: 1, p50: 5, p95: 9),
+                      "new": .init(deliveries: 2, bytes: 80, silent: 0, p50: nil, p95: nil)]
+        let rows = MemoryStatsText.text(r).split(separator: "\n").filter { $0.hasPrefix("Motor") || $0.hasPrefix("Engine") }
+        #expect(rows.count == 2)
+        #expect(rows[0].contains("new") && rows[1].contains("old"))   // sorted by name
+        #expect(rows[1].contains("3") && rows[1].contains("300") && rows[1].contains("9"))
+        #expect(rows[0].contains("–"))
+    }
 }

@@ -67,4 +67,26 @@ private func date(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
         log.flush()
         #expect(log.read(since: .distantPast).map(\.agent) == ["cursor", nil, nil])
     }
+
+    @Test func deliveryStampRoundTripsAndOldLinesStillDecode() throws {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let log = MemoryEventLog(dir: dir, now: { date("2026-10-20T12:00:00Z") })
+        log.emit(MemoryEvent(type: .injected, bytes: 40, tokens: 10, where: "prompt", engine: "new", moment: "prompt", ms: 12.5))
+        log.flush()
+        let file = dir.appendingPathComponent("memory-\(MemoryEventLog.day(date("2026-10-20T12:00:00Z"))).jsonl")
+        var text = try String(contentsOf: file, encoding: .utf8)
+        text += #"{"at":"2026-10-20T12:01:00Z","type":"injected","bytes":8,"where":"start"}"# + "\n"   // a line from before the stamp
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let back = MemoryEventLog(dir: dir, now: { date("2026-10-20T12:00:00Z") }).read(since: .distantPast)
+        #expect(back.count == 2)
+        #expect(back[0].engine == "new" && back[0].moment == "prompt" && back[0].ms == 12.5)
+        #expect(back[1].engine == nil && back[1].moment == nil && back[1].ms == nil && back[1].bytes == 8)
+    }
+
+    @Test func momentFollowsThePlaceOfTheInjection() {
+        let cases: [(String, String)] = [("start", "start"), ("checklist", "start"), ("focus", "start"), ("compact", "compact"),
+                                         ("prompt", "prompt"), ("retraction", "prompt"), ("pull", "query"), ("rule", "edit"),
+                                         ("edit", "edit"), ("failure", "failure"), ("query", "query")]
+        for (place, moment) in cases { #expect(MemoryEvent.moment(forPlace: place) == moment, "\(place)") }
+    }
 }

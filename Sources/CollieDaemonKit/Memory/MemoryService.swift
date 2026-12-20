@@ -451,12 +451,14 @@ actor MemoryService {
 
     /// One `injected` event: the memories in full (an index of titles counts in `bytes` only).
     /// `collapsed`: the near-duplicates of `recs` this block left out (M10.4).
+    /// `engine`/`ms`: the delivery stamp (`MemoryEvent.engine`); only `engineHits` is the new engine, everything else the old.
     private func note(_ terminal: UUID, _ place: String, _ recs: [MemoryRecord], bytes: Int, work: UUID?, lot: UUID?, project: String?,
-                      collapsed: [UUID] = []) {
+                      collapsed: [UUID] = [], engine: String = "old", ms: Double? = nil) {
         var e = MemoryEvent(type: .injected, terminal: terminal, session: sessions[terminal], work: work, lot: lot, project: project,
                             ids: recs.map(\.id), kinds: recs.map(\.kind.rawValue), scopes: recs.map(\.scope.rawValue),
                             bytes: bytes, tokens: MemoryEvent.estimate(bytes: bytes), where: place)
         if !collapsed.isEmpty { e.collapsed = collapsed }
+        e.engine = engine; e.moment = MemoryEvent.moment(forPlace: place); e.ms = ms
         // Leva 1 precision: what `setPending` below will hold (no session: no pending, no candidate)
         if place == "prompt", sessions[terminal] != nil { e.eligible = recs.filter(LifecycleRules.eligible).count }
         events.emit(e)
@@ -832,11 +834,12 @@ actor MemoryService {
 
     private func hits(for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, work: UUID?, prompt: String, limit: Int, max: Int,
                       pull: Bool = false) async -> String {
+        let t0 = ContinuousClock.now
         sync(terminal, lot: lot)
         let project = await repo(for: cwd).root?.path
         func noHit() -> String {
             events.emit(MemoryEvent(type: .noHit, terminal: terminal, session: sessions[terminal], work: work, lot: lot, project: project,
-                                    where: pull ? "pull" : nil))
+                                    where: pull ? "pull" : nil, engine: "old", moment: pull ? "query" : "prompt", ms: Self.millis(since: t0)))
             return ""
         }
         let q = Self.significantTerms(prompt).joined(separator: " ")
@@ -882,17 +885,24 @@ actor MemoryService {
         let chosenIds = Set(chosen.map(\.hit.record.id))
         let collapsed = groups.collapsed.filter { chosenIds.contains($0.by) }.compactMap { byId[$0.record.id] }   // seen, not injected
         await deliver(chosen.map { ($0.hit.record, $0.store.key) }, collapsed: collapsed.map { ($0.hit.record, $0.store.key) },
-                      to: terminal, bytes: text.utf8.count, place: pull ? "pull" : "prompt", pending: !pull, lot: lot, work: work, project: project)
+                      to: terminal, bytes: text.utf8.count, place: pull ? "pull" : "prompt", pending: !pull, lot: lot, work: work, project: project, since: t0)
         // ma1 3e: no `noteRead` here — reads count `memory get`/`search` only, or injection would feed its own ranking
         return text
+    }
+
+    private static func millis(since t0: ContinuousClock.Instant) -> Double {
+        let d = t0.duration(to: .now)
+        return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
     }
 
     /// What follows an injection of relevant memories: the event, what the session has now, scoring and, for a prompt's
     /// (`pending`), the uses the next prompt resolves.
     private func deliver(_ chosen: [(record: MemoryRecord, key: String)], collapsed: [(record: MemoryRecord, key: String)],
-                         to terminal: UUID, bytes: Int, place: String, pending: Bool, lot: UUID?, work: UUID?, project: String?) async {
+                         to terminal: UUID, bytes: Int, place: String, pending: Bool, lot: UUID?, work: UUID?, project: String?,
+                         engine: String = "old", since t0: ContinuousClock.Instant? = nil) async {
         let recs = chosen.map(\.record), all = chosen + collapsed
-        note(terminal, place, recs, bytes: bytes, work: work, lot: lot, project: project, collapsed: collapsed.map(\.record.id))
+        note(terminal, place, recs, bytes: bytes, work: work, lot: lot, project: project, collapsed: collapsed.map(\.record.id),
+             engine: engine, ms: t0.map(Self.millis))
         injected[terminal, default: (lot, [:])].ids.merge(all.map { ($0.record.id, $0.key) }) { a, _ in a }
         consumed(terminal, all.map(\.record.id))
         if let work { await scores.noteInjected(Set(recs.map(\.id)), work: work) }
@@ -907,6 +917,7 @@ actor MemoryService {
     /// `memory.engine` in `on`: the engine's memories for `moment`, not yet in the session, within `limit` bytes.
     func engineHits(_ moment: RecallMoment, for terminal: UUID, cwd: String, paddock: String?, lot: UUID?, work: UUID? = nil,
                     text: String, path: String? = nil, limit: Int = MemoryRecall.maxBytes, pull: Bool = false) async -> String {
+        let t0 = ContinuousClock.now
         sync(terminal, lot: lot)
         let project = await repo(for: cwd).root?.path
         let found = await recalled(moment, text: text, path: path, cwd: cwd, paddock: paddock, stores: await readable(cwd, lot: lot),
@@ -916,13 +927,15 @@ actor MemoryService {
         guard !chosen.isEmpty else {
             if prompt {
                 events.emit(MemoryEvent(type: .noHit, terminal: terminal, session: sessions[terminal], work: work, lot: lot,
-                                        project: project, where: pull ? "pull" : nil))
+                                        project: project, where: pull ? "pull" : nil, engine: "new", moment: pull ? "query" : "prompt",
+                                        ms: Self.millis(since: t0)))
             }
             return ""
         }
         let out = lines.joined(separator: "\n")
         await deliver(chosen, collapsed: found.collapsed, to: terminal, bytes: out.utf8.count,
-                      place: prompt ? (pull ? "pull" : "prompt") : moment.rawValue, pending: prompt && !pull, lot: lot, work: work, project: project)
+                      place: prompt ? (pull ? "pull" : "prompt") : moment.rawValue, pending: prompt && !pull, lot: lot, work: work, project: project,
+                      engine: "new", since: t0)
         return out
     }
 

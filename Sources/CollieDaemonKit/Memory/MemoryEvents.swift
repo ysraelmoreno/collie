@@ -65,6 +65,21 @@ struct MemoryEvent: Codable, Sendable, Equatable {
     var evidenced: [UUID]? = nil, evidence: [String]? = nil
     /// `injected` (M10.4): near-duplicates of `ids` the block left out (`InjectionDedup`): seen by the session, not injected.
     var collapsed: [UUID]? = nil
+    /// Delivery stamp (spec 2026-12-20 active recall §4.5), on `injected` and `noHit` (and `searched`, a `query`): who
+    /// delivered (`old` | `new`), the moment (start|edit|failure|query|prompt|compact) and how long the delivery took.
+    /// Absent in lines from before the stamp: such a line is the old engine's.
+    var engine: String? = nil, moment: String? = nil, ms: Double? = nil
+
+    /// The stamp's moment of an injection `where`: a rule is pushed at an edit, a pull is a query, a retraction rides a prompt.
+    static func moment(forPlace place: String) -> String {
+        switch place {
+        case "checklist", "focus", "start": "start"
+        case "rule": "edit"
+        case "pull": "query"
+        case "retraction": "prompt"
+        default: place   // compact|prompt|edit|failure|query
+        }
+    }
 
     static func estimate(bytes: Int) -> Int { (bytes + 3) / 4 }
 

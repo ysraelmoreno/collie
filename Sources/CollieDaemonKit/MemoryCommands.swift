@@ -797,7 +797,8 @@ extension CommandRouter {
     }
 
     private func searched(_ me: TerminalRecord, ids: [UUID], lot: UUID?, project: String?) {
-        memory.events.emit(MemoryEvent(type: .searched, terminal: me.id, lot: lot, project: project, ids: ids, hits: ids.count))
+        memory.events.emit(MemoryEvent(type: .searched, terminal: me.id, lot: lot, project: project, ids: ids, hits: ids.count,
+                                    engine: "old", moment: "query"))   // ponytail: `memory.search` is the old search in every mode
     }
 
     /// `memory.stats`: the period's events (and 30 days before it, for dead memories and repeats) in the caller's scope —

@@ -138,6 +138,12 @@ enum MemoryObservability {
     struct Trends: Codable, Sendable, Equatable { var current: Week; var previous: Week }
     /// PRD B3 req. 4: recurring pitfalls no check enforces yet (`MemoryRecord.isEnforceCandidate`, verified only), as they are now (not
     /// the period's). `top`: the 5 most repeated, `count` = hits; the whole list: `collie memory list --candidates`.
+    /// One engine's deliveries in the period: `injected` events, their UTF-8 bytes, `noHit` events (it stayed silent) and
+    /// the p50/p95 of `ms` (nearest rank; nil without a measured delivery).
+    struct EngineCounters: Codable, Sendable, Equatable {
+        var deliveries = 0, bytes = 0, silent = 0
+        var p50: Double?, p95: Double?
+    }
     struct Candidates: Codable, Sendable, Equatable { var count = 0; var top: [MemoryRef] = [] }
     /// One agent's memory use (spec 2026-11-17 cursor memory §6). `obedience`: of the Collie asks delivered to it, the
     /// share followed by a `memory_task` before the ask ended (nil without asks); the user's own typing is not seen.
@@ -168,6 +174,8 @@ enum MemoryObservability {
         var candidates = Candidates()
         /// Keyed by agent; events from before the agent was logged are in none.
         var byAgent: [String: AgentUsage] = [:]
+        /// Keyed by `old` | `new` (`MemoryEvent.engine`; a line without the stamp is the old engine's).
+        var byEngine: [String: EngineCounters] = [:]
         /// P1: the context layer's own numbers (`metrics/context.jsonl` and the `contextRotation` events); nil in a report
         /// from before it.
         var context: ContextMetrics.Stats? = nil
@@ -304,6 +312,7 @@ enum MemoryObservability {
             c.sessionCacheRead += e.cacheRead ?? 0; c.sessionCacheCreation += e.cacheCreation ?? 0
         }
         r.byAgent = agents(inPeriod, now: now)
+        r.byEngine = engines(inPeriod)
         let t = tasks(events, from: since, to: now)
         c.completedTasks = t.count; c.sessionTokensPerTask = t.perTask
         c.pastorContext = pastorContext(inPeriod)
@@ -323,6 +332,23 @@ enum MemoryObservability {
 
     static func sessionTokens(_ e: MemoryEvent) -> Int {
         (e.inputTokens ?? 0) + (e.outputTokens ?? 0) + (e.cacheRead ?? 0) + (e.cacheCreation ?? 0)
+    }
+
+    private static func engines(_ es: [MemoryEvent]) -> [String: EngineCounters] {
+        var out: [String: EngineCounters] = [:], times: [String: [Double]] = [:]
+        for e in es where e.type == .injected || e.type == .noHit {
+            let k = e.engine ?? "old"
+            if e.type == .noHit { out[k, default: .init()].silent += 1; continue }
+            out[k, default: .init()].deliveries += 1
+            out[k, default: .init()].bytes += e.bytes ?? 0
+            if let ms = e.ms { times[k, default: []].append(ms) }
+        }
+        for (k, xs) in times {
+            let s = xs.sorted()
+            func rank(_ q: Double) -> Double { s[max(0, Int((q * Double(s.count)).rounded(.up)) - 1)] }
+            out[k]?.p50 = rank(0.5); out[k]?.p95 = rank(0.95)
+        }
+        return out
     }
 
     private static func agents(_ es: [MemoryEvent], now: Date) -> [String: AgentUsage] {
@@ -489,7 +515,11 @@ public enum MemoryStatsText {
                "Cohort before/after \(since): provisional \(cohort(co.provisional)) · earned \(cohort(co.earned)) · longTerm \(cohort(co.longTerm))"),
             tr("Provisórias vencendo em 7 dias sem evidência: \(lc.provisionalExpiring ?? 0)",
                "Provisional expiring within 7 days with no evidence: \(lc.provisionalExpiring ?? 0)"),
-        ] + (r.context.map { c in
+        ] + r.byEngine.sorted { $0.key < $1.key }.map { k, c in
+            func ms(_ x: Double?) -> String { x.map { String(format: "%.0f ms", $0) } ?? "–" }
+            return tr("Motor \(k): \(c.deliveries) entregas · \(c.bytes) bytes · \(c.silent) em silêncio · p50 \(ms(c.p50)) · p95 \(ms(c.p95))",
+                      "Engine \(k): \(c.deliveries) deliveries · \(c.bytes) bytes · \(c.silent) silent · p50 \(ms(c.p50)) · p95 \(ms(c.p95))")
+        } + (r.context.map { c in
             let rot = c.rotations.values.reduce(0, +)
             return [tr("Contexto: \(c.wraps) saídas embrulhadas, \(c.readBack) lidas de volta em 10 min, \(c.budgetDrops) cortes do orçamento, \(rot) rotações",
                        "Context: \(c.wraps) outputs wrapped, \(c.readBack) read back within 10 min, \(c.budgetDrops) budget cuts, \(rot) rotations")]

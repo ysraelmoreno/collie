@@ -173,6 +173,8 @@ extension CommandRouter {
             try MemoryEventLog.$source.withValue("consolidation") { try digest.append(entries) }
         } catch { memoryLog("consolidation cleanup \(store.path): \(error)") }
         await lifecyclePass(store, now: now)
+        // ponytail: global and lot memories are judged on their files only by `memory.engine tick`, which has a repo
+        do { _ = try await engineTick(store, root: store.lotId == nil ? store.root : nil) } catch { memoryLog("engine tick \(store.path): \(error)") }
 
         let recs = (try? await store.run { m in m.store.all().records.filter { MemoryService.visible($0, paddock: $0.paddock, lot: m.lotId) } }) ?? []
         func item(_ r: MemoryRecord) -> ConsolidatePayload.Item {

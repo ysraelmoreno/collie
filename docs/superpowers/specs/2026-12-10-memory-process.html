@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memória do Collie: como funciona hoje</title>
+<style>
+:root{
+  --bg:#f7f6f3; --card:#ffffff; --ink:#1b1d22; --ink2:#55595f; --line:#e2e0da; --soft:#efede8;
+  --acc:#2f6bff; --acc-soft:#dfe8ff; --warn:#b4540a; --warn-soft:#fdeedd; --bad:#b42318; --bad-soft:#fde4e1; --ok:#1f7a45; --ok-soft:#ddf3e5;
+  --bar:#3d6fe0;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#131418; --card:#1c1e24; --ink:#e9e8e4; --ink2:#a3a6ad; --line:#30333b; --soft:#24272e;
+    --acc:#6e9bff; --acc-soft:#1f2b48; --warn:#f0a35c; --warn-soft:#3a2a1a; --bad:#ff8a7a; --bad-soft:#3d1f1c; --ok:#6fd39a; --ok-soft:#173225;
+    --bar:#7aa2ff;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:28px 20px 80px}
+h1{font-size:28px;line-height:1.2;margin:0 0 6px}
+h2{font-size:21px;margin:44px 0 10px;padding-top:12px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+.sub{color:var(--ink2);margin:0 0 18px}
+code{font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:1px 5px;border-radius:4px}
+.ref{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink2)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:12px 0}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.g5{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tile .n{font-size:28px;font-weight:700;letter-spacing:-.5px}
+.tile .l{color:var(--ink2);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--ink2);font-size:12.5px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:99px;background:var(--soft);color:var(--ink2);white-space:nowrap}
+.t-warn{background:var(--warn-soft);color:var(--warn)}
+.t-bad{background:var(--bad-soft);color:var(--bad)}
+.t-ok{background:var(--ok-soft);color:var(--ok)}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin:10px 0}
+.flow .box{flex:1 1 140px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:13px}
+.flow .box b{display:block;font-size:13.5px;margin-bottom:2px}
+.flow .arr{align-self:center;color:var(--ink2);font-size:18px;flex:0 0 auto}
+.flow .box.hl{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}
+.flow .box.wn{border-color:var(--warn);box-shadow:inset 3px 0 0 var(--warn)}
+.col{display:flex;flex-direction:column;gap:6px}
+.measure{font-size:12.5px;color:var(--ink2);margin-top:8px;border-top:1px dashed var(--line);padding-top:7px}
+.measure b{color:var(--ink)}
+.chart{width:100%;height:auto;display:block}
+.chart text{fill:var(--ink2);font-size:11px;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
+.chart .grid line{stroke:var(--line)}
+.chart rect.b{fill:var(--bar)}
+.chart rect.b:hover{fill:var(--acc)}
+.chart .lab{fill:var(--ink);font-weight:600}
+.note{font-size:12.5px;color:var(--ink2)}
+.unv{color:var(--warn);font-weight:600;font-size:12px}
+.weak li{margin:6px 0}
+nav.toc{font-size:13.5px;columns:2;column-gap:24px}
+nav.toc a{color:var(--acc);text-decoration:none;display:block;padding:2px 0}
+.budget{display:flex;height:26px;border-radius:6px;overflow:hidden;border:1px solid var(--line);margin:6px 0 2px;font-size:11px}
+.budget div{display:flex;align-items:center;justify-content:center;color:#fff;white-space:nowrap;overflow:hidden;padding:0 4px;border-right:2px solid var(--card)}
+details{margin:8px 0}
+summary{cursor:pointer;color:var(--acc);font-size:13.5px}
+@media (max-width:640px){nav.toc{columns:1} h1{font-size:23px}}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Memória do Collie: como funciona hoje</h1>
+<p class="sub">Retrato do código atual (branch <code>feat/trust-roadmap</code>, 2026-12-10) e da saída de <code>collie memory stats</code>. Só mecanismo e contagens: nenhum texto de memória ou de pedido. Referências são arquivo:linha dentro de <code>Sources/</code>. Abreviações: <b>MS</b> = <code>CollieDaemonKit/Memory/MemoryService.swift</code>, <b>MI</b> = <code>…/Memory/MemoryIndex.swift</code>, <b>MC</b> = <code>CollieDaemonKit/MemoryCommands.swift</code>, <b>LR</b> = <code>…/Memory/LifecycleRules.swift</code>, <b>LP</b> = <code>…/Memory/LifecyclePass.swift</code>, <b>ML</b> = <code>…/Memory/MemoryLearning.swift</code>, <b>OBS</b> = <code>…/Memory/MemoryObservability.swift</code>.</p>
+
+<div class="grid g5">
+  <div class="tile"><div class="n">75,8%</div><div class="l">dos pedidos do Claude receberam alguma memória (3 semanas)</div></div>
+  <div class="tile"><div class="n">7 560</div><div class="l">memórias injetadas nos pedidos do Claude (3 semanas)</div></div>
+  <div class="tile"><div class="n">104</div><div class="l">delas com evidência de uso (citação ou <code>get</code>)</div></div>
+  <div class="tile"><div class="n">1 090</div><div class="l">memórias de projeto no ciclo hoje: 769 provisórias, 312 earned, 9 longTerm (7 contestadas entre elas)</div></div>
+  <div class="tile"><div class="n">10,5%</div><div class="l">das execuções do curador falharam (125 de 1 188), 90 por sandbox</div></div>
+</div>
+
+<nav class="toc card">
+  <a href="#ciclo">1. O ciclo: nascer, guardar, subir, sair</a>
+  <a href="#injecao">2. A injeção: quando entra no contexto</a>
+  <a href="#busca">3. A busca: como ranqueia</a>
+  <a href="#numeros">4. Os números reais</a>
+  <a href="#fracos">5. Pontos fracos confirmados</a>
+  <a href="#spec">6. A spec de qualidade conferida</a>
+  <a href="#naover">7. O que não foi verificado</a>
+</nav>
+
+<!-- ============================================================ -->
+<h2 id="ciclo">1. O ciclo: como uma memória nasce, onde fica, como sobe e como sai</h2>
+
+<h3>1.1 De onde vem cada memória</h3>
+<div class="flow">
+  <div class="col" style="flex:1 1 300px">
+    <div class="box"><b>Agente salva</b><code>memory save</code>, sem modelo. Nasce ativa; procedimento de agente nasce proposta; agente não pode salvar <code>feedback</code>. <span class="ref">MC:70-89, MC:72, MC:83</span></div>
+    <div class="box"><b>Captura da conversa</b>Claude parou e ficou 10 min parado (ou compactação, fim de sessão, <code>work done</code>). Precisa de ≥ 3 mensagens do dono. O curador extrai até 5 itens. Decisão e armadilha nascem ativas; feedback só como proposta. <span class="ref">ConversationCapture.swift:12-14, :96-104, :291-305</span></div>
+    <div class="box"><b>Correção</b>Regex pt/en na 1ª frase do pedido (≤ 60 caracteres; pedido com mais de 600 caracteres nunca conta). Vira job do curador; ativa só se o texto é provadamente do dono e tem ≥ 6 palavras significativas. <span class="ref">CorrectionDetector.swift:8-31, ML:133, ML:416-421</span></div>
+    <div class="box"><b>Arquivos de revisão</b>Na consolidação diária: lê <code>.superpowers/sdd/**/*review*.md</code> e gera <i>classe de armadilha</i>. Não é o revisor do laço (esse não recebe nem gera memória). <span class="ref">ReviewIngest.swift:8-48, MC:209-214</span></div>
+    <div class="box"><b>Captura do trabalho</b>Notas "Done:" e motivos de adiar ou abandonar viram proposta; o curador decide ativar, fundir ou largar. <span class="ref">MemoryCapture.swift:56-79, :163-166</span></div>
+    <div class="box"><b>Procedimento detectado</b>≥ 3 passos na mesma ordem em ≥ 3 trabalhos fechados. Sempre proposta. <span class="ref">ProcedureDetector.swift:7-9, :175-181</span></div>
+  </div>
+  <div class="arr">→</div>
+  <div class="col" style="flex:1 1 260px">
+    <div class="box hl"><b>O curador</b>Fila em disco, um job por vez, por prioridade: correção &gt; contestação &gt; promoção &gt; propostas &gt; armadilha &gt; conversa &gt; consolidação &gt; procedimento &gt; termos de documentos. Tick de 600 s, timeout 60 s, 3 tentativas, fila ≤ 200. <span class="ref">Curator/Curator.swift:7-10, :79-99</span><br><br>
+      Claude: <code>claude -p --model haiku</code>, <code>--max-budget-usd 0.05</code>, sem ferramentas nem MCP, dentro de <code>sandbox-exec</code>. <span class="ref">Curator/CuratorRunner.swift:125, :158-163, :280-300</span><br><br>
+      Cursor: confiança <i>limited</i>: nunca ativa, aposenta ou funde; tudo vira proposta ou pergunta. <span class="ref">CommandRouter.swift:373, ML:345</span></div>
+    <div class="box"><b>Agrupamento de armadilhas</b>Armadilha nova com o mesmo assunto de uma classe existente: soma <code>hits</code>, guarda 3 exemplos, a instância vira substituída. Sem modelo. <span class="ref">PitfallClasses.swift:160-201</span></div>
+  </div>
+</div>
+
+<h3>1.2 Onde fica gravada</h3>
+<div class="grid g2">
+  <div class="card">
+    <table>
+      <tr><th>Escopo</th><th>Arquivos</th></tr>
+      <tr><td><b>project</b></td><td><code>&lt;raiz do git&gt;/.collie/memory/&lt;tipo&gt;/&lt;slug&gt;-&lt;id8&gt;.md</code>. A raiz é o <code>--show-toplevel</code>: cada worktree de paddock tem o <b>seu</b> store. <span class="ref">MS:299-319</span></td></tr>
+      <tr><td><b>global</b></td><td><code>&lt;dados do Collie&gt;/memory/</code>. É também para onde vai um "project" salvo fora de git. <span class="ref">MS:274-276, MC:675</span></td></tr>
+      <tr><td><b>lot</b></td><td><code>&lt;dados&gt;/lots/&lt;id&gt;/memory</code>, permissões 0700/0600. <span class="ref">MS:323-331</span></td></tr>
+      <tr><td><b>paddock</b></td><td>No store do projeto, com o campo <code>paddock</code>; exige terminal de paddock. <span class="ref">MC:672</span></td></tr>
+    </table>
+    <p class="note">Formato: frontmatter + corpo, gravação temp + rename. Tipos: feedback, decision, map, pitfall, procedure. <span class="ref">CollieCore/Memory.swift:6-9, :82-98</span></p>
+  </div>
+  <div class="card">
+    <table>
+      <tr><th>Peça</th><th>O que guarda</th></tr>
+      <tr><td><b>Índice SQLite</b> (um por store)</td><td>FTS5 sobre título, assunto, corpo, path, aliases; leituras; vetores; trechos de documentos. Atualiza quando a pasta muda ou a cada 5 s. <span class="ref">MI:40-55, MS:81-87</span></td></tr>
+      <tr><td><b>lifecycle.json</b></td><td>Nível, usos, flags, contestação. O nível <b>não</b> fica no arquivo da memória. <span class="ref">LifecycleStore.swift:64</span></td></tr>
+      <tr><td><b>scores.json</b></td><td>Fator de resultado 1,0 (entre 0,2 e 2,0): +0,1 por trabalho mesclado, −0,5 correção, −0,2 edição do dono, −0,3 flag. <span class="ref">ScoreStore.swift:7-8, LR:29</span></td></tr>
+      <tr><td><b>provenance.json</b></td><td>Hash do que o daemon escreveu. Texto editado fora do Collie nunca é injetado por inteiro. <span class="ref">MemoryProvenance.swift:39, MS:458</span></td></tr>
+      <tr><td><b>metrics/memory-*.jsonl</b></td><td>Eventos de cada injeção, uso, busca e chamada do curador. Guarda 90 dias. <span class="ref">MemoryEvents.swift:72-76</span></td></tr>
+    </table>
+  </div>
+</div>
+
+<h3>1.3 Estados e níveis</h3>
+<p>São duas coisas separadas. O <b>status</b> fica no arquivo (<code>active, proposed, superseded, archived, discarded</code>). O <b>nível</b> fica em <code>lifecycle.json</code> e só existe para memórias de escopo <code>project</code>, ativas, não fixadas e não revisadas <span class="ref">LR:35-37</span>. Global, lote e paddock nunca têm nível.</p>
+
+<div class="flow">
+  <div class="box wn"><b>proposta</b>Não é injetada. Com ≥ 14 dias, ninguém cuidando e checagens passando: <b>ativada sozinha</b> (exceto feedback, procedimento e curador limited). Se está numa pergunta aberta há 14 dias: descartada. <span class="ref">LP:82-96, MemoryCleanup.swift:99-112</span></div>
+  <div class="arr">→</div>
+  <div class="box"><b>provisória</b>Nível inicial. A linha injetada leva a marca "(provisória)". Sem uso: arquivada após 21 dias (decisão, mapa) ou 60 (armadilha, procedimento); feedback não expira. <span class="ref">LR:9-15, MS:1192-1199</span></div>
+  <div class="arr">→</div>
+  <div class="box hl"><b>earned</b>≥ 2 usos, em ≥ 2 dias, de ≥ 2 sessões, <b>pelo menos um com evidência</b>, sem contestação. Uso implícito sozinho não basta desde 2026-11-26. <span class="ref">LR:25, LR:54-64</span></div>
+  <div class="arr">→</div>
+  <div class="box hl"><b>longTerm</b>≥ 8 usos em ≥ 4 dias espalhados por ≥ 14 dias, sem contestação há 30 dias, e o curador valida (≤ 3 por dia, ≤ 12 por projeto). Entra no início de sessão: até 3, em 600 bytes. <span class="ref">LR:26-30, MS:1055-1066, MS:1207-1222</span></div>
+</div>
+<div class="grid g3">
+  <div class="card"><b>O que é um "uso"</b><p class="note">A memória foi injetada no último pedido e o <b>próximo</b> pedido é do dono e não é uma correção. Um uso por dia e por sessão. Não diz que a memória ajudou. <span class="ref">MS:835-841, MS:913-936</span></p></div>
+  <div class="card"><b>O que é "evidência"</b><p class="note">O agente citou o id curto ou o título (≥ 3 palavras) na resposta, ou abriu a memória com <code>memory get</code>, ou marcou <code>--useful</code> (≤ 3 por sessão). <span class="ref">UseEvidence.swift:10-20, MS:940-943, MS:983-993</span></p></div>
+  <div class="card"><b>Contestada</b><p class="note"><code>memory flag --wrong|--outdated</code> numa memória injetada na sessão: −0,3 no fator e job de verificação no curador. Válida: limpa. "retire": arquivada. 14 dias sem veredito: vai para "Precisa de você". <span class="ref">MS:1000-1015, MemoryVerify.swift:28-31, LP:101-116</span></p></div>
+</div>
+
+<h3>1.4 Como sai</h3>
+<div class="card"><table>
+  <tr><th>Saída</th><th>Regra</th><th>Ref</th></tr>
+  <tr><td>Substituída</td><td>Salvar com o mesmo tipo, escopo e assunto substitui a ativa antiga. Também por <code>memory supersede</code>, fusão do curador, correção (até 3) e absorção numa classe de armadilha.</td><td class="ref">MemoryStore.swift:58-74, MC:443-453, ML:458-494</td></tr>
+  <tr><td>Arquivada por frio</td><td>60 dias sem <b>leitura</b> (<code>search</code>/<code>get</code>; injeção não conta). Isentas só longTerm e contestadas.</td><td class="ref">MemoryCleanup.swift:15, :32-35; Consolidation.swift:156</td></tr>
+  <tr><td>Arquivada por fator baixo</td><td>Fator ≤ 0,5 e 30 dias sem leitura.</td><td class="ref">MemoryCleanup.swift:18</td></tr>
+  <tr><td>Arquivada sem uso</td><td>Provisória que passou do prazo (21 ou 60 dias) desde o último uso.</td><td class="ref">LR:75-86</td></tr>
+  <tr><td>Caminho sumiu</td><td>Mapa cujo arquivo sumiu há ≥ 7 dias; ou checagem de afirmação falhou (SHA ou branch citados).</td><td class="ref">MemoryCleanup.swift:28-31, ClaimChecks.swift:175-192</td></tr>
+  <tr><td>Texto mudou</td><td>Se o hash de título + corpo muda, earned ou longTerm <b>volta para provisória</b> sem usos.</td><td class="ref">LR:47-52</td></tr>
+</table></div>
+<p class="note">Quem roda tudo isso: a consolidação, 300 s depois de o daemon subir e depois a cada 600 s. Um store entra se passou um dia ou se nasceram 20 memórias desde a última vez. Ordem: revisões e procedimentos → limpeza determinística → passe do ciclo → um job de fusão no curador. <span class="ref">Consolidation.swift:18-22, :133-190</span></p>
+
+<!-- ============================================================ -->
+<h2 id="injecao">2. A injeção: cada momento em que algo entra no contexto do agente</h2>
+
+<h3>2.1 Linha do tempo de uma sessão do Claude</h3>
+<div class="flow">
+  <div class="box"><b>Lançamento</b>Procedimentos ativos viram skills (<code>--plugin-dir</code>). Só Claude. <span class="ref">ProcedureSkills.swift:122-127, MS:1114-1133</span></div>
+  <div class="arr">→</div>
+  <div class="box hl"><b>SessionStart</b> (5 s) Orientação, fixadas, longTerm, checklist, índice de títulos e nomes de documentos. <span class="ref">MC:216-275, MS:444-488</span></div>
+  <div class="arr">→</div>
+  <div class="box hl"><b>Cada pedido</b> (UserPromptSubmit) Um bloco de 2 048 bytes. <span class="ref">MC:276-290, MC:826-843</span></div>
+  <div class="arr">→</div>
+  <div class="box"><b>Antes de editar</b> (PreToolUse) Só regras da harness. <b>Nenhuma memória.</b> <span class="ref">HarnessHook.swift:166-204</span></div>
+  <div class="arr">→</div>
+  <div class="box"><b>Compactação</b>SessionStart de novo com "compact": volta o estado do trabalho; memórias já vistas podem voltar uma vez. <span class="ref">MC:219-224, MS:386-390</span></div>
+</div>
+
+<h3>2.2 Início de sessão: ordem e orçamento (bytes)</h3>
+<div class="card">
+  <div class="budget">
+    <div style="flex:1500;background:#6b7280">orientação ≤ 1 500</div>
+    <div style="flex:1600;background:#3d6fe0">fixadas ≈ 1 600</div>
+    <div style="flex:600;background:#2a8a5c">longTerm 600</div>
+    <div style="flex:1200;background:#a8520f">checklist 1 200</div>
+    <div style="flex:700;background:#7c4fd6">índice (resto)</div>
+  </div>
+  <p class="note">Memória: até 4 096 bytes; no Claude a orientação fica fora desse limite. Cursor: tudo ≤ 9 000 bytes, mais um bloco "Foco desta sessão" de 2 500 bytes / 8 memórias. Fixadas ganham <code>limite − 2 496</code>. Checklist: até 7 linhas de 200 caracteres. Índice: só títulos, e não conta como injetado. <span class="ref">CollieOrientation.swift:8; MC:255-262, :793-803; MS:533-539, :1227, :1244-1246; LR:28</span></p>
+</div>
+
+<h3>2.3 Cada pedido: um bloco de 2 048 bytes, nesta ordem</h3>
+<div class="flow">
+  <div class="box wn"><b>1. Retratações</b>"Não vale mais: …" para o que foi injetado e deixou de ser ativo. Se transborda, <b>o resto do bloco fica vazio</b>. <span class="ref">MS:695-732, MC:834</span></div>
+  <div class="arr">→</div>
+  <div class="box"><b>2. Regra nova</b>Só para o terminal cuja correção virou regra. <span class="ref">MS:627-651</span></div>
+  <div class="arr">→</div>
+  <div class="box"><b>3. Regras novas do dono</b>Só em <code>memory.task</code>. <span class="ref">MC:836</span></div>
+  <div class="arr">→</div>
+  <div class="box"><b>4–5. Quadro do lote, comentários nas páginas</b><span class="ref">MC:837-838</span></div>
+  <div class="arr">→</div>
+  <div class="box hl"><b>6. Memórias relevantes</b>Até 5 linhas: <code>[tipo id8] título: corpo≤300</code>. <span class="ref">MS:779-844, MS:1292-1297</span></div>
+  <div class="arr">→</div>
+  <div class="box"><b>7. Documentos</b>Até 2 trechos, ≤ 1 800 bytes. <span class="ref">MC:841, MS:735-763</span></div>
+</div>
+<p class="note">A harness acrescenta depois o seu pré-check (≤ 1 KB, só no 1º pedido ou quando muda). O cliente do hook espera 5 s, embora o hook tenha 12 s: daemon lento = nada injetado. <span class="ref">HarnessHook.swift:303-313; MemoryHookClient.swift:30; AgentLaunch.swift:173</span></p>
+
+<h3>2.4 Claude, Cursor e Codex</h3>
+<div class="card"><table>
+  <tr><th></th><th>Claude</th><th>Cursor</th><th>Codex</th></tr>
+  <tr><td>Início de sessão</td><td><span class="tag t-ok">sim</span> 4 096 B + orientação</td><td><span class="tag t-ok">sim</span> ≤ 9 000 B, com bloco "Foco"</td><td><span class="tag t-bad">não</span> sem hook <span class="ref">MC:227</span></td></tr>
+  <tr><td>Cada pedido</td><td><span class="tag t-ok">sim</span> UserPromptSubmit</td><td><span class="tag t-bad">não</span> sem hook de pedido</td><td><span class="tag t-bad">não</span></td></tr>
+  <tr><td><code>memory.task</code> (o agente puxa)</td><td>não oferecido</td><td>oferecido no modo <i>full</i>; a orientação manda chamar</td><td>só com <code>COLLIE_CODEX_MCP=1</code>; sem isso não há MCP <span class="ref">AgentLaunch.swift:219</span></td></tr>
+  <tr><td>Retratações e regras novas</td><td>a cada pedido</td><td>só quando chama <code>memory.task</code></td><td>na prática nunca</td></tr>
+  <tr><td>Skills de procedimento</td><td>sim</td><td>não</td><td>não</td></tr>
+  <tr><td>Evidência de uso (citação)</td><td>sim</td><td>não (sem hook de fim de turno)</td><td>não (sem sessão)</td></tr>
+</table>
+<p class="note"><span class="ref">MC:333-346, collie/MCPServer.swift:15-28, ProcedureSkills.swift:123, ConversationCapture.swift:279, AgentLaunch.swift:226-227</span>. O Collie nunca escreve CLAUDE.md nem AGENTS.md para injetar memória: tudo passa por saída de hook, MCP ou skills.</p></div>
+
+<h3>2.5 Filtros, em ordem, numa injeção por pedido</h3>
+<div class="flow">
+  <div class="box"><b>Termos</b>≥ 3 letras, fora da lista de palavras comuns. Sem termo: nada. <span class="ref">MS:788, MS:1161-1163</span></div><div class="arr">→</div>
+  <div class="box"><b>Status ativo</b><span class="ref">MI:329</span></div><div class="arr">→</div>
+  <div class="box"><b>enforcedBy</b>Memória que já tem uma checagem não entra. <span class="ref">MS:796</span></div><div class="arr">→</div>
+  <div class="box"><b>Visibilidade</b>Paddock e lote certos; nunca o lote de outro. <span class="ref">MS:1166-1172</span></div><div class="arr">→</div>
+  <div class="box"><b>Proveniência</b>Só texto que o daemon escreveu. <span class="ref">MS:796</span></div><div class="arr">→</div>
+  <div class="box hl"><b>Relevância</b>Score ≥ 25% do melhor. Sem piso absoluto. <span class="ref">MS:805, :813, :1137</span></div><div class="arr">→</div>
+  <div class="box"><b>Já vista</b>Na sessão. <span class="ref">MS:248-252</span></div><div class="arr">→</div>
+  <div class="box"><b>Plataforma</b>Só se o pedido cita uma (lista fixa). <span class="ref">MS:806-811, :1140-1151</span></div><div class="arr">→</div>
+  <div class="box"><b>Duplicata</b>Mesmo assunto, títulos parecidos ou cosseno ≥ 0,92. <span class="ref">InjectionDedup.swift:12-30</span></div><div class="arr">→</div>
+  <div class="box"><b>Bytes</b>Até 5 linhas no que sobrou dos 2 048. <span class="ref">MS:821-825</span></div>
+</div>
+<p class="note">O revisor do laço não recebe nada: hooks e <code>memory.task</code> voltam vazios e ele não tem MCP. <span class="ref">MC:211-214, MC:817-827</span></p>
+
+<!-- ============================================================ -->
+<h2 id="busca">3. A busca: como o ranqueamento funciona</h2>
+
+<div class="flow">
+  <div class="box"><b>Pedido → termos</b>Pega até 32 sequências de letras e dígitos, <b>depois</b> tira as curtas e as comuns. <span class="ref">MI:18, MI:237-251</span></div><div class="arr">→</div>
+  <div class="box"><b>FTS5</b><code>unicode61 remove_diacritics 2</code>: tira acento, sem stemming. Termos ligados por <b>OR</b>. bm25 sem peso por coluna. 50 por store. <span class="ref">MI:48, MI:254-261, MI:325-330</span></div><div class="arr">→</div>
+  <div class="box"><b>Vetor</b>Apple <code>NLEmbedding</code>, pt e en, no próprio Mac. Espera ≤ 150 ms; senão, só palavras. <span class="ref">MemoryEmbedder.swift:20-29, MS:285-297</span></div><div class="arr">→</div>
+  <div class="box"><b>Multiplicador m</b>(1 + 0,1 × leituras até 10, se leu nos últimos 30 dias) × recência (meia-vida de 30 dias; fixada ×1,5) × lote ×1,5 × fator de resultado. <span class="ref">MI:263-272, MS:797</span></div><div class="arr">→</div>
+  <div class="box hl"><b>Score e corte</b>Ranqueia todos os stores juntos; fica quem tem ≥ 25% do melhor. <span class="ref">MS:801-813</span></div>
+</div>
+
+<div class="grid g2">
+  <div class="card">
+    <h3 style="margin-top:0">Fórmula do score</h3>
+    <p>Sem vetor (ou embed passou de 150 ms): <code>b × m</code></p>
+    <p>Pedido em <b>inglês</b>: <code>m × (0,6 × b/b<sub>max</sub> + 0,4 × cos)</code>. Memória sem nenhuma palavra em comum entra se cos ≥ 0,55.</p>
+    <p>Pedido em <b>português</b>: <code>b × m × (1 + 0,15 × cos normalizado)</code>. Precisa de pelo menos uma palavra em comum.</p>
+    <p class="note"><span class="ref">MI:273-293, MI:338-360</span>. O nível (provisória, earned, longTerm) <b>não</b> entra no score: só põe a marca na linha. <span class="ref">MS:1192-1199</span></p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Onde português e inglês diferem</h3>
+    <table>
+      <tr><th></th><th>Inglês</th><th>Português</th></tr>
+      <tr><td>Achado só por sentido</td><td>sim (cos ≥ 0,55)</td><td>não; o motivo no código: o modelo pt dá 0,66–0,76 para textos ligados e não ligados <span class="ref">MI:274-276</span></td></tr>
+      <tr><td>Peso do vetor</td><td>40% do score</td><td>move no máximo 15%</td></tr>
+      <tr><td>Sentido alternativo</td><td>vetor</td><td><code>aliases</code> que o curador escreve <span class="ref">Memory.swift:40</span></td></tr>
+      <tr><td>Flexão (plural, gênero, verbo)</td><td colspan="2">sem stemming nos dois; o português perde mais <span class="unv">(não medido)</span></td></tr>
+      <tr><td>Memória na outra língua</td><td colspan="2">não ganha cosseno: o vetor só compara a mesma língua <span class="ref">MI:347</span></td></tr>
+    </table>
+  </div>
+</div>
+<div class="card">
+  <b>Quatro caminhos de busca, quatro regras</b>
+  <table>
+    <tr><th>Caminho</th><th>Palavras comuns</th><th>Corte</th><th>Máximo</th></tr>
+    <tr><td>Injeção por pedido</td><td>tira</td><td>25% do melhor</td><td>5 linhas / 2 048 B</td></tr>
+    <tr><td>Bloco "Foco" do Cursor</td><td>tira</td><td>25% do melhor</td><td>8 / 2 500 B</td></tr>
+    <tr><td>Checklist de armadilhas</td><td>tira</td><td>40% do melhor, 4 vagas; o resto completa por frequência</td><td>7 / 1 200 B</td></tr>
+    <tr><td><code>memory search</code> (CLI/MCP)</td><td><b>não tira</b></td><td><b>nenhum</b></td><td>10 (até 50); cada resultado conta como leitura</td></tr>
+  </table>
+  <p class="note"><span class="ref">MS:496-528, :568-605, :779-844; ChecklistRanking.swift:39, :52-59; MC:91-118</span></p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="numeros">4. Os números reais</h2>
+<p class="note">Fonte: <code>collie memory stats --since 24h|7d|2w|3w|6w</code> (texto e <code>--json</code>), rodado em 2026-12-10 por volta das 20h UTC. Janela de 3 semanas: 2026-11-19 → 2026-12-10. A saída em texto mostra só 8 linhas; o resto vem do <code>--json</code> <span class="ref">OBS:454-485</span>. Quase tudo é só do Claude (ver 2.4). Passe o mouse nas barras para ver o valor.</p>
+
+<h3>4.1 Por agente (3 semanas)</h3>
+<div class="card"><table>
+  <tr><th>Agente</th><th class="num">Sessões</th><th class="num">Com início</th><th class="num">Injetadas nos pedidos</th><th class="num">memory.task</th><th class="num">Obediência</th></tr>
+  <tr><td>Claude</td><td class="num">1 046</td><td class="num">805</td><td class="num">7 560</td><td class="num">0</td><td class="num">—</td></tr>
+  <tr><td>Cursor</td><td class="num">16</td><td class="num">16</td><td class="num">0</td><td class="num">14</td><td class="num">26%</td></tr>
+  <tr><td>Codex</td><td colspan="5">não aparece: sem hooks e sem MCP por padrão, não emite eventos</td></tr>
+</table>
+<p class="measure"><b>Mede:</b> eventos com o agente carimbado. "Obediência" = pedidos do dono (asks) seguidos de um <code>memory.task</code> antes de terminarem. <b>Não mede:</b> eventos antes do primeiro comando de memória do terminal depois de o daemon reiniciar (ficam sem agente) <span class="ref">MemoryEvents.swift:103-111</span>.</p></div>
+
+<h3>4.2 Cobertura, precisão e evidência por período</h3>
+<div class="grid g3">
+  <div class="card"><b>Cobertura</b><div id="c-cov"></div>
+    <p class="measure"><b>Mede:</b> pedidos do Claude com ≥ 1 memória ÷ pedidos do Claude <span class="ref">OBS:392-396</span>. <b>Não mede:</b> se a memória era a certa; Cursor e Codex. Conta também pedidos de máquina.</p></div>
+  <div class="card"><b>Precisão "solta"</b><div id="c-prec"></div>
+    <p class="measure"><b>Mede:</b> elegíveis cujo próximo pedido foi do dono e não foi correção <span class="ref">OBS:361-376</span>. <b>Não mede:</b> utilidade. "Usada" é só "ninguém reclamou".</p></div>
+  <div class="card"><b>Uso com evidência</b><div id="c-evi"></div>
+    <p class="measure"><b>Mede:</b> com evidência ÷ injetadas (é o que a CLI imprime) <span class="ref">OBS:225</span>. <b>Não mede:</b> uso sem citar o id ou o título. O JSON e o painel dividem por <i>elegíveis</i> (1,7% em 3 semanas) <span class="ref">OBS:387</span>.</p></div>
+</div>
+<p class="note">Os 104 com evidência são os mesmos em 3 e em 6 semanas: a contagem de evidência começou dentro da janela de 3 semanas, então o 0,8% de 6 semanas é diluição <span class="unv">(inferência)</span>.</p>
+
+<h3>4.3 Do injetado ao provado (3 semanas, Claude)</h3>
+<div class="card"><div id="c-funnel"></div>
+  <p class="measure"><b>Injetadas:</b> ids nos blocos de pedido. <b>Elegíveis:</b> as que entram no ciclo (escopo projeto, ativa, não fixada nem revisada). <b>Uso implícito:</b> próximo pedido do dono sem correção. <b>Com evidência:</b> citação (104) ou <code>get</code> (1, já contado na citação). Fora do funil: 24 descartadas por correção, 1 866 sem resolução (a sessão acabou sem próximo pedido). <b>Não mede:</b> memória que ajudou sem ser citada.</p></div>
+
+<h3>4.4 Injeções por dia (6 semanas)</h3>
+<div class="card"><div id="c-inj"></div>
+  <p class="measure"><b>Mede:</b> quantos <i>blocos</i> foram injetados por dia (início, checklist, foco, pedido, <code>memory.task</code>, retratação) <span class="ref">OBS:199</span>. <b>Não mede:</b> quantas memórias (um bloco de pedido tem até 5). Por isso 3 semanas dão 4 245 blocos e 7 560 memórias de pedido.</p></div>
+
+<h3>4.5 Custo em tokens (3 semanas)</h3>
+<div class="grid g2">
+  <div class="card"><b>Memória injetada, tokens por dia</b> <span class="note">total 1,82 M</span><div id="c-tok"></div>
+    <p class="measure"><b>Mede:</b> bytes ÷ 4 de cada bloco injetado <span class="ref">MemoryEvents.swift:64</span>. <b>Não mede:</b> tokens reais; orientação, quadro do lote e linha de documentos ficam fora; a releitura do cache a cada turno também.</p></div>
+  <div class="card"><b>Curador, tokens por dia</b> <span class="note">total 1,04 M · US$ 1,36</span><div id="c-cur"></div>
+    <p class="measure"><b>Mede:</b> entrada + saída de cada chamada, <b>incluindo testes</b> <span class="ref">OBS:296-297</span>. <b>Não mede:</b> cache; o custo em US$ do curador do Cursor <span class="unv">(não verificado)</span>.</p></div>
+</div>
+<p class="note">Tokens de sessão do Claude no mesmo período: 4,21 bi (4,07 bi de leitura de cache, 21,2 M de saída), cerca de 7,4 M por tarefa concluída (47 tarefas). Não dá para comparar com os 1,82 M da memória: o bloco injetado é relido do cache a cada turno e isso não é contado à parte. Só Claude, lido do transcript. <span class="ref">SessionUsage.swift:12-31, :58-75</span></p>
+
+<h3>4.6 Origem das memórias criadas</h3>
+<div class="card"><div id="c-src"></div>
+  <p class="measure"><b>Mede:</b> eventos "criada" por fonte em 3 semanas (6 semanas entre parênteses). "conversation" = captura da conversa; "review" = classes de armadilha dos arquivos de revisão; "agent" = <code>memory save</code>. <b>Não mede:</b> quantas sobreviveram; fusões (64) e substituições contam à parte.</p></div>
+
+<h3>4.7 Níveis hoje (retrato, não período)</h3>
+<div class="grid g2">
+  <div class="card"><b>Memórias de projeto por nível</b><div id="c-tier"></div>
+    <p class="measure"><b>Mede:</b> memórias elegíveis agora, por nível; contestadas estão contadas também no seu nível <span class="ref">OBS:256-271</span>. <b>Não mede:</b> global, lote, paddock, fixadas e revisadas (fora do ciclo).</p></div>
+  <div class="card"><b>Earned: quando subiram</b><div id="c-earned"></div>
+    <p class="measure">283 das 312 earned subiram antes de 2026-11-26, quando uso implícito ainda bastava; depois, 29. As 289 marcadas "implícito" são essas antigas: a regra de hoje exige evidência <span class="ref">LR:54-64</span>. 98 provisórias expiram em 7 dias sem evidência. Promoções a longTerm no período: 9.</p></div>
+</div>
+
+<h3>4.8 Curador e manutenção (3 semanas)</h3>
+<div class="grid g2">
+  <div class="card"><b>Falhas do curador por motivo</b> <span class="note">125 de 1 188 execuções</span><div id="c-fail"></div>
+    <p class="measure"><b>Mede:</b> chamadas (não jobs) com falha, agrupadas pelo início da mensagem <span class="ref">OBS:11-16, :236-248</span>. <b>Não mede:</b> jobs perdidos: falha de ambiente ou de cota não gasta tentativa <span class="ref">Curator.swift:596-603</span>. O "curatorFailed = 0" é a pasta <code>failed/</code> de agora, não o período.</p></div>
+  <div class="card"><b>Outros contadores</b>
+    <table>
+      <tr><td>Consolidações ok</td><td class="num">70</td></tr>
+      <tr><td>Fusões</td><td class="num">64</td></tr>
+      <tr><td>Retratações entregues</td><td class="num">155</td></tr>
+      <tr><td>Flags: desatualizada / errada / útil</td><td class="num">27 / 11 / 3</td></tr>
+      <tr><td>Verificações: válida / inválida</td><td class="num">59 / 7</td></tr>
+      <tr><td>Contradições abertas</td><td class="num">7</td></tr>
+      <tr><td>Correções detectadas / repetidas</td><td class="num">8 / 0</td></tr>
+      <tr><td>Buscas (inclui <code>get</code>) / achados</td><td class="num">557 / 1 565</td></tr>
+      <tr><td>Quase-duplicatas deixadas de fora</td><td class="num">201 921</td></tr>
+    </table>
+    <p class="measure"><b>Não mede:</b> "repetidas" só pega a mesma reclamação com o mesmo assunto em 14 dias; buscas do app e <code>memory.task</code> não contam como busca. <span class="ref">OBS:213-215, :406-426</span></p></div>
+</div>
+
+<details><summary>Tabela com os números dos gráficos</summary>
+<div class="card" id="tables"></div>
+</details>
+
+<!-- ============================================================ -->
+<h2 id="fracos">5. Pontos fracos confirmados no código</h2>
+<p class="note">Cada item foi lido no código. Curto, sem proposta de correção.</p>
+<h3>Relevância e busca</h3>
+<ul class="weak">
+  <li><b>O melhor candidato sempre passa.</b> O corte é 25% do melhor, sem piso; uma palavra em comum (OR) basta. <span class="ref">MS:805, MS:813</span></li>
+  <li><b>Português não acha por sentido.</b> Sem palavra em comum, nada; em inglês o vetor traz achados. <span class="ref">MI:276, MI:288-293, MI:338</span></li>
+  <li><b>Pedido longo perde termos.</b> O teto de 32 termos é aplicado antes de tirar as palavras curtas e comuns; código colado ocupa as vagas. <span class="ref">MI:18, MS:1161-1163</span></li>
+  <li><b>A lista de palavras comuns não tira acento</b> e é curta (cerca de 67 palavras, pt e en juntas). <span class="ref">MS:1152-1163</span></li>
+  <li><b>bm25 sem peso por coluna:</b> título vale o mesmo que corpo. <span class="ref">MI:327</span></li>
+  <li><b>O resultado depende da velocidade do embed:</b> passou de 150 ms, ranqueia só por palavra. <span class="ref">MS:285-297</span></li>
+</ul>
+<h3>Injeção</h3>
+<ul class="weak">
+  <li><b>Nenhuma memória ao editar um arquivo.</b> O PreToolUse de Edit/Write só aplica a harness. <span class="ref">HarnessHook.swift:184-192</span></li>
+  <li><b>Codex não recebe memória automaticamente.</b> MCP só com <code>COLLIE_CODEX_MCP=1</code>. <span class="ref">AgentLaunch.swift:219</span></li>
+  <li><b>Cursor depende de o modelo chamar <code>memory.task</code></b> para receber relevância, retratações e regras. <span class="ref">MC:333-346</span></li>
+  <li><b><code>enforcedBy</code> não é checado</b> em regras empurradas, regras novas e skills de procedimento. <span class="ref">MS:640-641, MS:675-676, MS:1118-1120</span></li>
+  <li><b>A retratação só olha a memória em RAM</b> do daemon: depois de reiniciar, o que já foi injetado na sessão nunca é retratado. "Já vista" usa o disco, então os dois discordam. <span class="ref">MS:697, MS:248-252</span></li>
+  <li><b>Retratações que transbordam zeram o resto do bloco</b> de 2 048 bytes. <span class="ref">MC:834</span></li>
+  <li><b>O Claude nunca recebe "regras novas do dono"</b> no meio da sessão; só <code>memory.task</code> recebe. <span class="ref">MC:836</span></li>
+  <li><b>Skills de procedimento sem checagem de revisor:</b> <code>skillsDir</code> roda em todo lançamento de Claude. <span class="ref">CommandRouter.swift:1205-1207, ProcedureSkills.swift:122-127</span> <span class="unv">(não verificado se um revisor passa por esse caminho)</span></li>
+</ul>
+<h3>Ciclo de vida</h3>
+<ul class="weak">
+  <li><b>Earned morre aos 60 dias se ninguém buscar.</b> O frio conta só leitura (<code>search</code>/<code>get</code>), não injeção nem uso, e a isenção cobre só longTerm e contestadas. <span class="ref">MemoryCleanup.swift:32-35, Consolidation.swift:156</span></li>
+  <li><b>Proposta "nunca ativa" ativa sozinha em 14 dias.</b> Correção sem prova de ser do dono, ou que só cita <code>.collie/</code>, vira proposta "para o dono decidir", mas o passo 6 a ativa quando o curador é de confiança total. <span class="ref">ML:416-421, LP:82-96</span></li>
+  <li><b>Reforço derruba o nível.</b> Somar um exemplo a uma classe de armadilha, ou fundir, muda o texto; o hash muda e earned/longTerm volta a provisória. <span class="ref">PitfallClasses.swift:78-83, LR:47-52</span></li>
+  <li><b>A global vira depósito.</b> "project" fora de git vai para a global e passa a valer em todos os projetos; a global não tem nível nem prazo. <span class="ref">MC:675, LR:35-37</span></li>
+  <li><b><code>memory supersede</code> não é só do dono</b> e não checa tipo nem fixação. <span class="ref">MC:46-49, MC:443-453</span></li>
+  <li><b><code>memory cleanup</code> manual (só o dono) não aplica as isenções</b> da consolidação: pode arquivar longTerm, contestada e feedback. <span class="ref">MC:536-543 contra Consolidation.swift:156-164</span></li>
+  <li><b>Um comentário contradiz o código:</b> diz que propostas expiram em 14 dias; só expiram as que estão numa pergunta aberta, as outras são ativadas. <span class="ref">MemoryCapture.swift:7-8, MemoryCleanup.swift:99-112</span></li>
+</ul>
+<h3>Medição</h3>
+<ul class="weak">
+  <li><b>Eventos de uso não têm lote nem projeto:</b> com <code>--project</code> ou <code>--lot</code>, precisão e evidência caem para zero. <span class="ref">MS:880, MS:921; MC:745-752</span></li>
+  <li><b>"Uso com evidência" tem dois denominadores:</b> o texto divide por injetadas (1,4%), o JSON e o painel por elegíveis (1,7%). <span class="ref">OBS:225, OBS:387</span></li>
+  <li><b>O custo do curador inclui testes</b>, mas a contagem de execuções e falhas não. <span class="ref">OBS:236-237, :296-297</span></li>
+  <li><b>"top" é a mais injetada, não a mais usada</b>, embora o painel diga "Most used". <span class="ref">OBS:202-205, ColliePlugins/MemoryObservability.swift:184</span></li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="spec">6. A spec de qualidade (2026-12-10) conferida</h2>
+<div class="card"><table>
+  <tr><th>Afirmação</th><th>Veredito</th><th>O que o código ou os números dizem</th></tr>
+  <tr><td>Corte relativo <code>minRelativeScore = 0.25</code>; o melhor sempre é entregue</td><td><span class="tag t-ok">certa</span></td><td>MS:1137, :813. Ressalva: ainda passa por "já vista", plataforma e bytes.</td></tr>
+  <tr><td>"project" fora de git vira global (<code>saveMemory</code>)</td><td><span class="tag t-ok">certa</span></td><td>MC:652, :675.</td></tr>
+  <tr><td>O vetor só acrescenta em inglês; em português reordena</td><td><span class="tag t-ok">certa</span></td><td>MI:276, :288-293.</td></tr>
+  <tr><td><code>MemoryRecord</code> tem um <code>path</code> só, para map; a única ligação é <code>supersedes</code></td><td><span class="tag t-ok">certa</span></td><td>Memory.swift:23, :29-30 (há também <code>supersededBy</code>, o par inverso).</td></tr>
+  <tr><td>O PreToolUse já passa por Edit e Write e sabe devolver contexto</td><td><span class="tag t-ok">certa</span></td><td>AgentLaunch.swift:16; HarnessHook.swift:107, :184-192. Só no Claude: o do Cursor só nega ou pergunta (HarnessCursorHook.swift:58-70).</td></tr>
+  <tr><td>"1,7% com evidência de uso", ao lado de "7 560 injetadas"</td><td><span class="tag t-warn">imprecisa</span></td><td>1,7% é 104 ÷ 6 118 <b>elegíveis</b>. Sobre 7 560 injetadas é 1,4%, que é o que a CLI imprime.</td></tr>
+  <tr><td>"289 promoções por uso presumido contra 23 por evidência"</td><td><span class="tag t-bad">errada</span></td><td>Não são promoções do período: é o retrato de todas as earned de hoje, por como subiram. 283 delas são de antes de 2026-11-26, e a regra atual já não promove por uso implícito (LR:54-64). Promoções no período: 9.</td></tr>
+  <tr><td>"Um hook depois da ferramenta não existe hoje"</td><td><span class="tag t-bad">errada</span></td><td>O Claude já tem <code>PostToolUse</code> em toda ferramenta (AgentLaunch.swift:178), e ele já devolve <code>additionalContext</code> para plug-ins (Plugins/PluginHooks.swift:70-75). Só não é usado para memória.</td></tr>
+  <tr><td><code>memory.task</code> "nos agentes sem hook de prompt"</td><td><span class="tag t-warn">incompleta</span></td><td>Vale para o Cursor no modo <i>full</i>. O Codex só tem MCP com <code>COLLIE_CODEX_MCP=1</code> (AgentLaunch.swift:219); por padrão não recebe memória nenhuma.</td></tr>
+  <tr><td>O executor do mq-0 "chama o mesmo caminho do hook (<code>MemoryService.relevant</code>)"</td><td><span class="tag t-warn">incompleta</span></td><td>O hook passa por <code>promptBlock</code> (MC:826-843), que põe antes retratações, regras, quadro e comentários e depois documentos, no mesmo orçamento de 2 048. <code>relevant</code> sozinho mede as memórias, mas não o "custo em bytes por pedido". Também depende do estado "já vista" da sessão e da espera de 150 ms do embed: o teste precisa fixar os dois.</td></tr>
+  <tr><td>mq-3 "com os mesmos filtros de hoje (visibilidade, proveniência, enforcedBy)"</td><td><span class="tag t-warn">ressalva</span></td><td>Hoje os filtros não são iguais em todo lugar: regras empurradas, regras novas e skills não checam <code>enforcedBy</code> (MS:640-641, :675-676, :1118-1120).</td></tr>
+  <tr><td>557 buscas em 2 879 pedidos</td><td><span class="tag t-ok">certa</span></td><td>Bate com o stats. As 557 incluem cada <code>memory get</code> (MC:192).</td></tr>
+  <tr><td>91 falhas do curador por sandbox no período</td><td><span class="tag t-ok">bate</span></td><td>Hoje a janela de 3 semanas mostra 90: ela anda com o relógio. Em 6 semanas: 137.</td></tr>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="naover">7. O que não foi verificado</h2>
+<ul class="weak">
+  <li>Se o subagente do Claude (ferramenta Task) recebe o contexto de SessionStart/UserPromptSubmit: depende do Claude Code, não do Collie.</li>
+  <li>Se os modelos de embedding pt e en existem neste Mac, e com que frequência a detecção de língua erra em texto curto ou com código.</li>
+  <li>Quanto a falta de stemming custa em português: não há medição.</li>
+  <li>O caminho exato da pasta de dados do Collie (<code>config.paths.root</code>).</li>
+  <li>Qual modelo local reescreve as propostas da captura de trabalho (<code>WorkAssistant.rewriteProposal</code>).</li>
+  <li>Se o curador do Cursor informa custo em US$.</li>
+  <li>Se <code>memory.save</code> também grava uma linha no histórico (contagem dupla em "criadas").</li>
+  <li>Se um revisor do laço pode chamar <code>memory.save</code> (só a leitura está bloqueada, MC:811-812).</li>
+  <li>Se o hook <code>cursor-tool</code> (pós-ferramenta do Cursor) pode devolver contexto.</li>
+  <li>Os números são de uma máquina e de um dono, e as taxas variam muito entre janelas (precisão de 36% em 24 h, 69% em 3 semanas).</li>
+</ul>
+
+</main>
+
+<script>
+// Dados: saída de `collie memory stats --json`, 2026-12-10. Só contagens.
+const D = {
+  periods: ["24h","7d","2w","3w","6w"],
+  cov:  [77.8,74.7,67.7,75.8,71.8],
+  prec: [35.9,49.9,46.7,69.1,70.1],
+  evi:  [2.8,3.1,3.5,1.4,0.8],
+  funnel: [["Injetadas",7560],["Elegíveis",6118],["Uso implícito",4228],["Com evidência",104]],
+  inj6w: [["10-29",1],["10-30",77],["10-31",41],["11-01",15],["11-02",0],["11-03",74],["11-04",82],["11-05",204],["11-06",42],["11-07",33],["11-08",58],["11-09",250],["11-10",22],["11-11",9],["11-12",25],["11-13",110],["11-14",161],["11-15",180],["11-16",183],["11-17",279],["11-18",472],["11-19",299],["11-20",370],["11-21",406],["11-22",479],["11-23",408],["11-24",136],["11-25",226],["11-26",472],["11-27",296],["11-28",388],["11-29",239],["11-30",153],["12-01",0],["12-02",152],["12-03",38],["12-04",5],["12-05",64],["12-06",102],["12-07",4],["12-08",1],["12-09",58],["12-10",23]],
+  tok3w: [["11-19",112917],["11-20",158285],["11-21",176498],["11-22",226153],["11-23",183774],["11-24",63301],["11-25",93319],["11-26",203891],["11-27",131846],["11-28",160830],["11-29",92869],["11-30",55776],["12-01",0],["12-02",45687],["12-03",14810],["12-04",1295],["12-05",26145],["12-06",41741],["12-07",193],["12-08",48],["12-09",24192],["12-10",9916]],
+  cur3w: [["11-19",31449],["11-20",68193],["11-21",98169],["11-22",95035],["11-23",84962],["11-24",26865],["11-25",71138],["11-26",96426],["11-27",51777],["11-28",84512],["11-29",78070],["11-30",56388],["12-01",550],["12-02",75196],["12-03",26878],["12-04",3054],["12-05",24936],["12-06",37727],["12-07",1099],["12-08",444],["12-09",16467],["12-10",5690]],
+  src: [["conversation (1 031)",769],["review (660)",540],["agent (294)",229],["consolidation (39)",39],["proposal (5)",5],["correction (2)",1],["user (9)",1]],
+  tiers: [["provisória",769],["earned",312],["longTerm",9],["contestada (aberta)",7]],
+  earned: [["antes de 11-26",283],["depois de 11-26",29]],
+  fail: [["bloqueado pelo sandbox",90],["claude saiu com 134",29],["limite de 5 h",3],["não respondeu",2],["sem login",1]]
+};
+const fmt = n => n.toLocaleString("pt-BR");
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent, text){ const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); if(text!==undefined) e.textContent=text; if(parent) parent.appendChild(e); return e; }
+
+// Barras horizontais: rótulo à esquerda, valor no fim, dica ao passar o mouse.
+function hbars(id, rows, unit){
+  unit = unit || "";
+  const W=520, rowH=26, L=170, R=70, H=rows.length*rowH+8;
+  const max=Math.max(...rows.map(r=>r[1]))||1;
+  const s=el("svg",{viewBox:`0 0 ${W} ${H}`,class:"chart",role:"img"});
+  rows.forEach((r,i)=>{
+    const y=i*rowH+4, w=Math.max(2,(W-L-R)*r[1]/max);
+    el("text",{x:L-8,y:y+15,"text-anchor":"end"},s,r[0]);
+    const b=el("rect",{x:L,y:y+3,width:w,height:rowH-10,rx:3,class:"b"},s);
+    el("title",{},b,`${r[0]}: ${fmt(r[1])}${unit}`);
+    el("text",{x:L+w+6,y:y+15,class:"lab"},s,fmt(r[1])+unit);
+  });
+  document.getElementById(id).appendChild(s);
+}
+// Colunas por dia, uma série, eixo y a partir de zero, rótulo a cada 7 dias.
+function cols(id, rows, unit){
+  const W=640, H=200, L=48, B=26, T=10, R=8;
+  const max=Math.max(...rows.map(r=>r[1]))||1;
+  const p=Math.pow(10,Math.floor(Math.log10(max)));
+  const nice=[1,2,2.5,5,10].map(m=>m*p).find(v=>v>=max);
+  const s=el("svg",{viewBox:`0 0 ${W} ${H}`,class:"chart",role:"img"});
+  const g=el("g",{class:"grid"},s);
+  for(let k=0;k<=4;k++){
+    const v=nice*k/4, y=H-B-(H-B-T)*v/nice;
+    el("line",{x1:L,x2:W-R,y1:y,y2:y},g);
+    el("text",{x:L-6,y:y+4,"text-anchor":"end"},s, v>=1e3? fmt(Math.round(v/1e3))+" k" : fmt(v));
+  }
+  const step=(W-L-R)/rows.length, bw=Math.max(2,step-2);
+  rows.forEach((r,i)=>{
+    const h=(H-B-T)*r[1]/nice, x=L+i*step+1;
+    const b=el("rect",{x, y:H-B-h, width:bw, height:Math.max(h,r[1]>0?1:0), rx:Math.min(2,bw/3), class:"b"},s);
+    el("title",{},b,`${r[0]}: ${fmt(r[1])}${unit}`);
+    if(i%7===0) el("text",{x:x+bw/2,y:H-8,"text-anchor":"middle"},s,r[0]);
+  });
+  document.getElementById(id).appendChild(s);
+}
+const byPeriod = v => D.periods.map((p,i)=>[p, v[i]]);
+hbars("c-cov", byPeriod(D.cov), "%");
+hbars("c-prec", byPeriod(D.prec), "%");
+hbars("c-evi", byPeriod(D.evi), "%");
+hbars("c-funnel", D.funnel);
+cols("c-inj", D.inj6w, " blocos");
+cols("c-tok", D.tok3w, " tokens");
+cols("c-cur", D.cur3w, " tokens");
+hbars("c-src", D.src);
+hbars("c-tier", D.tiers);
+hbars("c-earned", D.earned);
+hbars("c-fail", D.fail);
+
+// Tabela com os mesmos dados (acesso sem o gráfico).
+(function(){
+  let h="<table><tr><th>Período</th><th class='num'>Cobertura</th><th class='num'>Precisão solta</th><th class='num'>Evidência ÷ injetadas</th></tr>";
+  D.periods.forEach((p,i)=>{h+=`<tr><td>${p}</td><td class='num'>${D.cov[i]}%</td><td class='num'>${D.prec[i]}%</td><td class='num'>${D.evi[i]}%</td></tr>`;});
+  h+="</table><br><table><tr><th>Dia</th><th class='num'>Blocos injetados</th><th class='num'>Tokens de memória</th><th class='num'>Tokens do curador</th></tr>";
+  const tok=Object.fromEntries(D.tok3w), cur=Object.fromEntries(D.cur3w);
+  D.inj6w.forEach(([d,v])=>{h+=`<tr><td>${d}</td><td class='num'>${fmt(v)}</td><td class='num'>${tok[d]!==undefined?fmt(tok[d]):"—"}</td><td class='num'>${cur[d]!==undefined?fmt(cur[d]):"—"}</td></tr>`;});
+  document.getElementById("tables").innerHTML=h+"</table>";
+})();
+</script>
+</body>
+</html>

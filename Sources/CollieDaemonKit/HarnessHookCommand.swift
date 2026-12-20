@@ -7,7 +7,7 @@ import CollieProtocol
 /// the hook prints it. A Claude terminal only: the others answer `none`. Any failure is `none` (the agent goes on).
 extension CommandRouter {
     func harnessHook(_ r: Request, from tid: UUID) async -> JSONValue {
-        let reply = await harnessReply(r, from: tid)
+        let reply = await engineOnPretool(r, from: tid, await harnessReply(r, from: tid))
         var o: [String: JSONValue] = ["kind": .string(reply.kind)]
         if let t = reply.text { o["text"] = .string(t) }
         return .object(o)

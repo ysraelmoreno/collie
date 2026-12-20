@@ -29,8 +29,17 @@ extension CommandRouter {
             guard phase == .post, let project = try? await projectRoot(of: me) else { return none }
             files = PluginHooks.editedFiles(toolPayload: payload, project: project)
             pluginTurn.add(files, to: tid)
+        } else if event == .edit, AgentLaunch.isClaude(me) {
+            // a `custom` command running claude: the memory engine only, no plug-in (its path is the preset's)
+            let memory = await engineOnTool(me, payload: payload)
+            return memory.isEmpty ? none : Self.verdictJSON(PluginHooks.Verdict(guide: memory))
         } else { return none }
-        return Self.verdictJSON(await runPlugins(event, files: files, me: me, agent: CommandRouter.agentName(me)))
+        var v = await runPlugins(event, files: files, me: me, agent: CommandRouter.agentName(me))
+        if event == .edit {
+            let memory = await engineOnTool(me, payload: payload)
+            if !memory.isEmpty, v.block == nil { v.guide = [v.guide, memory].compactMap { $0 }.joined(separator: "\n\n") }
+        }
+        return Self.verdictJSON(v)
     }
 
     func noteTurnFiles(_ files: [String], _ tid: UUID) { pluginTurn.add(files, to: tid) }

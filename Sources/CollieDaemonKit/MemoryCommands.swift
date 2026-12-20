@@ -10,7 +10,8 @@ import CollieProtocol
 extension CommandRouter {
     /// `memory.*` commands that change no record (the rest re-render the skills dirs).
     static let memoryReads: Set<String> = ["memory.search", "memory.list", "memory.get", "memory.context", "memory.hookContext",
-                                           "memory.hookRelevant", "memory.task", "memory.mcp-profile", "memory.digest", "memory.repos", "memory.curator", "memory.stats", "memory.doc-search", "memory.dream"]
+                                           "memory.hookRelevant", "memory.task", "memory.mcp-profile", "memory.digest", "memory.repos", "memory.curator", "memory.stats", "memory.doc-search", "memory.dream",
+                                           "memory.engine"]
 
     func memoryCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         let caller = try await principal(r, peer: peer)   // nil = admin
@@ -46,7 +47,8 @@ extension CommandRouter {
         let adminCommands: Set<String> = ["memory.review", "memory.restore", "memory.pin", "memory.unpin",
                                           "memory.cleanup", "memory.purge", "memory.repos", "memory.curator",
                                           "memory.digest", "memory.undo", "memory.resolve", "memory.confirm", "memory.consolidate", "memory.doc-add",
-                                          "memory.trust", "memory.untrusted", "memory.provenance-status", "memory.cursor-mode"]
+                                          "memory.trust", "memory.untrusted", "memory.provenance-status", "memory.cursor-mode",
+                                          "memory.engine"]
         if caller != nil, adminCommands.contains(r.command) {
             throw ProtocolError(code: .unauthorized, message: "'\(r.command)' is admin-only")
         }
@@ -82,6 +84,7 @@ extension CommandRouter {
                                                             paddock: paddockName, lot: lot, origin: origin,
                                                             proposed: caller != nil && kind == .procedure)
             if kind == .pitfall { await enqueuePitfall(saved.id, store: target) }
+            if let me = caller { await engineLink(saved.id, store: target, repo: project, me: me) }
             var ev = MemoryEvent(type: .created, terminal: caller?.id, ids: [saved.id], kinds: [kind.rawValue], scopes: [saved.scope.rawValue],
                                  source: caller == nil ? "user" : "agent")
             ev.place(store: target.key)
@@ -261,6 +264,7 @@ extension CommandRouter {
                 let place = ["compact", "resume"].contains(str(r, "source") ?? "") ? "compact" : "start"
                 // compact/resume: the work state (first), the board's handoff and status posts, then the memory index, in one 4096-byte budget
                 let recall = ["compact", "resume"].contains(str(r, "source") ?? "")
+                if !recall { engineSessions[me.id] = nil }   // a new session: the last one's edited files are not its (e4)
                 var head: [String] = []
                 if recall {
                     if let w = try? await work.active(terminal: me.id) { head.append(WorkStatusText.recall(w)) }
@@ -642,6 +646,9 @@ extension CommandRouter {
         case "memory.stats":
             return try await memoryStats(r, caller: caller, myLot: myLot, lotArg: lotArg, project: project, stores: stores, paddock: paddockName)
 
+        case "memory.engine":
+            return try await memoryEngine(r)
+
         case "memory.curator":   // admin-only (the app's Preferências): cap, consent, provider/model, test, testCall
             func provider(_ k: String) throws(ProtocolError) -> CuratorProvider? {
                 guard let v = str(r, k) else { return nil }
@@ -905,7 +912,9 @@ extension CommandRouter {
         if let myLot, left > 0 { add(await boards.inject(to: me.id, lot: myLot, limit: left)) }
         if left > 0 { add(await commentsInject(to: me.id, limit: left)) }   // the user's comments on its pages, also outside a lot
         let w = try? await work.active(terminal: me.id)
-        if left > 0 { add(await memory.relevant(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, work: w?.id, prompt: query, limit: left, pull: pull)) }
+        let engine = CollieSettings.load(config.paths.root).memoryEngineMode
+        if engine == .shadow, left > 0 { await memory.shadow(.start, for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, text: query, limit: left) }
+        if left > 0 { add(await memory.relevant(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, work: w?.id, prompt: query, limit: left, pull: pull, engine: engine == .on)) }
         if left > 0 { add(await memory.docHits(for: me.id, cwd: me.cwd, paddock: paddock, lot: myLot?.id, prompt: query, limit: min(left, 1_800))) }
         return parts.joined(separator: "\n\n").scrubbed(await auth.secrets())
     }

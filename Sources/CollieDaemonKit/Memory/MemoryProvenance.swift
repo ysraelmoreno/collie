@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import os
 import CollieCore
 
 /// The provenance ledger (spec 2026-11-17 cursor memory, P1): for every memory the daemon wrote, the sha256 of the text it
@@ -64,8 +65,14 @@ final class MemoryProvenance: @unchecked Sendable {   // `state` is touched only
     var adoptedCount: Int { lock.withLock { state.adoptedCount ?? 0 } }
 
     static func digest(_ r: MemoryRecord) -> String {
-        SHA256.hash(data: Data(MemoryFile.render(r).utf8)).map { String(format: "%02x", $0) }.joined()
+        if let hit = digests.withLock({ $0[r.id] }), hit.record == r { return hit.digest }
+        let d = SHA256.hash(data: Data(MemoryFile.render(r).utf8)).map { String(format: "%02x", $0) }.joined()
+        digests.withLock { $0[r.id] = (r, d) }
+        return d
     }
+    /// The last digest of each record, reused while the record is exactly the same (a recall checks every memory).
+    /// ponytail: never trimmed; one record per id.
+    private static let digests = OSAllocatedUnfairLock<[UUID: (record: MemoryRecord, digest: String)]>(initialState: [:])
 
     /// The daemon wrote `r` (every `MemoryStore.write`), or the user trusted it as it is ("Confiar").
     func record(_ r: MemoryRecord, now: Date = Date()) {

@@ -111,7 +111,9 @@ Orçamento no gancho de Stop: fila e retorno em menos de 5 ms; a leitura é ass�
 - Como achar a fronteira entre turnos numa transcrição (o que conta como um turno).
 - Como Codex e Cursor guardam uso, se guardarem, para cobrir depois.
 
-## Perguntas abertas para o dono
+## Decisões do dono (2026-12-20)
 
-1. O texto do "vale a pena" é a parte mais delicada: aceita mostrar um saldo que pode sair **negativo** (o Collie custou mais do que cortou numa sessão curta)? Eu mostraria, com explicação.
-2. Painel dentro da janela principal, ou numa janela própria?
+1. **Saldo negativo: aceito.** Numa sessão curta o Collie pode ter custado mais do que cortou; o painel mostra o número com uma explicação em linguagem simples.
+2. **Painel dentro da janela principal** (prévia `tokens-main-window`), e não numa janela própria.
+3. **Sem dinheiro**, em nenhuma forma.
+4. Abordagem **B**, o livro-caixa em tempo real.

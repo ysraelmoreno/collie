@@ -112,6 +112,32 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
         }
     }
 
+    /// MCP: the debug tools, internal builds only (DebugAbsentTests: none in a normal build), each description saying
+    /// when to use it, debug_why first. The real `collie mcp` lists them too.
+    @Test func mcpListsTheDebugToolsStartingWithWhy() throws {
+        let names = ["debug_why", "debug_status", "debug_top", "debug_spans", "debug_trace", "debug_samples", "debug_record", "debug_export"]
+        var desc: [String: String] = [:]
+        for t in MCPSchema.tools() {
+            if case .object(let o) = t, case .string(let n)? = o["name"], case .string(let d)? = o["description"] { desc[n] = d }
+        }
+        for n in names { #expect(desc[n]?.hasPrefix("Debug Mode") == true && (desc[n]?.count ?? 999) <= 200, "\(n): \(desc[n] ?? "missing")") }
+        #expect(desc["debug_why"]?.contains("start here") == true)
+        for n in names where n != "debug_why" { #expect(desc[n]?.contains("debug_") == true || desc[n]?.contains("a bug") == true, "\(n)") }   // points to another tool, or says what it is for
+
+        let bin = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent(".build-internal/debug/collie").path
+        let pr = Process(), out = Pipe(), inp = Pipe()
+        pr.executableURL = URL(fileURLWithPath: bin); pr.arguments = ["mcp"]
+        pr.environment = ["COLLIE_SOCKET": "/nonexistent/x.sock"]
+        pr.standardInput = inp; pr.standardOutput = out; pr.standardError = Pipe()
+        try pr.run()
+        inp.fileHandleForWriting.write(Data((#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"# + "\n" + #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"# + "\n").utf8))
+        try inp.fileHandleForWriting.close()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        pr.waitUntilExit()
+        for n in names { #expect(text.contains("\"\(n)\""), "\(n) not listed by collie mcp") }
+    }
+
     /// The CLI inside a Collie terminal sends its own token for `debug ...`: never the admin file, never the refusal.
     /// An admin command there still meets the refusal.
     @Test func cliInsideTerminalSendsItsTokenForDebug() throws {

@@ -18,7 +18,7 @@ public enum MCPSchema {
             .flatMap { $0.commands.filter { !$0.panelFree }.map(\.name) })
         // external tools: author text, marked as such and kept short
         let external = Dictionary(all.filter { $0.source != .builtIn }.flatMap { p in p.commands.map { ($0.name, p.id) } }, uniquingKeysWith: { a, _ in a })
-        return (Commands.core + all.flatMap(\.commands)).filter { $0.exposedToMCP && (shepherd || !$0.shepherdOnly) && !hidden.contains($0.name) }.map { c in
+        return (Commands.core + Commands.internalSpecs + all.flatMap(\.commands)).filter { $0.exposedToMCP && (shepherd || !$0.shepherdOnly) && !hidden.contains($0.name) }.map { c in
             let ext = external[c.name]
             var props: [String: JSONValue] = [:]
             for p in c.params where !(ownerOnlyParams[c.name]?.contains(p.name) ?? false) {

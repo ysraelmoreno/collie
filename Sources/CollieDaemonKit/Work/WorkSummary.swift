@@ -103,7 +103,12 @@ public struct WorkSummary: Codable, Sendable, Equatable {
         func jobs(_ s: JobState, _ what: String) -> [String] {
             w.jobs.filter { $0.state == s && !($0.kind == .shell && $0.label.contains("collie work wait")) }.map { c($0.label) + " — " + what }
         }
-        var done = w.tasks.filter { $0.state == .done }.map { c($0.title) } + w.commits.map(c)
+        // P22: a loop's commits are its accepted attempts' (their evidence, oldest first), not what a Shepherd turn end saw
+        // on the branch (a discarded attempt's, and none made after the last turn).
+        // ponytail: in a loop work a commit the Shepherd made by hand is left out; track hand commits apart if that matters
+        let accepted = w.tasks.filter { $0.state == .done }.compactMap(\.evidence).flatMap { $0.commits.reversed() }
+        let looped = w.loop != nil || w.tasks.contains { $0.evidence != nil }
+        var done = w.tasks.filter { $0.state == .done }.map { c($0.title) } + (looped ? accepted : w.commits).map(c)
         if w.closedBy == "merge" { done.append(tr("Mergeado", "Merged")) }
         let later = w.tasks.filter { $0.state == .deferred }.map { titled($0) }
             + w.notes.filter(\.decision).map { tr("Decisão: ", "Decision: ") + c($0.text) }

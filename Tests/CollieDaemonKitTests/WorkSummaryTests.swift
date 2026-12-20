@@ -201,6 +201,19 @@ extension WorkSummaryTests {
                      evidence: TaskEvidence(commits: c, shortstat: "", checkTail: "", seconds: 40, attempt: 1))
         })
     }
+    /// P22: a loop's Done lists the accepted attempts' commits (their evidence), never a discarded attempt's that a
+    /// Shepherd turn end saw on the branch, and also one made after the last Shepherd turn.
+    @Test func loopDoneListsAcceptedCommitsOnly() {
+        var w = looped(["4d5e6f7 fix b, newest", "3c4d728 fix b"])
+        w.tasks[0].evidence?.attempt = 2; w.tasks[0].tries = 2
+        w.commits = ["2368e6b attempt 1 patch, discarded"]   // workTurnEnded saw it before the discard; not 3c4d728
+        let s = make(w)
+        #expect(s.done == ["t0", "3c4d728 fix b", "4d5e6f7 fix b, newest"], "\(s.done)")
+        // a work with no loop keeps the turn-end commits
+        let hand = Work(title: "W", terminalId: UUID(), tasks: [task("x", .done)], commits: ["abc123 x"])
+        #expect(make(hand).done == ["x", "abc123 x"])
+    }
+
     var base: String { "laço: 2/2 feitas · 2 na 1ª · 0 adiadas · média 1,0 tentativas · 1min" }
 
     @Test func noneReverted() async throws {

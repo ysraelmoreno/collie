@@ -171,7 +171,10 @@ actor LotBoards {
     // ponytail: the inner `[A-Za-z0-9_]*` after a marker rescans the rest of the run once per marker found in it; quadratic
     // only on a long run packed with markers. Split the regex by marker if that ever shows up.
     static func scrub(_ s: String, secrets: Set<String> = []) -> String {
-        DesignService.scrub(s, secrets).replacing(/(?i)(^|[^A-Za-z0-9_])[A-Za-z0-9_]*(?:(?:token|secret|key|url|password)[A-Za-z0-9_]*|edit)=[^\s&"'`<>)]*/) { $0.1 + "[hidden]" }
+        // Every shape below needs `=`, `:`, `sk-` or `bearer` (or a live secret): plain text skips the regexes.
+        guard s.contains(where: { $0 == "=" || $0 == ":" }) || s.contains("sk-") || s.localizedCaseInsensitiveContains("bearer")
+                || secrets.contains(where: { !$0.isEmpty && s.contains($0) }) else { return s }
+        return DesignService.scrub(s, secrets).replacing(/(?i)(^|[^A-Za-z0-9_])[A-Za-z0-9_]*(?:(?:token|secret|key|url|password)[A-Za-z0-9_]*|edit)=[^\s&"'`<>)]*/) { $0.1 + "[hidden]" }
             .replacing(/:\/\/[^\s\/:@]+:[^\s\/@]+@/, with: "://[hidden]@")
             .replacing(/(?i)\b(?:password|passwd|pwd)\s*[=:]\s*[^\s&"'`<>)]+/, with: "[hidden]")
             .replacing(/(?i)\bBearer\s+[A-Za-z0-9._~+\/=-]+/, with: "Bearer [hidden]")

@@ -14,6 +14,8 @@ extension CommandRouter {
         if ["precompact", "session-end"].contains(str(r, "hook") ?? ""),   // the conversation so far, before it is compacted or gone
            let tr = HookPayload.transcriptPath(stdinJSON: Data((str(r, "payload") ?? "").utf8)) {
             Task { await captureConversationNow(tid, transcript: tr) }
+            // the safety-net pass: only queued here (the job reads the transcript later, off the hook)
+            if str(r, "hook") == "session-end" { Task { await sweepSession(tid, transcript: tr) } }
         }
         let events = WorkHookParser.events(hook: str(r, "hook") ?? "", json: Data((str(r, "payload") ?? "").utf8), now: now)
         guard !events.isEmpty else { return }

@@ -31,6 +31,8 @@ struct MemoryEvent: Codable, Sendable, Equatable {
         case loopTask
         /// `memory.engine` in `shadow`: `ids` are what it would have delivered, `where` the moment (start|edit|failure).
         case engine
+        /// The session sweep (spec 2026-12-20 active recall §4.1) proposed `ids` (`hits` of them, `kinds`): no text.
+        case sweep
     }
     var at = Date.distantPast   // stamped by the log
     var type: Kind

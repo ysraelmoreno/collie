@@ -3,9 +3,9 @@ import CollieCore
 import CollieProtocol
 
 /// In priority order: a correction runs first, then the re-check of a contested memory, the promotion gate, proposals,
-/// pitfalls, conversations, consolidation, noticed procedures, document terms, then the dream (last: lowest priority). Raw values are on disk (queued jobs): never rename one.
+/// pitfalls, conversations, consolidation, noticed procedures, document terms, session sweeps, then the dream (last: lowest priority). Raw values are on disk (queued jobs): never rename one.
 enum CuratorJobKind: String, Codable, Sendable, CaseIterable {
-    case correction, verifyContested, verifyPromotion, proposals, pitfall, conversation, consolidate, procedure, docTerms, dream
+    case correction, verifyContested, verifyPromotion, proposals, pitfall, conversation, consolidate, procedure, docTerms, sweep, dream
     var priority: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 

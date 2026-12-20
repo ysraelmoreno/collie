@@ -6,7 +6,7 @@ import CollieProtocol
 struct DigestEntry: Codable, Sendable, Identifiable, Equatable {
     var id: UUID
     var at: Date
-    var action: String   // aprendido|aposentado|mesclado|ativado|descartado|promovida|ask|confirmar|sonho
+    var action: String   // aprendido|aposentado|mesclado|ativado|descartado|promovida|ask|confirmar|sonho|proposta
     var title: String
     var reason: String
     var store: String    // RepoMemory.key
@@ -50,7 +50,7 @@ struct MemoryDigest {
         case "descartado": .retracted
         case "promovida": .promoted
         case "ask", "confirmar": .asked
-        case "sonho": nil   // D5: a dream proposal is no event; `.created` fires when the owner accepts it in Review
+        case "sonho", "proposta": nil   // D5: a dream (or session sweep) proposal is no event; `.created` fires when the owner accepts it in Review
         default: nil
         }
     }
@@ -147,7 +147,7 @@ extension CommandRouter {
         var now: [UUID: (store: RepoMemory, rec: MemoryRecord)] = [:]
         for g in group { for i in g.before.map(\.id) + g.created where now[i] == nil { if let c = await current(i, g) { now[i] = c } } }
         // D6: a dream proposal the owner already reviewed (approved: active) is the owner's now, undone from the history
-        if e.action == "sonho", e.created.contains(where: { now[$0].map { $0.rec.status != .proposed } ?? false }) {
+        if ["sonho", "proposta"].contains(e.action), e.created.contains(where: { now[$0].map { $0.rec.status != .proposed } ?? false }) {
             throw ProtocolError(code: .invalidArgs, message: tr("a proposta já foi revisada; desfaça pelo histórico", "the proposal was already reviewed; undo it from the history"))
         }
         // ponytail: 1 s of slack — the job's own writes carry a timestamp a hair before its last entry's

@@ -66,6 +66,8 @@ enum MemoryLearning {
     static let procedureSteps = 12, procedureStepMax = 200
     /// Kinds only the user's own word makes active: proposals jobs never see them, agents never promote them.
     static func usersKind(_ k: MemoryKind) -> Bool { k == .feedback || k == .procedure }
+    /// A proposal only the owner settles (a dream's, a session sweep's): never activated by age.
+    static func waitsForOwner(origin: String) -> Bool { origin == dreamOrigin || origin == SessionSweep.origin }
 
     /// A procedure's body: `Quando: <when>`, a blank line, then `1. …` per step (list marks stripped, empty lines dropped;
     /// at most 12 steps of 200 scalars each). nil without a step.
@@ -204,6 +206,7 @@ extension CommandRouter {
         case .consolidate: "consolidation"
         case .docTerms: "docs"
         case .dream: "dream"
+        case .sweep: "sweep"
         case .verifyContested, .verifyPromotion: "verify"
         }
         let r = try await MemoryEventLog.$source.withValue(source) { () async throws -> CuratorJobResult in
@@ -216,6 +219,7 @@ extension CommandRouter {
             case .procedure: try await runProcedureJob(job, call: call)
             case .docTerms: try await runDocTermsJob(job, call: call)
             case .dream: try await runDreamJob(job, call: call)
+            case .sweep: try await runSweepJob(job, call: call, inputMax: inputMax)
             case .verifyContested, .verifyPromotion: try await runVerifyJob(job, call: call)
             }
         }
@@ -318,6 +322,7 @@ extension CommandRouter {
         case .conversation: throw ProtocolError(code: .internal, message: "curator: a conversation job writes new records itself")
         case .docTerms: throw ProtocolError(code: .internal, message: "curator: a docTerms job writes search terms itself")
         case .dream: throw ProtocolError(code: .internal, message: "curator: a dream job writes a proposal itself")
+        case .sweep: throw ProtocolError(code: .internal, message: "curator: a sweep job writes proposals itself")
         case .consolidate:
             let p = try consolidatePayload(job)
             return LearningContext(family: p.family, lot: p.lot, lotName: p.lotName, root: p.root, name: nil, quote: nil, proposal: nil)

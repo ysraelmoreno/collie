@@ -361,7 +361,8 @@ private func withEnv(idle: Duration = .seconds(60), poll: Duration = .seconds(30
         try await withEnv { e in
             try Data(talk(1).utf8).write(to: e.transcript)
             try await e.hook("session-end")
-            #expect(await waitFor(10) { e.fake.calls == 1 })
+            // the conversation's chunk (it holds the agent's lines), and the session sweep (the owner's lines only)
+            #expect(await waitFor(10) { e.fake.calls == 2 && e.fake.inputs.filter { $0.contains("Agente: ") }.count == 1 })
         }
     }
 
@@ -379,8 +380,9 @@ private func withEnv(idle: Duration = .seconds(60), poll: Duration = .seconds(30
             }
             try await e.hook("session-end")   // nothing new
             try await Task.sleep(for: .milliseconds(300))
-            #expect(e.fake.calls == 3)
-            for (i, input) in e.fake.inputs.enumerated() {
+            let chunks = e.fake.inputs.filter { $0.contains("Agente: ") }   // the session sweep's call holds the owner's lines only
+            #expect(chunks.count == 3)
+            for (i, input) in chunks.enumerated() {
                 #expect(input.contains("parte\(i)") && (0..<3).filter { $0 != i }.allSatisfy { !input.contains("parte\($0)") })
             }
             #expect(try await e.records().filter { $0.origin == "conversa (dev)" }.count == 3)

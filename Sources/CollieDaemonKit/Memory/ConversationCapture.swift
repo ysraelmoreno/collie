@@ -253,7 +253,7 @@ extension CommandRouter {
     }
 
     /// The 8 nearest active records of `store`'s family (+ global outside a lot), as `enqueueProposals` finds them.
-    private func nearest(_ text: String, store: RepoMemory) async -> [CorrectionPayload.Candidate] {
+    func nearest(_ text: String, store: RepoMemory) async -> [CorrectionPayload.Candidate] {
         let q = MemoryService.significantTerms(text).joined(separator: " ")
         guard !q.isEmpty else { return [] }
         let family = store.lotId != nil || store === memory.global ? [store] : [store, memory.global]

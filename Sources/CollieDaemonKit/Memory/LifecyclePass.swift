@@ -82,7 +82,7 @@ extension CommandRouter {
         // (6) a work-capture proposal 14 days old that nobody is handling and whose claims hold: active, provisional from now
         let (keep, asked) = await proposalState()
         for r in records where r.scope == .project && r.status == .proposed && !r.reviewed && !MemoryLearning.usersKind(r.kind)
-            && r.origin != MemoryLearning.dreamOrigin   // a dream proposal waits for the owner: never activated by age
+            && !MemoryLearning.waitsForOwner(origin: r.origin)   // a dream or sweep proposal waits for the owner: never activated by age
             && !keep.contains(r.id) && !asked.contains(r.id) && now.timeIntervalSince(r.createdAt) >= MemoryCleanup.proposalAge
             // E2: a limited curator's proposal never activates by age alone. The curation trusted is the ledger's copy
             // (cursor-memory-injection P1); a record that isn't what the daemon wrote (planted, edited) counts as limited

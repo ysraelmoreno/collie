@@ -193,6 +193,8 @@ actor CommandRouter {
     var pluginTurn = PluginTurn()
     /// M2: turns and tool calls per terminal, read by the rotation driver (two dictionary increments, always counted).
     var counters = TurnCounters(enabled: true)
+    /// Token cost visualizer: each Stop's transcript usage into `<root>/metrics/tokens.jsonl` (TokenCapture.swift).
+    lazy var tokenCapture = TokenCapture(ledger: TokenLedger(root: config.paths.root))
     /// h4: each Claude session's harness state (Stop blocks, pre-check), by `<terminal>/<session_id>`. ponytail: cleared at 500.
     var harnessSessions: [String: HarnessHook.Session] = [:]
     /// h4: the harness's check runner and card (tests pass fakes); nil: the terminal's sandboxed check runner, and no card yet.
@@ -706,7 +708,10 @@ actor CommandRouter {
                 return Response(id: req.id, ok: true, result: try await waitTurn(t, from: tid, timeout: .seconds(try num(req, "timeout", min: asks.limits.minTimeoutSeconds, max: 86_400) ?? 1800)))
             case "turn.completed":
                 if let id = str(req, "session") { await noteAgentSession(tid, id: id) }
-                if let tr = str(req, "transcript") { conversationTurnEnded(tid, transcript: tr) }   // restarts the idle capture
+                if let tr = str(req, "transcript") {
+                    conversationTurnEnded(tid, transcript: tr)   // restarts the idle capture
+                    Task { await captureTokens(tid, transcript: tr, session: str(req, "session")) }   // queued: the hook never waits on the read
+                }
                 // `continued`: Claude goes on because a Stop hook blocked; the turn the ask waits for has not ended
                 let continued = flag(req, "continued"), capture = flag(req, "capture") && !continued
                 // a capture Stop holds the queue first: the ask it completes must not let the next one be typed before the decision

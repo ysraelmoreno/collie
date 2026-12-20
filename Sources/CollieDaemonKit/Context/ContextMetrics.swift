@@ -31,7 +31,7 @@ enum ContextMetrics {
         SHA256.hash(data: Data((paddock ?? "").utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return e }()
+    static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return e }()
 
     /// S9: past this the file moves to `context.jsonl.1` (the one old file, replaced) and a new one starts.
     static let maxBytes = 8 * 1024 * 1024
@@ -91,14 +91,21 @@ enum ContextMetrics {
 
     /// Appends one line (0600, dir 0700, `O_APPEND|O_NOFOLLOW`, same mould as `Sandbox.record`). Never fails the caller.
     static func record(_ e: Entry, root: URL, maxBytes: Int = maxBytes) {
-        guard var data = try? encoder.encode(e) else { return }
+        guard let data = try? encoder.encode(e) else { return }
+        appendLine(data, root: root, name: "context.jsonl", maxBytes: maxBytes)
+    }
+
+    /// `line` and a newline appended to `<root>/metrics/<name>`; past `maxBytes` the file first goes through `rotate`
+    /// (default: moved to `<name>.1`, the one old file, replaced). Also the token ledger's (`TokenLedger`).
+    static func appendLine(_ line: Data, root: URL, name: String, maxBytes: Int, rotate: (String) -> Void = { _ = rename($0, $0 + ".1") }) {
+        var data = line
         data.append(0x0A)
         let dir = root.appendingPathComponent("metrics", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let path = dir.appendingPathComponent("context.jsonl").path
+        let path = dir.appendingPathComponent(name).path
         var st = stat()
         // ponytail: two writers racing here may both rename; one old file lost at worst, it is a measurement
-        if lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, Int(st.st_size) + data.count > maxBytes { _ = rename(path, path + ".1") }
+        if lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, Int(st.st_size) + data.count > maxBytes { rotate(path) }
         let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
         defer { close(fd) }

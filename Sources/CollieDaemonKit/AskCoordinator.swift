@@ -285,6 +285,9 @@ public struct AskLimits: Sendable, Equatable {
     public var replyQuiet: Duration = StreamHub.workingWindow
     /// rv-1: the Enter waits at most this long for the paste's echo on screen (`PromptInjector.echoed`); `submitDelay` is the least.
     public var echoMax: Duration = .seconds(3)
+    /// P14: a Claude shows no input until its SessionStart hooks ran (slow under load): with no input signal it is
+    /// forced ready only after this, not `readyMax`.
+    public var claudeReadyMax: Duration = .seconds(45)
 
     public static let production = AskLimits(idleQuiet: .seconds(2), heldMax: .seconds(600), captureHold: .seconds(120),
                                              readyQuiet: .milliseconds(300), readyMax: .seconds(10), submitConfirm: .seconds(8),
@@ -750,13 +753,21 @@ public actor AskCoordinator {
     /// An ask is in flight for `terminal` (status badge).
     func isBusy(_ terminal: UUID) -> Bool { targets[terminal]?.inflight != nil }
 
+    /// A fresh terminal takes input: it printed and then stayed quiet `readyQuiet`, or `readyMax` after attach. P14: a
+    /// Claude also needs an input signal (bracketed paste on, or its SessionStart hook came); without one it is forced
+    /// ready only after `claudeReadyMax`, never by `readyMax` alone (a prompt written while it boots bounces).
+    static func isReady(now: ContinuousClock.Instant, attachedAt: ContinuousClock.Instant, lastOutputAt: ContinuousClock.Instant?,
+                        claudeTUI: Bool, pasteEnabled: Bool, sessionHooked: Bool, limits: AskLimits) -> Bool {
+        let quiet = lastOutputAt.map { now - $0 >= limits.readyQuiet } ?? false
+        // Claude quiet before an input signal is still opening (a pause in its boot)
+        return quiet && (!claudeTUI || pasteEnabled || sessionHooked) || now - attachedAt >= (claudeTUI ? limits.claudeReadyMax : limits.readyMax)
+    }
+
     /// Latches readiness and pumps queued asks; false stops the poller (ready, exited, or replaced).
     private func pollReady(_ terminal: UUID, _ process: ObjectIdentifier) -> Bool {
         guard let t = targets[terminal], ObjectIdentifier(t.process) == process, t.process.isRunning else { return false }
-        let now = ContinuousClock.now
-        let quiet = t.process.lastOutputAt.map { now - $0 >= limits.readyQuiet } ?? false
-        // Claude quiet before enabling paste is still opening (a pause in its boot)
-        guard quiet && (!t.claudeTUI || t.paste.enabled) || now - t.attachedAt >= limits.readyMax else { return true }
+        guard Self.isReady(now: .now, attachedAt: t.attachedAt, lastOutputAt: t.process.lastOutputAt, claudeTUI: t.claudeTUI,
+                           pasteEnabled: t.paste.enabled, sessionHooked: t.sessionHooked, limits: limits) else { return true }
         targets[terminal]?.ready = true
         pump(terminal)
         return false

@@ -140,3 +140,31 @@ private let ceiling: Duration = .seconds(limit * 80)
         }
     }
 }
+
+/// P14: a fresh Claude whose start takes 12 s (SessionStart hooks slow under load) is not ready at `readyMax` (10 s)
+/// by time alone: its prompt would bounce "not accepting input". The clock is the instants passed in: no wait.
+@Suite struct AskReadyTests {
+    private let l = AskLimits.production
+    private let t0 = ContinuousClock.now
+    private func at(_ s: Double) -> ContinuousClock.Instant { t0.advanced(by: .seconds(s)) }
+    private func ready(_ now: Double, out: Double?, claude: Bool = true, paste: Bool = false, hooked: Bool = false) -> Bool {
+        AskCoordinator.isReady(now: at(now), attachedAt: t0, lastOutputAt: out.map(at), claudeTUI: claude, pasteEnabled: paste,
+                               sessionHooked: hooked, limits: l)
+    }
+
+    @Test func slowClaudeIsNotForcedReadyAtTenSeconds() {
+        // printing its boot until 12 s, no input yet: at 10.5 s it is not ready (today: forced by readyMax)
+        #expect(!ready(10.5, out: 10.4))
+        #expect(!ready(11.0, out: 2.0))   // quiet but no input signal: still booting
+        // 12 s: the input is up (bracketed paste on, or the SessionStart hook came) and the screen quiet
+        #expect(ready(12.4, out: 12.0, paste: true) && ready(12.4, out: 12.0, hooked: true))
+        // no signal ever: the time fallback, after the longer cap
+        #expect(l.claudeReadyMax == .seconds(45))
+        #expect(!ready(44.9, out: 44.8) && ready(45.0, out: 44.9))
+    }
+
+    @Test func otherTerminalsKeepTodaysRule() {
+        #expect(ready(0.4, out: 0.0, claude: false))      // quiet: ready
+        #expect(!ready(9.9, out: 9.8, claude: false) && ready(10.0, out: 9.9, claude: false))   // readyMax
+    }
+}

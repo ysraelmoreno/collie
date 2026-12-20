@@ -113,7 +113,7 @@ final class DebugRecorder: Sendable {
             s.samples.append(sample, cost: sample.cost)
             return (s.sink, s.sink == nil ? [:] : s.counters, s.sink == nil ? [:] : s.gauges)
         }
-        sink?.write(sample: sample, counters: counters, gauges: gauges)
+        sink?.write(sample: sample); sink?.write(counters: counters, gauges: gauges)
     }
 
     /// Sets the record file; returns the one it replaces.

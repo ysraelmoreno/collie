@@ -37,8 +37,9 @@ final class DebugFileSink: Sendable {
     private let state = Mutex(State())
 
     /// `out`: an absolute path the admin gave (it must not exist); nil: `record-<time>.jsonl` in `dir`.
+    /// `prefix`: `record` for `debug.record start`, `export` for `debug.export` (the same lines, written at once).
     init(dir: URL, out: String?, maxBytes: Int, ttl: UInt64, now: @escaping @Sendable () -> UInt64,
-         user: [String] = DebugRedact.currentUser, header: [String: String] = [:]) throws(ProtocolError) {
+         user: [String] = DebugRedact.currentUser, header: [String: String] = [:], prefix: String = "record") throws(ProtocolError) {
         let first: URL
         if let out {
             guard out.hasPrefix("/") else { throw ProtocolError(code: .invalidArgs, message: "'out' must be an absolute path") }
@@ -47,8 +48,8 @@ final class DebugFileSink: Sendable {
             do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
             catch { throw ProtocolError(code: .internal, message: "debug: cannot make \(dir.path): \(error.localizedDescription)") }
             chmod(dir.path, 0o700)   // an older folder keeps its mode otherwise
-            let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
-            first = dir.appendingPathComponent("record-\(f.string(from: Date())).jsonl")
+            let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss-SSS"; f.locale = Locale(identifier: "en_US_POSIX")
+            first = dir.appendingPathComponent("\(prefix)-\(f.string(from: Date())).jsonl")
         }
         self.stem = first.deletingPathExtension()
         self.maxBytes = maxBytes
@@ -67,8 +68,9 @@ final class DebugFileSink: Sendable {
 
     func write(span: DebugSpan) { append("span", DebugRedact.span(span, user: user)) }
 
-    func write(sample: DebugSample, counters: [String: Int], gauges: [String: Int]) {
-        append("sample", DebugRedact.sample(sample, user: user))
+    func write(sample: DebugSample) { append("sample", DebugRedact.sample(sample, user: user)) }
+
+    func write(counters: [String: Int], gauges: [String: Int]) {
         append("counters", ["counters": DebugRedact.counts(counters, user: user), "gauges": DebugRedact.counts(gauges, user: user)])
     }
 

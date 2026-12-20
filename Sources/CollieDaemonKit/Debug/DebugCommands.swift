@@ -86,6 +86,21 @@ extension CommandRouter {
                 o["stopped"] = st.stopped.map(JSONValue.string) ?? .null
             }
             return .object(o)
+        case "debug.export":
+            // ponytail: the record file's format written at once (same redaction, 0600, O_EXCL); a .zip when someone needs one
+            let snap = rec.snapshot()
+            var header = Self.buildInfo()
+            for k in ProcessInfo.processInfo.environment.keys where k.hasPrefix("COLLIE_") { header["env.\(DebugRedact.value(k))"] = "set" }   // names only, never a value
+            let sink = try DebugFileSink(dir: debugDir, out: str(r, "out"), maxBytes: 256 * 1_048_576, ttl: .max / 2,
+                                         now: rec.now, header: header, prefix: "export")
+            snap.spans.forEach(sink.write(span:))
+            snap.samples.forEach(sink.write(sample:))
+            sink.write(counters: snap.counters, gauges: snap.gauges)
+            sink.stop("export")
+            let st = sink.status()
+            return .object(["file": st.files.first.map(JSONValue.string) ?? .null, "files": .array(st.files.map(JSONValue.string)),
+                            "bytes": .number(Double(st.bytes)), "spans": .number(Double(snap.spans.count)),
+                            "samples": .number(Double(snap.samples.count)), "complete": .bool(st.stopped == "export")])
         default: throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'")
         }
     }

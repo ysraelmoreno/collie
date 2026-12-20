@@ -21,7 +21,7 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
     /// An internal build without `COLLIE_DEBUG=1` at start (`DebugGate`): the surface is absent: every `debug.*` is unknown.
     @Test func disabledDaemonAnswersUnknownCommand() async throws {
         try await withDaemon(configure: { $0.debug = false }) { d, p in
-            for c in ["debug.status", "debug.top", "debug.spans", "debug.samples", "debug.record"] {
+            for c in ["debug.status", "debug.top", "debug.spans", "debug.samples", "debug.record", "debug.export"] {
                 let r = try await call(d, p, c)
                 #expect(!r.ok && r.error?.code == .invalidArgs && r.error?.message == "Unknown command '\(c)'", "\(c): \(r)")
             }
@@ -38,7 +38,8 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
             #expect(!refused.ok && refused.error?.code == .unauthorized, "\(refused)")
             let ok = try await call(d, p, "debug.status")
             #expect(ok.ok && obj(ok)["on"] == .bool(true), "\(ok)")
-            #expect(Commands.spec("debug.status")?.exposedToMCP == false && Commands.spec("debug.record")?.exposedToMCP == false)
+            #expect(Commands.spec("debug.status")?.exposedToMCP == false && Commands.spec("debug.record")?.exposedToMCP == false
+                    && Commands.spec("debug.export")?.exposedToMCP == false)
         }
     }
 
@@ -108,6 +109,34 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
                 #expect(!text.contains(bad), "the record holds \(bad)")
             }
             #expect(try await call(d, p, "debug.record", ["state": .string("start"), "out": .string("relative.jsonl")]).error?.code == .invalidArgs)
+        }
+    }
+
+    /// `debug.export`: what the rings hold now, in one private file with the build and the COLLIE_* switch names, and
+    /// none of what a hostile caller sent (an api key, an email, a home path with the user's name, prompt text).
+    @Test func exportIsOnePrivateRedactedFile() async throws {
+        try await withDaemon(configure: { $0.debug = true }) { d, p in
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            _ = try await call(d, p, "work.hook", ["hook": .string("sk-ant-api03-HOSTILEKEY0123456789"), "prompt": .string("SECRET PROMPT TEXT")])
+            _ = try await call(d, p, "plugin.hook", ["event": .string("someone@example.com")])
+            _ = try await call(d, p, "nope.\(home)/notes")
+            #expect(try await call(d, p, "paddock.list").ok)
+            await d.router.debugTick()
+            let tid = UUID(), token = await d.router.auth.issue(for: tid)
+            #expect(try await call(d, p, "debug.export", terminal: (tid, token)).error?.code == .unauthorized)
+            let r = try await call(d, p, "debug.export")
+            guard case .string(let file)? = obj(r)["file"] else { Issue.record("\(r)"); return }
+            #expect(file.hasPrefix(p.root.appendingPathComponent("debug").path) && obj(r)["complete"] == .bool(true), "\(r)")
+            let mode = (try FileManager.default.attributesOfItem(atPath: file))[.posixPermissions] as? Int
+            #expect(mode == 0o600)
+            let text = try String(contentsOfFile: file, encoding: .utf8)
+            #expect(text.contains("\"header\"") && text.contains("cmd.paddock.list") && text.contains("\"sample\"")
+                    && text.contains("\"counters\"") && text.contains("\"stop\""), "\(text.prefix(400))")
+            for bad in ["sk-ant", "HOSTILE", "example.com", "SECRET", home, NSUserName(), "/Users/"] {
+                #expect(!text.contains(bad), "the export holds \(bad)")
+            }
+            #expect(try await call(d, p, "debug.export", ["out": .string(file)]).error?.code == .invalidArgs)   // never over a file
+            #expect(try await call(d, p, "debug.export", ["out": .string("rel.jsonl")]).error?.code == .invalidArgs)
         }
     }
 

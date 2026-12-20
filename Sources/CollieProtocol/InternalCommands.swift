@@ -27,6 +27,9 @@ extension Commands {
                              ParamSpec("max-mb", .int, help: "With start: stop at this many MB (default 64, at most 1024)"),
                              ParamSpec("ttl", .string, help: "With start: stop after this long (default 1h, at most 24h)")],
                     timeoutSeconds: 10, exposedToMCP: false),
+        CommandSpec(name: "debug.export", summary: "Debug Mode: write what the rings hold now (build info, COLLIE_* switch names, spans, samples, counters) to one redacted file to attach to a bug, 0600, under the support folder's debug/",
+                    params: [ParamSpec("out", .string, help: "Write here instead (an absolute path that does not exist)")],
+                    timeoutSeconds: 30, exposedToMCP: false),
     ]
     #else
     static let internalSpecs: [CommandSpec] = []

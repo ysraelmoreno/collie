@@ -14,7 +14,7 @@ private let collieBin = URL(fileURLWithPath: #filePath).deletingLastPathComponen
         #expect(!Commands.all.contains { $0.name.hasPrefix("debug.") })
         #expect(!Debug.enabledAtStart && Debug.begin("cmd.x") == nil)
         try await withDaemon(configure: { $0.debug = true }) { d, p in   // even a config that asks for it
-            for c in ["debug.status", "debug.spans", "debug.record"] {
+            for c in ["debug.status", "debug.top", "debug.spans", "debug.trace", "debug.samples", "debug.record", "debug.export"] {
                 let r = try await send(p, Request(id: "c", token: d.adminToken, command: c))
                 #expect(!r.ok && r.error?.message == "Unknown command '\(c)'", "\(r)")
             }

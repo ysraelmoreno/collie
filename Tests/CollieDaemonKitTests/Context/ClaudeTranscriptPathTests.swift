@@ -140,3 +140,55 @@ private func withEnv(_ body: (Env) async throws -> Void) async throws {
         }
     }
 }
+
+/// Slice 3: `check` of a Claude terminal reads its transcript (`now:`, the conversation, `next:`), never the screen.
+/// Called on the router (a free terminal, unsandboxed here, cannot be leashed for the `check` command itself).
+@Suite(.serialized, .memoryPT) struct ClaudeCheckRouteTests {
+    private func check(_ e: Env, _ t: (UUID, String), since: String? = nil) async throws -> String? {
+        let rec = try #require(await e.d.router.ws.terminals.first { $0.id == t.0 })
+        return try await e.d.router.claudeCheck(rec, lines: 200, since: since)
+    }
+    private func append(_ u: URL, _ text: String) throws {
+        let h = try FileHandle(forWritingTo: u)
+        try h.seekToEnd()
+        try h.write(contentsOf: Data((#"{"type":"user","message":{"role":"user","content":"\#(text)"}}"# + "\n").utf8))
+        try h.close()
+    }
+
+    @Test func checkReadsTranscriptAndSince() async throws {
+        try await withEnv { e in
+            let dev = try await e.spawn("dev"), f = try e.file("s.jsonl")
+            try append(f, "Lorem prompt?")
+            try await e.start(dev, f.path)
+            var l = try #require(try await check(e, dev)).split(separator: "\n").map(String.init)
+            #expect(l.first == "now: starting")
+            #expect(l.contains("› Lorem prompt?"))
+            let next = try #require(l.last.flatMap { $0.hasPrefix("next: ") ? String($0.dropFirst(6)) : nil })
+            try append(f, "Second one")
+            try await e.hook(dev, "memory.hookRelevant", ["prompt": "Second one", "transcript": f.path])
+            l = try #require(try await check(e, dev, since: next)).split(separator: "\n").map(String.init)
+            #expect(l.first?.hasPrefix("now: thinking ") == true)
+            #expect(Array(l.dropFirst().dropLast()) == ["› Second one"])
+            try await e.hook(dev, "turn.completed", ["transcript": f.path, "message": "ok"])
+            #expect(try await check(e, dev)?.hasPrefix("now: idle\n") == true)
+            await #expect(throws: ProtocolError.self) { _ = try await check(e, dev, since: "nope") }
+        }
+    }
+
+    @Test func otherTerminalsUnchanged() async throws {
+        try await withEnv { e in
+            let plain = try await e.spawn("plain")
+            #expect(try await check(e, plain) == nil)   // not Claude: the screen text, as before
+            await #expect(throws: ProtocolError.self) { _ = try await check(e, plain, since: "1.2.3") }
+        }
+    }
+
+    @Test func sharedTranscriptSaysWhere() async throws {
+        try await withEnv { e in
+            let a = try await e.spawn("a"), b = try await e.spawn("b"), f = try e.file("s.jsonl")
+            try await e.start(a, f.path)
+            try await e.start(b, f.path)
+            #expect(try await check(e, a)?.hasPrefix("now: unknown\n(b resumed the same conversation") == true)
+        }
+    }
+}

@@ -716,7 +716,11 @@ actor CommandRouter {
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
                 let model: [String: JSONValue] = t.model.map { ["model": .string($0)] } ?? [:]
                 if flag(req, "screen") { return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(try await screen(t))]) { $1 })) }
-                let s = await checkTail(t.id, lines: Int(try num(req, "lines", max: 1_000_000) ?? 200))
+                let n = Int(try num(req, "lines", max: 1_000_000) ?? 200)
+                if let text = try await claudeCheck(t, lines: n, since: str(req, "since")) {   // Claude: its transcript, never the screen
+                    return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(text), "truncated": .bool(false)]) { $1 }))
+                }
+                let s = await checkTail(t.id, lines: n)
                 return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(s.text), "truncated": .bool(s.truncated)]) { $1 }))
             case "wait":
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)

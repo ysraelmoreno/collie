@@ -1,5 +1,6 @@
 import Foundation
 import CollieCore
+import CollieProtocol
 
 /// The hook signals of one Claude terminal that `check`'s `now:` reads: its SessionStart, its last UserPromptSubmit and
 /// its last Stop (not a continued one), as the daemon received them (in memory: a restart starts with none, and `now:`
@@ -72,4 +73,68 @@ extension CommandRouter {
     }
 
     func claudeSignals(_ tid: UUID) -> ClaudeHooks { claudeChecks.hooks[tid] ?? .init() }
+
+    /// `check` of a Claude terminal (one Claude runs, or whose hooks named a Claude transcript): `now:`, the conversation
+    /// from its transcript and a `next:` cursor for `--since`. nil for any other terminal (Codex, Cursor: as before).
+    func claudeCheck(_ t: TerminalRecord, lines: Int, since: String?) async throws(ProtocolError) -> String? {
+        guard Self.agentName(t) == "claude" || claudeChecks.path[t.id] != nil else {
+            if since != nil { throw ProtocolError(code: .invalidArgs, message: "--since works for Claude terminals only") }
+            return nil
+        }
+        var cursor: ClaudeCheck.Cursor?
+        if let since {
+            guard let c = ClaudeCheck.decode(since) else {
+                throw ProtocolError(code: .invalidArgs, message: "--since takes the `next:` value a check printed")
+            }
+            cursor = c
+        }
+        let (url, held) = await claudeTranscript(t.id)
+        guard let url else {
+            if let held, let other = ws.terminals.first(where: { $0.id == held }) {
+                return "now: unknown\n(\(other.name) resumed the same conversation: its transcript is read there)"
+            }
+            return "now: starting"
+        }
+        let projects = await claudeProjectsDir(t), secrets = await auth.secrets(), at = Date()
+        guard let r = ClaudeCheck.read(url, projects: projects, since: cursor, maxLines: lines, secrets: secrets, now: at) else {
+            return "now: unknown\n(the transcript cannot be read)"
+        }
+        // with --since the window may not reach back to the open tool: `now:` reads the plain tail
+        let state = cursor == nil ? r.view
+            : ClaudeCheck.read(url, projects: projects, maxLines: 50, secrets: secrets, now: at)?.view ?? r.view
+        let written = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+        var out = ["now: " + ClaudeCheck.now(claudeSignals(t.id), view: state, lastWrite: written, at: at)]
+        if r.reset { out.append("(the transcript was replaced or truncated: read from its end, not from --since)") }
+        out += r.view.lines
+        if r.view.sidechain > 0 { out.append("(\(r.view.sidechain) sub-agent lines hidden)") }
+        out.append("next: " + ClaudeCheck.encode(r.cursor))
+        return out.joined(separator: "\n")
+    }
+}
+
+extension ClaudeCheck {
+    /// No hook and no transcript write for this long while a turn looks open: `now:` says `unknown` (a lost Stop, a
+    /// killed agent), never `idle`. ponytail: one bound for thinking and tools alike; a tool silent longer reads unknown.
+    static let quiet: TimeInterval = 15 * 60
+
+    /// `check`'s `now:` (design §6.3), from the hook signals and the rendered window: `idle` only after a Stop seen after
+    /// the last UserPromptSubmit; `starting` after SessionStart with no prompt yet; `running <tool> Ns` / `thinking Ns`
+    /// while a turn is open; `unknown` with no signal at all (a restarted daemon), after an Esc interruption, past `quiet`.
+    static func now(_ h: ClaudeHooks, view: View, lastWrite: Date?, at: Date) -> String {
+        func secs(_ d: Date) -> Int { max(0, Int(at.timeIntervalSince(d))) }
+        guard let p = h.prompt else { return h.stop != nil ? "idle" : h.start != nil ? "starting" : "unknown" }
+        if let s = h.stop, s >= p { return "idle" }
+        if at.timeIntervalSince(max(p, lastWrite ?? p)) > quiet { return "unknown" }
+        if view.lines.last(where: { $0.hasPrefix("› ") })?.hasPrefix("› [Request interrupted") == true { return "unknown" }
+        if let o = view.open.last { return "running \(o.name) \(secs(max(o.since ?? p, p)))s" }
+        return "thinking \(secs(p))s"
+    }
+
+    static func encode(_ c: Cursor) -> String { "\(c.dev).\(c.ino).\(c.offset)" }
+
+    static func decode(_ s: String) -> Cursor? {
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        let n = parts.compactMap { UInt64($0) }
+        return parts.count == 3 && n.count == 3 ? Cursor(dev: n[0], ino: n[1], offset: n[2]) : nil
+    }
 }

@@ -81,17 +81,14 @@ enum ClaudeCheck {
             let n = Int(min(UInt64(block), pos - floor))
             pos -= UInt64(n)
             guard pread(fd, &chunk, n, off_t(pos)) == n else { return nil }
-            var i = n - 1, stop = i + 1   // bytes [i+1, stop) of chunk belong to the current line, read backwards
-            while i >= 0 {
-                if chunk[i] == 10 {
-                    if end == nil { end = pos + UInt64(i) + 1 }   // what follows the last newline is a partial line
-                    else {
-                        prepend(chunk[(i + 1)..<stop])
-                        guard flush() else { return (Cursor(dev: dev, ino: ino, offset: end!), reset) }
-                    }
-                    stop = i
+            var stop = n   // chunk[..<stop]: not handed out yet (the stdlib's search, not a byte loop: debug builds too)
+            while let nl = chunk[..<stop].lastIndex(of: 10) {
+                if end == nil { end = pos + UInt64(nl) + 1 }   // what follows the last newline is a partial line
+                else {
+                    prepend(chunk[(nl + 1)..<stop])
+                    guard flush() else { return (Cursor(dev: dev, ino: ino, offset: end!), reset) }
                 }
-                i -= 1
+                stop = nl
             }
             if end != nil { prepend(chunk[0..<stop]) }
         }
@@ -127,11 +124,13 @@ enum ClaudeCheck {
     /// A line that renders an output line (cheap sniff, before parsing). ponytail: a meta or empty user line counts too,
     /// so a window can come out a few lines short; parse the line here if that matters.
     private static func relevant(_ line: Data) -> Bool {
-        let s = String(decoding: line.prefix(2048), as: UTF8.self)
-        guard !s.contains("\"tool_result\""), !s.contains("\"type\":\"thinking\"") else { return false }
-        return ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"compact_boundary\"", "\"type\":\"derived-from\""]
-            .contains(where: s.contains)
+        let head = line.prefix(2048)
+        guard !skip.contains(where: { head.range(of: $0) != nil }) else { return false }
+        return shown.contains { head.range(of: $0) != nil }
     }
+    private static let skip = [#""tool_result""#, #""type":"thinking""#].map { Data($0.utf8) }
+    private static let shown = [#""type":"user""#, #""type":"assistant""#, #""compact_boundary""#, #""type":"derived-from""#]
+        .map { Data($0.utf8) }
 
     // MARK: renderer
 

@@ -95,6 +95,14 @@ private func assistantTexts(_ golden: String) -> [String] {
         }
     }
 
+    @Test func scrubPrefilterMissesNothing() {
+        // the plain-text shortcut: a NUL before the secret, a live secret with no marker, an uppercase Bearer
+        #expect(!LotBoards.scrub("a\u{0} sk-abcdefghijk").contains("sk-abcdefghijk"))
+        #expect(LotBoards.scrub("plain LIVESECRET99 text", secrets: ["LIVESECRET99"]) == "plain [hidden] text")
+        #expect(!LotBoards.scrub("BEARER abcdefghijklmnop").contains("abcdefghijklmnop"))
+        #expect(LotBoards.scrub("lorem ipsum dolor") == "lorem ipsum dolor")
+    }
+
     @Test func noTuiGlyphEver() throws {
         for g in ["multi-block", "tools", "lifecycle", "secrets", "partial"] {
             let out = try view(g).lines.joined(separator: "\n")
@@ -225,6 +233,52 @@ private func assistantTexts(_ golden: String) -> [String] {
             times.append(Date().timeIntervalSince(t0))
             #expect(v.lines.count == 200)
         }
-        #expect(times.sorted()[10] <= 0.1)
+        // Under a parallel test run the wall clock is noisy: the median is held against a whole forward read of the
+        // same file at the same moment (no full read, whatever the load), the best run against the design's 0.1 s.
+        let t0 = Date()
+        var n = 0
+        _ = TranscriptChunk.lines(u, from: 0) { _ in n += 1 }
+        let full = Date().timeIntervalSince(t0)
+        #expect(n == i)
+        #expect(times.sorted()[10] * 5 < full, "median \(times.sorted()[10]) vs full \(full)")
+        #expect(times.min()! <= 0.1)
+    }
+}
+
+/// `now:` is never inferred from an absent event (design §6.3).
+@Suite struct ClaudeCheckNowTests {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    func view(_ lines: [String] = [], open: [ClaudeCheck.Open] = []) -> ClaudeCheck.View { .init(lines: lines, open: open, sidechain: 0) }
+    func now(_ h: ClaudeHooks, _ v: ClaudeCheck.View? = nil, write: Date? = nil, at s: TimeInterval) -> String {
+        ClaudeCheck.now(h, view: v ?? view(), lastWrite: write, at: t0 + s)
+    }
+
+    @Test func states() {
+        #expect(now(ClaudeHooks(), at: 0) == "unknown")   // a restarted daemon: no signal yet
+        #expect(now(ClaudeHooks(start: t0), at: 5) == "starting")
+        #expect(now(ClaudeHooks(start: t0, prompt: t0 + 1), at: 13) == "thinking 12s")
+        #expect(now(ClaudeHooks(start: t0, prompt: t0 + 1, stop: t0 + 9), at: 13) == "idle")
+        #expect(now(ClaudeHooks(prompt: t0 + 1), view(open: [.init(name: "Bash", since: t0 + 3)]), at: 45) == "running Bash 42s")
+    }
+
+    @Test func queuedPromptReopensTheTurn() {
+        #expect(now(ClaudeHooks(prompt: t0 + 10, stop: t0 + 5), at: 12) == "thinking 2s")
+    }
+
+    @Test func escInterruptionIsNotIdle() {
+        let v = view(["› go", "⏺ Bash(sleep 100) error", "› [Request interrupted by user for tool use]"])
+        #expect(now(ClaudeHooks(prompt: t0), v, at: 3) == "unknown")
+    }
+
+    @Test func lostStopGoesUnknown() {
+        let h = ClaudeHooks(prompt: t0)
+        #expect(now(h, write: t0 + 60, at: 60 + ClaudeCheck.quiet - 1).hasPrefix("thinking"))
+        #expect(now(h, write: t0 + 60, at: 61 + ClaudeCheck.quiet) == "unknown")
+    }
+
+    @Test func cursorRoundTrip() {
+        let c = ClaudeCheck.Cursor(dev: 16_777_234, ino: 99, offset: 1234)
+        #expect(ClaudeCheck.decode(ClaudeCheck.encode(c)) == c)
+        for bad in ["", "1.2", "1.2.3.4", "a.b.c", "1..3"] { #expect(ClaudeCheck.decode(bad) == nil) }
     }
 }

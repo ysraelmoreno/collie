@@ -172,8 +172,13 @@ actor LotBoards {
     // only on a long run packed with markers. Split the regex by marker if that ever shows up.
     static func scrub(_ s: String, secrets: Set<String> = []) -> String {
         // Every shape below needs `=`, `:`, `sk-` or `bearer` (or a live secret): plain text skips the regexes.
-        guard s.contains(where: { $0 == "=" || $0 == ":" }) || s.contains("sk-") || s.localizedCaseInsensitiveContains("bearer")
-                || secrets.contains(where: { !$0.isEmpty && s.contains($0) }) else { return s }
+        // (C string search: Swift's and Foundation's cost more than the regexes they would skip; a NUL inside takes the
+        // regexes, so nothing after it escapes)
+        let plain = s.withCString { h in
+            strlen(h) == s.utf8.count && strpbrk(h, "=:") == nil && strstr(h, "sk-") == nil
+                && !secrets.contains { x in !x.isEmpty && strstr(h, x) != nil }
+        } && s.lowercased().withCString { strstr($0, "bearer") == nil }
+        guard !plain else { return s }
         return DesignService.scrub(s, secrets).replacing(/(?i)(^|[^A-Za-z0-9_])[A-Za-z0-9_]*(?:(?:token|secret|key|url|password)[A-Za-z0-9_]*|edit)=[^\s&"'`<>)]*/) { $0.1 + "[hidden]" }
             .replacing(/:\/\/[^\s\/:@]+:[^\s\/@]+@/, with: "://[hidden]@")
             .replacing(/(?i)\b(?:password|passwd|pwd)\s*[=:]\s*[^\s&"'`<>)]+/, with: "[hidden]")

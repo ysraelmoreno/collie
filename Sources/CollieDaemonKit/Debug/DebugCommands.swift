@@ -72,8 +72,9 @@ extension CommandRouter {
                 let sink = try DebugFileSink(dir: debugDir, out: str(r, "out"), maxBytes: Int(mb * 1_048_576), ttl: ttl,
                                              now: rec.now, header: Self.buildInfo())
                 _ = rec.record(to: sink)
+                DebugRecorder.log.notice("debug record started: \(sink.status().files.first ?? "", privacy: .private)")
                 Task { while sink.tick() { await WorkLoop.nap(.seconds(1)) } }
-            case "stop": rec.recording?.stop()
+            case "stop": rec.recording?.stop(); DebugRecorder.log.notice("debug record stopped")
             default: throw ProtocolError(code: .invalidArgs, message: "'state' must be start, stop, status, on or off")
             }
             var o: [String: JSONValue] = ["on": .bool(rec.isOn), "recording": .bool(false), "file": .null]

@@ -1,6 +1,7 @@
 #if COLLIE_INTERNAL
 import Foundation
 import Synchronization
+import os
 import CollieCore
 
 /// Debug Mode (issue #27, approach A): the probes' one place. Spans, counters and gauges go into bounded rings in
@@ -67,7 +68,16 @@ final class DebugRecorder: Sendable {
         let s = DebugSpan(id: h.id, parent: h.parent, name: h.name, start: h.start, duration: t >= h.start ? t - h.start : 0, fields: f)
         let sink = state.withLock { st in st.spans.append(s, cost: s.cost); st.counters[s.name, default: 0] += 1; return st.sink }
         sink?.write(span: s)
+        // ponytail: an event at the end carrying the length, not a begin/end interval; carry the interval state in Handle
+        // if Instruments' timeline needs bars
+        if Self.signposter.isEnabled {
+            Self.signposter.emitEvent("span", "\(DebugRedact.value(s.name), privacy: .public) \(s.duration / 1_000, privacy: .public) us")
+        }
     }
+
+    /// The OSLog sink (Console, and Instruments' os_signpost track): subsystem `collie.debug`. Span names only, redacted.
+    static let log = Logger(subsystem: "collie.debug", category: "spans")
+    static let signposter = OSSignposter(logger: log)
 
     /// An instant: a span of no length.
     func mark(_ name: String, parent: UInt64? = nil, fields: @autoclosure () -> [String: String] = [:]) {

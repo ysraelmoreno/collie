@@ -850,14 +850,16 @@ actor CommandRouter {
 
     /// `check`: the last `lines` lines of the terminal's output, its noise out (P3). FIX-F P13: read off the rendered grid
     /// (the daemon's `transcriptRenderer`, at the terminal's size) when there is one, so redraws keep their words; else
-    /// `CheckText` reads the stream. `truncated` when older output was evicted and all that is left fits.
+    /// `CheckText` reads the stream. FIX-G P23: on the alternate screen the stream's older lines come first. `truncated`
+    /// when older output was evicted and all that is left fits.
     func checkTail(_ id: UUID, lines: Int) async -> (text: String, truncated: Bool) {
         guard let snap = await registry.scrollback(id)?.snapshot() else { return ("", false) }
         let size = await registry.process(id)?.size ?? (120, 40)
         return Self.checkTail(snap.data, evicted: snap.truncated, lines: lines, rendered: config.transcriptRenderer?(snap.data, size.cols, size.rows))
     }
     static func checkTail(_ raw: Data, evicted: Bool, lines: Int, rendered: [String]? = nil) -> (text: String, truncated: Bool) {
-        let all = rendered.map(CheckText.clean) ?? CheckText.lines(raw), n = max(0, lines)
+        let n = max(0, lines)
+        let all = rendered.map { CheckText.withHistory(grid: CheckText.clean($0), raw: raw, lines: n) } ?? CheckText.lines(raw)
         return (all.suffix(n).joined(separator: "\n"), evicted && all.count <= n)
     }
 

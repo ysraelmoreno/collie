@@ -64,6 +64,33 @@ enum CheckText {
         return out
     }
 
+    /// FIX-G (P23): the grid's lines, after the stream's older ones when the TUI is on the alternate screen (its grid keeps
+    /// no history) and the grid has fewer than `n`. The stream's tail that draws the grid's rows again is cut: walking back from its
+    /// end, every line the grid has, with at most `gap` other lines between two of them (rows the stream read broken).
+    /// ponytail: a seam by equal lines; a screen with none of the stream's lines falls back to dropping as many lines
+    static func withHistory(grid: [String], raw: Data, lines n: Int, gap: Int = 3) -> [String] {
+        guard grid.count < n, onAlternateScreen(raw) else { return grid }
+        let s = lines(raw), seen = Set(grid.filter { !$0.isEmpty })
+        var cut: Int?, misses = 0, j = s.count
+        while j > 0, misses <= gap {
+            j -= 1
+            if seen.contains(s[j]) { cut = j; misses = 0 } else if !s[j].isEmpty { misses += 1 }
+        }
+        let older = s.prefix(cut ?? max(0, s.count - grid.count))
+        var out = Array(older.suffix(n - grid.count))
+        if out.last?.isEmpty == true, grid.first?.isEmpty ?? true { out.removeLast() }
+        return out + grid
+    }
+
+    /// The stream left the terminal on the alternate screen: its last `CSI ? 1049/1047/47 h` comes after its last `l`.
+    static func onAlternateScreen(_ raw: Data) -> Bool {
+        func last(_ c: Character) -> Int {
+            ["1049", "1047", "47"].compactMap { raw.range(of: Data("\u{1B}[?\($0)\(c)".utf8), options: .backwards)?.lowerBound }.max() ?? -1
+        }
+        let on = last("h")
+        return on >= 0 && on > last("l")
+    }
+
     /// Box-drawing and block characters become spaces; a line that had any is trimmed both sides, else only at its end.
     static func unboxed(_ l: String) -> String {
         var boxed = false, v = String.UnicodeScalarView()

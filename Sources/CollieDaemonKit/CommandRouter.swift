@@ -524,7 +524,7 @@ actor CommandRouter {
         let profile = caller.flatMap { startedOpen($0) && sandboxed($0) ? SandboxLaunch.profileFile($0.id, root: config.paths.root) : nil }
         if let id = caller?.id { requestBegan(id) }
         defer { if let id = caller?.id { requestEnded(id) } }
-        return await Debug.command(req) {   // #27: one span per command (a no-op without Debug Mode)
+        return await Debug.command(req, terminal: caller?.name) {   // #27: one span per command (a no-op without Debug Mode)
             let resp = await GitRunner.$sandbox.withValue(profile) { await Self.$requestPeer.withValue(peer) { await route(req, peer: peer) } }
             return wrapOutput(req, resp, caller: caller)   // C2: a large read comes back as summary + ref (OutputWrap.swift)
         }

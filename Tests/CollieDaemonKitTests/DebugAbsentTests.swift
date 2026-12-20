@@ -13,13 +13,20 @@ private let collieBin = URL(fileURLWithPath: #filePath).deletingLastPathComponen
     @Test func noDebugCommandsWithoutTheInternalFlag() async throws {
         #expect(!Commands.all.contains { $0.name.hasPrefix("debug.") })
         #expect(!Debug.enabledAtStart && Debug.begin("cmd.x") == nil)
+        #expect(!MCPSchema.tools(shepherd: true).contains { if case .object(let o) = $0, case .string(let n)? = o["name"] { n.hasPrefix("debug_") } else { false } })
         try await withDaemon(configure: { $0.debug = true }) { d, p in   // even a config that asks for it
-            for c in ["debug.status", "debug.top", "debug.spans", "debug.trace", "debug.samples", "debug.record", "debug.export"] {
-                let r = try await send(p, Request(id: "c", token: d.adminToken, command: c))
-                #expect(!r.ok && r.error?.message == "Unknown command '\(c)'", "\(r)")
+            let tid = UUID(), token = await d.router.auth.issue(for: tid)   // and a terminal's call (agent access is internal too)
+            for c in Self.commands {
+                for (terminal, tok) in [(nil, d.adminToken), (tid.uuidString, token)] as [(String?, String)] {
+                    let r = try await send(p, Request(id: "c", terminalId: terminal, token: tok, command: c))
+                    #expect(!r.ok && r.error?.message == "Unknown command '\(c)'", "\(r)")
+                }
             }
         }
     }
+
+    /// Every internal command name: a new one goes here (and into check-no-internal.sh's markers).
+    static let commands = ["debug.status", "debug.top", "debug.spans", "debug.trace", "debug.samples", "debug.record", "debug.export"]
 
     @Test func helpHasNoDebugLines() throws {
         let pr = Process(), out = Pipe()

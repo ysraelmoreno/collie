@@ -30,17 +30,89 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
         }
     }
 
-    /// The user's alone: a terminal's token is refused, the admin token from the app answers.
-    @Test func adminOnlyAndTerminalsRefused() async throws {
+    /// #27 agent access: any terminal reads, records, pauses and exports (agents measure Collie themselves); its `out`
+    /// is only a file name in the daemon's debug folder, and a record or export says who made it. Every other admin
+    /// command still refuses a terminal.
+    @Test func terminalsReadRecordAndExportInsideTheDebugDir() async throws {
         try await withDaemon(configure: { $0.debug = true }) { d, p in
-            let tid = UUID(), token = await d.router.auth.issue(for: tid)
-            let refused = try await call(d, p, "debug.status", terminal: (tid, token))
-            #expect(!refused.ok && refused.error?.code == .unauthorized, "\(refused)")
-            let ok = try await call(d, p, "debug.status")
-            #expect(ok.ok && obj(ok)["on"] == .bool(true), "\(ok)")
-            #expect(Commands.spec("debug.status")?.exposedToMCP == false && Commands.spec("debug.record")?.exposedToMCP == false
-                    && Commands.spec("debug.export")?.exposedToMCP == false)
+            let a = try await spawn(d, p, "watcher", preset: "custom", command: "exec sleep 300")
+            let tid = try #require(UUID(uuidString: a.id)), me = (tid, await d.router.auth.issue(for: tid))
+            #expect(obj(try await call(d, p, "debug.status"))["on"] == .bool(true))   // the user too, as before
+            for c in ["debug.status", "debug.top", "debug.spans", "debug.samples"] {
+                let r = try await call(d, p, c, terminal: me)
+                #expect(r.ok, "\(c): \(r)")
+            }
+            let spans = array(obj(try await call(d, p, "debug.spans", ["name": .string("cmd.debug.status")], terminal: me))["spans"])
+            guard case .object(let s)? = spans.last, case .object(let f)? = s["fields"], case .string(let id)? = s["id"] else {
+                Issue.record("no span: \(spans)"); return
+            }
+            #expect(f["caller"] == .string("terminal") && f["terminal"] == .string("watcher"), "\(f)")
+            #expect(try await call(d, p, "debug.trace", ["id": .string(id)], terminal: me).ok)
+
+            let dir = p.root.appendingPathComponent("debug")
+            func mode(_ path: String) throws -> Int? { (try FileManager.default.attributesOfItem(atPath: path))[.posixPermissions] as? Int }
+            func text(_ path: String) throws -> String { try String(contentsOfFile: path, encoding: .utf8) }
+            let start = try await call(d, p, "debug.record", ["state": .string("start"), "out": .string("agent-run.jsonl")], terminal: me)
+            #expect(obj(start)["file"] == .string(dir.appendingPathComponent("agent-run.jsonl").path) && obj(start)["recording"] == .bool(true), "\(start)")
+            #expect(try await call(d, p, "debug.record", ["state": .string("start")], terminal: me).error?.code == .conflict)   // one at a time
+            #expect(obj(try await call(d, p, "debug.record", ["state": .string("off")], terminal: me))["on"] == .bool(false))   // pause
+            #expect(obj(try await call(d, p, "debug.record", ["state": .string("on")], terminal: me))["on"] == .bool(true))
+            #expect(obj(try await call(d, p, "debug.record", ["state": .string("stop")], terminal: me))["recording"] == .bool(false))
+            let rec = dir.appendingPathComponent("agent-run.jsonl").path
+            let recText = try text(rec)
+            #expect(try mode(rec) == 0o600 && recText.contains(#""startedBy":"terminal:watcher""#), "\(recText.prefix(300))")
+
+            let bug = dir.appendingPathComponent("bug-1.jsonl").path
+            let ex = try await call(d, p, "debug.export", ["out": .string("bug-1.jsonl")], terminal: me)
+            #expect(obj(ex)["file"] == .string(bug) && obj(ex)["complete"] == .bool(true), "\(ex)")
+            #expect(try mode(bug) == 0o600 && text(bug).contains(#""exportedBy":"terminal:watcher""#))
+            #expect(obj(try await call(d, p, "debug.export", terminal: me))["complete"] == .bool(true))   // no out: the daemon names it
+
+            // outside the debug folder, a path, a dot name, a link, a file that exists: refused, and nothing written
+            let outside = "/tmp/collie-dbg-\(UUID().uuidString.prefix(8)).jsonl", target = "/tmp/collie-dbg-\(UUID().uuidString.prefix(8)).jsonl"
+            defer { try? FileManager.default.removeItem(atPath: outside); try? FileManager.default.removeItem(atPath: target) }
+            try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("link.jsonl").path, withDestinationPath: target)
+            for bad in [outside, "../escape.jsonl", "sub/x.jsonl", "..", ".hidden", "", "link.jsonl", "bug-1.jsonl"] {
+                let r1 = try await call(d, p, "debug.export", ["out": .string(bad)], terminal: me)
+                let r2 = try await call(d, p, "debug.record", ["state": .string("start"), "out": .string(bad)], terminal: me)
+                #expect(r1.error?.code == .invalidArgs && r2.error?.code == .invalidArgs, "\(bad): \(r1) \(r2)")
+            }
+            #expect(!FileManager.default.fileExists(atPath: outside) && !FileManager.default.fileExists(atPath: target))
+            #expect(!FileManager.default.fileExists(atPath: p.root.appendingPathComponent("escape.jsonl").path))
+
+            // the user keeps an absolute path
+            let mine = try await call(d, p, "debug.export", ["out": .string(outside)])
+            let outText = try text(outside)
+            #expect(obj(mine)["file"] == .string(outside) && outText.contains(#""exportedBy":"admin""#), "\(mine)")
+
+            // no other admin gate moved
+            for c in ["admin.language", "rules.get", "work.approvals"] {
+                let r = try await call(d, p, c, terminal: me)
+                #expect(!r.ok && r.error?.code == .unauthorized, "\(c): \(r)")
+            }
         }
+    }
+
+    /// The CLI inside a Collie terminal sends its own token for `debug ...`: never the admin file, never the refusal.
+    /// An admin command there still meets the refusal.
+    @Test func cliInsideTerminalSendsItsTokenForDebug() throws {
+        let bin = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent(".build-internal/debug/collie").path
+        func run(_ argv: [String]) throws -> String {
+            let pr = Process(), err = Pipe()
+            pr.executableURL = URL(fileURLWithPath: bin); pr.arguments = argv
+            pr.environment = ["COLLIE_TERMINAL_ID": UUID().uuidString, "COLLIE_TOKEN": "t", "COLLIE_SOCKET": "/nonexistent/collie.sock",
+                              "COLLIE_ADMIN_TOKEN_FILE": "/nonexistent/admin.token"]
+            pr.standardError = err; pr.standardOutput = Pipe()
+            try pr.run(); pr.waitUntilExit()
+            return String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        }
+        let refusal = "the admin token can't be used from inside a Collie terminal"
+        for argv in [["debug", "status"], ["debug", "record", "start"], ["debug", "export"]] {
+            let text = try run(argv)
+            #expect(!text.isEmpty && !text.contains("admin token"), "\(argv): \(text)")
+        }
+        #expect(try run(["admin", "leash", "A", "B"]).contains(refusal))
     }
 
     /// Probes on or paused, every command answers the same bytes.
@@ -122,8 +194,6 @@ private func array(_ v: JSONValue?) -> [JSONValue] { if case .array(let a)? = v 
             _ = try await call(d, p, "nope.\(home)/notes")
             #expect(try await call(d, p, "paddock.list").ok)
             await d.router.debugTick()
-            let tid = UUID(), token = await d.router.auth.issue(for: tid)
-            #expect(try await call(d, p, "debug.export", terminal: (tid, token)).error?.code == .unauthorized)
             let r = try await call(d, p, "debug.export")
             guard case .string(let file)? = obj(r)["file"] else { Issue.record("\(r)"); return }
             #expect(file.hasPrefix(p.root.appendingPathComponent("debug").path) && obj(r)["complete"] == .bool(true), "\(r)")

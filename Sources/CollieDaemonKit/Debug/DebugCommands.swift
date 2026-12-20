@@ -3,12 +3,16 @@ import Foundation
 import CollieCore
 import CollieProtocol
 
-/// Debug Mode (issue #27): `debug.*`, the user's alone (`adminOnly`: never a terminal), read only. Absent unless the
-/// daemon runs with `DaemonConfig.debug` (`DebugGate`: `COLLIE_DEBUG=1` at start; this file exists only in a `COLLIE_INTERNAL` build): unknown commands then.
+/// Debug Mode (issue #27): `debug.*`, the user's and every terminal's (agents measure Collie themselves: `principal`,
+/// so the admin token still never comes from inside a terminal). Absent unless the daemon runs with `DaemonConfig.debug`
+/// (`DebugGate`: `COLLIE_DEBUG=1` at start; this file exists only in a `COLLIE_INTERNAL` build): unknown commands then.
+/// A terminal's `out` is a file name in `debugDir`, never a path; the user's may be an absolute path.
 extension CommandRouter {
-    func debugCommand(_ r: Request, peer: pid_t) async throws(ProtocolError) -> JSONValue {
+    func debugCommand(_ r: Request, peer: pid_t) async throws -> JSONValue {
         guard config.debug else { throw ProtocolError(code: .invalidArgs, message: "Unknown command '\(r.command)'") }
-        try await adminOnly(r, peer: peer)
+        let caller = try await principal(r, peer: peer)   // nil = the user
+        let by = caller.map { "terminal:" + DebugRedact.value($0.name) } ?? "admin"
+        let out = caller == nil ? str(r, "out") : nil, name = caller == nil ? nil : str(r, "out")
         let rec = Debug.shared, now = rec.now()
         switch r.command {
         case "debug.status":
@@ -69,8 +73,9 @@ extension CommandRouter {
                 let mb = try num(r, "max-mb", max: 1_024) ?? 64
                 let ttl = try Self.duration(r, "ttl", unit: 1_000_000_000) ?? 3_600_000_000_000
                 guard ttl > 0, ttl <= 86_400_000_000_000 else { throw ProtocolError(code: .invalidArgs, message: "'ttl' must be at most 24h") }
-                let sink = try DebugFileSink(dir: debugDir, out: str(r, "out"), maxBytes: Int(mb * 1_048_576), ttl: ttl,
-                                             now: rec.now, header: Self.buildInfo())
+                var header = Self.buildInfo(); header["startedBy"] = by
+                let sink = try DebugFileSink(dir: debugDir, out: out, name: name, maxBytes: Int(mb * 1_048_576), ttl: ttl,
+                                             now: rec.now, header: header)
                 _ = rec.record(to: sink)
                 DebugRecorder.log.notice("debug record started: \(sink.status().files.first ?? "", privacy: .private)")
                 Task { while sink.tick() { await WorkLoop.nap(.seconds(1)) } }
@@ -90,9 +95,9 @@ extension CommandRouter {
         case "debug.export":
             // ponytail: the record file's format written at once (same redaction, 0600, O_EXCL); a .zip when someone needs one
             let snap = rec.snapshot()
-            var header = Self.buildInfo()
+            var header = Self.buildInfo(); header["exportedBy"] = by
             for k in ProcessInfo.processInfo.environment.keys where k.hasPrefix("COLLIE_") { header["env.\(DebugRedact.value(k))"] = "set" }   // names only, never a value
-            let sink = try DebugFileSink(dir: debugDir, out: str(r, "out"), maxBytes: 256 * 1_048_576, ttl: .max / 2,
+            let sink = try DebugFileSink(dir: debugDir, out: out, name: name, maxBytes: 256 * 1_048_576, ttl: .max / 2,
                                          now: rec.now, header: header, prefix: "export")
             snap.spans.forEach(sink.write(span:))
             snap.samples.forEach(sink.write(sample:))

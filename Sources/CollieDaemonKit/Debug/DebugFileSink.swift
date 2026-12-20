@@ -36,20 +36,22 @@ final class DebugFileSink: Sendable {
     private let user: [String]
     private let state = Mutex(State())
 
-    /// `out`: an absolute path the admin gave (it must not exist); nil: `record-<time>.jsonl` in `dir`.
+    /// `out`: an absolute path the admin gave (it must not exist). `name`: a terminal's file name, in `dir` only
+    /// (`validName`). Neither: `record-<time>.jsonl` in `dir`.
     /// `prefix`: `record` for `debug.record start`, `export` for `debug.export` (the same lines, written at once).
-    init(dir: URL, out: String?, maxBytes: Int, ttl: UInt64, now: @escaping @Sendable () -> UInt64,
+    init(dir: URL, out: String?, name: String? = nil, maxBytes: Int, ttl: UInt64, now: @escaping @Sendable () -> UInt64,
          user: [String] = DebugRedact.currentUser, header: [String: String] = [:], prefix: String = "record") throws(ProtocolError) {
         let first: URL
         if let out {
             guard out.hasPrefix("/") else { throw ProtocolError(code: .invalidArgs, message: "'out' must be an absolute path") }
             first = URL(fileURLWithPath: out)
         } else {
-            do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
-            catch { throw ProtocolError(code: .internal, message: "debug: cannot make \(dir.path): \(error.localizedDescription)") }
-            chmod(dir.path, 0o700)   // an older folder keeps its mode otherwise
+            if let name, !Self.validName(name) {
+                throw ProtocolError(code: .invalidArgs, message: "'out' from a terminal is a file name in the daemon's debug folder: letters, digits, . _ - (no path, no leading dot), at most 80")
+            }
+            try Self.privateDir(dir)
             let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss-SSS"; f.locale = Locale(identifier: "en_US_POSIX")
-            first = dir.appendingPathComponent("\(prefix)-\(f.string(from: Date())).jsonl")
+            first = dir.appendingPathComponent(name ?? "\(prefix)-\(f.string(from: Date())).jsonl")
         }
         self.stem = first.deletingPathExtension()
         self.maxBytes = maxBytes
@@ -61,6 +63,23 @@ final class DebugFileSink: Sendable {
         guard fd >= 0 else { throw ProtocolError(code: .invalidArgs, message: "debug: cannot create \(first.path): \(String(cString: strerror(errno)))") }
         state.withLock { $0.fd = fd; $0.files = [first.path] }
         append("header", header)
+    }
+
+    /// A terminal's `out`: one file name, never a path (no `/`, no leading dot, so no `..`), short, plain characters.
+    static func validName(_ s: String) -> Bool {
+        let ok = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        return (1...80).contains(s.count) && s.first != "." && s.allSatisfy(ok.contains)
+    }
+
+    /// `dir` made (0700) and checked: a real folder, not a link to one elsewhere.
+    static func privateDir(_ dir: URL) throws(ProtocolError) {
+        do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+        catch { throw ProtocolError(code: .internal, message: "debug: cannot make \(dir.path): \(error.localizedDescription)") }
+        var st = stat()
+        guard lstat(dir.path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else {
+            throw ProtocolError(code: .internal, message: "debug: \(dir.path) is not a folder")
+        }
+        chmod(dir.path, 0o700)   // an older folder keeps its mode otherwise
     }
 
     /// O_EXCL: never over a file that exists, never through a link.

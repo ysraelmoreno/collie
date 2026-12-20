@@ -70,11 +70,14 @@ enum Debug {
         #endif
     }
 
-    /// One command's span (`cmd.<name>`): caller kind, then bytes in and out and the result kind.
+    /// One command's span (`cmd.<name>`): caller kind and the terminal's name (the one its id claims: the token is
+    /// checked later, by the command), then bytes in and out and the result kind.
     @inline(__always)
-    static func command(_ req: Request, isolation: isolated (any Actor)? = #isolation, _ body: () async -> Response) async -> Response {
+    static func command(_ req: Request, terminal: @autoclosure () -> String? = nil, isolation: isolated (any Actor)? = #isolation,
+                        _ body: () async -> Response) async -> Response {
         #if COLLIE_INTERNAL
-        guard let h = begin("cmd." + req.command, ["caller": req.terminalId == nil ? "admin" : "terminal"]) else { return await body() }
+        guard let h = begin("cmd." + req.command, ["caller": req.terminalId == nil ? "admin" : "terminal"].merging(terminal().map { ["terminal": $0] } ?? [:]) { a, _ in a })
+        else { return await body() }
         let out = await DebugRecorder.$current.withValue(h.id) { await body() }
         end(h, CommandRouter.debugFields(req, out))
         return out

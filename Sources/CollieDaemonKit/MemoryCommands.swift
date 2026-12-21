@@ -331,14 +331,11 @@ extension CommandRouter {
                 // M1 T9: the memory block never gets more than the channel budget (6000 B); Claude's 4096 B is already under it
                 if budgetOn { total = Swift.min(total, ContextBudget.bytes(.memory)) }
                 // the head is the state, the work's recall and the board's recall, then the memory index and the docs line: all in `cap`.
-                // The index shrinks first (it takes what is left); only then is the state cut, by whole lines (its goal, decisions and
-                // failed attempts come before `next`; the done list is not in it), never below what the recall and board (≤ 1200 B each) leave.
+                // Index first: it takes only what the head leaves. When even the head does not fit (`fitHead`): the state is cut first,
+                // by whole lines (its goal, decisions and failed attempts come before `next`), then the board's recall, then the work's.
                 let cap = Swift.min(4096, total)
-                let fixed = rest0.reduce(0) { $0 + $1.utf8.count + 2 }
-                stateText = ContextBudget.cutLines(stateText, maxBytes: Swift.min(2048, cap - fixed - 2))
-                let head = ([stateText] + rest0).filter { !$0.isEmpty }
-                let used = head.reduce(0) { $0 + $1.utf8.count + 2 }
-                let room = cap - used   // ≥ 0: used ≤ cap by the cuts above (fixed ≤ 2 × 1204 B, far under cap)
+                let (head, used) = ContextBudget.fitHead(state: stateText, rest: rest0, cap: cap)
+                let room = Swift.max(0, cap - used)
                 await Debug.span("hook.skills") { await refreshSkills(me.id) }   // a session (re)starts: its skills as the stores are now (a hand edit, a pull)
                 let w = await Debug.span("hook.work") { try? await work.active(terminal: me.id) }
                 await Debug.span("hook.resetDocs") { await memory.resetDocs(me.id) }
@@ -348,11 +345,11 @@ extension CommandRouter {
                 let docsTaken = docsKept.isEmpty ? 0 : docsRoom
                 let rest = await Debug.span("memory.context") {
                     await memory.context(for: me.id, cwd: me.cwd, paddock: paddockName, lot: myLot?.id, work: w?.id,
-                                         limit: room - docsTaken,
+                                         limit: Swift.max(0, room - docsTaken),
                                          source: str(r, "source"), workTitle: w?.title,
                                          openTasks: (w?.tasks ?? []).filter { [.open, .inProgress].contains($0.state) }.map(\.title),
                                          lotGoal: myLot?.goal,
-                                         focusBlock: mode == .full && cursor ? (Self.focusBudget, Self.focusMax, total - used - docsTaken) : nil)
+                                         focusBlock: mode == .full && cursor ? (Self.focusBudget, Self.focusMax, Swift.max(0, total - used - docsTaken)) : nil)
                 }
                 let secrets = await Debug.span("hook.secrets") { await auth.secrets() }
                 let mem = (head + [rest == MemoryService.header ? "" : rest, docsKept]).filter { !$0.isEmpty }.joined(separator: "\n\n")

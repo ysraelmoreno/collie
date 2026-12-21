@@ -47,6 +47,20 @@ public enum ContextBudget {
         return out
     }
 
+    /// The session-start head inside `cap`: the recall and board texts (`rest`, in order, each cut by whole lines to what is left)
+    /// then the state (≤ 2048 B, what `rest` leaves). Cut order when `cap` is tight: the state first, then the later of `rest`.
+    /// `used` counts 2 bytes of separator per part; it never exceeds `max(0, cap)`. What is left of `cap` is the memory index's.
+    public static func fitHead(state: String, rest: [String], cap: Int) -> (head: [String], used: Int) {
+        var left = Swift.max(0, cap), kept: [String] = []
+        for t in rest {
+            let c = cutLines(t, maxBytes: left - 2)
+            if !c.isEmpty { kept.append(c); left -= c.utf8.count + 2 }
+        }
+        let st = cutLines(state, maxBytes: Swift.min(2048, left - 2))
+        let head = (st.isEmpty ? [] : [st]) + kept
+        return (head, head.reduce(0) { $0 + $1.utf8.count + 2 })
+    }
+
     /// Cleaning function a caller passes in (`RerailText.clean` lives in CollieDaemonKit, which CollieCore can't import):
     /// (text, max bytes) -> clean text. The type's own byte cap is enforced after it either way.
     public typealias Cleaner = @Sendable (String, Int) -> String

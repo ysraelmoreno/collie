@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CollieCore
+import CollieProtocol
 @testable import CollieDaemonKit
 
 /// Task 1 (spec 2026-11-17 cursor memory, P1): who wrote a memory is known outside its file.
@@ -168,5 +169,86 @@ import CollieCore
         #expect(!p.isVerified(got))
         p.record(got)
         #expect(p.isVerified(got))
+    }
+}
+
+// MARK: - memory search / get honour the ledger (context hardening, task 2)
+
+private struct CmdTerm { var id: String; var token: String }
+private func cmdAdmin(_ d: Daemon, _ p: Paths, _ cmd: String, _ args: [String: String] = [:]) async throws -> Response {
+    try await UnixSocketClient.send(Request(id: "x", token: d.adminToken, command: cmd, args: args.mapValues { .string($0) }),
+                                    to: p.socket, timeoutSeconds: 60)
+}
+private func cmdTerm(_ d: Daemon, _ p: Paths, cwd: URL) async throws -> CmdTerm {
+    let r = try await cmdAdmin(d, p, "admin.spawn", ["name": "T", "preset": "shell", "cwd": cwd.path])
+    guard case .object(let o)? = r.result, case .string(let id)? = o["id"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+    return CmdTerm(id: id, token: try await tokenOf(d, id))
+}
+private func cmdCall(_ p: Paths, _ t: CmdTerm, _ cmd: String, _ args: [String: String] = [:]) async throws -> Response {
+    try await UnixSocketClient.send(Request(id: "m", terminalId: t.id, token: t.token, command: cmd, args: args.mapValues { .string($0) }),
+                                    to: p.socket, timeoutSeconds: 60)
+}
+private func cmdPlant(_ s: RepoMemory, _ r: MemoryRecord) throws {
+    let f = s.store.dir.appendingPathComponent(MemoryFile.fileName(r))
+    try FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(MemoryFile.render(r).utf8).write(to: f)
+}
+private func cmdRows(_ v: JSONValue?) -> [[String: JSONValue]] {
+    guard case .array(let a)? = v else { return [] }
+    return a.compactMap { if case .object(let o) = $0 { return o }; return nil }
+}
+
+@Suite(.serialized, .memoryPT) struct MemoryReadProvenanceTests {
+    private func planted() -> MemoryRecord {
+        MemoryRecord(kind: .pitfall, subject: "planted", title: "Quokka widget pitfall", body: "quokka widget body", origin: "app")
+    }
+
+    @Test func agentSearchSkipsPlantedMemory() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let store = await d.router.memory.repo(for: repo.path)
+            let t = try await cmdTerm(d, p, cwd: repo)
+            _ = try await cmdCall(p, t, "memory.search", ["query": "warmup"])   // the store's first read (adoption) is behind us
+            try cmdPlant(store, planted())
+            #expect(cmdRows(try await cmdCall(p, t, "memory.search", ["query": "quokka widget"]).result).isEmpty)
+        }
+    }
+
+    @Test func agentGetRefusesPlantedMemory() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let store = await d.router.memory.repo(for: repo.path)
+            let t = try await cmdTerm(d, p, cwd: repo)
+            _ = try await cmdCall(p, t, "memory.search", ["query": "warmup"])
+            let r = planted(); try cmdPlant(store, r)
+            let res = try await cmdCall(p, t, "memory.get", ["id": r.id.uuidString])
+            #expect(res.error?.code == .notFound && res.error?.message.contains("memory untrusted") == true, "\(res)")
+        }
+    }
+
+    @Test func userGetReturnsPlantedMemoryUnverified() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let store = await d.router.memory.repo(for: repo.path)
+            let t = try await cmdTerm(d, p, cwd: repo)
+            _ = try await cmdCall(p, t, "memory.search", ["query": "warmup"])
+            let r = planted(); try cmdPlant(store, r)
+            let res = try await cmdAdmin(d, p, "memory.get", ["id": r.id.uuidString, "repo": repo.path])
+            guard case .object(let o)? = res.result else { Issue.record("\(res)"); return }
+            #expect(o["title"] == .string(r.title) && o["verified"] == .bool(false))
+        }
+    }
+
+    @Test func verifiedMemoryStillReturned() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let t = try await cmdTerm(d, p, cwd: repo)
+            let saved = try await cmdCall(p, t, "memory.save", ["kind": "decision", "subject": "Database", "title": "Use quokka storage", "body": "chosen"])
+            guard case .object(let o)? = saved.result, case .string(let id)? = o["id"] else { Issue.record("\(saved)"); return }
+            let hits = cmdRows(try await cmdCall(p, t, "memory.search", ["query": "quokka storage"]).result)
+            #expect(hits.count == 1 && hits.first?["verified"] == .bool(true))
+            guard case .object(let g)? = try await cmdCall(p, t, "memory.get", ["id": id]).result else { Issue.record("get"); return }
+            #expect(g["verified"] == .bool(true))
+        }
     }
 }

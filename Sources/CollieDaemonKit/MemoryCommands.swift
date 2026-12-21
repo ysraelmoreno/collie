@@ -116,7 +116,9 @@ extension CommandRouter {
                 let found = try await s.run { m in
                     (required ? try m.requireIndex() : m.index())?.candidates(query, vector: vector, limit: limit * 2 + 10, includeInactive: inactive) ?? []
                 }
-                for var c in found where caller == nil || MemoryService.visible(c.record, paddock: paddockName, lot: s.lotId) {
+                // an agent never reads text the daemon did not write (hand-planted file): the owner sees it via `memory untrusted`
+                let prov = memory.provenance
+                for var c in found where caller == nil || (MemoryService.visible(c.record, paddock: paddockName, lot: s.lotId) && prov.isVerified(c.record)) {
                     c.m *= factors[c.record.id] ?? 1
                     cands.append(c); from[c.record.id] = s
                 }
@@ -229,6 +231,9 @@ extension CommandRouter {
                     return (rec, m.index()?.stats(id))
                 }
                 guard let (rec, st) = found, caller == nil || MemoryService.visible(rec, paddock: paddockName, lot: s.lotId) else { continue }
+                if caller != nil, !memory.provenance.isVerified(rec) {
+                    throw ProtocolError(code: .notFound, message: "memory \(id.uuidString.lowercased()) is not in the provenance ledger: the owner can review it with `collie memory untrusted`")
+                }
                 var extra: [String: JSONValue] = ["reads": .number(Double(st?.reads ?? 0)), "score": .number(await memory.scores.factor(id))]
                 if let d = st?.lastReadAt { extra["lastReadAt"] = .string(isoString(d)) }
                 if let d = st?.missingSince { extra["missingSince"] = .string(isoString(d)) }
@@ -833,6 +838,7 @@ extension CommandRouter {
     private func memJSON(_ rec: MemoryRecord, _ s: RepoMemory, _ extra: [String: JSONValue] = [:]) throws -> JSONValue {
         guard case .object(var o) = try isoJSON(rec) else { return .null }
         o["file"] = .string(s.file(rec))
+        o["verified"] = .bool(memory.provenance.isVerified(rec))
         if let id = s.lotId { o["lot"] = .string(ws.lots.first { $0.id == id }?.name ?? id.uuidString.lowercased()) }
         if let p = rec.enforcedBy { o["enforced"] = .string("imposta por \(p)") }   // what `memory get`/`search` show the reader
         o.merge(extra) { _, b in b }

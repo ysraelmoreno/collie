@@ -38,6 +38,18 @@ expect "dry tolerates no suite" 0 "suite: absent" -- $good -- on t4test-a --dry
 expect "dry prompt ends with the marker line" 0 "BENCH_DONE" -- $good -- on t4test-a --dry
 if [ ! -e /tmp/collie-bench-t4test-a ] && [ ! -e "$T/priv" ] && [ ! -e /private/tmp/collie-bench/proj/runs/t4test-a ]; then ok "dry creates nothing"; else bad "dry created something"; fi
 
+# the work block: same text in both arms, follows --model (kept in step with run.sh by hand: this is the spec)
+WB_HAIKU='Run this job as a Collie work, not by hand. Start it with collie work start "<title>". Add at least 3 tasks with collie work task add "<title>" --check "<command>", where each check is a shell command you can run that exits 0 when that part is done (for example the data layer, the API, the pages). Then run collie work run --max 9 --tries 3 --parallel 1 --model haiku and wait for the loop to end before you create BENCH_DONE.'
+WB_SONNET=$(printf %s "$WB_HAIKU" | sed 's/--model haiku/--model sonnet/')
+expect "dry work block, arm on"       0 "$WB_HAIKU" -- $good -- on t4test-a --dry
+expect "dry work block, arm off"      0 "$WB_HAIKU" -- $good -- off t4test-b --dry
+expect "dry work block, model, on"    0 "$WB_SONNET" -- $good -- on t4test-a --dry --model sonnet
+expect "dry work block, model, off"   0 "$WB_SONNET" -- $good -- off t4test-b --dry --model sonnet
+expect "dry plans the seed"           0 "seed.sh" -- $good -- on t4test-a --dry
+expect "dry plans the paddock"        0 "paddock create bench --repo /private/tmp/collie-bench/proj/runs/t4test-a" -- $good -- on t4test-a --dry
+expect "dry plans trust-loops"        0 "admin paddock trust-loops" -- $good -- on t4test-a --dry
+expect "dry plans the curator off"    0 "curator/config.json" -- $good -- on t4test-a --dry
+expect "dry plans the rules"          0 "--rules" -- $good -- off t4test-b --dry
 # the helper-model line: same in both arms, follows --model
 expect "dry helper line, arm on"      0 "When you delegate, start helpers with collie summon <name> --model haiku." -- $good -- on t4test-a --dry
 expect "dry helper line, arm off"     0 "When you delegate, start helpers with collie summon <name> --model haiku." -- $good -- off t4test-b --dry
@@ -46,7 +58,7 @@ expect "dry helper line, model, off"  0 "When you delegate, start helpers with c
 echo "Make hello.txt." > "$T/one-line.md"
 expect "dry prints default briefing" 0 "briefing: $here/briefing.md" -- $good -- on t4test-a --dry
 expect "dry prints chosen briefing"  0 "briefing: $T/one-line.md" -- $good -- on t4test-a --dry --briefing "$T/one-line.md"
-want=$(printf %s "$(cat "$T/one-line.md"; printf '\n%s\n%s\n' "When you consider the work delivered, create a file named BENCH_DONE in the repository root." "When you delegate, start helpers with collie summon <name> --model haiku.")" | wc -c | tr -d ' ')
+want=$(printf %s "$(cat "$T/one-line.md"; printf '\n%s\n%s\n%s\n' "When you consider the work delivered, create a file named BENCH_DONE in the repository root." "When you delegate, start helpers with collie summon <name> --model haiku." "$WB_HAIKU")" | wc -c | tr -d ' ')
 expect "dry prints prompt bytes"     0 "prompt: $want bytes" -- $good -- on t4test-a --dry --briefing "$T/one-line.md"
 expect "refuses missing briefing"    nz "--briefing" -- $good -- on t4test-a --dry --briefing "$T/nope.md"
 expect "refuses briefing directory"  nz "--briefing" -- $good -- on t4test-a --dry --briefing "$T"

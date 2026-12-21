@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkbox syntax.
 
-**Goal:** per-work handoff, a task-aware query for loop retrieval, and progressive disclosure of long memory bodies at session start.
+**Goal:** per-work handoff, a task-aware query for loop retrieval, progressive disclosure of long memory bodies at session start, and a typed envelope for delegated `ask`.
 
 **Architecture:** all three live in the daemon kit (`Handoff`, `PacketBuilder`/`WorkLoop` query, session-start memory text). None changes how `MemoryService.relevant`/`hits` rank, `MemoryRecall`, `MemoryEngine*` or the engine report.
 
@@ -47,6 +47,23 @@ Absolute relevance floor in `relevant` (moves the old engine's bytes, the gate b
 - [ ] Implement in the text builder only; ranking and selection unchanged.
 - [ ] Impact check: this changes injected bytes of the session-start block. State the before/after bytes on 5 invented memories. If the shadow report counts these bytes for the old engine, STOP and report.
 - [ ] Commit: `feat(context): long pinned memories show a first line and a pointer at session start`.
+
+## Task 4: typed `ask` envelope and bounded, framed replies (delegation)
+
+**Files:** `Sources/CollieDaemonKit/CommandRouter.swift` (case `"ask"`, ~684), `Sources/collie/CLI.swift` (ask flags), `Sources/CollieCore/Context/OutputLayers.swift` (`wrappableCommands`), `Sources/CollieDaemonKit/Context/OutputWrap.swift`, the MCP `ask` tool definition, tests `AskEnvelopeTests` (new) and `OutputWrapTests`.
+
+**Interfaces:** `ask` gains optional `--objective`, `--constraints`, `--ref` (repeatable: file path, memory id8 or `result` id). With none of them the ask is exactly as today (free text, byte-identical). With any of them, `--objective` is required.
+
+- [ ] Test `envelopeWithoutObjectiveIsRejected`: `--constraints` only returns a clear error naming `--objective`; nothing is sent to the target.
+- [ ] Test `envelopeIsDeliveredAsLabeledSections`: the target receives `Objective:`, `Constraints:`, `References:` and a `Reply:` line asking for a short answer with detail left in a report; refs that are memory ids appear as id8 + title only (never a body), file paths as paths.
+- [ ] Test `plainAskIsUnchanged` (also with `COLLIE_CONTEXT=off`: the envelope still works, the reply bounding below is skipped).
+- [ ] Test `longReplyReturnsSummaryAndRef`: a reply over 1500 tokens returns the first 1500 tokens plus `result get <id> --layer full` hint; `result get` returns the whole text; `truncated` stays accurate.
+- [ ] Test `replyIsFramedAsDataFromTheHelper`: the reply the Shepherd receives carries a header naming the helper and "unverified helper output", and instruction-like text inside it is neutralized (`MemoryService.neutralize`).
+- [ ] Implement: compose the envelope in the router (one function, `AskEnvelope.compose(...)` in `CollieCore/Context`, pure, unit-tested); add `ask` to `wrappableCommands` with the existing layering (`OutputLayers`), do not add a second truncation path. The summoned helper's own orientation is not touched.
+- [ ] Impact check: no memory ranking or injection path is involved; say so in the commit body.
+- [ ] Commit: `feat(ask): a typed envelope for delegated asks, and bounded, framed replies`.
+
+Review focus for task 4: an `--objective` containing newlines or a fake `Constraints:` header cannot forge a section; `--ref` to a path outside the paddock is shown as written but never read by the daemon; a blocking ask and `--no-wait` both return the bounded reply via `ask result`.
 
 ## Review Focus
 

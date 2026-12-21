@@ -153,5 +153,31 @@ class Collect(unittest.TestCase):
         self.assertIsNone(r["ledgerTokens"])
 
 
+class Score(unittest.TestCase):
+    """lib.sh score(): arm-s.json, when run.sh wrote it, replaces the ledger tokens with the transcripts' and adds delegation."""
+
+    def test_result_json_of_arm_s(self):
+        t = os.path.realpath(tempfile.mkdtemp())
+        root, res = Path(t, "root"), Path(t, "res")
+        res.mkdir()
+        write(root / "metrics" / "tokens.jsonl",
+              [{"session": "x", "terminal": sha8(SHEP), "input": 5, "output": 2, "cacheRead": 0, "cacheWrite": 0}])
+        helper_log = Path(t, "helper.jsonl")   # outside the root and the run-repo glob: only arm-s.json names it
+        helper_log.write_text("cat suite/run.sh\n")
+        (res / "arm-s.json").write_text(json.dumps({
+            "tokens": {"sessions": 3, "total": 500}, "ledgerTokens": {"total": 7, "sessions": 1},
+            "delegation": {"helpersSummoned": 2}, "transcriptPaths": [str(helper_log)]}))
+        lib = Path(__file__).parent.parent / "context-panel" / "lib.sh"
+        r = subprocess.run(["sh", "-c", '. "$0"; score "$@"', str(lib), str(root), t, str(res), "S", "s-test", "done",
+                            "1.0", "1", "1", SHEP], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads((res / "result.json").read_text())
+        self.assertEqual((out["tokens"]["total"], out["tokens"]["sessions"]), (500, 3))
+        self.assertIs(out["tokens"]["shepherdInLedger"], True)
+        self.assertEqual(out["ledgerTokens"]["total"], 7)
+        self.assertEqual(out["delegation"], {"helpersSummoned": 2})
+        self.assertIs(out["suiteReadByAgent"], True)
+
+
 if __name__ == "__main__":
     unittest.main()

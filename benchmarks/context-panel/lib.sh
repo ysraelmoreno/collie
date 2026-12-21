@@ -102,6 +102,19 @@ if tokens is None:
     if isinstance(u, dict):
         tokens = {"sessions": u.get("sessions"), "total": u.get("total"), "orientation": None, "shepherdInLedger": None}
 
+# arm S (run.sh writes arm-s.json: nestjs/arm_s.py): the tokens are the transcripts' of every session of the run, arm C's
+# method; the ledger's total stays beside them. No transcript is null tokens, never the ledger's.
+try:
+    arm_s = json.loads(read(f"{res}/arm-s.json") or "null")
+except ValueError:
+    arm_s = None
+ledger_tokens = None
+if arm_s:
+    ledger_tokens, u = arm_s.get("ledgerTokens"), arm_s.get("tokens")
+    old = tokens or {}
+    tokens = {"sessions": u.get("sessions"), "total": u.get("total"), "orientation": old.get("orientation"),
+              "shepherdInLedger": old.get("shepherdInLedger")} if u else None
+
 # process
 before = [l for l in (read(f"{root}/refs-before.txt", "") or "").splitlines() if l]   # refs the trusted repo had before the run
 now_refs = (git("for-each-ref", "--format=%(refname)") or "").split()
@@ -159,6 +172,8 @@ for dirpath, _, names in os.walk(root):
     for n in names:
         if n.endswith((".jsonl", ".log", ".txt")) and not dirpath.startswith(root + "/suite"):
             files.append(os.path.join(dirpath, n))
+if arm_s:   # the run's other sessions live under the paddock's transcript directories
+    files += [f for f in arm_s.get("transcriptPaths", []) if f not in files]
 hits = 0
 for f in files:
     if os.path.basename(f) in ("seen-terminals.txt",) or f.startswith(res):
@@ -184,6 +199,8 @@ out = {"arm": arm, "runId": run_id, "status": status, "minutes": float(minutes),
        "loadStart": float(load_start), "loadEnd": float(load_end), **audit}
 if constraint_notes:
     out["constraintNotes"] = constraint_notes
+if arm_s:
+    out["ledgerTokens"], out["delegation"] = ledger_tokens, arm_s.get("delegation")
 json.dump(out, open(f"{res}/result.json", "w"), indent=2)
 open(f"{res}/result.json", "a").write("\n")
 print(json.dumps(out))

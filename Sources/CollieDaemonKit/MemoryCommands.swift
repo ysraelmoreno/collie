@@ -4,7 +4,7 @@ import CollieProtocol
 
 /// `memory.*`: the admin token (same managed-terminal ancestry check as `admin.*`) or a terminal token.
 /// Memory isn't leash-gated: a terminal reads/writes the memory of its cwd's repo (plus the global one);
-/// review/restore/pin/cleanup/purge/repos are admin-only. The admin picks the store with `repo` (default: its cwd).
+/// review/restore/pin/cleanup/purge/repos are admin-only (and `memory.engine`, but for its `report` action). The admin picks the store with `repo` (default: its cwd).
 /// A terminal in a lot also reads/writes that lot's store, never another lot's: `--lot`/`--all` reach another lot only for
 /// the admin, or a Shepherd over lots whose every live member it reaches (`mayEnter`, as `lot.join`); else `notFound`.
 extension CommandRouter {
@@ -49,7 +49,9 @@ extension CommandRouter {
                                           "memory.digest", "memory.undo", "memory.resolve", "memory.confirm", "memory.consolidate", "memory.doc-add",
                                           "memory.trust", "memory.untrusted", "memory.provenance-status", "memory.cursor-mode",
                                           "memory.engine"]
-        if caller != nil, adminCommands.contains(r.command) {
+        // `memory.engine report` is the one engine action a terminal may run (aggregates only); anything else, or no action, stays admin-only
+        let terminalReport = r.command == "memory.engine" && str(r, "action") == "report"
+        if caller != nil, adminCommands.contains(r.command), !terminalReport {
             throw ProtocolError(code: .unauthorized, message: "'\(r.command)' is admin-only")
         }
         func id() throws(ProtocolError) -> UUID {

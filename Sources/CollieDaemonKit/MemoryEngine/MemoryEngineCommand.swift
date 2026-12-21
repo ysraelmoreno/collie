@@ -11,7 +11,8 @@ extension RepoMemory {
     }
 }
 
-/// `memory.engine` (admin only; `memoryCommand` checks it).
+/// `memory.engine`: admin only, except the `report` action (counts, rates and latencies, no memory text or ids), which a terminal
+/// may run; `memoryCommand` checks it.
 extension CommandRouter {
     func memoryEngine(_ r: Request) async throws -> JSONValue {
         let cwd = str(r, "cwd") ?? r.cwd ?? memory.global.path

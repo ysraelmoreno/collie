@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import CollieCore
+import CollieProtocol
 @testable import CollieDaemonKit
 
 /// `collie memory engine report` (spec 2026-12-20 active recall §12): the live table from the event log, over INVENTED
@@ -153,5 +155,39 @@ import Foundation
         #expect(MemoryEngineReport.window("7d", now: now) == weekAgo)
         #expect(MemoryEngineReport.window(nil, now: now) == weekAgo)
         #expect(MemoryEngineReport.window("nonsense", now: now) == nil)
+    }
+}
+
+/// Who may call `memory.engine`: a terminal reads the report and nothing else; the rest stays admin-only.
+@Suite(.serialized) struct MemoryEngineReportCommandTests {
+    private func call(_ d: Daemon, _ p: Paths, terminal: (id: String, token: String)?, _ args: [String: JSONValue]) async throws -> Response {
+        let req = terminal.map { Request(id: "r", terminalId: $0.id, token: $0.token, command: "memory.engine", args: args) }
+            ?? Request(id: "r", token: d.adminToken, command: "memory.engine", args: args)
+        return try await UnixSocketClient.send(req, to: p.socket, timeoutSeconds: 60)
+    }
+
+    @Test func aTerminalReadsTheReportAndNothingElse() async throws {
+        try await withDaemon { d, p in
+            let spawn = try await UnixSocketClient.send(Request(id: "s", token: d.adminToken, command: "admin.spawn",
+                                                                 args: ["name": .string("rep"), "preset": .string("shell")]), to: p.socket, timeoutSeconds: 60)
+            guard case .object(let o)? = spawn.result, case .string(let id)? = o["id"] else { Issue.record("spawn"); return }
+            let me = (id: id, token: try await tokenOf(d, id))
+
+            let report = try await call(d, p, terminal: me, ["action": .string("report")])
+            #expect(report.ok, "\(report)")
+            if case .object(let r)? = report.result { #expect(r["output"] != nil && r["total"] != nil) } else { Issue.record("no object") }
+
+            for args: [String: JSONValue] in [["action": .string("mode")], ["action": .string("status")], ["action": .string("sync")],
+                                               ["action": .string("links")], ["action": .string("recall")], ["action": .string("tick")],
+                                               ["action": .string("state")], ["action": .string("nonsense")], ["action": .string("Report")], [:]] {
+                let denied = try await call(d, p, terminal: me, args)
+                #expect(!denied.ok && denied.error?.code == .unauthorized && denied.error?.message.contains("admin-only") == true, "\(args)")
+            }
+
+            let admin = try await call(d, p, terminal: nil, ["action": .string("report")])
+            #expect(admin.ok)
+            let status = try await call(d, p, terminal: nil, ["action": .string("status")])
+            #expect(status.ok)
+        }
     }
 }

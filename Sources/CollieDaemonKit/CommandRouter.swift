@@ -686,11 +686,12 @@ actor CommandRouter {
                 guard await registry.process(t.id)?.isRunning == true else {   // also covers records reloaded after restart
                     throw ProtocolError(code: .notRunning, message: "Terminal '\(t.name)' is not running")
                 }
-                let prompt = try need(req, "prompt"), raw = flag(req, "raw"), timeout = Duration.seconds(try num(req, "timeout", min: asks.limits.minTimeoutSeconds, max: 86_400) ?? 1800)
+                let envelope = try await askEnvelopePrompt(req, from: tid)   // nil: a plain ask, its `prompt` exactly as today
+                let prompt = try envelope ?? need(req, "prompt"), raw = flag(req, "raw"), timeout = Duration.seconds(try num(req, "timeout", min: asks.limits.minTimeoutSeconds, max: 86_400) ?? 1800)
                 if let e = ClaudeModel.slashRefusal(prompt, target: t) { throw e }   // DX backlog 20: no turn, no reply
                 let gate = try askGate(req, target: t)
                 if let gate { try await gate.refuseIfGreen(run: askCheckRunner(for: t)) }   // C2: before anything is sent
-                if flag(req, "no-wait") { return Response(id: req.id, ok: true, result: await askNoWait(from: tid, to: t, prompt: prompt, raw: raw, timeout: timeout, gate: gate)) }
+                if flag(req, "no-wait") { return Response(id: req.id, ok: true, result: await askNoWait(from: tid, to: t, prompt: prompt, raw: raw, timeout: timeout, gate: gate, framed: envelope != nil)) }
                 let busy = await targetBusy(t.id)
                 let r: AskResult
                 if let gate {
@@ -704,7 +705,7 @@ actor CommandRouter {
                 if let c = r.check, c.status == .failed {
                     throw ProtocolError(code: .conflict, message: tr("\(c.failure). Fim da saída:\n\(c.tail)", "\(c.failure). End of output:\n\(c.tail)"))
                 }
-                var o: [String: JSONValue] = ["output": .string(r.output), "source": .string(r.source.rawValue), "truncated": .bool(r.truncated),
+                var o: [String: JSONValue] = ["output": .string(envelope == nil ? r.output : framedAskReply(r.output, helper: t.name)), "source": .string(r.source.rawValue), "truncated": .bool(r.truncated),
                                               "targetBusy": .bool(busy)]
                 if let c = r.check { o["check"] = c.json }
                 return Response(id: req.id, ok: true, result: .object(o))
@@ -803,7 +804,7 @@ actor CommandRouter {
 
     /// `ask --no-wait`: the same ask, detached; its reply is kept in the inbox and typed into the asker once it is idle
     /// (claude/codex/cursor only: a shell would run it).
-    private func askNoWait(from: UUID, to t: TerminalRecord, prompt: String, raw: Bool, timeout: Duration, gate: AskGate? = nil) async -> JSONValue {
+    private func askNoWait(from: UUID, to t: TerminalRecord, prompt: String, raw: Bool, timeout: Duration, gate: AskGate? = nil, framed: Bool = false) async -> JSONValue {
         let busy = await targetBusy(t.id)
         let id = await inbox.open(from: from, target: t.name, targetBusy: busy)
         let asks = asks, inbox = inbox, target = t.id
@@ -827,6 +828,8 @@ actor CommandRouter {
                     r = .success(try await asks.ask(from: from, to: target, prompt: prompt, raw: raw, timeout: timeout, detached: true, askId: id, onDelivered: delivered))
                 }
             } catch { r = .failure(error) }
+            // phase 2: an envelope ask's reply is the helper's, named and unverified (the plain ask's is untouched)
+            if framed, case .success(var ok) = r { ok.output = self.framedAskReply(ok.output, helper: t.name); r = .success(ok) }
             // C1: out of tries is the ask's failure, its output's tail kept in `check`
             let check = (try? r.get())?.check
             if let c = check, c.status == .failed { r = .failure(ProtocolError(code: .conflict, message: c.failure)) }

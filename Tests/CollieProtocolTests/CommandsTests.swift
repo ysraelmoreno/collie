@@ -223,7 +223,7 @@ import Foundation
                          "artifact_move", "artifact_folders"])
         guard case .object(let ask) = tools[1], case .object(let schema)? = ask["inputSchema"],
               case .array(let req)? = schema["required"] else { Issue.record("bad schema"); return }
-        #expect(req.contains(.string("target")) && req.contains(.string("prompt")))
+        #expect(req.contains(.string("target")) && !req.contains(.string("objective")))   // prompt is optional with an --objective envelope
     }
 
     @Test func mcpSchemaHidesNetworkToolsWithoutAReachablePanel() {

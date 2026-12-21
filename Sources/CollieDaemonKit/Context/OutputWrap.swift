@@ -14,7 +14,7 @@ extension OutputLayers {
     /// R6: reads whose answer depends on who asks (`check` needs a connection, a lot's reach its membership): their
     /// result is the creator's only.
     static func gated(_ command: String, _ args: [String: JSONValue]) -> Bool {
-        command == "check" || command == "lot.board" || args["lot"] != nil
+        ["check", "lot.board", "ask", "ask.result"].contains(command) || args["lot"] != nil
     }
 
     /// The wrapped text and its ref, or nil when `text` fits (or could not be stored).

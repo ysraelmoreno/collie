@@ -14,7 +14,7 @@ public enum OutputLayers {
     /// refs) and every write. Lives here so the CLI can send `json: true` only for these (D3).
     public static let wrappableCommands: Set<String> = Set([
         "memory.search", "memory.list", "memory.doc-search", "check", "work.status", "work.history", "work.list",
-        "events", "lot.board", "comment.list", "token.usage",
+        "events", "lot.board", "comment.list", "token.usage", "ask", "ask.result",
     ]).union(internalReads)
     #if COLLIE_INTERNAL   // Debug Mode (#27): an agent's debug reads come back as summary + ref when large
     static let internalReads: Set<String> = ["debug.why", "debug.spans", "debug.top", "debug.samples", "debug.trace"]

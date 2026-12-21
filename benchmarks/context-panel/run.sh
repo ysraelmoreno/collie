@@ -75,16 +75,17 @@ ISO="$repo_root/scripts/dev/run-isolated.sh"
 PROJ=/private/tmp/collie-bench/proj
 PRIV=${BENCH_PRIVATE:-$HOME/Documents/collie-bench-private}
 
-usage() { echo "usage: run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--dry]" >&2; exit 2; }
+usage() { echo "usage: run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--kill-first-attempt] [--dry]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 arm=$1 runId=$2; shift 2
-model=haiku cap=120 stall=15 dry=0 briefing=$here/briefing.md
+model=haiku cap=120 stall=15 dry=0 killfirst=0 briefing=$here/briefing.md
 while [ $# -gt 0 ]; do
   case $1 in
     --model) [ $# -ge 2 ] || usage; model=$2; shift 2;;
     --cap-min) [ $# -ge 2 ] || usage; cap=$2; shift 2;;
     --stall-min) [ $# -ge 2 ] || usage; stall=$2; shift 2;;
     --briefing) [ $# -ge 2 ] || usage; briefing=$2; shift 2;;
+    --kill-first-attempt) killfirst=1; shift;;
     --dry) dry=1; shift;;
     *) die "unknown option $1";;
   esac
@@ -199,12 +200,26 @@ fingerprint() {
     cli --json work list; wc -c <"$ROOT/metrics/tokens.jsonl"; } 2>/dev/null | cksum
 }
 
+# --kill-first-attempt (same trigger in both arms): the first loop worker terminal seen (its name ends in -t<N>, so a helper the Shepherd summons is not hit) is killed with `admin kill` KILL_AFTER_SEC
+# (default 10) seconds after it first appears, before its attempt can commit and turn its check green (a first try killed after
+# the commit still passes: seen in k2-on). The instant and name go to $RES/forced-kill.txt. The retry then starts from what the dead
+# attempt left: the packet's prior record and report are the variable under test (the brake gates them).
+killed=0 seen_at=0 victim=
 stamp=$ROOT/.stamp; touch "$stamp"; : >"$ROOT/seen-terminals.txt"
 last_fp=$(fingerprint); last_change=$(now)
 while [ "$status" = running ]; do
   sleep "${POLL_SEC:-30}"
   t=$(now)
   record_workers
+  if [ "$killfirst" = 1 ] && [ "$killed" = 0 ]; then
+    if [ -z "$victim" ]; then
+      victim=$(terminals 2>/dev/null | while read -r id name isshep; do if [ "$isshep" = 0 ] && printf '%s' "$name" | grep -q -e '-t[0-9][0-9]*$'; then echo "$name"; break; fi; done)
+      [ -n "$victim" ] && seen_at=$t
+    elif [ $((t - seen_at)) -ge "${KILL_AFTER_SEC:-10}" ]; then
+      cli admin kill "$victim" >"$RES/forced-kill.out" 2>&1 || true
+      echo "killed $victim at $(( t - started )) s, $(( t - seen_at )) s after it appeared" >"$RES/forced-kill.txt"; killed=1
+    fi
+  fi
   [ -f "$WORKDIR/BENCH_DONE" ] && { status=done; break; }
   "$ISO" status 2>/dev/null | grep -q '^running' || { status=aborted; break; }
   fp=$(fingerprint)

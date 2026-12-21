@@ -291,3 +291,12 @@ A client, and any test of a client, must not depend on any of these:
 - Logging, and which interface the server listens on, beyond answering on `127.0.0.1`.
 - `includeDeleted` on any list other than `GET /projects`.
 - Items of a list that has a `cursor` taken from another route or from other filters.
+- Resolved after the reference solution (items the contract's text does not determine; none is tested):
+  - `null` on an optional field that is not nullable, and an empty string in an optional field.
+  - Which code wins when one field breaks several rules (`too_short`, `too_long`, `invalid_format`, `invalid_value`, `out_of_range`), and `invalid_type` against `invalid_value` for a wrong JSON type or a repeated query parameter.
+  - A filter that names a user or project that does not exist (empty list or an error), an empty `ownerId=` or `assigneeId=`.
+  - What `GET`, `PATCH`, `DELETE` or `restore` on `/comments/:id` do when only the task, or only the project, is deleted, beyond the rules stated in the comments and projects sections.
+  - The case of the `Bearer` scheme, which strings count as a decimal integer `limit`, `includeDeleted=TRUE`, and the rounding of `completionRate` beyond the sample values in the reports section.
+  - The order between the `403` for a `role` key in a member's body and the user lookup.
+
+Settled (tested): `ownerId` as a `GET /projects` filter is open to every authenticated user (N-PRJ-03); only an `ownerId` inside a `PATCH /projects/:id` body is admin-only.

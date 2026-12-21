@@ -92,6 +92,16 @@ if turns:
               "orientation": sum(c.get("tokensOut", 0) for c in ctx if c.get("channel") == "orientation") if ctx else None,
               "shepherdInLedger": any(t.get("terminal") == sha8(shep) for t in turns) if shep else None}
 
+# arm C (a claude with no Collie hooks): the ledger is empty, so the tokens are those of its transcripts, with the ledger's formula
+# (run.sh writes arm-c-tokens.json: nestjs/transcript_usage.py)
+if tokens is None:
+    try:
+        u = json.loads(read(f"{res}/arm-c-tokens.json") or "{}").get("tokens")
+    except ValueError:
+        u = None
+    if isinstance(u, dict):
+        tokens = {"sessions": u.get("sessions"), "total": u.get("total"), "orientation": None, "shepherdInLedger": None}
+
 # process
 before = [l for l in (read(f"{root}/refs-before.txt", "") or "").splitlines() if l]   # refs the trusted repo had before the run
 now_refs = (git("for-each-ref", "--format=%(refname)") or "").split()

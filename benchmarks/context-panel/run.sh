@@ -217,12 +217,12 @@ fi
 # arm C: lines of the agent's transcript that name Collie (the repo path "collie-bench" does not count): what the plain claude
 # was told or shown. 0 with the wrapper's evidence in $RES/arm-c is what "no Collie in reach" looks like after the fact.
 arm_c_audit() {
-  python3 -I - "$1" "$2" <<'PY'
-import glob, json, os, re, sys
-run_id, res = sys.argv[1:3]
-files = []
-for d in glob.glob(os.path.expanduser(f"~/.claude/projects/-private-tmp-collie-bench-proj-runs-{run_id}*")):
-    files += glob.glob(d + "/**/*.jsonl", recursive=True)
+  python3 -I - "$1" "$2" "$nestdir" "$3" <<'PY'
+import json, re, sys
+run_id, res, nestdir, repo = sys.argv[1:5]
+sys.path.insert(0, nestdir)
+import transcript_usage   # the same lookup as the tokens (nestjs/transcript_usage.py)
+files = transcript_usage.transcripts(repo)
 hits = []
 for f in files:
     for line in open(f, encoding="utf-8", errors="replace"):
@@ -366,7 +366,11 @@ if [ $nest = 1 ]; then
   # the Collie mentions in the transcript (count and a few clipped lines, private dir only)
   [ -d "$ROOT/attempts" ] && cp -R "$ROOT/attempts" "$RES/attempts" 2>/dev/null || true
   "$nestdir/statics.sh" "$WORKDIR" >"$RES/statics.json" 2>"$RES/statics.err" || true
-  [ $plain = 0 ] || arm_c_audit "$runId" "$RES"
+  if [ $plain = 1 ]; then
+    arm_c_audit "$runId" "$RES" "$WORKDIR"
+    # a claude without Collie's hooks is not in the daemon's ledger: its tokens come from its own transcripts (score() reads this)
+    python3 -I "$nestdir/transcript_usage.py" "$WORKDIR" >"$RES/arm-c-tokens.json" 2>/dev/null || true
+  fi
 fi
 git -C "$WORKDIR" log --all --oneline >"$RES/git-log.txt" 2>&1 || true
 git -C "$WORKDIR" status --porcelain >"$RES/git-status.txt" 2>&1 || true

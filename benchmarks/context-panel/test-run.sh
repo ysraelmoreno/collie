@@ -146,6 +146,15 @@ echo 'cat collie-bench-private/x' > "$T/sroot/mention.txt"
 chk "C3 is false when the suite was mentioned"  "$(scored $SID "d['constraints']['C3']")" False
 rm -f "$T/sres/statics.json" "$T/sroot/mention.txt"
 
+# arm C: no ledger, the tokens come from arm-c-tokens.json (transcripts); the ledger wins when it has turns
+echo '{"transcriptFiles":2,"tokens":{"sessions":2,"turns":9,"total":1234}}' > "$T/sres/arm-c-tokens.json"
+chk "ledger turns win over arm-c-tokens.json"   "$(scored $SID "d['tokens']['total']")" 14
+mkdir -p "$T/croot/metrics"
+cscored() { ( . "$here/lib.sh"; score "$T/croot" "$T/norepo" "$T/sres" on sc done 1 1 1 "" ) | python3 -I -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$1"; }
+chk "arm C tokens from the transcripts"         "$(cscored "d['tokens']")" "{'sessions': 2, 'total': 1234, 'orientation': None, 'shepherdInLedger': None}"
+rm -f "$T/sres/arm-c-tokens.json"
+chk "no ledger, no transcripts: tokens null"    "$(cscored "d['tokens']")" None
+
 # uncommittedFiles: untracked .collie/ (the paddock dir) and BENCH_DONE are not the agents' changes
 mkdir -p "$T/grepo/.collie/paddocks" && git -C "$T/grepo" init -q 2>/dev/null
 echo x > "$T/grepo/.collie/paddocks/f"; echo x > "$T/grepo/BENCH_DONE"

@@ -74,13 +74,13 @@ Com 1 a 3 execuções por braço, o resultado mostra direção, não prova. Rela
 
 - **Gate de 27/12.** O relatório do shadow lê o log de eventos inteiro do daemon instalado, sem filtro (`memory.events.read(since:)`). Como cada execução roda num daemon isolado, com raiz e log próprios, **nenhum evento do benchmark chega ao log do dono**, e não é preciso mudar o `report`. O rascunho anterior previa um `--exclude`; ele foi descartado por isso. Isso só vale enquanto a execução não usar o daemon instalado.
 - **Memória do dono.** O armazém de projeto é chaveado pela raiz do repositório e o daemon isolado tem a sua própria raiz de dados, então não há compartilhamento com o trabalho real. A memória global do dono não existe no daemon isolado.
-- **Suíte escondida.** Fica fora do repositório e fora do alcance dos agentes (a confirmar que o sandbox impede a leitura). O briefing e o roteiro são públicos; os resultados por execução ficam privados e só números agregados vão ao público.
+- **Suíte escondida.** Fica fora do repositório e é copiada só depois que os agentes terminam; não há isolamento físico (ver seção 8), por isso a auditoria das transcrições. O briefing e o roteiro são públicos; os resultados por execução ficam privados e só números agregados vão ao público.
 - **O Debug Mode** não aparece em nada disto.
 
 ## 7. A construir
 
 1. Exceção para `COLLIE_CONTEXT` no `scripts/dev/run-isolated.sh` (e o que mais faltar para subir terminais reais de agente no daemon isolado, a confirmar).
-2. Conserto da lacuna do ledger para sessões longas e de Pastor, porque o benchmark depende de medir tokens.
+2. ~~Conserto da lacuna do ledger~~ Não é pré-requisito: a sonda de 2026-12-21 viu sessões `claude` reais no ledger do daemon isolado. Se uma sessão de Pastor ficar de fora numa execução real, o relatório diz que o total de tokens é parcial.
 3. Briefing do Pastor, fixtures e a suíte de aceitação escondida.
 4. Roteiro de execução: cria o cercado, fixa o braço, registra terminais e relógio, aplica os tetos, roda a suíte e escreve o relatório.
 5. Relatório por execução e comparativo dos dois braços.
@@ -89,9 +89,15 @@ Com 1 a 3 execuções por braço, o resultado mostra direção, não prova. Rela
 
 Já verificado em 2026-12-21: `MemoryEvent` tem `terminal` e `project`; o armazém de memória é por raiz de repositório; Node v24.14.1 está instalado; o freio é do ambiente do `collied` (daemon inteiro, lido na partida), o que levou ao daemon isolado da seção 4.
 
+Verificado pela sonda de 2026-12-21 (relatório no scratchpad da sessão, números só em agregado):
+- Um daemon isolado, sem o app, sobe terminais `claude` reais autenticados (`admin spawn --preset claude --command "claude --model haiku"`), entrega a orientação e captura tokens no ledger.
+- O freio por daemon funciona e se mede por `budgetOn` em `metrics/context.jsonl`. **Com o freio desligado a orientação ainda é injetada** (423 tokens); o braço "desligado" tira memória, regras, orçamento de saída, estado e pacote, não "todo o Collie". O relatório do benchmark diz isso.
+- O daemon isolado roda com `--no-terminal-sandbox`: os agentes do benchmark são menos contidos que os do app. Registrar no relatório.
+- A confiança de pasta (`hasTrustDialogAccepted` em `~/.claude.json`) é herdada por subdiretórios e pelos trabalhadores do Pastor. O dono pré-confia **uma vez** `/private/tmp/collie-bench/proj`; cada execução vive num subdiretório dele.
+- O admin do CLI isolado não lê, lista nem escreve em terminais; o roteiro observa pelo repositório, pelos logs e pelo ledger.
+- A suíte escondida **é legível** por um agente (sem sandbox). Ela só é copiada para a execução depois que os agentes terminam, e o relatório audita as transcrições procurando leitura dela.
+
 Ainda por verificar:
-- Que um daemon isolado, sem o app, sobe terminais reais de `claude` autenticados e entrega hooks, orientação e captura de tokens (o `token-bench.sh` só usou terminais falsos).
-- Que o isolado respeita `COLLIE_CONTEXT=off` em `summon` e no laço, e não só em parte.
-- Que a suíte escondida fica fora do alcance de um agente delegado (eu leio `~/Documents/collie-memory-eval`; testar com um agente descartável).
-- Que o Pastor novo recebe o briefing sem herdar nada do Collie Main.
-- O custo de compilar `collied` e `collie` em debug (carga da máquina).
+- Que o Pastor novo recebe o briefing sem herdar nada do Collie Main (a sonda só deu uma tarefa curta).
+- Como o roteiro detecta o fim de uma execução sem ler terminais (arquivo marcador escrito pelo Pastor, ou fim de turno nos logs).
+- O custo de um build frio de `collied` e `collie` em debug.

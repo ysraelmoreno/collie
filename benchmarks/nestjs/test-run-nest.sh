@@ -80,6 +80,21 @@ expect "C prompt is the briefing and the marker" 0 "prompt: $want bytes" -- $goo
 if grep -qi collie "$here/briefing.md"; then bad "briefing.md names Collie"; else ok "briefing.md names no Collie"; fi
 if [ ! -e /tmp/collie-bench-t5nest-a ] && [ ! -e "$T/priv" ]; then ok "dry creates nothing"; else bad "dry created something"; fi
 
+# A, B, C and both panel arms print byte for byte what they printed before arm S existed (golden-dry/; the two machine paths
+# are placeholders). UPDATE_GOLDEN=1 rewrites them: only when a change to those arms is meant.
+root=$(cd "$here/../.." && pwd)
+golden() {  # golden <name> <run.sh args...>
+  g=$1; shift
+  env $good NEST_C_CLAUDE_ARGS=- "$RUN" "$@" 2>&1 | sed "s|$T|@T|g; s|$root|@REPO|g" >"$T/$g.out"
+  if [ -n "${UPDATE_GOLDEN:-}" ]; then mkdir -p "$here/golden-dry"; cp "$T/$g.out" "$here/golden-dry/$g.txt"; fi
+  cmp -s "$T/$g.out" "$here/golden-dry/$g.txt" && ok "dry of $g is byte-identical" || bad "dry of $g changed: $(diff "$here/golden-dry/$g.txt" "$T/$g.out")"
+}
+golden A A t5nest-a $D
+golden B B t5nest-b $D
+golden C C t5nest-c $D
+golden panel-on on t5nest-p --dry
+golden panel-off off t5nest-q --dry
+
 # refusals before anything exists
 expect "refuses arm on for nestjs"        nz "arm must be A, B or C" -- $good -- on t5nest-a $D
 expect "refuses arm A for the panel"      nz "arm must be on or off" -- $good -- A t5nest-a --dry

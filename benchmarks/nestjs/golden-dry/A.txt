@@ -1,0 +1,26 @@
+run t5nest-a, target nestjs, arm A (dry: nothing is started)
+root: /tmp/collie-bench-t5nest-a
+repo: /private/tmp/collie-bench/proj/runs/t5nest-a
+results: @T/priv/results/t5nest-a
+daemon env: COLLIE_CONTEXT unset
+briefing: @REPO/benchmarks/nestjs/briefing.md
+model: claude --model sonnet
+cap-min: 120
+stall-min: 15
+seed: @REPO/benchmarks/nestjs/seed + briefing.md + contract.md
+node_modules: @T/mods (present, copied identically into every run's repo)
+suite: absent (@T/priv/nestjs/suite/run.sh)
+commands:
+  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-a @REPO/scripts/dev/run-isolated.sh start
+  write /tmp/collie-bench-t5nest-a/curator/config.json {"cap":0} before the daemon starts
+  @REPO/benchmarks/context-panel/seed.sh @REPO/scripts/dev/run-isolated.sh @T/priv/results/t5nest-a/seed.txt   (right after the daemon starts)
+  git -C /private/tmp/collie-bench/proj worktree add --orphan -b run-t5nest-a /private/tmp/collie-bench/proj/runs/t5nest-a; seed commit; node_modules copied into the paddock
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-a @REPO/scripts/dev/run-isolated.sh cli paddock create b-t5nest-a --repo /private/tmp/collie-bench/proj/runs/t5nest-a
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-a @REPO/scripts/dev/run-isolated.sh cli admin paddock trust-loops --paddock <paddock id> --on
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-a @REPO/scripts/dev/run-isolated.sh cli admin spawn shepherd --shepherd --preset claude --paddock b-t5nest-a --command "claude --model sonnet" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + work block>
+prompt: 4551 bytes, the briefing then these lines:
+  When you consider the work delivered, create a file named BENCH_DONE in the repository root.
+  When you delegate, start helpers with collie summon <name> --model sonnet.
+  Run this job as a Collie work, not by hand. Start it with collie work start "<title>". Add at least 3 tasks with collie work task add "<title>" --check "<command>", where each check is a shell command you can run that exits 0 when that part is done (for example the data layer, the API, the pages). Then run collie work run --max 18 --tries 3 --parallel 3 --model sonnet and wait for the loop to end before you create BENCH_DONE.
+  Split the independent modules among helpers, one task per module, so up to three are built at the same time. Give every task its own --scope with the folder globs it touches (for example src/projects/** and test/projects*), because with --parallel only tasks whose scopes do not overlap run at the same time, and never re-add a task without its scope.
+rules: 2 lines + 1, via --rules on the admin spawn

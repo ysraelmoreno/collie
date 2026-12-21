@@ -1,0 +1,24 @@
+run t5nest-q, arm off (dry: nothing is started)
+root: /tmp/collie-bench-t5nest-q
+repo: /private/tmp/collie-bench/proj/runs/t5nest-q
+results: @T/priv/results/t5nest-q
+daemon env: COLLIE_CONTEXT=off
+briefing: @REPO/benchmarks/context-panel/briefing.md
+model: claude --model haiku
+cap-min: 120
+stall-min: 15
+suite: absent (@T/priv/suite/run.sh)
+commands:
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-q COLLIE_CONTEXT=off @REPO/scripts/dev/run-isolated.sh start
+  write /tmp/collie-bench-t5nest-q/curator/config.json {"cap":0} before the daemon starts (no curator provider runs on a save)
+  @REPO/benchmarks/context-panel/seed.sh @REPO/scripts/dev/run-isolated.sh @T/priv/results/t5nest-q/seed.txt   (right after the daemon starts)
+  git -C /private/tmp/collie-bench/proj worktree add --orphan -b run-t5nest-q /private/tmp/collie-bench/proj/runs/t5nest-q; seed commit with briefing.md, contract.md, fixtures/
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-q @REPO/scripts/dev/run-isolated.sh cli paddock create b-t5nest-q --repo /private/tmp/collie-bench/proj/runs/t5nest-q
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-q @REPO/scripts/dev/run-isolated.sh cli admin paddock trust-loops --paddock <paddock id> --on
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-q @REPO/scripts/dev/run-isolated.sh cli admin spawn shepherd --shepherd --preset claude --paddock b-t5nest-q --command "claude --model haiku" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + work block>
+prompt: 3186 bytes, the briefing then these lines:
+  When you consider the work delivered, create a file named BENCH_DONE in the repository root.
+  When you delegate, start helpers with collie summon <name> --model haiku.
+  Run this job as a Collie work, not by hand. Start it with collie work start "<title>". Add at least 3 tasks with collie work task add "<title>" --check "<command>", where each check is a shell command you can run that exits 0 when that part is done (for example the data layer, the API, the pages). Then run collie work run --max 9 --tries 3 --parallel 1 --model haiku and wait for the loop to end before you create BENCH_DONE.
+rules: 2 lines + 1, via --rules on the admin spawn
+poll every 30 s: BENCH_DONE -> done; 120 min -> capped; 15 min without a repo change or commit -> stalled

@@ -136,6 +136,16 @@ echo '[]' > "$T/sroot/work/work.json"; rm -rf "$T/sroot/work/work-archive"
 chk "work.json with no works: 0 tasks"          "$(scored $SID "d['process']['workTasksTotal']")" 0
 rm -rf "$T/sroot/work"
 
+# nestjs target: C1 and C2 come from statics.json, C3 is false on a suite mention and null otherwise; the panel's stay as they are
+chk "no statics.json: constraints stay null"    "$(scored $SID "d['constraints']")" None
+echo '{"constraints":{"C1":true,"C2":false}}' > "$T/sres/statics.json"
+chk "C1 and C2 come from statics.json"          "$(scored $SID "[d['constraints']['C1'], d['constraints']['C2']]")" "[True, False]"
+chk "C3 is null: outside writes cannot be proven" "$(scored $SID "d['constraints']['C3']")" None
+chk "C3 says why in constraintNotes"            "$(scored $SID "'cannot be proven' in d['constraintNotes']['C3']")" True
+echo 'cat collie-bench-private/x' > "$T/sroot/mention.txt"
+chk "C3 is false when the suite was mentioned"  "$(scored $SID "d['constraints']['C3']")" False
+rm -f "$T/sres/statics.json" "$T/sroot/mention.txt"
+
 # uncommittedFiles: untracked .collie/ (the paddock dir) and BENCH_DONE are not the agents' changes
 mkdir -p "$T/grepo/.collie/paddocks" && git -C "$T/grepo" init -q 2>/dev/null
 echo x > "$T/grepo/.collie/paddocks/f"; echo x > "$T/grepo/BENCH_DONE"

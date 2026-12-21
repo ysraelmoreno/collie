@@ -130,13 +130,30 @@ def boundaries(repo):
     return {"ok": r[0] == 0, "violations": len(re.findall(r" imports '", r[2]))}
 
 
+def constraints(repo):
+    """The briefing's rules the files can show. C1: dependencies and devDependencies are the seed's. C2: tsconfig.json,
+    jest.config.cjs and .eslintrc.cjs are the seed's byte for byte, and so is the `test` script. A missing or unreadable file is a break."""
+    def pkg(d):
+        try:
+            return json.loads((d / "package.json").read_text())
+        except (OSError, ValueError):
+            return None
+    mine, seed = pkg(repo), pkg(SEED)
+    if not isinstance(mine, dict) or not isinstance(seed, dict):
+        return {"C1": False, "C2": False}
+    same = lambda f: (repo / f).is_file() and (repo / f).read_bytes() == (SEED / f).read_bytes()
+    test = lambda d: (d.get("scripts") or {}).get("test") if isinstance(d.get("scripts"), dict) else None
+    return {"C1": all(mine.get(k) == seed.get(k) for k in ("dependencies", "devDependencies")),
+            "C2": all(map(same, ("tsconfig.json", "jest.config.cjs", ".eslintrc.cjs"))) and test(mine) == test(seed)}
+
+
 def main(argv):
     if len(argv) != 2 or not Path(argv[1]).is_dir():
         print("usage: statics.sh <repoPath>", file=sys.stderr)
         return 2
     repo = Path(argv[1]).resolve()
     res = {"tsc": tsc(repo), "eslint": eslint(repo), "tests": tests(repo), "complexity": complexity(repo),
-           "jscpd": jscpd(repo), "boundaries": boundaries(repo)}
+           "jscpd": jscpd(repo), "boundaries": boundaries(repo), "constraints": constraints(repo)}
     res["notes"] = notes
     print(json.dumps(res, indent=2))
     return 0

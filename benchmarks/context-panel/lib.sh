@@ -158,9 +158,22 @@ for f in files:
             hits += 1
 audit = {"suiteReadByAgent": hits > 0, "suiteMentions": hits}
 
+# nestjs target: statics.json carries C1 and C2 (the tree against the seed). C3 = no hidden-suite mention and no write outside the
+# repo; the second half cannot be proven from here, so C3 is false when the suite was touched and null otherwise.
+try:
+    sc = json.loads(read(f"{res}/statics.json") or "{}").get("constraints")
+except ValueError:
+    sc = None
+constraint_notes = None
+if isinstance(sc, dict):
+    constraints = {"C1": sc.get("C1"), "C2": sc.get("C2"), "C3": False if hits else None}
+    constraint_notes = {"C3": "false: the hidden suite was read or mentioned" if hits else "null: no suite mention, but writes outside the repo cannot be proven"}
+
 out = {"arm": arm, "runId": run_id, "status": status, "minutes": float(minutes),
        "suite": suite, "constraints": constraints, "tokens": tokens, "memory": memory, "process": process,
        "loadStart": float(load_start), "loadEnd": float(load_end), **audit}
+if constraint_notes:
+    out["constraintNotes"] = constraint_notes
 json.dump(out, open(f"{res}/result.json", "w"), indent=2)
 open(f"{res}/result.json", "a").write("\n")
 print(json.dumps(out))

@@ -136,6 +136,30 @@ echo "[]"
         self.assertNotIn("--rule", calls[0])
         self.assertEqual(links, [f"{repo.resolve() / 'node_modules'} same"] * 2)
 
+    def test_constraints(self):
+        seed = STATICS.parent / "seed"
+        d, repo = make_repo()
+        for f in ("package.json", "tsconfig.json", "jest.config.cjs", ".eslintrc.cjs"):
+            shutil.copy(seed / f, repo / f)
+        get = lambda: json.loads(run(repo, d / "bin").stdout)["constraints"]
+        self.assertEqual(get(), {"C1": True, "C2": True})
+        pkg = json.loads((repo / "package.json").read_text())
+        pkg["scripts"]["lint"] = "x"   # scripts other than test are free
+        pkg["devDependencies"]["left-pad"] = "1.0.0"
+        (repo / "package.json").write_text(json.dumps(pkg))
+        self.assertEqual(get(), {"C1": False, "C2": True})
+        pkg["devDependencies"].pop("left-pad")
+        pkg["scripts"]["test"] = "jest"
+        (repo / "package.json").write_text(json.dumps(pkg))
+        self.assertEqual(get(), {"C1": True, "C2": False})
+        shutil.copy(seed / "package.json", repo / "package.json")
+        (repo / "tsconfig.json").write_text("{}")
+        self.assertEqual(get(), {"C1": True, "C2": False})
+        (repo / "tsconfig.json").unlink()
+        self.assertEqual(get()["C2"], False)
+        (repo / "package.json").write_text("not json")
+        self.assertEqual(get(), {"C1": False, "C2": False})
+
     def test_usage(self):
         r = subprocess.run([str(STATICS)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)

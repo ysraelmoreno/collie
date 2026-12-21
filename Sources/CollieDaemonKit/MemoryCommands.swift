@@ -235,7 +235,9 @@ extension CommandRouter {
             return .object(["records": .array(rows), "problems": .array(problems)])
 
         case "memory.get":
-            let id = try id()
+            // the pointer at session start names an id8: a full id as before, or a unique prefix (8+ hex characters) of a visible memory
+            let id: UUID
+            if let u = UUID(uuidString: try need(r, "id")) { id = u } else { id = try await memoryId(prefix: try need(r, "id"), stores: stores, caller: caller, paddock: paddockName) }
             for s in stores {
                 let found = try await s.run { m -> (MemoryRecord, MemoryStats?)? in
                     guard let rec = m.store.all().records.first(where: { $0.id == id }) else { return nil }
@@ -256,6 +258,7 @@ extension CommandRouter {
 
         case "memory.context":
             let cwd = caller?.cwd ?? project.root?.path ?? memory.global.path
+            await memory.setDisclosure(config.contextEngine)
             return .object(["output": .string(await memory.contextText(cwd: cwd, paddock: paddockName, lot: (lotArg ?? myLot)?.id).text)])
 
         case "memory.checklist":
@@ -343,6 +346,7 @@ extension CommandRouter {
                 let docsRoom = docs.isEmpty ? 0 : docs.utf8.count + 2
                 let docsKept = docsRoom <= room ? docs : ""   // no room for the line after the head: it goes, not the head
                 let docsTaken = docsKept.isEmpty ? 0 : docsRoom
+                await memory.setDisclosure(config.contextEngine)   // phase 2: the brake leaves long-term bodies whole
                 let rest = await Debug.span("memory.context") {
                     await memory.context(for: me.id, cwd: me.cwd, paddock: paddockName, lot: myLot?.id, work: w?.id,
                                          limit: Swift.max(0, room - docsTaken),
@@ -987,6 +991,25 @@ extension CommandRouter {
     /// One 2048-byte budget: retractions, the rules pushed to the caller (`pull`: also the user's rules changed since its
     /// session started), board posts addressed to it (newest first), the user's comments on its pages, then memories
     /// relevant to `query` and document chunks; scrubbed. `pull`: `memory.task` (relevance leaves the pending uses alone).
+    /// `prefix` (8+ hex characters, or a UUID's start) → the one visible memory's id in `stores`; refuses none or several.
+    func memoryId(prefix raw: String, stores: [RepoMemory], caller: TerminalRecord?, paddock: String?) async throws(ProtocolError) -> UUID {
+        let p = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        guard p.count >= 8, p.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { throw ProtocolError(code: .invalidArgs, message: "'id' must be a memory id") }
+        var found: Set<UUID> = []
+        for s in stores {
+            found.formUnion((try? await s.run { m in
+                m.store.all().records.filter {
+                    $0.id.uuidString.lowercased().hasPrefix(p) && (caller == nil || MemoryService.visible($0, paddock: paddock, lot: m.lotId))
+                }.map(\.id)
+            }) ?? [])
+        }
+        guard found.count == 1, let id = found.first else {
+            throw ProtocolError(code: found.isEmpty ? .notFound : .invalidArgs,
+                                message: found.isEmpty ? "memory \(p) not found" : tr("id ambíguo: use mais caracteres", "ambiguous id: use more characters"))
+        }
+        return id
+    }
+
     /// The query a prompt's memory retrieval uses: for a loop's attempt (the engine on) its task, read from the packet
     /// (`TaskPacket.retrievalQuery`), not the packet's first terms (boilerplate); anything else, the prompt itself.
     static func hookQuery(prompt: String, loop: Bool, engine: Bool) -> String {

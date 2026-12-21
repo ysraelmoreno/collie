@@ -255,6 +255,10 @@ actor MemoryService {
     /// (`settleParked`). Only these park at `endSession`: a reviewer's or a human's session is judged by no loop, so it
     /// must not take a `parkedCap` slot. ponytail: capped like `parked`; an attempt a fault drops is forgotten there.
     private var loopTerminals: [UUID] = []
+    /// Phase 2, task 3: long-term bodies over `longBodyMax` show a first line and a pointer at session start. The daemon's
+    /// brake (`COLLIE_CONTEXT=off`) turns it off (`setDisclosure`).
+    private var disclosure = true
+    func setDisclosure(_ on: Bool) { disclosure = on }
     /// w3-10: `lot`/`project` place the `loopTask` event as the terminal's `searched` ones are, so `memory stats --project`
     /// (or `--lot`) keeps it beside them (`CommandRouter.noteLoopTerminal` reads them from the terminal).
     func noteLoopTerminal(_ terminal: UUID, lot: UUID? = nil, project: String? = nil) {
@@ -523,7 +527,7 @@ actor MemoryService {
         var (text, ids) = Self.renderContext(pinned, limit: Self.pinnedLimit(limit), entries: entries)
         guard !text.isEmpty else { Debug.end(render); return ContextParts() }
         let overflow = pinned.filter { !ids.contains($0.id) }   // past the cap: a marked index line, never dropped
-        let lt = Self.renderLongTerm(pool, entries: entries, limit: limit - text.utf8.count)
+        let lt = Self.renderLongTerm(pool, entries: entries, limit: limit - text.utf8.count, disclose: disclosure)
         text += lt.text; ids.formUnion(lt.ids)
         Debug.end(render)
         var owned = owner.filter { ids.contains($0.key) }
@@ -1348,7 +1352,9 @@ actor MemoryService {
 
     /// Up to 3 longTerm project memories of `recs` (most used first) in full, `- [<id8>] <título>: <corpo>` (no tag), the
     /// block at most 600 UTF-8 bytes and `limit` (whole lines). A tier comes from `entries` only, never from the record.
-    static func renderLongTerm(_ recs: [MemoryRecord], entries: [UUID: LifecycleEntry], limit: Int, now: Date = Date()) -> (text: String, ids: Set<UUID>) {
+    /// Bytes of a long-term body (folded to one line) above which session start shows its first line and a pointer.
+    static let longBodyMax = 600
+    static func renderLongTerm(_ recs: [MemoryRecord], entries: [UUID: LifecycleEntry], limit: Int, now: Date = Date(), disclose: Bool = true) -> (text: String, ids: Set<UUID>) {
         func uses(_ r: MemoryRecord) -> Int { entries[r.id]?.usefulUses.count ?? 0 }
         let picked = recs.filter { r in
             LifecycleRules.eligible(r)
@@ -1357,7 +1363,12 @@ actor MemoryService {
         let room = Swift.min(limit, LifecycleRules.maxLongTermInjectedBytes)
         var out = "", ids = Set<UUID>()
         for r in picked where ids.count < LifecycleRules.maxLongTermInjected {
-            let body = oneLine(r.body, max: .max)
+            var body = oneLine(r.body, max: .max)
+            if disclose, body.utf8.count > longBodyMax {   // progressive disclosure: the first line, then where the rest is
+                var first = firstLine(r.body)
+                if first.hasSuffix("…") { first.removeLast() }   // `oneLine` cuts by characters, never inside one
+                body = first + "… (collie memory get \(shortId(r.id)))"
+            }
             let add = (out.isEmpty ? "\n\n\(longTermTitle)" : "") + "\n- [\(shortId(r.id))] \(oneLine(r.title, max: 200))" + (body.isEmpty ? "" : ": \(body)")
             guard out.utf8.count + add.utf8.count <= room else { continue }
             out += add; ids.insert(r.id)

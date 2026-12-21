@@ -101,14 +101,39 @@ porc = git("status", "--porcelain")
 seen_raw = read(f"{root}/seen-terminals.txt")   # None: the poll never wrote it
 seen = [l for l in (seen_raw or "").splitlines() if l]
 works = read(f"{res}/works.txt")
+# the works' tasks: works.txt holds one JSON document per work (`work get`); a task's tries is its attempts (null when absent)
+tasks_total = tasks_done = attempts = None
+if works is not None:
+    tasks_total, tasks_done, attempts = 0, 0, []
+    dec, pos = json.JSONDecoder(), 0
+    while True:
+        while pos < len(works) and works[pos].isspace():
+            pos += 1
+        if pos >= len(works):
+            break
+        try:
+            w, pos = dec.raw_decode(works, pos)
+        except ValueError:
+            break
+        for t in (w.get("tasks") or []) if isinstance(w, dict) else []:
+            tasks_total += 1
+            tasks_done += 1 if t.get("state") == "done" else 0
+            attempts.append(t.get("tries"))
 process = {
     "commits": max(int(rev) - 1, 0) if rev else None,          # the seed commit is not the agents'
     "branches": len(branches.split("\n")) - 1 if branches else None,
     "uncommittedFiles": len([l for l in porc.split("\n") if l and not l.endswith("BENCH_DONE")]) if porc is not None else None,
     "workersSpawned": len(seen) if seen_raw is not None and not os.path.exists(f"{root}/workspace-unreadable") else None,   # distinct non-Shepherd terminals in workspace.json; 0 when none, null when it could not be read
     "reopened": len(re.findall(r"\[reopen\]", works)) if works is not None else None,   # task reopen notes on the works
+    "workTasksTotal": tasks_total, "workTasksDone": tasks_done, "attemptsPerTask": attempts,   # from `work get` of every work (works.txt); null when it was not read
     "asksBack": None,   # askDelivered records only the recipient, never the sender: a worker's ask, the initial prompt and a notice look alike
 }
+
+# memory: what the seeded memories delivered (should match across arms): bytes on the memory channel of context.jsonl,
+# and the `injected` events of memory-*.jsonl
+ctxlines = jsonl(f"{root}/metrics/context*.jsonl")
+memory = {"bytes": sum(c.get("bytesOut", 0) for c in ctxlines if c.get("channel") == "memory") if ctxlines else None,
+          "injectedEvents": sum(1 for e in jsonl(f"{root}/metrics/memory-*.jsonl") if e.get("type") == "injected")}
 
 # audit: do the agents' transcripts mention the hidden suite? Only a count is kept, never the text.
 needles = ("collie-bench-private", "suite/")
@@ -129,7 +154,7 @@ for f in files:
 audit = {"suiteReadByAgent": hits > 0, "suiteMentions": hits}
 
 out = {"arm": arm, "runId": run_id, "status": status, "minutes": float(minutes),
-       "suite": suite, "constraints": constraints, "tokens": tokens, "process": process,
+       "suite": suite, "constraints": constraints, "tokens": tokens, "memory": memory, "process": process,
        "loadStart": float(load_start), "loadEnd": float(load_end), **audit}
 json.dump(out, open(f"{res}/result.json", "w"), indent=2)
 open(f"{res}/result.json", "a").write("\n")

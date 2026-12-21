@@ -74,6 +74,45 @@ chk "workspace.json unreadable is null"                "$(scored $SID "d['proces
 rm -f "$T/sroot/workspace-unreadable" "$T/sroot/seen-terminals.txt"
 chk "no poll file is null"                             "$(scored $SID "d['process']['workersSpawned']")" None
 
+# seed.sh against a fake run-isolated.sh: ids file, global scope, pinned, a --quando on each, and no id is an error
+cat > "$T/fakeiso.sh" <<'FAKE'
+#!/bin/sh
+echo "$*" >> "$FAKELOG"
+case "$*" in
+  *"memory save"*) n=$(wc -l < "$FAKELOG" | tr -d ' '); if [ -n "${FAKE_NOID:-}" ]; then echo oops; else printf '{"id":"00000000-0000-0000-0000-%012d"}\n' "$n"; fi;;
+esac
+FAKE
+chmod +x "$T/fakeiso.sh"
+: > "$T/fake.log"
+COLLIE_DEV_ROOT=$T FAKELOG=$T/fake.log "$here/seed.sh" "$T/fakeiso.sh" "$T/seed.txt" >/dev/null 2>&1 && ok "seed.sh runs" || bad "seed.sh runs"
+chk "seed ids file has 4 lines"        "$(wc -l < "$T/seed.txt" | tr -d ' ')" 4
+chk "seed kinds in order"              "$(cut -d' ' -f1 "$T/seed.txt" | tr '\n' ' ')" "pitfall decision decision map "
+chk "seed lines end in an id"          "$(grep -cE ' [0-9a-f-]{36}$' "$T/seed.txt")" 4
+chk "all saves are global"             "$(grep 'memory save' "$T/fake.log" | grep -c -- '--scope global')" 4
+chk "all saves have a --quando"        "$(grep 'memory save' "$T/fake.log" | grep -c -- '--quando')" 4
+chk "all are pinned"                   "$(grep -c 'memory pin' "$T/fake.log")" 4
+: > "$T/fake.log"
+COLLIE_DEV_ROOT=$T FAKELOG=$T/fake.log FAKE_NOID=1 "$here/seed.sh" "$T/fakeiso.sh" "$T/seed2.txt" >/dev/null 2>&1 && bad "seed.sh refuses a reply without an id" || ok "seed.sh refuses a reply without an id"
+"$here/seed.sh" >/dev/null 2>&1 && bad "seed.sh usage" || ok "seed.sh usage"
+
+# score(): memory delivered and the work's tasks, from invented data
+echo '{"channel":"memory","bytesOut":600,"tokensOut":150}' > "$T/sroot/metrics/context.jsonl"
+echo '{"channel":"memory","bytesOut":20,"tokensOut":5}' >> "$T/sroot/metrics/context.jsonl"
+echo '{"channel":"rules","bytesOut":999,"tokensOut":9}' >> "$T/sroot/metrics/context.jsonl"
+echo '{"type":"injected","ids":["a"],"where":"start"}' >> "$T/sroot/metrics/memory-2026-01-01.jsonl"
+echo '{"type":"injected","ids":["b"],"where":"prompt"}' >> "$T/sroot/metrics/memory-2026-01-01.jsonl"
+chk "memoryBytes sums the memory channel only"  "$(scored $SID "d['memory']['bytes']")" 620
+chk "injectedEvents counts injected events"     "$(scored $SID "d['memory']['injectedEvents']")" 2
+chk "no works file: tasks are null"             "$(scored $SID "d['process']['workTasksTotal']")" None
+echo '{"id":"w1","tasks":[{"id":"t1","state":"done","tries":1},{"id":"t2","state":"done","tries":3},{"id":"t3","state":"deferred","tries":2}]}' > "$T/sres/works.txt"
+echo '{"id":"w2","tasks":[{"id":"t4","state":"open"}]}' >> "$T/sres/works.txt"
+chk "tasks total over every work"               "$(scored $SID "d['process']['workTasksTotal']")" 4
+chk "tasks done"                                "$(scored $SID "d['process']['workTasksDone']")" 2
+chk "attempts per task (null when unknown)"     "$(scored $SID "d['process']['attemptsPerTask']")" "[1, 3, 2, None]"
+: > "$T/sres/works.txt"
+chk "no works at all: 0 tasks"                  "$(scored $SID "d['process']['workTasksTotal']")" 0
+rm -f "$T/sres/works.txt"
+
 # refusals, each with its own message
 expect "refuses arm"            nz "arm must be on or off" -- $good -- maybe t4test-a --dry
 expect "refuses no run id"      nz "usage:" -- $good -- on

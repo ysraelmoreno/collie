@@ -58,7 +58,7 @@ Nenhuma métrica mostra dinheiro em nenhuma forma.
 
 ## 4. Protocolo
 
-- **Dois braços**, mesmo briefing e mesmas fixtures: `COLLIE_CONTEXT=off` e ligado. É o único freio que existe e age em todas as camadas.
+- **Dois braços**, mesmo briefing e mesmas fixtures: `COLLIE_CONTEXT=off` e ligado. O freio é lido do ambiente do `collied` uma vez, na partida (`ContextEngine.swift:14`), então vale para o daemon inteiro e não por execução. Por isso **cada execução sobe o seu próprio daemon isolado** (`scripts/dev/run-isolated.sh`: raiz e socket próprios, sem LaunchAgent, sem tocar o Collie instalado), com o freio posto ou não no ambiente dele. Quatro consequências: o daemon do dono não é reiniciado, o contexto do trabalho real dele não é desligado, os eventos e a memória da execução ficam na raiz isolada, e os dois braços nunca disputam o mesmo daemon. O `run-isolated.sh` hoje apaga todo `COLLIE_*` do ambiente (`clean_env`); ele precisa de uma exceção para `COLLIE_CONTEXT`.
 - **Pastor novo** em cada execução, com só o briefing do produto. O Collie Main não serve: o contexto dele é enorme e viciaria o teste.
 - **Repositório novo** por execução, em cercado descartável, fora da `main` de qualquer coisa.
 - **Piloto:** 1 execução por braço, para validar o roteiro e ver se o benchmark discrimina alguma coisa. Depois, 3 por braço. Ordem dos braços alternada.
@@ -72,14 +72,14 @@ Com 1 a 3 execuções por braço, o resultado mostra direção, não prova. Rela
 
 ## 6. Isolamento
 
-- **Gate de 27/12.** O relatório do shadow lê o log de eventos inteiro da janela, sem filtro por cercado (`memory.events.read(since:)`). Execuções do benchmark entrariam na conta. Por isso: (a) nenhuma tarefa salva memória de propósito; (b) o `report` ganha `--exclude <terminal,...>` e cada execução registra seus terminais; (c) o filtro precisa estar pronto antes da primeira execução.
-- **Memória do dono.** Antes da primeira execução, confirmar se o cercado descartável compartilha o armazém de memória com o trabalho real. Se compartilhar, nada do benchmark pode gravar nele.
+- **Gate de 27/12.** O relatório do shadow lê o log de eventos inteiro do daemon instalado, sem filtro (`memory.events.read(since:)`). Como cada execução roda num daemon isolado, com raiz e log próprios, **nenhum evento do benchmark chega ao log do dono**, e não é preciso mudar o `report`. O rascunho anterior previa um `--exclude`; ele foi descartado por isso. Isso só vale enquanto a execução não usar o daemon instalado.
+- **Memória do dono.** O armazém de projeto é chaveado pela raiz do repositório e o daemon isolado tem a sua própria raiz de dados, então não há compartilhamento com o trabalho real. A memória global do dono não existe no daemon isolado.
 - **Suíte escondida.** Fica fora do repositório e fora do alcance dos agentes (a confirmar que o sandbox impede a leitura). O briefing e o roteiro são públicos; os resultados por execução ficam privados e só números agregados vão ao público.
 - **O Debug Mode** não aparece em nada disto.
 
 ## 7. A construir
 
-1. `memory engine report --exclude` (leitor apenas, não toca o motor).
+1. Exceção para `COLLIE_CONTEXT` no `scripts/dev/run-isolated.sh` (e o que mais faltar para subir terminais reais de agente no daemon isolado, a confirmar).
 2. Conserto da lacuna do ledger para sessões longas e de Pastor, porque o benchmark depende de medir tokens.
 3. Briefing do Pastor, fixtures e a suíte de aceitação escondida.
 4. Roteiro de execução: cria o cercado, fixa o braço, registra terminais e relógio, aplica os tetos, roda a suíte e escreve o relatório.
@@ -87,8 +87,11 @@ Com 1 a 3 execuções por braço, o resultado mostra direção, não prova. Rela
 
 ## 8. Pontos a verificar antes de rodar
 
-- O log de eventos guarda o terminal em cada evento (o leitor já usa `e.terminal`, mas confirmar).
-- Escopo da memória entre cercados.
-- Versão do Node e o que o sandbox deixa instalar.
-- Que `COLLIE_CONTEXT=off` realmente desliga todas as camadas em sessões de `summon` e no laço, e não só em parte.
+Já verificado em 2026-12-21: `MemoryEvent` tem `terminal` e `project`; o armazém de memória é por raiz de repositório; Node v24.14.1 está instalado; o freio é do ambiente do `collied` (daemon inteiro, lido na partida), o que levou ao daemon isolado da seção 4.
+
+Ainda por verificar:
+- Que um daemon isolado, sem o app, sobe terminais reais de `claude` autenticados e entrega hooks, orientação e captura de tokens (o `token-bench.sh` só usou terminais falsos).
+- Que o isolado respeita `COLLIE_CONTEXT=off` em `summon` e no laço, e não só em parte.
+- Que a suíte escondida fica fora do alcance de um agente delegado (eu leio `~/Documents/collie-memory-eval`; testar com um agente descartável).
 - Que o Pastor novo recebe o briefing sem herdar nada do Collie Main.
+- O custo de compilar `collied` e `collie` em debug (carga da máquina).

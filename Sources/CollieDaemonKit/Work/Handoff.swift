@@ -30,11 +30,11 @@ enum Handoff {
     /// The handoff of `work`: its own file, the paddock's file as the latest copy, and the oldest files past `keepPerPaddock` gone.
     /// `at` stamps the work file (the order retention and the "latest" list read); a tie is broken by name.
     @discardableResult
-    static func write(_ text: String, work: UUID, root: URL, paddock: UUID, at: Date = Date()) -> Bool {
+    static func write(_ text: String, work: UUID, root: URL, paddock: UUID, at: Date = Date(), latest wantLatest: Bool = true) -> Bool {
         let f = file(root: root, paddock: paddock, work: work)
         guard write(text, to: f) else { return false }
         try? FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: f.path)
-        let latest = write(text, to: file(root: root, paddock: paddock))
+        let latest = wantLatest ? write(text, to: file(root: root, paddock: paddock)) : true
         for old in works(root: root, paddock: paddock).dropFirst(keepPerPaddock) { try? FileManager.default.removeItem(at: old.url) }
         return latest
     }
@@ -55,10 +55,16 @@ enum Handoff {
     static func text(_ w: Work, memories: [Memory], nextWave: String?, state: AgentState? = nil, now: Date = Date()) -> String {
         let ran = w.tasks.filter { t in w.loop?.tasks?.contains(t.id) ?? true }
         let done = ran.filter { $0.state == .done }, deferred = ran.filter { $0.state == .deferred }
+        let open = w.loop == nil ? ran.filter { [.open, .inProgress].contains($0.state) } : []   // a loop ran its tasks; a work with none lists what is left
         let how = w.loop?.stopReason.map { tr("parou (\(RerailText.clean($0.label)))", "stopped (\(RerailText.clean($0.label)))") } ?? tr("terminou", "ended")
         let iso = ISO8601DateFormatter()
         var lines = [tr("# Passagem de turno", "# Handoff"),
-                     tr("Trabalho «\(RerailText.clean(w.title))» [\(w.id.uuidString.lowercased())]: o laço \(how) em \(iso.string(from: w.loop?.endedAt ?? now)), "
+                     w.loop == nil
+                     ? tr("Trabalho «\(RerailText.clean(w.title))» [\(w.id.uuidString.lowercased())]: encerrado em \(iso.string(from: w.closedAt ?? now)), "
+                          + "\(done.count) feitas, \(deferred.count) adiadas, \(open.count) abertas. Estado: collie work status; resumo: collie work history --id <id>.",
+                          "Work «\(RerailText.clean(w.title))» [\(w.id.uuidString.lowercased())]: closed at \(iso.string(from: w.closedAt ?? now)), "
+                          + "\(done.count) done, \(deferred.count) deferred, \(open.count) open. State: collie work status; summary: collie work history --id <id>.")
+                     : tr("Trabalho «\(RerailText.clean(w.title))» [\(w.id.uuidString.lowercased())]: o laço \(how) em \(iso.string(from: w.loop?.endedAt ?? now)), "
                         + "\(done.count) feitas, \(deferred.count) adiadas. Estado: collie work status; resumo: collie work history --id <id>.",
                         "Work «\(RerailText.clean(w.title))» [\(w.id.uuidString.lowercased())]: the loop \(how) at \(iso.string(from: w.loop?.endedAt ?? now)), "
                         + "\(done.count) done, \(deferred.count) deferred. State: collie work status; summary: collie work history --id <id>.")]
@@ -73,6 +79,7 @@ enum Handoff {
         lines += done.map { WorkStatusText.doneLine($0) ?? tr("✓ \(RerailText.clean($0.title)) · marcada à mão, sem check", "✓ \(RerailText.clean($0.title)) · marked by hand, no check") }
         lines += deferred.map { tr("– \(RerailText.clean($0.title)) · adiada: \(RerailText.clean($0.reason ?? $0.lastFailure ?? "sem razão registrada", max: 200))",
                                           "– \(RerailText.clean($0.title)) · deferred: \(RerailText.clean($0.reason ?? $0.lastFailure ?? "no reason recorded", max: 200))") }
+        lines += open.map { tr("◦ \(RerailText.clean($0.title)) · aberta", "◦ \(RerailText.clean($0.title)) · open") }
         if !memories.isEmpty { lines.append(tr("## Memória nova (só títulos; o corpo: collie memory get <id>)", "## New memory (titles only; the body: collie memory get <id>)")) }
         lines += memories.map { m in
             "\(m.kind == .pitfall ? tr("armadilha", "pitfall") : tr("decisão", "decision")) \(String(m.id.uuidString.prefix(8)).lowercased()): \(RerailText.clean(m.title, max: 160))"
@@ -143,7 +150,13 @@ extension CommandRouter {
         // module 2, D9: the work's state, always (none with the daemon's brake off, `config.contextEngine`)
         let state = config.contextEngine && withState ? StateStore(root: config.paths.root).load(work: w.id) : nil
         let text = Handoff.text(w, memories: mems, nextWave: next, state: state)
-        if !Handoff.write(text, work: w.id, root: config.paths.root, paddock: paddock) { memoryLog("handoff: not written") }
+        // a work with no loop never takes the place of a loop's handoff as the paddock's latest
+        var latest = true
+        if w.loop == nil, let head = (try? String(contentsOf: Handoff.file(root: config.paths.root, paddock: paddock), encoding: .utf8))?
+            .split(separator: "\n").prefix(3).joined(separator: "\n"),
+           let m = head.firstMatch(of: /\[([0-9a-fA-F-]{36})\]/), let prior = UUID(uuidString: String(m.1)), prior != w.id,
+           let pw = try? await work.get(prior), pw.loop != nil { latest = false }
+        if !Handoff.write(text, work: w.id, root: config.paths.root, paddock: paddock, latest: latest) { memoryLog("handoff: not written") }
     }
 
     /// `work.handoff`: with `id` (a work's UUID or its first 8+ hex characters) that work's handoff; without, the paddock's latest
@@ -155,8 +168,8 @@ extension CommandRouter {
         }
         var text: String?
         if let id {
-            let p = id.trimmingCharacters(in: .whitespaces).lowercased()
-            let hit = p.count >= 8 ? listed.filter { $0.id.uuidString.lowercased().hasPrefix(p) } : []
+            let p = id.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "-", with: "")
+            let hit = p.count >= 8 ? listed.filter { $0.id.uuidString.lowercased().replacingOccurrences(of: "-", with: "").hasPrefix(p) } : []
             text = hit.count == 1 ? read(hit[0].url) : nil
         } else {
             text = read(Handoff.file(root: root, paddock: paddock))

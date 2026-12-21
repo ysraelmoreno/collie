@@ -38,9 +38,9 @@ unset_collie_env() {
 
 # user_collie_config: prints a line per place of the user's own Claude config that names Collie (settings hooks, MCP servers,
 # plugins). Those reach a plain claude too, whatever the terminal does; arm C is not clean while any is there.
-# CLAUDE_HOME and CLAUDE_JSON point at other files in tests.
+# CLAUDE_HOME and CLAUDE_USER_JSON point at other files in tests.
 user_collie_config() {
-  python3 -I - "${CLAUDE_HOME:-$HOME/.claude}" "${CLAUDE_JSON:-$HOME/.claude.json}" <<'PY'
+  python3 -I - "${CLAUDE_HOME:-$HOME/.claude}" "${CLAUDE_USER_JSON:-$HOME/.claude.json}" <<'PY'
 import json, os, sys
 home, cj = sys.argv[1:3]
 def load(p):

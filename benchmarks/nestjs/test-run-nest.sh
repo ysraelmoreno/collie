@@ -1,0 +1,83 @@
+#!/bin/sh
+# Tests of run.sh --target nestjs: --dry plans and the refusals that happen before anything is created. Starts nothing.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+RUN=$here/../context-panel/run.sh
+T=$(mktemp -d); trap 'rm -rf "$T"; rm -rf /tmp/collie-bench-t5nest-*' EXIT
+fail=0
+ok()  { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+# expect <name> <want: 0|nz> <needle> -- <env...> -- <run.sh args...>
+expect() {
+  name=$1 want=$2 needle=$3; shift 4
+  envs=""; while [ "$1" != "--" ]; do envs="$envs $1"; shift; done; shift
+  out=$(env $envs "$RUN" "$@" 2>&1); rc=$?
+  if [ "$want" = 0 ] && [ $rc -ne 0 ]; then bad "$name (exit $rc: $out)"; return; fi
+  if [ "$want" = nz ] && [ $rc -eq 0 ]; then bad "$name (expected a refusal, got exit 0)"; return; fi
+  case $out in *"$needle"*) ok "$name";; *) bad "$name (no '$needle' in: $out)";; esac
+}
+# reject <name> <needle> -- <env...> -- <args>: the output must NOT contain the needle
+reject() {
+  name=$1 needle=$2; shift 3
+  envs=""; while [ "$1" != "--" ]; do envs="$envs $1"; shift; done; shift
+  out=$(env $envs "$RUN" "$@" 2>&1)
+  case $out in *"$needle"*) bad "$name ('$needle' found)";; *) ok "$name";; esac
+}
+
+echo "1:30  up 1 day, 1 user, load averages: 1.10 2.00 3.00" > "$T/load-low"
+echo '{"projects":{"/private/tmp/collie-bench/proj":{"hasTrustDialogAccepted":true}}}' > "$T/trusted.json"
+mkdir -p "$T/mods/x" "$T/empty-home/.claude"; echo a >"$T/mods/x/f"
+good="LOADFILE=$T/load-low CLAUDE_JSON=$T/trusted.json BENCH_PRIVATE=$T/priv NEST_MODULES=$T/mods"
+D="--target nestjs --dry"
+
+# the plan, per arm
+expect "A dry names the target and arm"   0 "target nestjs, arm A" -- $good -- A t5nest-a $D
+expect "A defaults to sonnet"             0 "claude --model sonnet" -- $good -- A t5nest-a $D
+expect "model is settable"                0 "claude --model haiku" -- $good -- A t5nest-a $D --model haiku
+expect "A uses the nestjs briefing"       0 "briefing: $here/briefing.md" -- $good -- A t5nest-a $D
+expect "A runs the brake on"              0 "COLLIE_CONTEXT unset" -- $good -- A t5nest-a $D
+expect "B runs the brake off"             0 "COLLIE_CONTEXT=off" -- $good -- B t5nest-b $D
+expect "A work block has --parallel 3"    0 "collie work run --max 9 --tries 3 --parallel 3 --model sonnet" -- $good -- A t5nest-a $D
+expect "B work block has --parallel 3"    0 "--parallel 3 --model sonnet and wait" -- $good -- B t5nest-b $D
+reject "A has no --parallel 1"            "--parallel 1" -- $good -- A t5nest-a $D
+expect "A has the split line"             0 "Split the independent modules among helpers" -- $good -- A t5nest-a $D
+expect "B has the split line"             0 "Split the independent modules among helpers" -- $good -- B t5nest-b $D
+expect "A has the helper line"            0 "collie summon <name> --model sonnet" -- $good -- A t5nest-a $D
+expect "A is seeded"                      0 "seed.sh" -- $good -- A t5nest-a $D
+expect "A spawns a shepherd in a paddock" 0 "--shepherd --preset claude --paddock b-t5nest-a" -- $good -- A t5nest-a $D
+expect "A copies node_modules"            0 "node_modules: $T/mods (present" -- $good -- A t5nest-a $D
+expect "dry says when node_modules is absent" 0 "node_modules: absent" -- $good NEST_MODULES=$T/nope -- A t5nest-a $D
+expect "suite dir is the nestjs one"      0 "suite: absent ($T/priv/nestjs/suite/run.sh)" -- $good -- A t5nest-a $D
+
+# arm C: plain terminal, nothing of Collie
+expect "C dry names arm C"                0 "target nestjs, arm C" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+expect "C is a custom command through the wrapper" 0 "--preset custom --command \"sh $here/arm-c-claude.sh sonnet" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+reject "C has no --shepherd"              "--shepherd" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+reject "C has no --paddock"               "--paddock" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+reject "C is not a claude preset"         "--preset claude" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+reject "C has no seed"                    "seed.sh /" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+expect "C says it has no memory"          0 "arm C gets no memory" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+reject "C has no work block"              "collie work" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+reject "C prompt names no helpers"        "summon" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+reject "C prompt has no split line"       "Split the independent" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+expect "C keeps the neutral done marker"  0 "BENCH_DONE" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+expect "C permission flags go to claude"  0 "arm-c-claude.sh sonnet $T/priv/results/t5nest-c/arm-c-prompt.md $T/priv/results/t5nest-c/arm-c --permission-mode=acceptEdits" -- $good NEST_C_CLAUDE_ARGS=--permission-mode=acceptEdits -- C t5nest-c $D
+# the C prompt is exactly the briefing plus the marker: byte count
+want=$(printf %s "$(cat "$here/briefing.md"; printf '\n%s\n' "When you consider the work delivered, create a file named BENCH_DONE in the repository root.")" | wc -c | tr -d ' ')
+expect "C prompt is the briefing and the marker" 0 "prompt: $want bytes" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
+# the briefing itself names no Collie (arm C gets it verbatim)
+if grep -qi collie "$here/briefing.md"; then bad "briefing.md names Collie"; else ok "briefing.md names no Collie"; fi
+if [ ! -e /tmp/collie-bench-t5nest-a ] && [ ! -e "$T/priv" ]; then ok "dry creates nothing"; else bad "dry created something"; fi
+
+# refusals before anything exists
+expect "refuses arm on for nestjs"        nz "arm must be A, B or C" -- $good -- on t5nest-a $D
+expect "refuses arm A for the panel"      nz "arm must be on or off" -- $good -- A t5nest-a --dry
+expect "refuses a bad target"             nz "--target must be panel or nestjs" -- $good -- A t5nest-a --target nope --dry
+expect "refuses without node_modules"     nz "no prebuilt node_modules at $T/nope" -- $good NEST_MODULES=$T/nope -- A t5nest-a --target nestjs
+expect "refuses C without permission flags" nz "NEST_C_CLAUDE_ARGS" -- $good -- C t5nest-c --target nestjs
+expect "refuses C with kill-first"        nz "not in arm C" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D --kill-first-attempt
+mkdir -p "$T/h"; echo '{"mcpServers":{"collie":{}}}' >"$T/cj-collie.json"
+expect "refuses C with a user-scope collie" nz "arm C is not clean" -- $good NEST_C_CLAUDE_ARGS=- CLAUDE_HOME=$T/h CLAUDE_USER_JSON=$T/cj-collie.json -- C t5nest-c --target nestjs
+if [ ! -e /tmp/collie-bench-t5nest-a ] && [ ! -e /tmp/collie-bench-t5nest-c ] && [ ! -e "$T/priv" ]; then ok "refusals create nothing"; else bad "a refusal created something"; fi
+
+[ $fail -eq 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }

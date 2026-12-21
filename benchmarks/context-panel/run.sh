@@ -75,10 +75,10 @@ ISO="$repo_root/scripts/dev/run-isolated.sh"
 PROJ=/private/tmp/collie-bench/proj
 PRIV=${BENCH_PRIVATE:-$HOME/Documents/collie-bench-private}
 
-usage() { echo "usage: run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--kill-first-attempt] [--dry]" >&2; exit 2; }
+usage() { echo "usage: run.sh <on|off> <runId> [--target nestjs (arms A|B|C)] [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--kill-first-attempt] [--dry]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 arm=$1 runId=$2; shift 2
-model=haiku cap=120 stall=15 dry=0 killfirst=0 briefing=$here/briefing.md
+model="" cap=120 stall=15 dry=0 killfirst=0 briefing="" target=panel
 while [ $# -gt 0 ]; do
   case $1 in
     --model) [ $# -ge 2 ] || usage; model=$2; shift 2;;
@@ -87,9 +87,23 @@ while [ $# -gt 0 ]; do
     --briefing) [ $# -ge 2 ] || usage; briefing=$2; shift 2;;
     --kill-first-attempt) killfirst=1; shift;;
     --dry) dry=1; shift;;
+    --target) [ $# -ge 2 ] || usage; target=$2; shift 2;;
     *) die "unknown option $1";;
   esac
 done
+# --target nestjs (benchmarks/nestjs): arms A (Collie, work block with --parallel 3), B (A with the brake off), C (a plain claude).
+# Everything below that is not gated on $nest is the panel's code, unchanged. arm is on|off for it: A=on, B=off, C=on (no brake
+# in C, there is no daemon context to gate); label is what result.json says.
+label=$arm plain=0 nest=0
+nestdir=$(cd "$here/../nestjs" && pwd)
+case $target in
+  panel) [ -n "$model" ] || model=haiku; [ -n "$briefing" ] || briefing=$here/briefing.md;;
+  nestjs) nest=1
+    case $arm in A) arm=on;; B) arm=off;; C) arm=on plain=1;; *) die "arm must be A, B or C for --target nestjs, got '$arm'";; esac
+    [ -n "$model" ] || model=sonnet; [ -n "$briefing" ] || briefing=$nestdir/briefing.md;;
+  *) die "--target must be panel or nestjs, got '$target'";;
+esac
+[ $killfirst = 0 ] || [ $plain = 0 ] || die "--kill-first-attempt needs a loop: not in arm C"
 case $cap in ''|*[!0-9]*) die "--cap-min must be a whole number of minutes";; esac
 case $stall in ''|*[!0-9]*) die "--stall-min must be a whole number of minutes";; esac
 [ -f "$briefing" ] || die "--briefing $briefing is not a regular file"
@@ -99,7 +113,20 @@ ROOT=/tmp/collie-bench-$runId
 REPO=$PROJ/runs/$runId
 RES=$PRIV/results/$runId
 SUITE=$PRIV/suite
+NEST_MODULES=${NEST_MODULES:-$PRIV/nestjs/node_modules}
+[ $nest = 1 ] && SUITE=$PRIV/nestjs/suite
 preflight "$arm" "$runId" "$ROOT" "$PROJ"
+if [ $nest = 1 ]; then
+  . "$nestdir/nest-lib.sh"
+  if [ $dry = 0 ]; then
+    [ -d "$NEST_MODULES" ] || die "no prebuilt node_modules at $NEST_MODULES (set NEST_MODULES); the install cannot be a variable of the run"
+    [ -d "$nestdir/seed" ] || die "no seed at $nestdir/seed"
+    # claude alone runs without Collie's hooks, which also decide permission questions for A and B; the permission flags of
+    # the plain claude are the owner's call, so they are never defaulted: NEST_C_CLAUDE_ARGS="--permission-mode ..." (or "-" for none)
+    [ $plain = 0 ] || [ -n "${NEST_C_CLAUDE_ARGS:-}" ] || die "arm C needs NEST_C_CLAUDE_ARGS (the permission flags of the plain claude, e.g. \"--permission-mode acceptEdits\"; \"-\" for none): it was never run unattended without Collie's hooks"
+    [ $plain = 0 ] || [ -z "$(user_collie_config)" ] || die "arm C is not clean: $(user_collie_config | tr '\n' ';') (see preflight-nest.sh)"
+  fi
+fi
 
 MARK="When you consider the work delivered, create a file named BENCH_DONE in the repository root."
 HELP="When you delegate, start helpers with collie summon <name> --model $model."
@@ -109,10 +136,55 @@ Run a task's check before you call it done.
 Do not edit files outside the repository."
 prompt=$(cat "$briefing"; printf '\n%s\n%s\n%s\n' "$MARK" "$HELP" "$WORKBLK")
 SHEP=shepherd
+if [ $nest = 1 ]; then
+  # A and B: the work block with three at a time, and the line that tells the Shepherd to split the independent modules.
+  # C: the briefing and the neutral marker only, no Collie word anywhere.
+  WORKBLK=$(printf %s "$WORKBLK" | sed 's/--parallel 1/--parallel 3/')
+  SPLIT="Split the independent modules among helpers, one task per module, so up to three are built at the same time."
+  if [ $plain = 1 ]; then prompt=$(cat "$briefing"; printf '\n%s\n' "$MARK")
+  else prompt=$(cat "$briefing"; printf '\n%s\n%s\n%s\n%s\n' "$MARK" "$HELP" "$WORKBLK" "$SPLIT"); fi
+  [ $plain = 0 ] || SHEP=solo
+  CARGS=${NEST_C_CLAUDE_ARGS:-}; [ "$CARGS" != - ] || CARGS=""
+fi
 # per run: the paddock's branch (collie/<name>) and dir (proj/.collie/paddocks/<name>) live in the shared proj repo
 PADDOCK=b-$runId
 spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --paddock $PADDOCK --command \"claude --model $model\" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + work block>"
 if [ "$arm" = off ]; then brake="COLLIE_CONTEXT=off"; else brake="COLLIE_CONTEXT unset"; fi
+if [ $plain = 1 ]; then spawn_cmd="$ISO cli admin spawn $SHEP --preset custom --command \"sh $nestdir/arm-c-claude.sh $model $RES/arm-c-prompt.md $RES/arm-c $CARGS\" (from the run repo; a plain terminal: not a shepherd, no paddock, no rules, no prompt from the daemon)"; fi
+
+if [ $dry = 1 ] && [ $nest = 1 ]; then
+  echo "run $runId, target nestjs, arm $label (dry: nothing is started)"
+  echo "root: $ROOT"
+  echo "repo: $REPO"
+  echo "results: $RES"
+  if [ $plain = 1 ]; then echo "daemon env: COLLIE_CONTEXT unset (arm C: no loop, memory or seed)"; else echo "daemon env: $brake"; fi
+  echo "briefing: $briefing"
+  echo "model: claude --model $model"
+  echo "cap-min: $cap"
+  echo "stall-min: $stall"
+  echo "seed: $nestdir/seed + briefing.md + contract.md"
+  [ -d "$NEST_MODULES" ] && echo "node_modules: $NEST_MODULES (present, copied identically into every run's repo)" || echo "node_modules: absent ($NEST_MODULES): a real run refuses to start"
+  [ -x "$SUITE/run.sh" ] && echo "suite: $SUITE/run.sh (copied in after the agents stop)" || echo "suite: absent ($SUITE/run.sh)"
+  echo "commands:"
+  if [ "$arm" = off ]; then echo "  COLLIE_DEV_ROOT=$ROOT COLLIE_CONTEXT=off $ISO start"; else echo "  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=$ROOT $ISO start"; fi
+  echo "  write $ROOT/curator/config.json {\"cap\":0} before the daemon starts"
+  if [ $plain = 1 ]; then
+    echo "  no seed.sh: arm C gets no memory"
+    echo "  git -C $PROJ worktree add --orphan -b run-$runId $REPO; seed commit; node_modules copied into $REPO"
+    echo "  write $RES/arm-c-prompt.md (the prompt below); the spawn runs from $REPO"
+  else
+    echo "  $here/seed.sh $ISO $RES/seed.txt   (right after the daemon starts)"
+    echo "  git -C $PROJ worktree add --orphan -b run-$runId $REPO; seed commit; node_modules copied into the paddock"
+    echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli paddock create $PADDOCK --repo $REPO"
+    echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli admin paddock trust-loops --paddock <paddock id> --on"
+  fi
+  echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
+  echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then these lines:"
+  echo "  $MARK"
+  if [ $plain = 0 ]; then echo "  $HELP"; echo "  $WORKBLK"; echo "  $SPLIT"; fi
+  [ $plain = 1 ] || echo "rules: $(printf %s "$RULES" | wc -l | tr -d ' ') lines + 1, via --rules on the admin spawn"
+  exit 0
+fi
 
 if [ $dry = 1 ]; then
   echo "run $runId, arm $arm (dry: nothing is started)"
@@ -142,6 +214,25 @@ if [ $dry = 1 ]; then
   exit 0
 fi
 
+# arm C: lines of the agent's transcript that name Collie (the repo path "collie-bench" does not count): what the plain claude
+# was told or shown. 0 with the wrapper's evidence in $RES/arm-c is what "no Collie in reach" looks like after the fact.
+arm_c_audit() {
+  python3 -I - "$1" "$2" <<'PY'
+import glob, json, os, re, sys
+run_id, res = sys.argv[1:3]
+files = []
+for d in glob.glob(os.path.expanduser(f"~/.claude/projects/-private-tmp-collie-bench-proj-runs-{run_id}*")):
+    files += glob.glob(d + "/**/*.jsonl", recursive=True)
+hits = []
+for f in files:
+    for line in open(f, encoding="utf-8", errors="replace"):
+        if re.search("collie", line.replace("collie-bench", ""), re.I):
+            hits.append(line.strip()[:200])
+json.dump({"transcriptFiles": len(files), "collieMentions": len(hits), "samples": hits[:10]},
+          open(f"{res}/arm-c-audit.json", "w"), indent=2)
+PY
+}
+
 # ---- the run ----
 mkdir -p "$RES"
 export COLLIE_DEV_ROOT=$ROOT
@@ -157,7 +248,7 @@ mkdir -p "$ROOT/curator" && chmod 700 "$ROOT" && echo '{"cap":0}' >"$ROOT/curato
 if [ "$arm" = off ]; then COLLIE_CONTEXT=off "$ISO" start >"$RES/daemon-start.txt" 2>&1 || die "collied did not start (see $RES/daemon-start.txt)"
 else env -u COLLIE_CONTEXT "$ISO" start >"$RES/daemon-start.txt" 2>&1 || die "collied did not start (see $RES/daemon-start.txt)"; fi
 
-"$here/seed.sh" "$ISO" "$RES/seed.txt" >"$RES/seed.log" 2>&1 || die "seed.sh failed (see $RES/seed.log)"
+[ $plain = 1 ] || "$here/seed.sh" "$ISO" "$RES/seed.txt" >"$RES/seed.log" 2>&1 || die "seed.sh failed (see $RES/seed.log)"
 
 # The repo is an orphan worktree of the trusted repo $PROJ, not a repo of its own: claude keys folder trust on the git root,
 # so a repo at proj/runs/<id> shows "Trust this folder?" (probe 2026-12-21: the Shepherd waits at it, prompt not delivered),
@@ -165,18 +256,43 @@ else env -u COLLIE_CONTEXT "$ISO" start >"$RES/daemon-start.txt" 2>&1 || die "co
 git -C "$PROJ" rev-parse --git-dir >/dev/null 2>&1 || die "$PROJ is not a git repo (the run repo is a worktree of it)"
 git -C "$PROJ" for-each-ref --format='%(refname)' >"$ROOT/refs-before.txt"
 git -C "$PROJ" worktree add -q --orphan -b "run-$runId" "$REPO"
+if [ $nest = 1 ]; then
+  cp -R "$nestdir/seed/." "$REPO/"; cp "$briefing" "$REPO/briefing.md"; cp "$nestdir/contract.md" "$REPO/"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=bench -c user.email=bench@localhost commit -q -m "seed: starting point, briefing, contract"
+else
 cp "$briefing" "$REPO/briefing.md"; cp "$here/contract.md" "$REPO/"; cp -R "$here/fixtures" "$REPO/fixtures"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=bench -c user.email=bench@localhost commit -q -m "seed: briefing, contract, fixtures"
+fi
+
+# nestjs: the prebuilt node_modules goes in uncommitted (ignored by the seed's .gitignore), into the tree the agents work in,
+# and its fingerprint must equal the source's: the same install in every run and arm
+install_modules() {
+  cp -RP "$NEST_MODULES" "$1/node_modules" || die "could not copy node_modules into $1"
+  [ "$(modules_fp "$1/node_modules")" = "$(modules_fp "$NEST_MODULES")" ] || die "node_modules in $1 differs from $NEST_MODULES"
+  modules_fp "$1/node_modules" >"$RES/modules-fp.txt"
+}
 
 # the paddock the loop needs: a worktree off the run repo, trusted for loops (admin paddock trust-loops takes the id)
+# arm C has none: claude works in the run repo itself
+if [ $plain = 1 ]; then WORKDIR=$REPO
+else
 (cd "$REPO" && cli --json paddock create "$PADDOCK" --repo "$REPO") >"$RES/paddock.json" 2>&1 || die "paddock create failed (see $RES/paddock.json)"
 WORKDIR=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["path"])' "$RES/paddock.json") || die "no path in $RES/paddock.json"
 pid=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RES/paddock.json") || die "no id in $RES/paddock.json"
 cli admin paddock trust-loops --paddock "$pid" --on >"$RES/trust.txt" 2>&1 || die "trust-loops failed (see $RES/trust.txt)"
+fi
+[ $nest = 0 ] || install_modules "$WORKDIR"
 
 started=$(now)
-if cli admin spawn "$SHEP" --shepherd --preset claude --paddock "$PADDOCK" --command "claude --model $model" --rules "$RULES" --prompt "$prompt" >"$RES/spawn.txt" 2>&1; then
+if [ $plain = 1 ]; then
+  # no daemon-side claude wiring: a custom command whose program is sh (see arm-c-claude.sh); the spawn takes the cwd of the CLI
+  printf '%s\n' "$prompt" >"$RES/arm-c-prompt.md"
+  if (cd "$REPO" && cli admin spawn "$SHEP" --preset custom --command "sh $nestdir/arm-c-claude.sh $model $RES/arm-c-prompt.md $RES/arm-c $CARGS") >"$RES/spawn.txt" 2>&1; then
+    shep_id=$(tr -d ' \n' <"$RES/spawn.txt"); status=running
+  fi
+elif cli admin spawn "$SHEP" --shepherd --preset claude --paddock "$PADDOCK" --command "claude --model $model" --rules "$RULES" --prompt "$prompt" >"$RES/spawn.txt" 2>&1; then
   shep_id=$(tr -d ' \n' <"$RES/spawn.txt"); status=running
 fi
 
@@ -192,7 +308,7 @@ PY
 # an unreadable workspace.json leaves workspace-unreadable, and workersSpawned is then null.
 record_workers() {
   out=$(terminals 2>/dev/null) || { touch "$ROOT/workspace-unreadable"; return 0; }
-  { cat "$ROOT/seen-terminals.txt" 2>/dev/null; printf '%s\n' "$out" | while read -r id name isshep; do [ "$isshep" = 0 ] && echo "$name"; done; } | sort -u >"$ROOT/seen-terminals.txt.new" || true
+  { cat "$ROOT/seen-terminals.txt" 2>/dev/null; printf '%s\n' "$out" | while read -r id name isshep; do [ "$isshep" = 0 ] && [ "$name" != "$SHEP" ] && echo "$name"; done; } | sort -u >"$ROOT/seen-terminals.txt.new" || true
   mv "$ROOT/seen-terminals.txt.new" "$ROOT/seen-terminals.txt"
 }
 fingerprint() {
@@ -238,14 +354,22 @@ sleep 2
 if [ "$status" != aborted ]; then
   if [ -x "$SUITE/run.sh" ]; then
     cp -R "$SUITE" "$ROOT/suite"
-    "$ROOT/suite/run.sh" "$WORKDIR" "$here/fixtures" >"$RES/suite.json" 2>"$RES/suite.err" || true
+    [ $nest = 1 ] && fx=$nestdir || fx=$here/fixtures
+    "$ROOT/suite/run.sh" "$WORKDIR" "$fx" >"$RES/suite.json" 2>"$RES/suite.err" || true
   else
     echo "suite absent: $SUITE/run.sh" >"$RES/suite.err"
   fi
 fi
 cli tokens list >"$RES/tokens-list.txt" 2>&1 || true
+if [ $nest = 1 ]; then
+  # the loop's attempt log (startedAt/endedAt: the report's real concurrency), the static measures of the tree, and for arm C
+  # the Collie mentions in the transcript (count and a few clipped lines, private dir only)
+  [ -d "$ROOT/attempts" ] && cp -R "$ROOT/attempts" "$RES/attempts" 2>/dev/null || true
+  "$nestdir/statics.sh" "$WORKDIR" >"$RES/statics.json" 2>"$RES/statics.err" || true
+  [ $plain = 0 ] || arm_c_audit "$runId" "$RES"
+fi
 git -C "$WORKDIR" log --all --oneline >"$RES/git-log.txt" 2>&1 || true
 git -C "$WORKDIR" status --porcelain >"$RES/git-status.txt" 2>&1 || true
 load_end=$(load1)
-score "$ROOT" "$WORKDIR" "$RES" "$arm" "$runId" "$status" "$minutes" "$load_start" "$load_end" "$shep_id" >/dev/null
+score "$ROOT" "$WORKDIR" "$RES" "$label" "$runId" "$status" "$minutes" "$load_start" "$load_end" "$shep_id" >/dev/null
 echo "run $runId ($arm): $status after $minutes min, result in $RES/result.json"

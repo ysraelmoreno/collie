@@ -55,9 +55,9 @@ mkdir -p "$T/h1" "$T/h2"
 echo '{"hooks":{"SessionStart":[{"hooks":[{"command":"/x/collie claude-session-start"}]}]}}' >"$T/h1/settings.json"
 echo '{"hooks":{"Stop":[{"hooks":[{"command":"echo hi"}]}]}}' >"$T/h2/settings.json"
 echo '{}' >"$T/cj-empty.json"; echo '{"mcpServers":{"collie":{}}}' >"$T/cj-collie.json"
-chk "clean config prints nothing"    "$(CLAUDE_HOME=$T/h2 CLAUDE_JSON=$T/cj-empty.json user_collie_config)" ""
-chk "settings hook naming collie"    "$(CLAUDE_HOME=$T/h1 CLAUDE_JSON=$T/cj-empty.json user_collie_config)" "settings.json hooks mention collie"
-chk "user-scope collie MCP server"   "$(CLAUDE_HOME=$T/h2 CLAUDE_JSON=$T/cj-collie.json user_collie_config)" ".claude.json has a collie MCP server (user scope)"
-chk "absent files print nothing"     "$(CLAUDE_HOME=$T/nope CLAUDE_JSON=$T/nope.json user_collie_config)" ""
+chk "clean config prints nothing"    "$(CLAUDE_HOME=$T/h2 CLAUDE_USER_JSON=$T/cj-empty.json user_collie_config)" ""
+chk "settings hook naming collie"    "$(CLAUDE_HOME=$T/h1 CLAUDE_USER_JSON=$T/cj-empty.json user_collie_config)" "settings.json hooks mention collie"
+chk "user-scope collie MCP server"   "$(CLAUDE_HOME=$T/h2 CLAUDE_USER_JSON=$T/cj-collie.json user_collie_config)" ".claude.json has a collie MCP server (user scope)"
+chk "absent files print nothing"     "$(CLAUDE_HOME=$T/nope CLAUDE_USER_JSON=$T/nope.json user_collie_config)" ""
 
 [ $fail -eq 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }

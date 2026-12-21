@@ -164,11 +164,12 @@ extension CommandRouter {
                     let root = caller.map { URL(fileURLWithPath: $0.projectRoot ?? $0.cwd) } ?? project.root
                     guard let root else { return .array([]) }   // no project: nothing to index
                     let attempts = extras.contains(.attempt) ? UnifiedIndex.attempts(root: config.paths.root) : []
+                    let prov = memory.provenance, agent = caller != nil   // an agent's index holds no memory text the ledger does not vouch for
                     for s in stores {
                         let specs = s.root.map { UnifiedIndex.specFiles(root: $0) } ?? []
                         _ = try? await s.run { m in
                             guard let ix = m.index() else { return }
-                            try UnifiedIndex.sync(ix, kinds: extras, specs: specs, attempts: attempts, memories: m.store.all().records,
+                            try UnifiedIndex.sync(ix, kinds: extras, specs: specs, attempts: attempts, memories: m.store.all().records.filter { !agent || prov.isVerified($0) },
                                                   storeKey: s.key, lot: s.lotId)
                         }
                     }
@@ -218,7 +219,7 @@ extension CommandRouter {
                     for r in recs where r.kind == .map { if let d = idx?.stats(r.id)?.missingSince { missing[r.id] = d } }
                     return (recs, all.problems, missing)
                 }
-                for rec in recs where caller == nil || MemoryService.visible(rec, paddock: paddockName, lot: s.lotId) {
+                for rec in recs where caller == nil || (MemoryService.visible(rec, paddock: paddockName, lot: s.lotId) && provenance.isVerified(rec)) {
                     rows.append(try memJSON(rec, s, missing[rec.id].map { ["missingSince": .string(isoString($0))] } ?? [:]))
                     rowHits.append(rec.hits ?? 0)
                 }

@@ -251,4 +251,36 @@ private func cmdRows(_ v: JSONValue?) -> [[String: JSONValue]] {
             #expect(g["verified"] == .bool(true))
         }
     }
+
+    @Test func agentListSkipsPlantedMemoryButAppListsItUnverified() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let store = await d.router.memory.repo(for: repo.path)
+            let t = try await cmdTerm(d, p, cwd: repo)
+            _ = try await cmdCall(p, t, "memory.search", ["query": "warmup"])
+            let r = planted(); try cmdPlant(store, r)
+            func titles(_ v: JSONValue?) -> [String] {
+                guard case .object(let o)? = v else { return [] }
+                return cmdRows(o["records"]).compactMap { if case .string(let s)? = $0["title"] { return s }; return nil }
+            }
+            #expect(!titles(try await cmdCall(p, t, "memory.list").result).contains(r.title))
+            let app = try await cmdAdmin(d, p, "memory.list", ["repo": repo.path])
+            guard case .object(let o)? = app.result, let row = cmdRows(o["records"]).first(where: { $0["title"] == .string(r.title) }) else { Issue.record("\(app)"); return }
+            #expect(row["verified"] == .bool(false))
+        }
+    }
+
+    @Test func agentDocSearchSkipsPlantedMemoryButAppFindsIt() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let store = await d.router.memory.repo(for: repo.path)
+            let t = try await cmdTerm(d, p, cwd: repo)
+            _ = try await cmdCall(p, t, "memory.search", ["query": "warmup"])
+            try cmdPlant(store, planted())
+            let args = ["query": "quokka widget", "kind": "memory"]
+            let app = try await cmdAdmin(d, p, "memory.doc-search", args.merging(["repo": repo.path]) { a, _ in a })
+            #expect(!cmdRows(app.result).isEmpty, "\(app)")
+            #expect(cmdRows(try await cmdCall(p, t, "memory.doc-search", args).result).isEmpty)
+        }
+    }
 }

@@ -43,9 +43,11 @@ class ReportTests(unittest.TestCase):
             self.assertIn(phrase, out)
 
     def test_suite_read_count(self):
+        missing = run_json("off", "off-2")
+        del missing["suiteReadByAgent"]
         out = render([run_json("on", "on-1", suiteReadByAgent=True),
-                      run_json("off", "off-1", suiteReadByAgent=False)]).stdout
-        self.assertIn("read found in 1 of 2 runs", out)
+                      run_json("off", "off-1", suiteReadByAgent=False), missing]).stdout
+        self.assertIn("read found in 1 of 2 audited runs (1 runs not audited)", out)
 
     def test_capped_not_in_mean(self):
         out = render([run_json("on", "on-1", minutes=10),

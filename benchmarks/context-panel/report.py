@@ -83,7 +83,7 @@ READING = """## Reading this
 - Direction, not proof, especially with 1 to 3 runs per arm.
 - The `off` arm still gets the orientation text and loses memory, rules, output budget, state and packet, so it is not "without Collie".
 - The isolated daemon runs without the terminal sandbox, so benchmark agents are less contained than app agents.
-- The hidden suite was readable by the agents and was audited: read found in {reads} of {n} runs.
+- The hidden suite was readable by the agents and was audited: read found in {reads} of {n} audited runs ({skipped} runs not audited).
 - Process metrics marked `n/a` had no source in that run.
 - Tokens come from the isolated ledger and may be partial when a session is missing."""
 
@@ -128,8 +128,8 @@ def main(results):
                     for i in set(get(r, "suite", "failedIds") or []))
         rep = sorted(i for i, n in c.items() if n > 1)
         out.append(f"- `{a}`: " + (", ".join(rep) if rep else "none"))
-    reads = sum(1 for r in runs if r.get("suiteReadByAgent") is True)
-    out += ["", READING.format(reads=reads, n=len(runs))]
+    audited = [r["suiteReadByAgent"] for r in runs if isinstance(r.get("suiteReadByAgent"), bool)]
+    out += ["", READING.format(reads=sum(audited), n=len(audited), skipped=len(runs) - len(audited))]
     print("\n".join(out))
     return 0
 

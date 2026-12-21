@@ -144,4 +144,12 @@ private func mem(_ i: Int, _ kind: MemoryKind = .pitfall, line: String? = nil) -
         let t = compose(p: .init(report: WorkerReport(status: .done, summary: "all good"))).text
         #expect(t.contains("Its report (done): all good") || t.contains("Relatório dela (done): all good"))
     }
+
+    @Test func provisionalPitfallLineCarriesTheMark() {
+        let refs = [MemoryRef(id8: "abcd1234", kind: .pitfall, title: "mark me", provisional: true),
+                    MemoryRef(id8: "ffff0000", kind: .pitfall, title: "trusted one")]
+        let lines = TaskPacket.memoryText(refs, maxBytes: 2_000, clean).0.split(separator: "\n").map(String.init)
+        #expect(lines.contains { $0.contains("[abcd1234] pitfall (provisional): mark me") || $0.contains("[abcd1234] pitfall (provisória): mark me") })
+        #expect(lines.contains("- [ffff0000] pitfall: trusted one"))
+    }
 }

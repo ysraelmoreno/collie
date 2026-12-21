@@ -25,12 +25,13 @@ public struct MemoryRef: Codable, Equatable, Sendable {
     public var kind: MemoryKind
     public var title: String              // ≤ 160 B
     public var line: String?              // ≤ 160 B
-    public init(id8: String, kind: MemoryKind, title: String, line: String? = nil) {
-        self.id8 = id8; self.kind = kind; self.title = title; self.line = line
+    public var provisional: Bool?         // a pitfall that has not earned its tier: shown with a mark (nil/false: no mark)
+    public init(id8: String, kind: MemoryKind, title: String, line: String? = nil, provisional: Bool? = nil) {
+        self.id8 = id8; self.kind = kind; self.title = title; self.line = line; self.provisional = provisional
     }
     public func clamped(clean: @escaping ContextBudget.Cleaner) -> MemoryRef {
         MemoryRef(id8: ContextBudget.field(id8, 8, clean), kind: kind, title: ContextBudget.field(title, Self.titleMax, clean),
-                  line: line.map { ContextBudget.field($0, Self.lineMax, clean) })
+                  line: line.map { ContextBudget.field($0, Self.lineMax, clean) }, provisional: provisional)
     }
 }
 

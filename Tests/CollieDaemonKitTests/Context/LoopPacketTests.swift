@@ -141,6 +141,63 @@ private func logged(_ r: LoopRig, memories: Bool = false) -> () -> Void {
         }
     }
 
+    private func refs(_ d: Daemon, _ repo: URL) async -> [MemoryRef] {
+        await d.router.memory.packetMemories(cwd: repo.path, paddock: nil, focus: "quokka widget")
+    }
+    private func used(_ title: String, origin: String = "T (claude)", pinned: Bool = false, hits: Int = 3) -> MemoryRecord {
+        var r = pitfall(title, origin: origin, pinned: pinned); r.hits = hits; return r
+    }
+
+    @Test func usedProvisionalPitfallIsInPacketWithMarker() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            try await put(d, repo, used("Quokka widget used pitfall"))
+            let got = await refs(d, repo)
+            #expect(got.map(\.title) == ["Quokka widget used pitfall"] && got.first?.provisional == true)
+        }
+    }
+
+    @Test func unusedProvisionalPitfallIsNot() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            try await put(d, repo, used("Quokka widget unused pitfall", hits: 0))
+            #expect(await titles(d, repo).isEmpty)
+        }
+    }
+
+    @Test func contestedProvisionalPitfallIsNot() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            let r = used("Quokka widget contested pitfall")
+            try await put(d, repo, r)
+            await d.router.memory.lifecycle.update(r.id, now: Date()) { $0.contestedNow = true }
+            #expect(await titles(d, repo).isEmpty)
+        }
+    }
+
+    @Test func flaggedWrongProvisionalPitfallIsNot() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            let r = used("Quokka widget flagged pitfall")
+            try await put(d, repo, r)
+            await d.router.memory.lifecycle.update(r.id, now: Date()) { $0.flags = [LifecycleFlag(verdict: .wrong, session: "s1", day: "2026-12-20", reason: "x")] }
+            #expect(await titles(d, repo).isEmpty)
+        }
+    }
+
+    @Test func pinnedAndEarnedUnchanged() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            try await put(d, repo, used("Quokka widget pinned pitfall", pinned: true))
+            let earned = used("Quokka widget earned pitfall")
+            try await put(d, repo, earned)
+            await d.router.memory.lifecycle.update(earned.id, now: Date()) { $0.tier = .earned; $0.textHash = LifecycleRules.textHash(earned) }
+            let got = await refs(d, repo)
+            #expect(Set(got.map(\.title)) == ["Quokka widget pinned pitfall", "Quokka widget earned pitfall"])
+            #expect(got.allSatisfy { $0.provisional == nil }, "no mark on a trusted one")
+        }
+    }
+
     @Test func ownerPitfallIsInPacket() async throws {
         let repo = try await makeRepo()
         try await withDaemon { d, _ in

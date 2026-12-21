@@ -15,9 +15,10 @@ enum PacketMemories {
     }
 
     /// `pitfalls` and `decisions` already ranked, most relevant first: pitfalls, then decisions; a line on the first 2 pitfalls.
-    static func refs(pitfalls: [MemoryRecord], decisions: [MemoryRecord]) -> [MemoryRef] {
+    static func refs(pitfalls: [MemoryRecord], decisions: [MemoryRecord], provisional: Set<UUID> = []) -> [MemoryRef] {
         let p = pitfalls.prefix(maxPitfalls).enumerated().map { i, r in
-            MemoryRef(id8: MemoryService.shortId(r.id), kind: r.kind, title: r.title, line: i < linePitfalls ? bodyLine(r.body) : nil)
+            MemoryRef(id8: MemoryService.shortId(r.id), kind: r.kind, title: r.title, line: i < linePitfalls ? bodyLine(r.body) : nil,
+                      provisional: provisional.contains(r.id) ? true : nil)
         }
         let d = decisions.prefix(maxDecisions).map { MemoryRef(id8: MemoryService.shortId($0.id), kind: $0.kind, title: $0.title) }
         // memory text is data: the packet is a prompt, so markup and role marks are quoted (`MemoryService.neutralize`)
@@ -41,9 +42,15 @@ extension MemoryService {
         @Sendable func trusted(_ r: MemoryRecord) -> Bool {
             r.pinned || MemoryRecall.pushes(r, tier: tiers[r.id]?.tier, ownerDeclared: prov.trustedEntry(r)?.origin == MemoryRecall.ownerOrigin)
         }
+        // owner decision: a still-provisional pitfall that was used (hits > 0) and is not contested also enters, marked provisional
+        @Sendable func usedProvisional(_ r: MemoryRecord) -> Bool {
+            // contested: a live contest, or an open wrong/outdated flag (`LifecycleRules.tier`'s own reading of it)
+            r.kind == .pitfall && (r.hits ?? 0) > 0 && tiers[r.id]?.contestedNow != true
+                && tiers[r.id]?.flags.contains(where: { $0.verdict != .useful }) != true
+        }
         let recs = (try? await s.run { m in
             m.store.all().records.filter { [.pitfall, .decision].contains($0.kind) && $0.status == .active && $0.enforcedBy == nil
-                && Self.visible($0, paddock: paddock, lot: m.lotId) && prov.isVerified($0) && trusted($0) }
+                && Self.visible($0, paddock: paddock, lot: m.lotId) && prov.isVerified($0) && (trusted($0) || usedProvisional($0)) }
         }) ?? []
         guard !recs.isEmpty else { return [] }
         let terms = Self.significantTerms(focus).joined(separator: " ")
@@ -62,6 +69,6 @@ extension MemoryService {
         let top = relevance.values.max() ?? 0
         let decisions = recs.filter { $0.kind == .decision && top > 0 && (relevance[$0.id] ?? 0) >= top * ChecklistRanking.minRelative }
             .sorted { (relevance[$0.id] ?? 0, $0.updatedAt) > (relevance[$1.id] ?? 0, $1.updatedAt) }
-        return PacketMemories.refs(pitfalls: pitfalls, decisions: decisions)
+        return PacketMemories.refs(pitfalls: pitfalls, decisions: decisions, provisional: Set(pitfalls.filter { !trusted($0) }.map(\.id)))
     }
 }

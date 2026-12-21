@@ -21,6 +21,9 @@
 #    and suiteMentions, never the text.
 #  - Pre-flight refusals (own message each): arm, run id, load >= 8 (LOADFILE for tests), no trust for the parent in
 #    ~/.claude.json (CLAUDE_JSON for tests), a collied on that root, the root already there.
+#  - Run repo: an orphan worktree (branch run-<runId>) of the trusted repo, because claude keys trust on the git root:
+#    a repo of its own under proj/ shows "Trust this folder?" and the Shepherd never gets its prompt. Refs that existed
+#    before the run are saved in <root>/refs-before.txt, so commits and branches count only what the run added.
 #  - Caps: --cap-min (wall clock, default 120) -> status capped; --stall-min (no repo change and no new commit, default 15)
 #    -> stalled. Both are still scored. Daemon dead or Shepherd not spawned -> aborted (not scored). Quota exhaustion has no
 #    verified signal yet, so it is not detected: a run that hits it shows as stalled.
@@ -32,7 +35,8 @@
 #                    arrived at the Shepherd. isShepherd/id come from workspace.json
 #      reopened      "[reopen]" notes in `work get` of every work from `work list` (task reopened). Reopening a whole
 #                    closed work leaves no trace and is not counted
-#      commits/branches/uncommittedFiles  git in the repo (the seed commit is not counted; BENCH_DONE is not counted)
+#      commits/branches/uncommittedFiles  git in the repo, only refs the run added (the seed commit and the run branch's
+#                    own existence are not commits; the run branch counts as a branch; BENCH_DONE is not counted)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -85,7 +89,7 @@ if [ $dry = 1 ]; then
   [ -x "$SUITE/run.sh" ] && echo "suite: $SUITE/run.sh (copied in after the agents stop)" || echo "suite: absent ($SUITE/run.sh)"
   echo "commands:"
   if [ "$arm" = off ]; then echo "  COLLIE_DEV_ROOT=$ROOT COLLIE_CONTEXT=off $ISO start"; else echo "  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=$ROOT $ISO start"; fi
-  echo "  git init $REPO; seed commit with briefing.md, contract.md, fixtures/"
+  echo "  git -C $PROJ worktree add --orphan -b run-$runId $REPO; seed commit with briefing.md, contract.md, fixtures/"
   echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
   echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then the last line: $MARK"
   echo "poll every 30 s: BENCH_DONE -> done; $cap min -> capped; $stall min without a repo change or commit -> stalled"
@@ -105,8 +109,12 @@ trap cleanup EXIT INT TERM
 if [ "$arm" = off ]; then COLLIE_CONTEXT=off "$ISO" start >"$RES/daemon-start.txt" 2>&1 || die "collied did not start (see $RES/daemon-start.txt)"
 else env -u COLLIE_CONTEXT "$ISO" start >"$RES/daemon-start.txt" 2>&1 || die "collied did not start (see $RES/daemon-start.txt)"; fi
 
-mkdir -p "$REPO"
-git -C "$REPO" init -q -b main
+# The repo is an orphan worktree of the trusted repo $PROJ, not a repo of its own: claude keys folder trust on the git root,
+# so a repo at proj/runs/<id> shows "Trust this folder?" (probe 2026-12-21: the Shepherd waits at it, prompt not delivered),
+# while a worktree resolves to the trusted root and starts straight away.
+git -C "$PROJ" rev-parse --git-dir >/dev/null 2>&1 || die "$PROJ is not a git repo (the run repo is a worktree of it)"
+git -C "$PROJ" for-each-ref --format='%(refname)' >"$ROOT/refs-before.txt"
+git -C "$PROJ" worktree add -q --orphan -b "run-$runId" "$REPO"
 cp "$briefing" "$REPO/briefing.md"; cp "$here/contract.md" "$REPO/"; cp -R "$here/fixtures" "$REPO/fixtures"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=bench -c user.email=bench@localhost commit -q -m "seed: briefing, contract, fixtures"

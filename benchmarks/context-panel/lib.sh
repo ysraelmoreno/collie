@@ -90,8 +90,10 @@ if turns:
               "shepherdInLedger": any(t.get("terminal") == shep[:8].lower() for t in turns) if shep else None}
 
 # process
-rev = git("rev-list", "--all", "--count")
-branches = git("branch", "--list")
+before = [l for l in (read(f"{root}/refs-before.txt", "") or "").splitlines() if l]   # refs the trusted repo had before the run
+now_refs = (git("for-each-ref", "--format=%(refname)") or "").split()
+rev = git("rev-list", "--all", "--count", *(["--not", *before] if before else []))
+branches = "\n".join(r for r in now_refs if r.startswith("refs/heads/") and r not in before) + "\n" if now_refs else None
 porc = git("status", "--porcelain")
 seen = [l for l in (read(f"{root}/seen-terminals.txt", "") or "").splitlines() if l]
 asks = jsonl(f"{root}/metrics/memory-*.jsonl")

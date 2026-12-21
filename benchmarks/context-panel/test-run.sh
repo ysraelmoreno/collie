@@ -47,6 +47,8 @@ expect "refuses missing briefing"    nz "--briefing" -- $good -- on t4test-a --d
 expect "refuses briefing directory"  nz "--briefing" -- $good -- on t4test-a --dry --briefing "$T"
 expect "refuses briefing w/o value"  nz "usage:" -- $good -- on t4test-a --dry --briefing
 
+expect "dry plans a worktree of the trusted repo" 0 "worktree add --orphan -b run-t4test-a /private/tmp/collie-bench/proj/runs/t4test-a" -- $good -- on t4test-a --dry
+
 # refusals, each with its own message
 expect "refuses arm"            nz "arm must be on or off" -- $good -- maybe t4test-a --dry
 expect "refuses no run id"      nz "usage:" -- $good -- on

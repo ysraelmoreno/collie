@@ -226,13 +226,6 @@ if [ "$status" != aborted ]; then
     echo "suite absent: $SUITE/run.sh" >"$RES/suite.err"
   fi
 fi
-# works, for the reopened metric
-{ cli --json work list 2>/dev/null | python3 -I -c '
-import json, sys
-try: ws = json.load(sys.stdin)
-except ValueError: ws = []
-for w in ws: print(w.get("id", ""))
-' | while read -r wid; do [ -n "$wid" ] && cli --json work get "$wid" 2>/dev/null; done; } >"$RES/works.txt" 2>/dev/null || true
 cli tokens list >"$RES/tokens-list.txt" 2>&1 || true
 git -C "$WORKDIR" log --all --oneline >"$RES/git-log.txt" 2>&1 || true
 git -C "$WORKDIR" status --porcelain >"$RES/git-status.txt" 2>&1 || true

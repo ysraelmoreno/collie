@@ -115,15 +115,30 @@ echo '{"type":"injected","ids":["a"],"where":"start"}' >> "$T/sroot/metrics/memo
 echo '{"type":"injected","ids":["b"],"where":"prompt"}' >> "$T/sroot/metrics/memory-2026-01-01.jsonl"
 chk "memoryBytes sums the memory channel only"  "$(scored $SID "d['memory']['bytes']")" 620
 chk "injectedEvents counts injected events"     "$(scored $SID "d['memory']['injectedEvents']")" 2
-chk "no works file: tasks are null"             "$(scored $SID "d['process']['workTasksTotal']")" None
-echo '{"id":"w1","tasks":[{"id":"t1","state":"done","tries":1},{"id":"t2","state":"done","tries":3},{"id":"t3","state":"deferred","tries":2}]}' > "$T/sres/works.txt"
-echo '{"id":"w2","tasks":[{"id":"t4","state":"open"}]}' >> "$T/sres/works.txt"
-chk "tasks total over every work"               "$(scored $SID "d['process']['workTasksTotal']")" 4
+chk "no work files: tasks are null"             "$(scored $SID "d['process']['workTasksTotal']")" None
+# the works live in <root>/work/work.json (a list; ids upper case) and <root>/work/work-archive/<id>.json (ids lower case); a
+# closed or removed work is in both, so ids dedupe case-insensitively
+mkdir -p "$T/sroot/work/work-archive"
+echo '[{"id":"W1","tasks":[{"id":"t1","state":"done","tries":1},{"id":"t2","state":"done","tries":3}],"notes":[{"text":"[reopen] t2"}]},{"id":"W2","tasks":[{"id":"t4","state":"open"}]}]' > "$T/sroot/work/work.json"
+echo '{"id":"w1","tasks":[{"id":"t1","state":"done","tries":1},{"id":"t2","state":"done","tries":3}],"notes":[{"text":"[reopen] t2"}]}' > "$T/sroot/work/work-archive/w1.json"
+echo '{"id":"w3","tasks":[{"id":"t3","state":"deferred","tries":2}],"notes":[]}' > "$T/sroot/work/work-archive/w3.json"
+chk "tasks total: live and archived, deduped"   "$(scored $SID "d['process']['workTasksTotal']")" 4
 chk "tasks done"                                "$(scored $SID "d['process']['workTasksDone']")" 2
-chk "attempts per task (null when unknown)"     "$(scored $SID "d['process']['attemptsPerTask']")" "[1, 3, 2, None]"
-: > "$T/sres/works.txt"
-chk "no works at all: 0 tasks"                  "$(scored $SID "d['process']['workTasksTotal']")" 0
-rm -f "$T/sres/works.txt"
+chk "attempts per task (null when unknown)"     "$(scored $SID "d['process']['attemptsPerTask']")" "[1, 3, None, 2]"
+chk "reopened counts a work once"               "$(scored $SID "d['process']['reopened']")" 1
+rm -f "$T/sroot/work/work.json"
+chk "archive only is enough"                    "$(scored $SID "d['process']['workTasksTotal']")" 3
+echo '[]' > "$T/sroot/work/work.json"; rm -rf "$T/sroot/work/work-archive"
+chk "work.json with no works: 0 tasks"          "$(scored $SID "d['process']['workTasksTotal']")" 0
+rm -rf "$T/sroot/work"
+
+# uncommittedFiles: untracked .collie/ (the paddock dir) and BENCH_DONE are not the agents' changes
+mkdir -p "$T/grepo/.collie/paddocks" && git -C "$T/grepo" init -q 2>/dev/null
+echo x > "$T/grepo/.collie/paddocks/f"; echo x > "$T/grepo/BENCH_DONE"
+uncommitted() { ( . "$here/lib.sh"; score "$T/sroot" "$T/grepo" "$T/sres" on sc done 1 1 1 $SID ) | python3 -I -c "import json,sys;print(json.load(sys.stdin)['process']['uncommittedFiles'])"; }
+chk ".collie/ and BENCH_DONE are not counted"   "$(uncommitted)" 0
+echo x > "$T/grepo/real.txt"; mkdir -p "$T/grepo/src"; echo x > "$T/grepo/src/a.js"
+chk "other files are counted"                   "$(uncommitted)" 2
 
 # refusals, each with its own message
 expect "refuses arm"            nz "arm must be on or off" -- $good -- maybe t4test-a --dry

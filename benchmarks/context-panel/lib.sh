@@ -100,32 +100,37 @@ branches = "\n".join(r for r in now_refs if r.startswith("refs/heads/") and r no
 porc = git("status", "--porcelain")
 seen_raw = read(f"{root}/seen-terminals.txt")   # None: the poll never wrote it
 seen = [l for l in (seen_raw or "").splitlines() if l]
-works = read(f"{res}/works.txt")
-# the works' tasks: works.txt holds one JSON document per work (`work get`); a task's tries is its attempts (null when absent)
+# the works' tasks, read from the files the daemon keeps (work.json: a list; work-archive/<id>.json: one per closed or removed
+# work), so a work the daemon removed on kill is still there and no CLI call is needed. A work in both counts once (ids
+# compare lower case; work.json first). tries is a task's attempts (null when absent).
+wd = f"{root}/work"
+found = {}
+for p in [f"{wd}/work.json", *sorted(glob.glob(f"{wd}/work-archive/*.json"))]:
+    raw = read(p)
+    try:
+        docs = json.loads(raw) if raw else []
+    except ValueError:
+        continue
+    for w in docs if isinstance(docs, list) else [docs]:
+        if isinstance(w, dict):
+            found.setdefault(str(w.get("id", p)).lower(), w)
 tasks_total = tasks_done = attempts = None
-if works is not None:
-    tasks_total, tasks_done, attempts = 0, 0, []
-    dec, pos = json.JSONDecoder(), 0
-    while True:
-        while pos < len(works) and works[pos].isspace():
-            pos += 1
-        if pos >= len(works):
-            break
-        try:
-            w, pos = dec.raw_decode(works, pos)
-        except ValueError:
-            break
-        for t in (w.get("tasks") or []) if isinstance(w, dict) else []:
+reopened = None
+if os.path.exists(f"{wd}/work.json") or found:
+    tasks_total, tasks_done, attempts, reopened = 0, 0, [], 0
+    for w in found.values():
+        reopened += sum(1 for n in (w.get("notes") or []) if "[reopen]" in str(n.get("text", "")))
+        for t in w.get("tasks") or []:
             tasks_total += 1
             tasks_done += 1 if t.get("state") == "done" else 0
             attempts.append(t.get("tries"))
 process = {
     "commits": max(int(rev) - 1, 0) if rev else None,          # the seed commit is not the agents'
     "branches": len(branches.split("\n")) - 1 if branches else None,
-    "uncommittedFiles": len([l for l in porc.split("\n") if l and not l.endswith("BENCH_DONE")]) if porc is not None else None,
+    "uncommittedFiles": len([l for l in porc.split("\n") if l and not l.endswith("BENCH_DONE") and not l[3:].startswith(".collie/")]) if porc is not None else None,
     "workersSpawned": len(seen) if seen_raw is not None and not os.path.exists(f"{root}/workspace-unreadable") else None,   # distinct non-Shepherd terminals in workspace.json; 0 when none, null when it could not be read
-    "reopened": len(re.findall(r"\[reopen\]", works)) if works is not None else None,   # task reopen notes on the works
-    "workTasksTotal": tasks_total, "workTasksDone": tasks_done, "attemptsPerTask": attempts,   # from `work get` of every work (works.txt); null when it was not read
+    "reopened": reopened,   # "[reopen]" notes on the works
+    "workTasksTotal": tasks_total, "workTasksDone": tasks_done, "attemptsPerTask": attempts,   # from work/work.json and work/work-archive/; null when neither exists
     "asksBack": None,   # askDelivered records only the recipient, never the sender: a worker's ask, the initial prompt and a notice look alike
 }
 

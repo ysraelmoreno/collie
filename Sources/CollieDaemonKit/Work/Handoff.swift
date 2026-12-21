@@ -1,5 +1,6 @@
 import Foundation
 import CollieCore
+import CollieProtocol
 
 /// M10.1: the handoff a loop leaves when it ends, `<root>/handoff/<paddock id>.md` (one per paddock, overwritten, 0600 in
 /// a 0700 dir, at most `maxBytes`): the work, its tasks (done/deferred), short shas, the decisions and pitfalls saved
@@ -12,10 +13,41 @@ enum Handoff {
     static let stateMaxBytes = 1500
     static var none: String { tr("Não há passagem de turno neste cercado: ela é gravada quando um laço termina.", "There is no handoff in this paddock: it is written when a loop ends.") }
 
+    /// Phase 2, task 1: the newest handoffs kept per paddock (one file per work).
+    static let keepPerPaddock = 20
+
     struct Memory: Equatable, Sendable { var id: UUID; var kind: MemoryKind; var title: String }
 
     static func file(root: URL, paddock: UUID) -> URL {
         root.appendingPathComponent("handoff/\(paddock.uuidString.lowercased()).md")
+    }
+
+    /// `<root>/handoff/<paddock id>/<work id>.md`: both ids are UUIDs, so a title never reaches a path.
+    static func file(root: URL, paddock: UUID, work: UUID) -> URL {
+        root.appendingPathComponent("handoff/\(paddock.uuidString.lowercased())/\(work.uuidString.lowercased()).md")
+    }
+
+    /// The handoff of `work`: its own file, the paddock's file as the latest copy, and the oldest files past `keepPerPaddock` gone.
+    /// `at` stamps the work file (the order retention and the "latest" list read); a tie is broken by name.
+    @discardableResult
+    static func write(_ text: String, work: UUID, root: URL, paddock: UUID, at: Date = Date()) -> Bool {
+        let f = file(root: root, paddock: paddock, work: work)
+        guard write(text, to: f) else { return false }
+        try? FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: f.path)
+        let latest = write(text, to: file(root: root, paddock: paddock))
+        for old in works(root: root, paddock: paddock).dropFirst(keepPerPaddock) { try? FileManager.default.removeItem(at: old.url) }
+        return latest
+    }
+
+    /// The paddock's per-work handoffs, newest first.
+    static func works(root: URL, paddock: UUID) -> [(id: UUID, url: URL, at: Date)] {
+        let dir = file(root: root, paddock: paddock, work: UUID()).deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.compactMap { n -> (UUID, URL, Date)? in
+            guard n.hasSuffix(".md"), let id = UUID(uuidString: String(n.dropLast(3))) else { return nil }
+            let u = dir.appendingPathComponent(n)
+            return (id, u, ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date) ?? .distantPast)
+        }.sorted { ($0.2, $0.0.uuidString) > ($1.2, $1.0.uuidString) }
     }
 
     /// Module 2 (task 5, C4): with `state` (nil only with the engine off) its rendering comes last, without `Feito:` (the task list
@@ -94,7 +126,7 @@ enum Handoff {
 extension CommandRouter {
     /// M10.1: the handoff of `w`'s loop, written for `paddock`. The memories are the paddock repo's decisions and pitfalls
     /// created since the loop started (titles only). Never fails the loop's end.
-    func writeHandoff(_ w: Work, paddock: UUID) async {
+    func writeHandoff(_ w: Work, paddock: UUID, withState: Bool = true) async {
         let p = ws.paddocks.first(where: { $0.id == paddock })
         var mems: [Handoff.Memory] = []
         if let p, !p.isFolder, let since = w.loop?.startedAt {
@@ -109,8 +141,37 @@ extension CommandRouter {
         }
         let next = p.flatMap { $0.isFolder ? nil : Handoff.nextWave(title: w.title, repoRoot: URL(fileURLWithPath: $0.repoRoot)) }
         // module 2, D9: the work's state, always (none with the daemon's brake off, `config.contextEngine`)
-        let state = config.contextEngine ? StateStore(root: config.paths.root).load(work: w.id) : nil
+        let state = config.contextEngine && withState ? StateStore(root: config.paths.root).load(work: w.id) : nil
         let text = Handoff.text(w, memories: mems, nextWave: next, state: state)
-        if !Handoff.write(text, to: Handoff.file(root: config.paths.root, paddock: paddock)) { memoryLog("handoff: not written") }
+        if !Handoff.write(text, work: w.id, root: config.paths.root, paddock: paddock) { memoryLog("handoff: not written") }
+    }
+
+    /// `work.handoff`: with `id` (a work's UUID or its first 8+ hex characters) that work's handoff; without, the paddock's latest
+    /// plus the other works that have one (id8 · title · end time), newest first, at most 5.
+    func handoffReply(paddock: UUID, id: String?) async -> JSONValue {
+        let root = config.paths.root, listed = Handoff.works(root: root, paddock: paddock)
+        func read(_ u: URL) -> String? {
+            (try? Data(contentsOf: u)).flatMap { $0.count <= 2 * Handoff.maxBytes ? String(data: $0, encoding: .utf8) : nil }
+        }
+        var text: String?
+        if let id {
+            let p = id.trimmingCharacters(in: .whitespaces).lowercased()
+            let hit = p.count >= 8 ? listed.filter { $0.id.uuidString.lowercased().hasPrefix(p) } : []
+            text = hit.count == 1 ? read(hit[0].url) : nil
+        } else {
+            text = read(Handoff.file(root: root, paddock: paddock))
+            let others = listed.dropFirst().prefix(5)
+            if text != nil, !others.isEmpty {
+                let iso = ISO8601DateFormatter()
+                var rows: [String] = []
+                for o in others {
+                    let w = try? await work.get(o.id)
+                    let end = w?.loop?.endedAt ?? w?.closedAt ?? o.at
+                    rows.append("\(String(o.id.uuidString.prefix(8)).lowercased()) · \(RerailText.clean(w?.title ?? "?", max: 80)) · \(iso.string(from: end))")
+                }
+                text = (text ?? "") + "\n" + tr("## Outros trabalhos (collie work handoff --id <id>)", "## Other works (collie work handoff --id <id>)") + "\n" + rows.joined(separator: "\n") + "\n"
+            }
+        }
+        return .object(["output": .string(text ?? Handoff.none), "exists": .bool(text != nil)])
     }
 }

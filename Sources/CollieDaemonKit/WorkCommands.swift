@@ -254,6 +254,9 @@ extension CommandRouter {
                 if let reason { $0.notes.append(WorkNote(at: now, text: "Done: \(reason)")) }
                 $0.closedAt = now; $0.closedBy = by; $0.lotId = lot
             }
+            // phase 2: a work with no loop leaves its handoff here (a loop's end wrote one); no state tail, as it has none
+            if w.loop == nil, let pid = w.paddockId ?? ws.terminals.first(where: { $0.id == w.terminalId })?.paddockId,
+               let closed = try? await work.get(w.id) { await writeHandoff(closed, paddock: pid, withState: false) }
             Task {
                 await captureConversationNow(w.terminalId)
                 await captureProposals(w.id)   // its learnings become proposals (the model may take seconds)
@@ -480,10 +483,8 @@ extension CommandRouter {
                 else { throw missing("Paddock '\(name)' not found") }
                 pid = p.id
             } else { pid = nil }
-            let text = pid.flatMap { id in
-                (try? Data(contentsOf: Handoff.file(root: config.paths.root, paddock: id))).flatMap { $0.count <= 2 * Handoff.maxBytes ? String(data: $0, encoding: .utf8) : nil }
-            }
-            return .object(["output": .string(text ?? Handoff.none), "exists": .bool(text != nil)])
+            guard let pid else { return .object(["output": .string(Handoff.none), "exists": .bool(false)]) }
+            return await handoffReply(paddock: pid, id: str(r, "id"))
 
         case "work.usage":   // M5.4: the caller's paddock's newest works with their token counts only; M10.3: a closed
             // one from its summary (`work.history`'s files, the same paddock scope), an open one from the registry

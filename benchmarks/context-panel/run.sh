@@ -31,10 +31,10 @@
 #  - Seed: seed.sh, right after the daemon starts: four invented memories (a pitfall, two decisions, a map entry), global scope,
 #    pinned, each with a --quando. Global, so no .collie/ shows up in the run repo. The ids go to results/<runId>/seed.txt.
 #  - Paddock: `work run` needs a Shepherd in a paddock and, without the app, a paddock trusted for loops (else it waits 600 s for
-#    an owner's card). run.sh creates paddock "bench" off the run repo (a daemon-made worktree, <repo>/.collie/paddocks/bench,
+#    an owner's card). run.sh creates paddock "b-<runId>" off the run repo (a daemon-made worktree, proj/.collie/paddocks/b-<runId>,
 #    so still a worktree of the trusted project), trusts it with `admin paddock trust-loops --paddock <id> --on` (the id, not
-#    the name) and spawns the Shepherd with --paddock bench. The paddock is where the work lands: the suite, the git metrics and
-#    BENCH_DONE use its path ($WORKDIR); the run repo only holds the seed commit. branches counts the run branch and collie/bench.
+#    the name) and spawns the Shepherd with --paddock b-<runId> (a fixed name collided in the shared proj repo on the second run: branch collie/bench and its dir). The paddock is where the work lands: the suite, the git metrics and
+#    BENCH_DONE use its path ($WORKDIR); the run repo only holds the seed commit. branches counts the run branch and collie/b-<runId>.
 #  - Rules: three neutral lines via --rules on the Shepherd's admin spawn, same in both arms (the rules channel is not gated).
 #  - Stall: a loop's attempt works in a temporary worktree outside the repo, so the repo can sit still for a whole turn. The
 #    fingerprint therefore also holds the work list (open tasks, loop line) and the size of metrics/tokens.jsonl (a line per
@@ -108,7 +108,9 @@ Run a task's check before you call it done.
 Do not edit files outside the repository."
 prompt=$(cat "$briefing"; printf '\n%s\n%s\n%s\n' "$MARK" "$HELP" "$WORKBLK")
 SHEP=shepherd
-spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --paddock bench --command \"claude --model $model\" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + work block>"
+# per run: the paddock's branch (collie/<name>) and dir (proj/.collie/paddocks/<name>) live in the shared proj repo
+PADDOCK=b-$runId
+spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --paddock $PADDOCK --command \"claude --model $model\" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + work block>"
 if [ "$arm" = off ]; then brake="COLLIE_CONTEXT=off"; else brake="COLLIE_CONTEXT unset"; fi
 
 if [ $dry = 1 ]; then
@@ -127,7 +129,7 @@ if [ $dry = 1 ]; then
   echo "  write $ROOT/curator/config.json {\"cap\":0} before the daemon starts (no curator provider runs on a save)"
   echo "  $here/seed.sh $ISO $RES/seed.txt   (right after the daemon starts)"
   echo "  git -C $PROJ worktree add --orphan -b run-$runId $REPO; seed commit with briefing.md, contract.md, fixtures/"
-  echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli paddock create bench --repo $REPO"
+  echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli paddock create $PADDOCK --repo $REPO"
   echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli admin paddock trust-loops --paddock <paddock id> --on"
   echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
   echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then these lines:"
@@ -167,13 +169,13 @@ git -C "$REPO" add -A
 git -C "$REPO" -c user.name=bench -c user.email=bench@localhost commit -q -m "seed: briefing, contract, fixtures"
 
 # the paddock the loop needs: a worktree off the run repo, trusted for loops (admin paddock trust-loops takes the id)
-(cd "$REPO" && cli --json paddock create bench --repo "$REPO") >"$RES/paddock.json" 2>&1 || die "paddock create failed (see $RES/paddock.json)"
+(cd "$REPO" && cli --json paddock create "$PADDOCK" --repo "$REPO") >"$RES/paddock.json" 2>&1 || die "paddock create failed (see $RES/paddock.json)"
 WORKDIR=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["path"])' "$RES/paddock.json") || die "no path in $RES/paddock.json"
 pid=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RES/paddock.json") || die "no id in $RES/paddock.json"
 cli admin paddock trust-loops --paddock "$pid" --on >"$RES/trust.txt" 2>&1 || die "trust-loops failed (see $RES/trust.txt)"
 
 started=$(now)
-if cli admin spawn "$SHEP" --shepherd --preset claude --paddock bench --command "claude --model $model" --rules "$RULES" --prompt "$prompt" >"$RES/spawn.txt" 2>&1; then
+if cli admin spawn "$SHEP" --shepherd --preset claude --paddock "$PADDOCK" --command "claude --model $model" --rules "$RULES" --prompt "$prompt" >"$RES/spawn.txt" 2>&1; then
   shep_id=$(tr -d ' \n' <"$RES/spawn.txt"); status=running
 fi
 

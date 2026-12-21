@@ -46,7 +46,11 @@ expect "dry work block, arm off"      0 "$WB_HAIKU" -- $good -- off t4test-b --d
 expect "dry work block, model, on"    0 "$WB_SONNET" -- $good -- on t4test-a --dry --model sonnet
 expect "dry work block, model, off"   0 "$WB_SONNET" -- $good -- off t4test-b --dry --model sonnet
 expect "dry plans the seed"           0 "seed.sh" -- $good -- on t4test-a --dry
-expect "dry plans the paddock"        0 "paddock create bench --repo /private/tmp/collie-bench/proj/runs/t4test-a" -- $good -- on t4test-a --dry
+expect "dry plans the paddock"        0 "paddock create b-t4test-a --repo /private/tmp/collie-bench/proj/runs/t4test-a" -- $good -- on t4test-a --dry
+# the paddock name is per run: its branch (collie/<name>) and dir live in the shared proj repo, so a fixed name collides on run 2
+expect "dry paddock named per run, a"  0 "paddock create b-t4test-a --repo" -- $good -- on t4test-a --dry
+expect "dry paddock named per run, b"  0 "paddock create b-t4test-b --repo" -- $good -- off t4test-b --dry
+expect "dry spawn uses the run's paddock" 0 "--paddock b-t4test-b" -- $good -- off t4test-b --dry
 expect "dry plans trust-loops"        0 "admin paddock trust-loops" -- $good -- on t4test-a --dry
 expect "dry plans the curator off"    0 "curator/config.json" -- $good -- on t4test-a --dry
 expect "dry plans the rules"          0 "--rules" -- $good -- off t4test-b --dry

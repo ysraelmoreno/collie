@@ -20,7 +20,8 @@ enum PacketMemories {
             MemoryRef(id8: MemoryService.shortId(r.id), kind: r.kind, title: r.title, line: i < linePitfalls ? bodyLine(r.body) : nil)
         }
         let d = decisions.prefix(maxDecisions).map { MemoryRef(id8: MemoryService.shortId($0.id), kind: $0.kind, title: $0.title) }
-        return (p + d).map { $0.clamped(clean: StateStore.clean) }
+        // memory text is data: the packet is a prompt, so markup and role marks are quoted (`MemoryService.neutralize`)
+        return (p + d).map { $0.clamped(clean: { StateStore.clean(MemoryService.neutralize($0), $1) }) }
     }
 
     /// The body's first non-empty line, whitespace folded; nil when the body has none. `MemoryRef.clamped` caps it.

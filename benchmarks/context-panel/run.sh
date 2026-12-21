@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--dry]
+# run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--dry]
 #
 # One benchmark run: an isolated collied (scripts/dev/run-isolated.sh, root /tmp/collie-bench-<runId>) with the context
 # brake set by the arm, a fresh repo with the briefing, a Shepherd given the briefing, a poll loop with two caps, then the
@@ -11,7 +11,10 @@
 #    to ~/Documents/collie-bench-private. Absent suite: tolerated in --dry; in a real run the suite fields are null.
 #    Fixtures given to the suite are the public ones in this directory, not the copy the agents could have edited.
 #  - Results: $BENCH_PRIVATE/results/<runId>/ (result.json plus raw outputs). Never into the repo.
-#  - Prompt: briefing.md, untouched, plus one final line telling the Shepherd to create BENCH_DONE in the repo root.
+#  - Prompt: the briefing file, untouched, plus one final line telling the Shepherd to create BENCH_DONE in the repo root.
+#    --briefing <file> picks another one (a regular file; default briefing.md here, e.g. a one-line brief for a smoke run).
+#    The seed commit holds the chosen file as briefing.md, so workers can read it; contract.md and fixtures/ are seeded too.
+#    --dry prints the prompt length in bytes (what is sent, without the trailing newline).
 #  - Arm off: COLLIE_CONTEXT=off in collied's environment (run-isolated.sh keeps that variable). Arm on: it is unset.
 #  - The suite is copied to <root>/suite only after the agents are killed. The audit then counts, in the Claude transcripts
 #    of runs/<runId> and in the isolated root, the lines that mention "collie-bench-private" or "suite/": suiteReadByAgent
@@ -38,21 +41,23 @@ ISO="$repo_root/scripts/dev/run-isolated.sh"
 PROJ=/private/tmp/collie-bench/proj
 PRIV=${BENCH_PRIVATE:-$HOME/Documents/collie-bench-private}
 
-usage() { echo "usage: run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--dry]" >&2; exit 2; }
+usage() { echo "usage: run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--dry]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 arm=$1 runId=$2; shift 2
-model=haiku cap=120 stall=15 dry=0
+model=haiku cap=120 stall=15 dry=0 briefing=$here/briefing.md
 while [ $# -gt 0 ]; do
   case $1 in
     --model) [ $# -ge 2 ] || usage; model=$2; shift 2;;
     --cap-min) [ $# -ge 2 ] || usage; cap=$2; shift 2;;
     --stall-min) [ $# -ge 2 ] || usage; stall=$2; shift 2;;
+    --briefing) [ $# -ge 2 ] || usage; briefing=$2; shift 2;;
     --dry) dry=1; shift;;
     *) die "unknown option $1";;
   esac
 done
 case $cap in ''|*[!0-9]*) die "--cap-min must be a whole number of minutes";; esac
 case $stall in ''|*[!0-9]*) die "--stall-min must be a whole number of minutes";; esac
+[ -f "$briefing" ] || die "--briefing $briefing is not a regular file"
 case $model in ''|*[!A-Za-z0-9.-]*) die "--model must be a plain model name";; esac
 
 ROOT=/tmp/collie-bench-$runId
@@ -62,6 +67,7 @@ SUITE=$PRIV/suite
 preflight "$arm" "$runId" "$ROOT" "$PROJ"
 
 MARK="When you consider the work delivered, create a file named BENCH_DONE in the repository root."
+prompt=$(cat "$briefing"; printf '\n%s\n' "$MARK")
 SHEP=shepherd
 spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --cwd $REPO --command \"claude --model $model\" --prompt <briefing.md + marker line>"
 if [ "$arm" = off ]; then brake="COLLIE_CONTEXT=off"; else brake="COLLIE_CONTEXT unset"; fi
@@ -72,6 +78,7 @@ if [ $dry = 1 ]; then
   echo "repo: $REPO"
   echo "results: $RES"
   echo "daemon env: $brake"
+  echo "briefing: $briefing"
   echo "model: claude --model $model"
   echo "cap-min: $cap"
   echo "stall-min: $stall"
@@ -80,7 +87,7 @@ if [ $dry = 1 ]; then
   if [ "$arm" = off ]; then echo "  COLLIE_DEV_ROOT=$ROOT COLLIE_CONTEXT=off $ISO start"; else echo "  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=$ROOT $ISO start"; fi
   echo "  git init $REPO; seed commit with briefing.md, contract.md, fixtures/"
   echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
-  echo "prompt: briefing.md, then the last line: $MARK"
+  echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then the last line: $MARK"
   echo "poll every 30 s: BENCH_DONE -> done; $cap min -> capped; $stall min without a repo change or commit -> stalled"
   exit 0
 fi
@@ -100,11 +107,10 @@ else env -u COLLIE_CONTEXT "$ISO" start >"$RES/daemon-start.txt" 2>&1 || die "co
 
 mkdir -p "$REPO"
 git -C "$REPO" init -q -b main
-cp "$here/briefing.md" "$here/contract.md" "$REPO/"; cp -R "$here/fixtures" "$REPO/fixtures"
+cp "$briefing" "$REPO/briefing.md"; cp "$here/contract.md" "$REPO/"; cp -R "$here/fixtures" "$REPO/fixtures"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=bench -c user.email=bench@localhost commit -q -m "seed: briefing, contract, fixtures"
 
-prompt=$(cat "$here/briefing.md"; printf '\n%s\n' "$MARK")
 started=$(now)
 if cli admin spawn "$SHEP" --shepherd --preset claude --cwd "$REPO" --command "claude --model $model" --prompt "$prompt" >"$RES/spawn.txt" 2>&1; then
   shep_id=$(tr -d ' \n' <"$RES/spawn.txt"); status=running

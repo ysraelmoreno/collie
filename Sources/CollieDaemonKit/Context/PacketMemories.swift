@@ -35,9 +35,15 @@ extension MemoryService {
     /// `ChecklistRanking.pick` (relevance, then hits; another platform's dropped), decisions only when relevant.
     func packetMemories(cwd: String, paddock: String?, focus: String) async -> [MemoryRef] {
         let s = await repo(for: cwd), prov = provenance
+        let tiers = await lifecycle.all()
+        // trust: the hook's push rule (`MemoryRecall.pushes`: a pitfall must have earned its tier or be the owner's), or pinned;
+        // a pitfall an agent saved moments ago does not steer a loop's tasks (context hardening, task 3)
+        @Sendable func trusted(_ r: MemoryRecord) -> Bool {
+            r.pinned || MemoryRecall.pushes(r, tier: tiers[r.id]?.tier, ownerDeclared: prov.trustedEntry(r)?.origin == MemoryRecall.ownerOrigin)
+        }
         let recs = (try? await s.run { m in
             m.store.all().records.filter { [.pitfall, .decision].contains($0.kind) && $0.status == .active && $0.enforcedBy == nil
-                && Self.visible($0, paddock: paddock, lot: m.lotId) && prov.isVerified($0) }
+                && Self.visible($0, paddock: paddock, lot: m.lotId) && prov.isVerified($0) && trusted($0) }
         }) ?? []
         guard !recs.isEmpty else { return [] }
         let terms = Self.significantTerms(focus).joined(separator: " ")

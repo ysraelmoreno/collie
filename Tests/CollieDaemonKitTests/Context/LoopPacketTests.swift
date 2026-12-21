@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import Synchronization
 import CollieCore
+import CollieProtocol
 @testable import CollieDaemonKit
 
 /// The fakes' attempt log: on for the hosts whose root is registered here (the real host always has one). Every other
@@ -108,5 +109,43 @@ private func logged(_ r: LoopRig, memories: Bool = false) -> () -> Void {
         #expect(w.notes.allSatisfy { !$0.text.contains("context: packet") })
         #expect((w.loop?.events ?? []).contains { $0.kind == .contextPacket && ($0.detail?.contains("minimal") == true || $0.detail?.contains("mínimo") == true) })
         #expect(AttemptLog(root: r.host.root).all(work: r.work).first?.packet == TaskPacket.marker(p))
+    }
+}
+
+/// Context hardening, task 3: the packet's memories need trust (`MemoryRecall.pushes`, or pinned), not only a ledger entry.
+@Suite(.serialized, .memoryPT) struct PacketMemoryTrustTests {
+    private func put(_ d: Daemon, _ repo: URL, _ r: MemoryRecord) async throws {
+        let s = await d.router.memory.repo(for: repo.path)
+        try await s.run { m in try m.store.write(r) }
+    }
+    private func titles(_ d: Daemon, _ repo: URL) async -> [String] {
+        await d.router.memory.packetMemories(cwd: repo.path, paddock: nil, focus: "quokka widget").map(\.title)
+    }
+    private func pitfall(_ title: String, origin: String, pinned: Bool = false) -> MemoryRecord {
+        MemoryRecord(kind: .pitfall, subject: title, title: title, body: "quokka widget body", pinned: pinned, origin: origin)
+    }
+
+    @Test func freshAgentPitfallIsNotInPacket() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            try await put(d, repo, pitfall("Quokka widget agent pitfall", origin: "T (claude)"))
+            #expect(await titles(d, repo).isEmpty)
+        }
+    }
+
+    @Test func pinnedPitfallIsInPacket() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            try await put(d, repo, pitfall("Quokka widget pinned pitfall", origin: "T (claude)", pinned: true))
+            #expect(await titles(d, repo) == ["Quokka widget pinned pitfall"])
+        }
+    }
+
+    @Test func ownerPitfallIsInPacket() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, _ in
+            try await put(d, repo, pitfall("Quokka widget owner pitfall", origin: "app"))
+            #expect(await titles(d, repo) == ["Quokka widget owner pitfall"])
+        }
     }
 }

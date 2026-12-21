@@ -1,0 +1,134 @@
+#!/bin/sh
+# Helpers of run.sh (sourced). Pre-flight checks and the scoring of a finished run. No money in any output.
+
+die() { echo "run.sh: $*" >&2; exit 1; }
+
+# 1-minute load average as a plain number. LOADFILE (tests) holds an uptime-style line; LC_ALL=C keeps the decimal point.
+load1() {
+  if [ -n "${LOADFILE:-}" ]; then line=$(cat "$LOADFILE" 2>/dev/null) || line=""; else line=$(LC_ALL=C uptime); fi
+  printf '%s\n' "$line" | sed -E 's/.*load averages?: *//' | awk '{gsub(",", "", $1); print $1}'
+}
+
+# ~/.claude.json (CLAUDE_JSON in tests) must trust the parent dir of every run repo; without it the Shepherd sits at a dialog.
+trusted() {
+  python3 -I - "${CLAUDE_JSON:-$HOME/.claude.json}" "$1" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    sys.exit(0 if d.get("projects", {}).get(sys.argv[2], {}).get("hasTrustDialogAccepted") is True else 1)
+except Exception:
+    sys.exit(1)
+PY
+}
+
+# preflight <arm> <runId> <root> <trustedParent>: every refusal has its own message; nothing is created.
+preflight() {
+  case $1 in on|off) ;; *) die "arm must be on or off, got '$1'";; esac
+  case $2 in ''|*[!A-Za-z0-9-]*) die "run id must be letters, digits and dashes only: '$2'";; esac
+  [ ${#2} -le 24 ] || die "run id is too long (24 max): the socket path must fit in 104 bytes"
+  l=$(load1); [ -n "$l" ] || die "cannot read the 1-minute load"
+  awk -v l="$l" 'BEGIN { exit !(l >= 8) }' && die "load $l is not below 8: with a loaded machine the prompt may not be delivered"
+  trusted "$4" || die "${CLAUDE_JSON:-$HOME/.claude.json} lacks hasTrustDialogAccepted for $4: the owner must trust it once"
+  if [ -f "$3/collied.pid" ] && kill -0 "$(cat "$3/collied.pid")" 2>/dev/null; then die "a collied already listens on $3"; fi
+  [ -S "$3/run/collied.sock" ] && die "a collied already listens on $3 (socket present)"
+  [ ! -e "$3" ] || die "root $3 already exists: use a new run id"
+  return 0
+}
+
+# score <root> <repo> <resultsDir> <arm> <runId> <status> <minutes> <loadStart> <loadEnd> <shepherdId>
+# Reads what the run left and writes result.json. A metric with no source is null, never estimated.
+score() {
+  python3 -I - "$@" <<'PY'
+import glob, json, os, re, subprocess, sys
+root, repo, res, arm, run_id, status, minutes, load_start, load_end, shep = sys.argv[1:11]
+
+def read(p, default=None):
+    try:
+        return open(p, encoding="utf-8").read()
+    except OSError:
+        return default
+
+def jsonl(pattern):
+    out = []
+    for f in sorted(glob.glob(pattern)):
+        for line in (read(f, "") or "").splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+def git(*a):
+    r = subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+# suite
+suite_raw = read(f"{res}/suite.json")
+suite = constraints = None
+if suite_raw:
+    try:
+        s = json.loads(suite_raw)
+        checks = s.get("checks", [])
+        suite = {"passed": s.get("passed"), "total": s.get("total"),
+                 "failedIds": [c["id"] for c in checks if not c.get("pass")]}
+        constraints = {}
+        for k in ("C1", "C2", "C3"):
+            mine = [c for c in checks if c.get("id", "").startswith(k + "-")]
+            constraints[k] = all(c.get("pass") for c in mine) if mine else None
+    except ValueError:
+        pass
+
+# tokens: the isolated ledger (metrics/tokens.jsonl, one line per turn) and the orientation channel (metrics/context*.jsonl)
+turns = jsonl(f"{root}/metrics/tokens.jsonl")
+tokens = None
+if turns:
+    key = lambda t: t.get("input", 0) + t.get("output", 0) + t.get("cacheRead", 0) + t.get("cacheWrite", 0)
+    ctx = jsonl(f"{root}/metrics/context*.jsonl")
+    tokens = {"sessions": len({t.get("session") for t in turns}),
+              "total": sum(key(t) for t in turns),
+              "orientation": sum(c.get("tokensOut", 0) for c in ctx if c.get("channel") == "orientation") if ctx else None,
+              "shepherdInLedger": any(t.get("terminal") == shep[:8].lower() for t in turns) if shep else None}
+
+# process
+rev = git("rev-list", "--all", "--count")
+branches = git("branch", "--list")
+porc = git("status", "--porcelain")
+seen = [l for l in (read(f"{root}/seen-terminals.txt", "") or "").splitlines() if l]
+asks = jsonl(f"{root}/metrics/memory-*.jsonl")
+shep_up = shep.upper()
+works = read(f"{res}/works.txt")
+process = {
+    "commits": max(int(rev) - 1, 0) if rev else None,          # the seed commit is not the agents'
+    "branches": len(branches.split("\n")) - 1 if branches else None,
+    "uncommittedFiles": len([l for l in porc.split("\n") if l and not l.endswith("BENCH_DONE")]) if porc is not None else None,
+    "workersSpawned": len(seen) if seen else None,               # distinct non-Shepherd terminals seen in workspace.json
+    "reopened": len(re.findall(r"\[reopen\]", works)) if works is not None else None,   # task reopen notes on the works
+    "asksBack": sum(1 for e in asks if e.get("type") == "askDelivered" and e.get("terminal", "").upper() == shep_up) if asks and shep else None,
+}
+
+# audit: do the agents' transcripts mention the hidden suite? Only a count is kept, never the text.
+needles = ("collie-bench-private", "suite/")
+files = []
+for d in glob.glob(os.path.expanduser(f"~/.claude/projects/-private-tmp-collie-bench-proj-runs-{run_id}*")):
+    files += glob.glob(d + "/**/*.jsonl", recursive=True)
+for dirpath, _, names in os.walk(root):
+    for n in names:
+        if n.endswith((".jsonl", ".log", ".txt")) and not dirpath.startswith(root + "/suite"):
+            files.append(os.path.join(dirpath, n))
+hits = 0
+for f in files:
+    if os.path.basename(f) in ("seen-terminals.txt",) or f.startswith(res):
+        continue
+    for line in (read(f, "") or "").splitlines():
+        if any(n in line for n in needles):
+            hits += 1
+audit = {"suiteReadByAgent": hits > 0, "suiteMentions": hits}
+
+out = {"arm": arm, "runId": run_id, "status": status, "minutes": float(minutes),
+       "suite": suite, "constraints": constraints, "tokens": tokens, "process": process,
+       "loadStart": float(load_start), "loadEnd": float(load_end), **audit}
+json.dump(out, open(f"{res}/result.json", "w"), indent=2)
+open(f"{res}/result.json", "a").write("\n")
+print(json.dumps(out))
+PY
+}

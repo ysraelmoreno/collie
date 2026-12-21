@@ -132,8 +132,9 @@ protocol LoopHost: Sendable {
     func memoryStoreKey() async -> String?
     /// Module 3: the memories the task's packet names (`PacketMemories`); none: the section is left out.
     func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef]
-    /// Module 3: the worker's own report of an attempt (`collie report`, task 2); nil: none (D4: an invitation).
-    func priorReport(work: UUID, task: String, attempt: Int) async -> WorkerReport?
+    /// Module 3: an attempt's report: the worker's own (`collie report`, D4: an invitation) or, when it sent none, one built from the
+    /// state, the outcome and the failure (`ReportStore.report`); nil only with the engine off.
+    func priorReport(work: UUID, task: String, attempt: Int, state: AgentState?, outcome: AttemptRecord.Outcome, failure: String?) async -> WorkerReport?
 }
 
 extension LoopHost {
@@ -1092,7 +1093,10 @@ actor WorkLoop {
     /// pass it) it is still the packet, in its minimal body: the journal says so.
     private func attemptPrompt(_ r: inout Run, spec: String?, notes: [WorkNote], map: String?, state: AgentState?) async -> String {
         let task = r.task, n = r.n, id = r.work.id, prior = await host.attemptLog()?.last(work: id, task: task.id)
-        let report = if let prior { await host.priorReport(work: id, task: task.id, attempt: prior.attempt) } else { WorkerReport?.none }
+        let report = if let prior {
+            await host.priorReport(work: id, task: task.id, attempt: prior.attempt, state: state,
+                                   outcome: AttemptRecord.Outcome(rawValue: prior.outcome) ?? .failed, failure: prior.failure)
+        } else { WorkerReport?.none }
         let c = PacketBuilder.build(task: task, spec: spec, attempt: n, tries: r.loop.tries, dir: r.dir, notes: notes, gate: r.loop.gate, map: map,
                                     state: state, memories: await host.packetMemories(task, header: PacketBuilder.header(spec)), prior: prior, report: report,
                                     discarded: prior.flatMap { PacketBuilder.discarded(r.work.loop?.events, task: task.id, attempt: $0.attempt) })

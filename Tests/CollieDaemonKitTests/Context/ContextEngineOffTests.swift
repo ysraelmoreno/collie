@@ -94,7 +94,7 @@ private func spawn(_ d: Daemon, _ p: Paths, _ name: String, _ extra: [String: JS
             let host = RouterLoopHost(router: d.router, starter: UUID(), root: p.root, work: w.id, paddock: UUID(), dir: repo, sandbox: nil, engine: false)
             #expect(await host.stateStore() == nil)
             #expect(await host.packetMemories(task("a", "true"), header: nil).isEmpty)
-            #expect(await host.priorReport(work: w.id, task: "a", attempt: 1) == nil)
+            #expect(await host.priorReport(work: w.id, task: "a", attempt: 1, state: nil, outcome: .failed, failure: "x") == nil)
             #expect(await host.forLane(Lane(repoRoot: repo, path: repo, branch: "b", base: "c0")).engine == false)
         }
     }

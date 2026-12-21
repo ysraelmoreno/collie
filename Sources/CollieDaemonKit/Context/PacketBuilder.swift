@@ -60,7 +60,7 @@ enum PacketBuilder {
 extension LoopHost {
     /// The tests' fakes: no memories, no report.
     func packetMemories(_ task: WorkTask, header: String?) async -> [MemoryRef] { [] }
-    func priorReport(work: UUID, task: String, attempt: Int) async -> WorkerReport? { nil }
+    func priorReport(work: UUID, task: String, attempt: Int, state: AgentState?, outcome: AttemptRecord.Outcome, failure: String?) async -> WorkerReport? { nil }
 }
 
 extension RouterLoopHost {
@@ -78,9 +78,10 @@ extension RouterLoopHost {
         guard let lane else { return dir.path }
         return bayPath ?? paddockPath ?? lane.repoRoot.path
     }
-    func priorReport(work: UUID, task: String, attempt: Int) async -> WorkerReport? {
+    func priorReport(work: UUID, task: String, attempt: Int, state: AgentState?, outcome: AttemptRecord.Outcome, failure: String?) async -> WorkerReport?
+ {
         guard engine else { return nil }
-        return ReportStore(root: root).load(work: work, task: task, attempt: attempt)
+        return ReportStore(root: root).report(work: work, task: task, attempt: attempt, state: state, outcome: outcome, failure: failure)
     }
 }
 

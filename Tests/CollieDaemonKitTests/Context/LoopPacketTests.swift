@@ -149,3 +149,34 @@ private func logged(_ r: LoopRig, memories: Bool = false) -> () -> Void {
         }
     }
 }
+
+/// Context hardening, task 6: the prior-attempt report line never depends on the agent having sent one.
+@Suite(.serialized, .daemonPt) struct PriorReportFallbackTests {
+    private func host(_ d: Daemon, _ p: Paths) async throws -> (RouterLoopHost, UUID) {
+        let repo = try await makeRepo()
+        let w = try await d.router.work.start(title: "W", terminal: UUID(), paddockId: UUID(), branch: "main")
+        return (RouterLoopHost(router: d.router, starter: UUID(), root: p.root, work: w.id, paddock: UUID(), dir: repo, sandbox: nil, engine: true), w.id)
+    }
+
+    @Test func priorAttemptWithoutReportStillCarriesOutcome() async throws {
+        try await withDaemon { d, p in
+            let (h, w) = try await host(d, p)
+            let state = AgentState(failed: [.init(what: "build widget", why: "no linker")])
+            let r = try #require(await h.priorReport(work: w, task: "a", attempt: 1, state: state, outcome: .failed, failure: "check failed: exit 1"))
+            #expect(r.status == .failed && r.summary.contains("check failed: exit 1"))
+            // no failure text: the state's last failed item stands in
+            let s = try #require(await h.priorReport(work: w, task: "a", attempt: 1, state: state, outcome: .failed, failure: nil))
+            #expect(s.summary.contains("build widget"))
+        }
+    }
+
+    @Test func agentReportStillWins() async throws {
+        try await withDaemon { d, p in
+            let (h, w) = try await host(d, p)
+            #expect(ReportStore(root: p.root).save(WorkerReport(status: .blocked, summary: "waiting on the quokka API", refs: [], next: nil),
+                                                   work: w, task: "a", attempt: 1))
+            let r = try #require(await h.priorReport(work: w, task: "a", attempt: 1, state: nil, outcome: .failed, failure: "check failed"))
+            #expect(r.status == .blocked && r.summary == "waiting on the quokka API")
+        }
+    }
+}

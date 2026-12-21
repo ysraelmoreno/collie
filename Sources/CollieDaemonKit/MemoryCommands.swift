@@ -382,7 +382,7 @@ extension CommandRouter {
                 if correction || CorrectionDetector.isProcedure(prompt) {
                     Task { await self.enqueueCorrection(terminal: me.id, prompt: prompt, user: user, likely: likely && correction) }
                 }
-                text = await promptBlock(me, paddock: paddockName, lot: myLot, query: prompt, pull: false)
+                text = await promptBlock(me, paddock: paddockName, lot: myLot, query: Self.hookQuery(prompt: prompt, loop: loopTerminalIds.contains(me.id), engine: config.contextEngine), pull: false)
             }
             return .object(["output": .string(text)])
 
@@ -987,6 +987,13 @@ extension CommandRouter {
     /// One 2048-byte budget: retractions, the rules pushed to the caller (`pull`: also the user's rules changed since its
     /// session started), board posts addressed to it (newest first), the user's comments on its pages, then memories
     /// relevant to `query` and document chunks; scrubbed. `pull`: `memory.task` (relevance leaves the pending uses alone).
+    /// The query a prompt's memory retrieval uses: for a loop's attempt (the engine on) its task, read from the packet
+    /// (`TaskPacket.retrievalQuery`), not the packet's first terms (boilerplate); anything else, the prompt itself.
+    static func hookQuery(prompt: String, loop: Bool, engine: Bool) -> String {
+        guard loop, engine, let q = TaskPacket.retrievalQuery(prompt) else { return prompt }
+        return q
+    }
+
     fileprivate func promptBlock(_ me: TerminalRecord, paddock: String?, lot myLot: Lot?, query: String, pull: Bool) async -> String {
         if reviewerHooksBare(me) { return "" }   // F2 Z1: `memory.task` too (the hook of an agent with no prompt hook)
         var left = 2048, parts: [String] = []

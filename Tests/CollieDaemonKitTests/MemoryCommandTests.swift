@@ -608,7 +608,8 @@ private func commitAll(_ repo: URL) async throws {
         try await withDaemon { d, p in
             let t = try await term(d, p, "T", cwd: repo)
             try pair("db", "Use MySQL", "Use Postgres")
-            let list = rows(obj(try await call(p, t, "memory.list"))["records"])
+            // hand-written files are not in the ledger: an agent's list drops them, so the app's list is the one that shows the resolution
+            let list = rows(obj(try await admin(d, p, "memory.list", ["repo": .string(repo.path)]))["records"])
             #expect(list.map { s($0["title"]) } == ["Use Postgres"], "\(list)")
             try pair("cache", "Use Memcached", "Use Redis")
             let c = try await context(p, t)

@@ -50,10 +50,16 @@ def tsc(repo):
 
 
 def eslint_json(repo, extra):
+    """Seed's .eslintrc.cjs, run from a temp dir that holds a copy of it and a node_modules link to the repo's: ESLint
+    resolves the parser relative to the config file, and the seed dir has no install. The tree's own config is never read."""
     b = binary(repo, "eslint")
     if not b:
         return None
-    r = run([b, "--no-eslintrc", "-f", "json", *extra, "src", "test", "--ext", ".ts"], repo)
+    with tempfile.TemporaryDirectory() as t:
+        shutil.copy(SEED / ".eslintrc.cjs", t)
+        os.symlink(repo / "node_modules", Path(t, "node_modules"))
+        r = run([b, "--no-eslintrc", "-c", str(Path(t, ".eslintrc.cjs")), "--resolve-plugins-relative-to", str(repo),
+                 "--parser-options", f"tsconfigRootDir:{repo}", "-f", "json", *extra, "src", "test", "--ext", ".ts"], repo)
     if not r:
         return None
     try:
@@ -64,16 +70,15 @@ def eslint_json(repo, extra):
 
 
 def eslint(repo):
-    d = eslint_json(repo, ["-c", str(SEED / ".eslintrc.cjs"), "--parser-options", f"tsconfigRootDir:{repo}",
-                           "--resolve-plugins-relative-to", str(repo)])
+    d = eslint_json(repo, [])
     if d is None:
         return {"errors": None, "warnings": None}
     return {"errors": sum(f.get("errorCount", 0) for f in d), "warnings": sum(f.get("warningCount", 0) for f in d)}
 
 
 def complexity(repo):
-    """The complexity rule at threshold 0 reports every function: "... has a complexity of N."""
-    d = eslint_json(repo, ["--parser", "@typescript-eslint/parser", "--rule", '{"complexity":["warn",0]}'])
+    """The complexity rule at threshold 0 reports every function: "... has a complexity of N." Same invocation as eslint()."""
+    d = eslint_json(repo, ["--rule", '{"complexity":["warn",0]}'])
     if d is None:
         return {"max": None, "mean": None, "functions": None}
     vals = [int(m.group(1)) for f in d for msg in f.get("messages", [])

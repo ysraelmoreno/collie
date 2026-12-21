@@ -115,14 +115,26 @@ class Statics(unittest.TestCase):
     def test_uses_the_benchmark_rules_not_the_agents(self):
         d, repo = make_repo()
         put(repo / ".eslintrc.cjs", "module.exports = {};\n")
-        put(repo / "node_modules" / ".bin" / "eslint", '#!/bin/sh\necho "$*" >> "$ARGS_OUT"\necho "[]"\n', True)
+        # the fake records its args, the config's content and where the config's node_modules points, as real ESLint resolves the parser from there
+        put(repo / "node_modules" / ".bin" / "eslint", '''#!/bin/sh
+echo "$*" >> "$ARGS_OUT"
+while [ $# -gt 0 ]; do [ "$1" = -c ] && cfg=$2; shift; done
+echo "$(readlink "$(dirname "$cfg")/node_modules") $(cmp -s "$cfg" "$SEED_CFG" && echo same)" >> "$ARGS_OUT"
+echo "[]"
+''', True)
         out = d / "args.txt"
-        run(repo, d / "bin", ARGS_OUT=str(out))
+        run(repo, d / "bin", ARGS_OUT=str(out), SEED_CFG=str(STATICS.parent / "seed" / ".eslintrc.cjs"))
         lines = out.read_text().splitlines()
-        rules = [l for l in lines if "seed/.eslintrc.cjs" in l]
-        self.assertEqual(len(rules), 1, lines)
-        self.assertIn(f"tsconfigRootDir:{repo.resolve()}", rules[0])
-        self.assertTrue(all("--no-eslintrc" in l for l in lines))   # the tree's own .eslintrc.cjs is never read
+        calls, links = lines[0::2], lines[1::2]
+        self.assertEqual(len(calls), 2, lines)   # eslint and complexity, the same invocation apart from --rule
+        for c in calls:
+            self.assertIn("--no-eslintrc", c)   # the tree's own .eslintrc.cjs is never read
+            self.assertIn(f"--resolve-plugins-relative-to {repo.resolve()}", c)
+            self.assertIn(f"tsconfigRootDir:{repo.resolve()}", c)
+            self.assertNotIn(str(repo.resolve() / ".eslintrc.cjs"), c)
+        self.assertIn("--rule", calls[1])
+        self.assertNotIn("--rule", calls[0])
+        self.assertEqual(links, [f"{repo.resolve() / 'node_modules'} same"] * 2)
 
     def test_usage(self):
         r = subprocess.run([str(STATICS)], capture_output=True, text=True)

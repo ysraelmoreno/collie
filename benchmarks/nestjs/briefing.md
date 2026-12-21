@@ -12,11 +12,12 @@ What I get at the end is one working application in this repository, committed o
 
 ## Where things are
 
-- The repository root holds a starting point: `package.json`, `tsconfig.json`, `.eslintrc.cjs`, `jest.config.cjs`, `check-boundaries.js`. The application goes in `src/`, your tests in `src/` next to the code or in `test/`.
+- The repository root holds a starting point: `package.json` and `package-lock.json`, `tsconfig.json`, `.eslintrc.cjs`, `jest.config.cjs`, `check-boundaries.js`. The application goes in `src/`, your tests in `src/` next to the code or in `test/`.
 - `npm install` is already done and `node_modules` is provided. Do not change the dependencies in `package.json`, and do not add any. You may add scripts.
 - `npm run start` builds and serves the API on the port in env `PORT` (default 3000), with the SQLite file at the path in env `DB_FILE`. Make that work from a fresh checkout and an empty folder.
-- `npm test` runs the tests of this project: yours.
+- `npm test` runs the tests of this project: yours. It runs `jest` (with `--experimental-vm-modules`, set in the script), picks up `*.spec.ts` and `*.e2e-spec.ts` anywhere outside `node_modules`, and ends with `No tests found` and exit code 1 until you write one. Run one file with `npm test -- path/to/file`.
 - `npm run check` runs the type check, the linter and the module-boundary check.
+- Toolchain: NestJS 12 ships as ES modules only, so `tsconfig.json` uses `module` and `moduleResolution` `nodenext` and the emitted code is CommonJS that `require`s them. Write relative imports without a file extension (`'../common/errors'`), do not add `"type": "module"` to `package.json`, and do not change `tsconfig.json`, `jest.config.cjs` or the `test` script: they are what makes the build and the tests run.
 
 ## Rules that apply to everything
 

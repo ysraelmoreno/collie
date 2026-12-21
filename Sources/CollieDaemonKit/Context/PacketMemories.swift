@@ -42,10 +42,12 @@ extension MemoryService {
         @Sendable func trusted(_ r: MemoryRecord) -> Bool {
             r.pinned || MemoryRecall.pushes(r, tier: tiers[r.id]?.tier, ownerDeclared: prov.trustedEntry(r)?.origin == MemoryRecall.ownerOrigin)
         }
-        // owner decision: a still-provisional pitfall that was used (hits > 0) and is not contested also enters, marked provisional
+        // owner decision: a still-provisional pitfall that was really used and is not contested also enters, marked provisional.
+        // Use = a recorded `usefulUses` key (a user's next prompt, a loop's 1st-try pass, `flag --useful`: what `LifecycleRules`
+        // counts). Not `hits` (the class recurrence count: the curator sets 1 on a new class) nor search/get (`noteGet` counts no use).
         @Sendable func usedProvisional(_ r: MemoryRecord) -> Bool {
             // contested: a live contest, or an open wrong/outdated flag (`LifecycleRules.tier`'s own reading of it)
-            r.kind == .pitfall && (r.hits ?? 0) > 0 && tiers[r.id]?.contestedNow != true
+            r.kind == .pitfall && tiers[r.id]?.usefulUses.isEmpty == false && tiers[r.id]?.contestedNow != true
                 && tiers[r.id]?.flags.contains(where: { $0.verdict != .useful }) != true
         }
         let recs = (try? await s.run { m in

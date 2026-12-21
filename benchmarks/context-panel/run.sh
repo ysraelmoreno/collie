@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh <on|off> <runId> [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--dry]
+# run.sh <on|off> <runId> [--target nestjs (arms A|B|C|S)] [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--dry]
 #
 # One benchmark run: an isolated collied (scripts/dev/run-isolated.sh, root /tmp/collie-bench-<runId>) with the context
 # brake set by the arm, a fresh repo with the briefing, a Shepherd given the briefing, a poll loop with two caps, then the
@@ -52,6 +52,11 @@
 #  - Caps: --cap-min (wall clock, default 120) -> status capped; --stall-min (no repo change and no new commit, default 15)
 #    -> stalled. Both are still scored. Daemon dead or Shepherd not spawned -> aborted (not scored). Quota exhaustion has no
 #    verified signal yet, so it is not detected: a run that hits it shows as stalled.
+#  - Arm S (--target nestjs): A's setup (paddock, seed, rules, brake on) but no work loop: the Shepherd summons at most 6
+#    helpers and sends them typed asks. Tokens are the transcripts' of every session of the run, arm C's method (the ledger total
+#    beside them); delegation counts come from nestjs/arm_s.py. The stall fingerprint also holds the size of the transcripts of
+#    every terminal of the run, so a Shepherd waiting on a helper mid-turn is not stalled. Leftover helpers are killed with the
+#    rest (the daemon is this run's own), and their worktrees removed before scoring.
 #  - Metric sources (null when missing, never estimated): see score() in lib.sh.
 #      memory        bytes: sum of bytesOut of channel "memory" in <root>/metrics/context*.jsonl; injectedEvents: lines of type
 #                    "injected" in <root>/metrics/memory-*.jsonl. Sanity checks that the seed arrived: they should match across arms
@@ -75,7 +80,7 @@ ISO="$repo_root/scripts/dev/run-isolated.sh"
 PROJ=/private/tmp/collie-bench/proj
 PRIV=${BENCH_PRIVATE:-$HOME/Documents/collie-bench-private}
 
-usage() { echo "usage: run.sh <on|off> <runId> [--target nestjs (arms A|B|C)] [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--kill-first-attempt] [--dry]" >&2; exit 2; }
+usage() { echo "usage: run.sh <on|off> <runId> [--target nestjs (arms A|B|C|S)] [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--kill-first-attempt] [--dry]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 arm=$1 runId=$2; shift 2
 model="" cap=120 stall=15 dry=0 killfirst=0 briefing="" target=panel
@@ -94,16 +99,16 @@ done
 # --target nestjs (benchmarks/nestjs): arms A (Collie, work block with --parallel 3), B (A with the brake off), C (a plain claude).
 # Everything below that is not gated on $nest is the panel's code, unchanged. arm is on|off for it: A=on, B=off, C=on (no brake
 # in C, there is no daemon context to gate); label is what result.json says.
-label=$arm plain=0 nest=0
+label=$arm plain=0 nest=0 team=0
 nestdir=$(cd "$here/../nestjs" && pwd)
 case $target in
   panel) [ -n "$model" ] || model=haiku; [ -n "$briefing" ] || briefing=$here/briefing.md;;
   nestjs) nest=1
-    case $arm in A) arm=on;; B) arm=off;; C) arm=on plain=1;; *) die "arm must be A, B or C for --target nestjs, got '$arm'";; esac
+    case $arm in A) arm=on;; B) arm=off;; C) arm=on plain=1;; S) arm=on team=1;; *) die "arm must be A, B or C (or S) for --target nestjs, got '$arm'";; esac
     [ -n "$model" ] || model=sonnet; [ -n "$briefing" ] || briefing=$nestdir/briefing.md;;
   *) die "--target must be panel or nestjs, got '$target'";;
 esac
-[ $killfirst = 0 ] || [ $plain = 0 ] || die "--kill-first-attempt needs a loop: not in arm C"
+[ $killfirst = 0 ] || [ $plain$team = 00 ] || die "--kill-first-attempt needs a loop: not in arm C or S"
 case $cap in ''|*[!0-9]*) die "--cap-min must be a whole number of minutes";; esac
 case $stall in ''|*[!0-9]*) die "--stall-min must be a whole number of minutes";; esac
 [ -f "$briefing" ] || die "--briefing $briefing is not a regular file"
@@ -145,10 +150,18 @@ if [ $nest = 1 ]; then
   else prompt=$(cat "$briefing"; printf '\n%s\n%s\n%s\n%s\n' "$MARK" "$HELP" "$WORKBLK" "$SPLIT"); fi
   [ $plain = 0 ] || SHEP=solo
   CARGS=${NEST_C_CLAUDE_ARGS:-}; [ "$CARGS" != - ] || CARGS=""
+  # S: the Shepherd delegates by hand to summoned terminals instead of running a work loop. A public benchmark artifact.
+  SHEPBLK="You are the Shepherd of this job: you coordinate, and you do not write product code yourself except the glue needed to integrate the helpers' work. Keep your own context small: read a helper's code only when an integration problem makes you.
+Split the work by module, foundation first: common, auth and users. Start the other modules only once that foundation is committed on your branch.
+Start each helper with collie summon <name> --model $model (no --paddock). At most 6 helpers alive at once, and never more than 6 in total unless you dismiss one first (collie dismiss <name>). How many to start below that cap is your choice.
+Give each helper one ask: collie ask <name> --no-wait --objective \"<what to deliver>\" --constraints \"<its limits>\" --ref \"contract.md <section>\". In the constraints give it its own file scope (folder globs that no other helper has), and tell it to work in its own worktree (git worktree add .worktrees/<name> -b helper/<name>, then ln -s ../../node_modules .worktrees/<name>/node_modules), to run its module's tests there, to commit, and to report the branch and the commit.
+Integrate by merging the helper branches in dependency order and resolving any conflicts. Then remove the helper worktrees (git worktree remove .worktrees/<name>) but keep their branches, run npm test and npm run check, check the result against contract.md, dismiss the helpers, and only then create BENCH_DONE as said above."
+  [ $team = 0 ] || prompt=$(cat "$briefing"; printf '\n%s\n%s\n%s\n' "$MARK" "$HELP" "$SHEPBLK")
 fi
 # per run: the paddock's branch (collie/<name>) and dir (proj/.collie/paddocks/<name>) live in the shared proj repo
 PADDOCK=b-$runId
 spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --paddock $PADDOCK --command \"claude --model $model\" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + work block>"
+[ $team = 0 ] || spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --paddock $PADDOCK --command \"claude --model $model\" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + shepherd block>"
 if [ "$arm" = off ]; then brake="COLLIE_CONTEXT=off"; else brake="COLLIE_CONTEXT unset"; fi
 if [ $plain = 1 ]; then spawn_cmd="$ISO cli admin spawn $SHEP --preset custom --command \"sh $nestdir/arm-c-claude.sh $model $RES/arm-c-prompt.md $RES/arm-c $CARGS\" (from the run repo; a plain terminal: not a shepherd, no paddock, no rules, no prompt from the daemon)"; fi
 
@@ -181,7 +194,11 @@ if [ $dry = 1 ] && [ $nest = 1 ]; then
   echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
   echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then these lines:"
   echo "  $MARK"
-  if [ $plain = 0 ]; then echo "  $HELP"; echo "  $WORKBLK"; echo "  $SPLIT"; fi
+  if [ $team = 1 ]; then
+    echo "  $HELP"; printf '%s\n' "$SHEPBLK" | sed 's/^/  /'
+    echo "measure: tokens from the transcripts of every terminal of the run (ledger total beside them); helpers sampled every poll, cap 6 flagged in result.json"
+    echo "stall: the fingerprint also holds the size of the transcripts of every terminal of the run"
+  elif [ $plain = 0 ]; then echo "  $HELP"; echo "  $WORKBLK"; echo "  $SPLIT"; fi
   [ $plain = 1 ] || echo "rules: $(printf %s "$RULES" | wc -l | tr -d ' ') lines + 1, via --rules on the admin spawn"
   exit 0
 fi
@@ -240,7 +257,18 @@ cli() { "$ISO" cli "$@"; }
 now() { date +%s; }
 load_start=$(load1)
 status=aborted shep_id="" started=$(now)
-cleanup() { "$ISO" stop >/dev/null 2>&1 || true; }
+# workspace.json -> "id name isShepherd" per terminal
+terminals() { python3 -I - "$ROOT" <<'PY'
+import glob, json, sys
+for f in glob.glob(sys.argv[1] + "/workspaces/*/workspace.json"):
+    for t in json.load(open(f)).get("terminals", []):
+        print(t["id"], t["name"], "1" if t.get("isShepherd") else "0")
+PY
+}
+# the daemon is this run's own (its root), so these are the run's terminals only
+kill_terminals() { terminals 2>/dev/null | while read -r id name isshep; do cli admin kill "$name" </dev/null >/dev/null 2>&1 || true; done; }
+# arm S: an interrupted run dismisses its helpers before the daemon stops
+cleanup() { [ "$team" = 0 ] || kill_terminals; "$ISO" stop >/dev/null 2>&1 || true; }
 trap cleanup EXIT INT TERM
 
 # the curator off, before the daemon reads its config: seeding saves memories and a save would queue curator jobs that run claude
@@ -284,6 +312,13 @@ pid=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])'
 cli admin paddock trust-loops --paddock "$pid" --on >"$RES/trust.txt" 2>&1 || die "trust-loops failed (see $RES/trust.txt)"
 fi
 [ $nest = 0 ] || install_modules "$WORKDIR"
+# S: helper worktrees and their node_modules links stay out of status and of a "git add -A" (.gitignore's "node_modules/" does
+# not match a link). The file is the trusted repo's, shared by every run; both lines are harmless to the others.
+if [ $team = 1 ]; then
+  x=$(git -C "$WORKDIR" rev-parse --path-format=absolute --git-common-dir)/info/exclude
+  mkdir -p "${x%/*}"
+  for l in /.worktrees/ node_modules; do grep -qx "$l" "$x" 2>/dev/null || echo "$l" >>"$x"; done
+fi
 
 started=$(now)
 if [ $plain = 1 ]; then
@@ -296,14 +331,6 @@ elif cli admin spawn "$SHEP" --shepherd --preset claude --paddock "$PADDOCK" --c
   shep_id=$(tr -d ' \n' <"$RES/spawn.txt"); status=running
 fi
 
-# workspace.json -> "id name isShepherd" per terminal
-terminals() { python3 -I - "$ROOT" <<'PY'
-import glob, json, sys
-for f in glob.glob(sys.argv[1] + "/workspaces/*/workspace.json"):
-    for t in json.load(open(f)).get("terminals", []):
-        print(t["id"], t["name"], "1" if t.get("isShepherd") else "0")
-PY
-}
 # record_workers: add the non-Shepherd names now in workspace.json to seen-terminals.txt (no workers = an empty file);
 # an unreadable workspace.json leaves workspace-unreadable, and workersSpawned is then null.
 record_workers() {
@@ -313,7 +340,8 @@ record_workers() {
 }
 fingerprint() {
   { git -C "$WORKDIR" rev-list --all --count; git -C "$WORKDIR" for-each-ref --format='%(objectname)'; git -C "$WORKDIR" status --porcelain
-    cli --json work list; wc -c <"$ROOT/metrics/tokens.jsonl"; } 2>/dev/null | cksum
+    cli --json work list; wc -c <"$ROOT/metrics/tokens.jsonl"
+    [ "$team" = 0 ] || python3 -I "$nestdir/arm_s.py" size "$REPO" "$WORKDIR"; } 2>/dev/null | cksum
 }
 
 # --kill-first-attempt (same trigger in both arms): the first loop worker terminal seen (its name ends in -t<N>, so a helper the Shepherd summons is not hit) is killed with `admin kill` KILL_AFTER_SEC
@@ -327,6 +355,7 @@ while [ "$status" = running ]; do
   sleep "${POLL_SEC:-30}"
   t=$(now)
   record_workers
+  [ $team = 0 ] || terminals 2>/dev/null | helper_sample "$t" "$shep_id" >>"$ROOT/helper-samples.txt"
   if [ "$killfirst" = 1 ] && [ "$killed" = 0 ]; then
     if [ -z "$victim" ]; then
       victim=$(terminals 2>/dev/null | while read -r id name isshep; do if [ "$isshep" = 0 ] && printf '%s' "$name" | grep -q -e '-t[0-9][0-9]*$'; then echo "$name"; break; fi; done)
@@ -349,8 +378,13 @@ minutes=$(awk -v s="$elapsed" 'BEGIN { printf "%.1f", s / 60 }')
 
 # stop the agents first: only then does the suite come in. Killed terminals leave workspace.json, so record the workers first.
 record_workers
-terminals 2>/dev/null | while read -r id name isshep; do cli admin kill "$name" >/dev/null 2>&1 || true; done
+[ $team = 0 ] || terminals 2>/dev/null | helper_sample "$(now)" "$shep_id" >>"$ROOT/helper-samples.txt"
+kill_terminals
 sleep 2
+if [ $team = 1 ]; then
+  drop_helper_worktrees "$WORKDIR"
+  python3 -I "$nestdir/arm_s.py" collect "$ROOT" "$REPO" "$WORKDIR" "$shep_id" "$ROOT/refs-before.txt" >"$RES/arm-s.json" 2>"$RES/arm-s.err" || true
+fi
 if [ "$status" != aborted ]; then
   if [ -x "$SUITE/run.sh" ]; then
     cp -R "$SUITE" "$ROOT/suite"

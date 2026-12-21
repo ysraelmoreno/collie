@@ -95,6 +95,41 @@ golden C C t5nest-c $D
 golden panel-on on t5nest-p --dry
 golden panel-off off t5nest-q --dry
 
+# arm S: a Shepherd that delegates to summoned terminals. Same paddock, seed, rules and brake as A, no work loop.
+expect "S dry names arm S"                0 "target nestjs, arm S" -- $good -- S t5nest-s $D
+expect "S runs the brake on"              0 "COLLIE_CONTEXT unset" -- $good -- S t5nest-s $D
+expect "S is seeded"                      0 "seed.sh" -- $good -- S t5nest-s $D
+expect "S spawns a shepherd in a paddock" 0 "--shepherd --preset claude --paddock b-t5nest-s" -- $good -- S t5nest-s $D
+expect "S is told it is the Shepherd"     0 "You are the Shepherd of this job" -- $good -- S t5nest-s $D
+expect "S summons without --paddock"      0 "collie summon <name> --model sonnet (no --paddock)" -- $good -- S t5nest-s $D
+expect "S has the cap of 6"               0 "never more than 6 in total unless you dismiss one first" -- $good -- S t5nest-s $D
+expect "S asks typed and without waiting" 0 "collie ask <name> --no-wait --objective" -- $good -- S t5nest-s $D
+expect "S helpers get their own worktree" 0 "git worktree add .worktrees/<name> -b helper/<name>" -- $good -- S t5nest-s $D
+expect "S follows --model"                0 "collie summon <name> --model haiku (no --paddock)" -- $good -- S t5nest-s $D --model haiku
+expect "S counts any terminal in the stall clock" 0 "transcripts of every terminal" -- $good -- S t5nest-s $D
+reject "S has no work loop"               "collie work" -- $good -- S t5nest-s $D
+reject "S has no split-into-tasks line"   "--scope" -- $good -- S t5nest-s $D
+expect "refuses S with kill-first"        nz "not in arm C or S" -- $good -- S t5nest-s $D --kill-first-attempt
+expect "refuses arm S for the panel"      nz "arm must be on or off" -- $good -- S t5nest-s --dry
+
+# the poll's helper sample: every terminal but the run's Shepherd, a sub-Shepherd included
+. "$here/nest-lib.sh"
+printf 'S1 shepherd 1\nH1 auth 0\nH2 sub 1\n' | helper_sample 100 S1 >"$T/samples"
+[ "$(cat "$T/samples")" = "$(printf '100 H1 auth\n100 H2 sub')" ] && ok "sample holds the helpers only" || bad "sample: $(cat "$T/samples")"
+printf '' | helper_sample 101 S1 >"$T/samples"
+[ ! -s "$T/samples" ] && ok "no helper, no line" || bad "empty sample: $(cat "$T/samples")"
+
+# leftover helper worktrees leave the tree before it is scored; their branches and a worktree outside .worktrees stay
+g() { git -C "$T/w" -c user.name=t -c user.email=t@localhost "$@"; }
+mkdir "$T/w"; g init -q; g commit -q --allow-empty -m seed
+W=$(cd "$T/w" && pwd -P)
+g worktree add -q "$W/.worktrees/auth" -b helper/auth; echo x >"$W/.worktrees/auth/uncommitted"
+g worktree add -q "$T/elsewhere" -b other
+drop_helper_worktrees "$W"
+[ ! -e "$W/.worktrees" ] && ok "helper worktrees removed" || bad "helper worktrees left"
+g rev-parse -q --verify helper/auth >/dev/null && ok "helper branch stays" || bad "helper branch gone"
+[ -d "$T/elsewhere" ] && ok "a worktree outside .worktrees is not touched" || bad "removed another worktree"
+
 # refusals before anything exists
 expect "refuses arm on for nestjs"        nz "arm must be A, B or C" -- $good -- on t5nest-a $D
 expect "refuses arm A for the panel"      nz "arm must be on or off" -- $good -- A t5nest-a --dry

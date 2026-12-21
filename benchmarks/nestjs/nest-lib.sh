@@ -19,6 +19,22 @@ print(h.hexdigest())
 PY
 }
 
+# helper_sample <epoch> <shepherdId>: "id name isShepherd" per terminal on stdin -> "epoch id name" for every terminal but the
+# run's Shepherd (a helper summoned as a sub-Shepherd is a helper too). Arm S appends one per poll tick.
+helper_sample() {
+  while read -r id name isshep; do if [ -n "$id" ] && [ "$id" != "$2" ]; then echo "$1 $id $name"; fi; done
+}
+
+# drop_helper_worktrees <workdir>: the worktrees a Shepherd left under <workdir>/.worktrees, removed before the tree is
+# scored (jest and jscpd would read them). Branches and their commits stay; uncommitted work in them does not count anyway.
+drop_helper_worktrees() {
+  [ -n "$1" ] || return 0
+  git -C "$1" worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r w; do
+    case $w in "$1"/.worktrees/*) git -C "$1" worktree remove --force "$w" || true;; esac
+  done
+  rm -rf "$1/.worktrees"
+}
+
 # scrub_path <PATH>: the same PATH without any directory that holds an executable named collie.
 scrub_path() {
   out=""; old=$IFS; IFS=:

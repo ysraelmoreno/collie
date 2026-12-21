@@ -708,6 +708,7 @@ actor CommandRouter {
                 var o: [String: JSONValue] = ["output": .string(envelope == nil ? r.output : framedAskReply(r.output, helper: t.name)), "source": .string(r.source.rawValue), "truncated": .bool(r.truncated),
                                               "targetBusy": .bool(busy)]
                 if let c = r.check { o["check"] = c.json }
+                if envelope != nil { o["envelope"] = .bool(true) }   // only an envelope ask's reply is bounded (`wrapOutput`)
                 return Response(id: req.id, ok: true, result: .object(o))
             case "ask.result":   // the asker's own asks only: another terminal's id is notFound
                 guard let id = str(req, "id") else { return Response(id: req.id, ok: true, result: .array(await inbox.recent(from: tid).map(AskInbox.json))) }
@@ -806,7 +807,7 @@ actor CommandRouter {
     /// (claude/codex/cursor only: a shell would run it).
     private func askNoWait(from: UUID, to t: TerminalRecord, prompt: String, raw: Bool, timeout: Duration, gate: AskGate? = nil, framed: Bool = false) async -> JSONValue {
         let busy = await targetBusy(t.id)
-        let id = await inbox.open(from: from, target: t.name, targetBusy: busy)
+        let id = await inbox.open(from: from, target: t.name, targetBusy: busy, envelope: framed)
         let asks = asks, inbox = inbox, target = t.id
         let typed = ws.terminals.first { $0.id == from }.map { Self.isAgent($0) } ?? false
         let run = gate == nil ? nil : askCheckRunner(for: t)

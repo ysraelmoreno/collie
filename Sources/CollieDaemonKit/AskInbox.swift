@@ -19,6 +19,8 @@ actor AskInbox {
         var readAt: Date?
         /// C1: how its check ended (`ask --check`; optional: older files lack it).
         var check: AskCheckReport?
+        /// The ask had a typed envelope (`ask --objective`): its reply is framed and bounded (optional: older files lack it).
+        var envelope: Bool?
     }
     static let keep = 20, inlineMax = 300, previewMax = 120
     private var byAsker: [UUID: [Entry]] = [:]   // oldest first
@@ -51,10 +53,10 @@ actor AskInbox {
     }
 
     /// A new id (8 lowercase hex chars, unique in the inbox) for `from`'s ask to `target`.
-    func open(from: UUID, target: String, targetBusy: Bool = false) -> String {
+    func open(from: UUID, target: String, targetBusy: Bool = false, envelope: Bool = false) -> String {
         var id: String
         repeat { id = String(UUID().uuidString.prefix(8)).lowercased() } while byAsker.values.contains { $0.contains { $0.id == id } }
-        byAsker[from, default: []].append(Entry(id: id, target: target, targetBusy: targetBusy))
+        byAsker[from, default: []].append(Entry(id: id, target: target, targetBusy: targetBusy, envelope: envelope ? true : nil))
         if byAsker[from]!.count > Self.keep { byAsker[from]!.removeFirst() }
         save()
         return id
@@ -116,6 +118,7 @@ actor AskInbox {
         if let err = e.error { o["error"] = .string(err) }
         if let s = e.source { o["source"] = .string(s.rawValue) }
         o["targetBusy"] = .bool(e.targetBusy == true)
+        if e.envelope == true { o["envelope"] = .bool(true) }
         if let c = e.check { o["check"] = c.json }
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         o["askedAt"] = .string(f.string(from: e.askedAt))

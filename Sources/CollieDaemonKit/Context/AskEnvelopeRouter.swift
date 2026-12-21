@@ -21,6 +21,10 @@ extension CommandRouter {
         guard let objective = str(r, "objective"), !objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw bad(tr("--constraints e --ref pedem --objective: diga o objetivo do pedido", "--constraints and --ref need --objective: say what the ask is for"))
         }
+        if let free = str(r, "prompt"), free.utf8.count > AskEnvelope.detailsMax {
+            throw bad(tr("o texto livre passa de \(AskEnvelope.detailsMax) bytes e o envelope o cortaria: ponha o texto longo num arquivo e cite-o com --ref, ou tire o envelope",
+                         "the free text is over \(AskEnvelope.detailsMax) bytes and the envelope would cut it: put the long text in a file and name it with --ref, or drop the envelope"))
+        }
         guard !flag(r, "raw") else { throw bad(tr("--raw não leva envelope (--objective, --constraints, --ref)", "--raw takes no envelope (--objective, --constraints, --ref)")) }
         var raws: [String] = []
         switch r.args["ref"] {
@@ -35,8 +39,8 @@ extension CommandRouter {
         var refs: [AskEnvelope.Ref] = []
         for raw in raws {
             if AskEnvelope.isResultId(raw) { refs.append(.result(raw)) }
-            else if AskEnvelope.isMemoryId8(raw) { refs.append(.memory(id8: raw, title: await memoryTitle(id8: raw, asker: asker))) }
-            else { refs.append(.path(raw)) }
+            else if AskEnvelope.isMemoryId8(raw), let title = await memoryTitle(id8: raw, asker: asker) { refs.append(.memory(id8: raw, title: title)) }
+            else { refs.append(.path(raw)) }   // 8 hex characters no memory has: a file name, shown as written
         }
         return AskEnvelope.compose(objective: objective, constraints: str(r, "constraints"), refs: refs, details: str(r, "prompt"), clean: Self.askClean)
     }

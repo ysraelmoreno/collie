@@ -44,6 +44,10 @@ extension CommandRouter {
     func wrapOutput(_ req: Request, _ resp: Response, caller: TerminalRecord?) -> Response {
         guard resp.ok, OutputLayers.wrappableCommands.contains(req.command), !flag(req, "json"), let me = caller, let paddock = me.paddockId,
               let result = resp.result, !isAdminToken(req.token) else { return resp }
+        // phase 2 review: a plain ask's reply is never bounded; only an envelope ask's (and its `ask.result`), which says so
+        if req.command == "ask" || req.command == "ask.result" {
+            guard case .object(let o) = result, o["envelope"] == .bool(true) else { return resp }
+        }
         let dbg = Debug.begin("ctx.wrap", ["source": req.command]); defer { Debug.end(dbg) }   // #27
         let on = config.contextEngine
         let text = Self.clientText(result, pretty: on)   // brake on: measured as before the engine

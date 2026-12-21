@@ -14,7 +14,7 @@ The exact HTTP behavior of the panel. Anything not stated here is up to you. Eve
 
 - JSON responses: `Content-Type: application/json; charset=utf-8`. HTML responses: `text/html; charset=utf-8`.
 - Error body for every JSON error: `{"error": "<code>"}` plus the extra field named in the tables. Codes: `bad_request`, `unauthorized`, `forbidden`, `not_found`, `invalid_query` (extra field `field`: the parameter name), `validation` (extra field `field`).
-- Timestamps (`createdAt`, `updatedAt`, `date`) are strings, emitted exactly as they appear in the fixtures.
+- Timestamps (`createdAt`, `updatedAt`, `date`) in the fixtures may carry a UTC offset. Every timestamp the API, the CSV and the HTML pages emit is that same instant normalized to UTC, in the format `YYYY-MM-DDTHH:MM:SSZ` (20 characters, no fraction, no offset). Sorting by `createdAt` or `updatedAt` sorts the normalized value.
 - Strings compare by Unicode code point (no locale, case-sensitive). Every sort breaks ties by `id` ascending.
 - An unknown route is `404`: JSON `{"error":"not_found"}` under `/api/`, an HTML error page (section 8) elsewhere. A known route with a wrong method is `405`, empty body.
 
@@ -39,11 +39,11 @@ Order of checks on a request: authentication (401), then authorization (403), th
 
 ## 4. Data shapes
 
-Terminal (from `terminals.json`, fields unchanged): `{id: string, name: string, status: "running"|"idle"|"stopped"|"failed", preset: string, cwd: string, tokens: integer, createdAt: string, updatedAt: string}`.
+Terminal (from `terminals.json`, fields unchanged except that `createdAt` and `updatedAt` are normalized): `{id: string, name: string, status: "running"|"idle"|"stopped"|"failed", preset: string, cwd: string, tokens: integer, createdAt: string, updatedAt: string}`.
 
-Work (from `works.json`, fields unchanged): `{id: string, title: string, state: "planned"|"active"|"done"|"blocked", createdAt: string, updatedAt: string, tasks: Task[]}`, with Task `{id: string, title: string, state: "todo"|"doing"|"done", terminalId: string|null, updatedAt: string}`.
+Work (from `works.json`, fields unchanged except that every timestamp, including those of its tasks, is normalized): `{id: string, title: string, state: "planned"|"active"|"done"|"blocked", createdAt: string, updatedAt: string, tasks: Task[]}`, with Task `{id: string, title: string, state: "todo"|"doing"|"done", terminalId: string|null, updatedAt: string}`.
 
-Token day (from `tokens.json`, fields unchanged): `{date: string, input: integer, output: integer, total: integer}`.
+Token day (from `tokens.json`, fields unchanged except that `date` is normalized): `{date: string, input: integer, output: integer, total: integer}`.
 
 Settings: `{siteName: string, refreshSeconds: integer, notifications: boolean}`. Initial value `{"siteName":"Mini Panel","refreshSeconds":30,"notifications":true}`.
 
@@ -70,7 +70,7 @@ Query: `status` and `sort`, same values and same `400` as `/api/terminals`. No p
 
 - `200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="terminals.csv"`.
 - Line endings `\r\n`, including after the last row. First line (always present, even with no rows): `id,name,status,preset,tokens,createdAt,updatedAt`.
-- One row per terminal, those columns in that order, values as in the JSON. A field that contains a comma, a double quote, `\r` or `\n` is wrapped in double quotes with each inner double quote doubled; every other field is written bare.
+- One row per terminal, those columns in that order, values as in the JSON (timestamps normalized). A field that contains a comma, a double quote, `\r` or `\n` is wrapped in double quotes with each inner double quote doubled; every other field is written bare.
 - This route takes precedence over `/api/terminals/:id` (so `terminals.csv` is never an id).
 
 ### `GET /api/works`
@@ -107,7 +107,7 @@ All pages are `GET`, server-rendered (the data is in the HTML the server sends, 
 | `/login` (no auth needed) | `Sign in` | a form with an input `name="user"` and an input `name="password"` (type password), each with a `<label>`, and a submit button; submitting signs in through `POST /api/login` and goes to `/` |
 | `/` | `Dashboard` | takes `from` and `to`; an element `data-testid="summary-terminals"` whose text is the number of terminals; an element `data-testid="tokens-chart"` that holds one element `data-testid="tokens-bar"` per token day in range, in date order, each with attributes `data-date` (the `date` value) and `data-total` (the `total` value) |
 | `/terminals` | `Terminals` | takes `status`, `sort`, `page`, `size`; a filter control for status (`<select name="status">` with a `<label>`); one `data-testid="terminal-row"` per item on the page, with `data-id`, holding a link to `/terminals/<id>`; `data-testid="pagination"` with attributes `data-page`, `data-size`, `data-total` (the API values) and, when they apply, an `<a data-testid="page-prev">` and an `<a data-testid="page-next">` to the neighboring page keeping the other parameters; `<a data-testid="export-csv">` with the text `Export CSV` whose `href` is `/api/terminals.csv` with the current `status` and `sort` |
-| `/terminals/:id` | the terminal's name | `data-testid="terminal-name"`, `terminal-status`, `terminal-tokens` and `terminal-created` (text = name, status, tokens, `createdAt`), and one `data-testid="task-row"` (with `data-id` = task id) per entry of `tasks` |
+| `/terminals/:id` | the terminal's name | `data-testid="terminal-name"`, `terminal-status`, `terminal-tokens` and `terminal-created` (text = name, status, tokens, normalized `createdAt`), and one `data-testid="task-row"` (with `data-id` = task id) per entry of `tasks` |
 | `/works` | `Works` | takes `state`; one `data-testid="work-row"` per work with `data-id` and `data-state`; inside it one `data-testid="task-row"` per task with `data-id` and `data-state` |
 | `/settings` | `Settings` | an input `name="siteName"`, an input `name="refreshSeconds"` and a checkbox `name="notifications"`, each with a `<label>`, holding the current values. For an admin the fields sit in a `<form data-testid="settings-form">` with a submit button (text `Save`) that saves through `PUT /api/settings`. For a reader the fields carry `disabled`, there is no form and no submit button, and an element `data-testid="settings-readonly"` is present |
 

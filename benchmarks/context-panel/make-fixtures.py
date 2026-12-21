@@ -87,6 +87,22 @@ def tokens(r):
     return out
 
 
+OFFSETS = [180, -300, 330, -480, 540, 60, -120]  # minutes east of UTC
+
+
+def skew(rows, r):
+    """About 15% of createdAt/updatedAt values (task updatedAt too) become the same instant with a UTC offset.
+    Own generator, so the base data stays what it was. tokens.json is left alone."""
+    for row in rows:
+        for holder in [row] + row.get("tasks", []):
+            for key in ("createdAt", "updatedAt"):
+                if key in holder and r.random() < 0.15:
+                    off = r.choice(OFFSETS)
+                    dt = datetime.strptime(holder[key], "%Y-%m-%dT%H:%M:%SZ") + timedelta(minutes=off)
+                    sign = "+" if off >= 0 else "-"
+                    holder[key] = f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}{sign}{abs(off) // 60:02d}:{abs(off) % 60:02d}"
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=7)
@@ -95,6 +111,9 @@ def main():
     r = random.Random(a.seed)
     t = terminals(r)
     data = {"terminals": t, "works": works(r, t), "tokens": tokens(r)}
+    sk = random.Random(f"skew-{a.seed}")
+    skew(data["terminals"], sk)
+    skew(data["works"], sk)
     os.makedirs(a.out, exist_ok=True)
     for name, obj in data.items():
         with open(os.path.join(a.out, f"{name}.json"), "w", encoding="utf-8", newline="\n") as f:

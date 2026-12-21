@@ -7,7 +7,7 @@
     "cwd": "/srv/demo/echo",
     "tokens": 7000,
     "createdAt": "2026-10-23T10:35:06Z",
-    "updatedAt": "2026-11-07T02:05:20Z"
+    "updatedAt": "2026-11-07T11:05:20+09:00"
   },
   {
     "id": "t-002",
@@ -17,7 +17,7 @@
     "cwd": "/srv/demo/alpha",
     "tokens": 28000,
     "createdAt": "2026-10-27T12:07:00Z",
-    "updatedAt": "2026-11-02T03:15:50Z"
+    "updatedAt": "2026-11-01T19:15:50-08:00"
   },
   {
     "id": "t-003",
@@ -66,7 +66,7 @@
     "preset": "claude",
     "cwd": "/srv/demo/echo",
     "tokens": 37000,
-    "createdAt": "2026-11-16T10:19:31Z",
+    "createdAt": "2026-11-16T15:49:31+05:30",
     "updatedAt": "2026-12-01T09:43:57Z"
   },
   {
@@ -86,7 +86,7 @@
     "preset": "shell",
     "cwd": "/srv/demo/echo",
     "tokens": 28000,
-    "createdAt": "2026-09-27T18:52:50Z",
+    "createdAt": "2026-09-27T16:52:50-02:00",
     "updatedAt": "2026-11-26T21:16:38Z"
   },
   {
@@ -106,8 +106,8 @@
     "preset": "shell",
     "cwd": "/srv/demo/charlie",
     "tokens": 20000,
-    "createdAt": "2026-12-06T11:04:27Z",
-    "updatedAt": "2026-12-14T02:04:41Z"
+    "createdAt": "2026-12-06T09:04:27-02:00",
+    "updatedAt": "2026-12-14T00:04:41-02:00"
   },
   {
     "id": "t-012",
@@ -167,7 +167,7 @@
     "cwd": "/srv/demo/delta",
     "tokens": 19000,
     "createdAt": "2026-12-01T23:43:29Z",
-    "updatedAt": "2026-12-19T00:22:24Z"
+    "updatedAt": "2026-12-18T16:22:24-08:00"
   },
   {
     "id": "t-018",
@@ -176,7 +176,7 @@
     "preset": "codex",
     "cwd": "/srv/demo/charlie",
     "tokens": 11000,
-    "createdAt": "2026-11-30T13:51:49Z",
+    "createdAt": "2026-11-30T14:51:49+01:00",
     "updatedAt": "2026-12-09T22:36:12Z"
   },
   {
@@ -346,7 +346,7 @@
     "preset": "claude",
     "cwd": "/srv/demo/delta",
     "tokens": 48000,
-    "createdAt": "2026-11-13T13:56:34Z",
+    "createdAt": "2026-11-13T11:56:34-02:00",
     "updatedAt": "2026-12-07T23:37:38Z"
   },
   {
@@ -376,8 +376,8 @@
     "preset": "claude",
     "cwd": "/srv/demo/alpha",
     "tokens": 15000,
-    "createdAt": "2026-11-04T10:06:57Z",
-    "updatedAt": "2026-12-13T16:09:47Z"
+    "createdAt": "2026-11-04T15:36:57+05:30",
+    "updatedAt": "2026-12-13T19:09:47+03:00"
   },
   {
     "id": "t-039",
@@ -467,7 +467,7 @@
     "cwd": "/srv/demo/echo",
     "tokens": 53000,
     "createdAt": "2026-12-11T23:48:54Z",
-    "updatedAt": "2026-12-13T13:59:34Z"
+    "updatedAt": "2026-12-13T16:59:34+03:00"
   },
   {
     "id": "t-048",
@@ -516,7 +516,7 @@
     "preset": "shell",
     "cwd": "/srv/demo/alpha",
     "tokens": 49000,
-    "createdAt": "2026-09-26T02:19:49Z",
+    "createdAt": "2026-09-26T07:49:49+05:30",
     "updatedAt": "2026-12-10T01:49:44Z"
   },
   {
@@ -556,7 +556,7 @@
     "preset": "codex",
     "cwd": "/srv/demo/alpha",
     "tokens": 14000,
-    "createdAt": "2026-10-30T02:16:30Z",
+    "createdAt": "2026-10-30T05:16:30+03:00",
     "updatedAt": "2026-12-12T00:29:05Z"
   },
   {

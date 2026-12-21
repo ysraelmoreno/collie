@@ -86,7 +86,7 @@
     "id": "w-004",
     "title": "Draft the invite flow",
     "state": "planned",
-    "createdAt": "2026-09-26T21:23:35Z",
+    "createdAt": "2026-09-27T02:53:35+05:30",
     "updatedAt": "2026-09-30T11:29:28Z",
     "tasks": [
       {
@@ -206,7 +206,7 @@
     "id": "w-008",
     "title": "Split the usage report",
     "state": "planned",
-    "createdAt": "2026-12-10T07:51:04Z",
+    "createdAt": "2026-12-10T08:51:04+01:00",
     "updatedAt": "2026-12-11T08:27:30Z",
     "tasks": [
       {
@@ -230,7 +230,7 @@
         "title": "Wire up the status badge",
         "state": "doing",
         "terminalId": null,
-        "updatedAt": "2026-12-11T20:16:54Z"
+        "updatedAt": "2026-12-11T21:16:54+01:00"
       },
       {
         "id": "w-009-k2",
@@ -282,7 +282,7 @@
     "id": "w-011",
     "title": "Polish the usage report",
     "state": "blocked",
-    "createdAt": "2026-11-12T01:38:45Z",
+    "createdAt": "2026-11-11T17:38:45-08:00",
     "updatedAt": "2026-12-06T01:08:16Z",
     "tasks": [
       {
@@ -306,14 +306,14 @@
         "title": "Review the import step",
         "state": "done",
         "terminalId": "t-003",
-        "updatedAt": "2026-12-20T13:56:14Z"
+        "updatedAt": "2026-12-20T05:56:14-08:00"
       },
       {
         "id": "w-012-k2",
         "title": "Polish the nightly digest",
         "state": "done",
         "terminalId": "t-017",
-        "updatedAt": "2026-12-16T18:53:54Z"
+        "updatedAt": "2026-12-16T13:53:54-05:00"
       },
       {
         "id": "w-012-k3",
@@ -336,7 +336,7 @@
     "title": "Draft the invite flow",
     "state": "blocked",
     "createdAt": "2026-11-06T06:38:56Z",
-    "updatedAt": "2026-11-09T23:44:10Z",
+    "updatedAt": "2026-11-09T18:44:10-05:00",
     "tasks": [
       {
         "id": "w-013-k1",
@@ -351,7 +351,7 @@
     "id": "w-014",
     "title": "Sketch the search box",
     "state": "done",
-    "createdAt": "2026-12-10T14:30:00Z",
+    "createdAt": "2026-12-10T09:30:00-05:00",
     "updatedAt": "2026-12-19T10:18:26Z",
     "tasks": [
       {
@@ -395,8 +395,8 @@
     "id": "w-015",
     "title": "Split the intake form",
     "state": "done",
-    "createdAt": "2026-10-05T15:52:17Z",
-    "updatedAt": "2026-10-15T12:52:21Z",
+    "createdAt": "2026-10-05T07:52:17-08:00",
+    "updatedAt": "2026-10-15T18:22:21+05:30",
     "tasks": [
       {
         "id": "w-015-k1",
@@ -492,7 +492,7 @@
     "id": "w-018",
     "title": "Sketch the search box",
     "state": "active",
-    "createdAt": "2026-10-07T16:41:16Z",
+    "createdAt": "2026-10-07T22:11:16+05:30",
     "updatedAt": "2026-11-29T21:07:12Z",
     "tasks": [
       {
@@ -500,7 +500,7 @@
         "title": "Polish the retry policy",
         "state": "doing",
         "terminalId": "t-029",
-        "updatedAt": "2026-11-09T00:14:52Z"
+        "updatedAt": "2026-11-08T19:14:52-05:00"
       }
     ]
   },
@@ -516,7 +516,7 @@
         "title": "Review the sync worker",
         "state": "doing",
         "terminalId": "t-021",
-        "updatedAt": "2026-11-02T21:32:46Z"
+        "updatedAt": "2026-11-02T16:32:46-05:00"
       },
       {
         "id": "w-019-k2",
@@ -539,7 +539,7 @@
         "title": "Draft the import step",
         "state": "doing",
         "terminalId": "t-024",
-        "updatedAt": "2026-10-30T11:00:41Z"
+        "updatedAt": "2026-10-30T09:00:41-02:00"
       },
       {
         "id": "w-020-k2",
@@ -613,7 +613,7 @@
         "title": "Review the nightly digest",
         "state": "todo",
         "terminalId": "t-038",
-        "updatedAt": "2026-12-05T01:47:43Z"
+        "updatedAt": "2026-12-05T02:47:43+01:00"
       },
       {
         "id": "w-022-k3",
@@ -628,7 +628,7 @@
     "id": "w-023",
     "title": "Polish the import step",
     "state": "planned",
-    "createdAt": "2026-10-19T01:11:36Z",
+    "createdAt": "2026-10-18T20:11:36-05:00",
     "updatedAt": "2026-11-20T20:54:38Z",
     "tasks": [
       {
@@ -673,7 +673,7 @@
         "title": "Verify the nightly digest",
         "state": "todo",
         "terminalId": "t-013",
-        "updatedAt": "2026-12-08T07:25:22Z"
+        "updatedAt": "2026-12-08T16:25:22+09:00"
       },
       {
         "id": "w-024-k3",
@@ -717,7 +717,7 @@
         "title": "Document the nightly digest",
         "state": "todo",
         "terminalId": null,
-        "updatedAt": "2026-11-07T04:17:18Z"
+        "updatedAt": "2026-11-07T05:17:18+01:00"
       },
       {
         "id": "w-025-k4",

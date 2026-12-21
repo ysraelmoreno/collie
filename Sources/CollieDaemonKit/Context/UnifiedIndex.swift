@@ -126,6 +126,12 @@ enum UnifiedIndex {
         }, uniquingKeysWith: { a, _ in a })
     }
 
+    /// `hits` without the memory hits whose record the provenance ledger does not vouch for (an agent's view).
+    static func vouched(_ hits: [Hit], records: [MemoryRecord], by prov: MemoryProvenance) -> [Hit] {
+        let ok = Set(records.filter { prov.isVerified($0) }.map { "memory:" + $0.id.uuidString.lowercased() })
+        return hits.filter { $0.kind != .memory || ok.contains($0.source) }
+    }
+
     /// Active memories this store may show: title + subject only. A paddock memory carries its paddock (the search filters
     /// by it); a lot memory only enters its own lot's index; an unknown scope never.
     private static func memoriesWanted(_ all: [MemoryRecord], lot: UUID?) -> [String: Wanted] {

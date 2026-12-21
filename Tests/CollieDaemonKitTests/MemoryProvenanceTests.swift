@@ -283,4 +283,22 @@ private func cmdRows(_ v: JSONValue?) -> [[String: JSONValue]] {
             #expect(cmdRows(try await cmdCall(p, t, "memory.doc-search", args).result).isEmpty)
         }
     }
+
+    @Test func agentDocSearchFiltersByLedgerEvenWhenTheAppSyncedTheIndexBetween() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let store = await d.router.memory.repo(for: repo.path)
+            let t = try await cmdTerm(d, p, cwd: repo)
+            _ = try await cmdCall(p, t, "memory.search", ["query": "warmup"])
+            try cmdPlant(store, planted())
+            // the app's sync (unfiltered) lands after the agent's sync and before its search
+            let args = ["query": "quokka widget", "kind": "memory"]
+            #expect(!cmdRows(try await cmdAdmin(d, p, "memory.doc-search", args.merging(["repo": repo.path]) { a, _ in a }).result).isEmpty)
+            let (records, hits) = try await store.run { m -> ([MemoryRecord], [UnifiedIndex.Hit]) in
+                (m.store.all().records, m.index().map { UnifiedIndex.search($0, query: "quokka widget", kinds: [.memory], source: nil, paddock: nil, limit: 5, full: false) } ?? [])
+            }
+            #expect(!hits.isEmpty, "the shared index holds the planted title")
+            #expect(UnifiedIndex.vouched(hits, records: records, by: d.router.memory.provenance).isEmpty)
+        }
+    }
 }

@@ -177,8 +177,13 @@ extension CommandRouter {
                 let source = str(r, "source"), full = flag(r, "full")
                 var hits: [UnifiedIndex.Hit] = []
                 for s in stores {
+                    let prov = memory.provenance, agent = caller != nil
                     hits += (try? await s.run { m in
-                        m.index().map { UnifiedIndex.search($0, query: query, kinds: kinds, source: source, paddock: paddockName, limit: limit, full: full) } ?? []
+                        let found = m.index().map { UnifiedIndex.search($0, query: query, kinds: kinds, source: source, paddock: paddockName, limit: limit, full: full) } ?? []
+                        // the shared index is also synced by the app and the CLI (unfiltered): an agent's memory hit is checked
+                        // against the ledger at search time, whoever synced it
+                        guard agent, found.contains(where: { $0.kind == .memory }) else { return found }
+                        return UnifiedIndex.vouched(found, records: m.store.all().records, by: prov)
                     }) ?? []
                 }
                 return .array(hits.sorted { $0.score > $1.score }.prefix(limit).map {

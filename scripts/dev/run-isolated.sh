@@ -22,7 +22,7 @@ PID=$ROOT/collied.pid LOG=$ROOT/collied.log SOCK=$ROOT/run/collied.sock
 
 die() { echo "run-isolated: $*" >&2; exit 1; }
 running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
-clean_env() { for v in $(env | sed -n 's/^\(COLLIE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$v"; done; }
+clean_env() { for v in $(env | sed -n 's/^\(COLLIE_[A-Z0-9_]*\)=.*/\1/p'); do [ "$v" = COLLIE_CONTEXT ] || unset "$v"; done; }   # COLLIE_CONTEXT stays: a run sets the context brake per daemon
 isolated_env() {
   clean_env
   export COLLIE_SOCKET="$SOCK" COLLIE_ADMIN_TOKEN_FILE="$ROOT/admin.token"

@@ -38,10 +38,15 @@ expect "dry tolerates no suite" 0 "suite: absent" -- $good -- on t4test-a --dry
 expect "dry prompt ends with the marker line" 0 "BENCH_DONE" -- $good -- on t4test-a --dry
 if [ ! -e /tmp/collie-bench-t4test-a ] && [ ! -e "$T/priv" ] && [ ! -e /private/tmp/collie-bench/proj/runs/t4test-a ]; then ok "dry creates nothing"; else bad "dry created something"; fi
 
+# the helper-model line: same in both arms, follows --model
+expect "dry helper line, arm on"      0 "When you delegate, start helpers with collie summon <name> --model haiku." -- $good -- on t4test-a --dry
+expect "dry helper line, arm off"     0 "When you delegate, start helpers with collie summon <name> --model haiku." -- $good -- off t4test-b --dry
+expect "dry helper line, model, on"   0 "When you delegate, start helpers with collie summon <name> --model sonnet." -- $good -- on t4test-a --dry --model sonnet
+expect "dry helper line, model, off"  0 "When you delegate, start helpers with collie summon <name> --model sonnet." -- $good -- off t4test-b --dry --model sonnet
 echo "Make hello.txt." > "$T/one-line.md"
 expect "dry prints default briefing" 0 "briefing: $here/briefing.md" -- $good -- on t4test-a --dry
 expect "dry prints chosen briefing"  0 "briefing: $T/one-line.md" -- $good -- on t4test-a --dry --briefing "$T/one-line.md"
-want=$(printf %s "$(cat "$T/one-line.md"; printf '\n%s\n' "When you consider the work delivered, create a file named BENCH_DONE in the repository root.")" | wc -c | tr -d ' ')
+want=$(printf %s "$(cat "$T/one-line.md"; printf '\n%s\n%s\n' "When you consider the work delivered, create a file named BENCH_DONE in the repository root." "When you delegate, start helpers with collie summon <name> --model haiku.")" | wc -c | tr -d ' ')
 expect "dry prints prompt bytes"     0 "prompt: $want bytes" -- $good -- on t4test-a --dry --briefing "$T/one-line.md"
 expect "refuses missing briefing"    nz "--briefing" -- $good -- on t4test-a --dry --briefing "$T/nope.md"
 expect "refuses briefing directory"  nz "--briefing" -- $good -- on t4test-a --dry --briefing "$T"

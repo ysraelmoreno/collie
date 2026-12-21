@@ -11,10 +11,12 @@
 #    to ~/Documents/collie-bench-private. Absent suite: tolerated in --dry; in a real run the suite fields are null.
 #    Fixtures given to the suite are the public ones in this directory, not the copy the agents could have edited.
 #  - Results: $BENCH_PRIVATE/results/<runId>/ (result.json plus raw outputs). Never into the repo.
-#  - Prompt: the briefing file, untouched, plus one final line telling the Shepherd to create BENCH_DONE in the repo root.
+#  - Prompt: the briefing file, untouched, plus two final lines: create BENCH_DONE in the repo root, and "When you delegate,
+#    start helpers with collie summon <name> --model <model>" (the same --model as the Shepherd's, so helpers do not fall
+#    back to claude's costlier default; neutral, identical in both arms; not in briefing.md nor the seed commit).
 #    --briefing <file> picks another one (a regular file; default briefing.md here, e.g. a one-line brief for a smoke run).
 #    The seed commit holds the chosen file as briefing.md, so workers can read it; contract.md and fixtures/ are seeded too.
-#    --dry prints the prompt length in bytes (what is sent, without the trailing newline).
+#    --dry prints the prompt length in bytes (what is sent, without the trailing newline) and the two appended lines.
 #  - Arm off: COLLIE_CONTEXT=off in collied's environment (run-isolated.sh keeps that variable). Arm on: it is unset.
 #  - The suite is copied to <root>/suite only after the agents are killed. The audit then counts, in the Claude transcripts
 #    of runs/<runId> and in the isolated root, the lines that mention "collie-bench-private" or "suite/": suiteReadByAgent
@@ -72,9 +74,10 @@ SUITE=$PRIV/suite
 preflight "$arm" "$runId" "$ROOT" "$PROJ"
 
 MARK="When you consider the work delivered, create a file named BENCH_DONE in the repository root."
-prompt=$(cat "$briefing"; printf '\n%s\n' "$MARK")
+HELP="When you delegate, start helpers with collie summon <name> --model $model."
+prompt=$(cat "$briefing"; printf '\n%s\n%s\n' "$MARK" "$HELP")
 SHEP=shepherd
-spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --cwd $REPO --command \"claude --model $model\" --prompt <briefing.md + marker line>"
+spawn_cmd="$ISO cli admin spawn $SHEP --shepherd --preset claude --cwd $REPO --command \"claude --model $model\" --prompt <briefing.md + marker + helper-model line>"
 if [ "$arm" = off ]; then brake="COLLIE_CONTEXT=off"; else brake="COLLIE_CONTEXT unset"; fi
 
 if [ $dry = 1 ]; then
@@ -92,7 +95,9 @@ if [ $dry = 1 ]; then
   if [ "$arm" = off ]; then echo "  COLLIE_DEV_ROOT=$ROOT COLLIE_CONTEXT=off $ISO start"; else echo "  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=$ROOT $ISO start"; fi
   echo "  git -C $PROJ worktree add --orphan -b run-$runId $REPO; seed commit with briefing.md, contract.md, fixtures/"
   echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
-  echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then the last line: $MARK"
+  echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then two lines:"
+  echo "  $MARK"
+  echo "  $HELP"
   echo "poll every 30 s: BENCH_DONE -> done; $cap min -> capped; $stall min without a repo change or commit -> stalled"
   exit 0
 fi

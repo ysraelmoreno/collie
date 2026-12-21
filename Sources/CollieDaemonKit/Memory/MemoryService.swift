@@ -197,6 +197,9 @@ actor MemoryService {
     private let lotsDir: URL
     private var byCwd: [String: RepoMemory] = [:]    // repos only: outside git (or on a git failure) is asked again next time
     private var byRoot: [String: RepoMemory] = [:]
+    /// cwds whose last `git rev-parse` could not run at all (not "this is no repo"): they read the global store, but a project
+    /// save there is refused (`gitFailed`), so a transient failure never sends a repo's memory to the global store.
+    private var gitFailures: Set<String> = []
     private var byLot: [UUID: RepoMemory] = [:]
     /// Ids injected in a terminal's session (→ the `key` of their store), and the lot they were injected for: a change of
     /// lot starts this set over. ma1 3a: what the session got is also persisted (`lifecycle.injected(session:)`), and
@@ -348,6 +351,7 @@ actor MemoryService {
         let git = await Debug.span("memory.repo") {   // Debug Mode: the one `git rev-parse` a cache miss runs
             try? await GitRunner.run(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], in: URL(fileURLWithPath: cwd))
         }
+        if git == nil { gitFailures.insert(cwd) } else { gitFailures.remove(cwd) }
         guard let g = git, g.status == 0 else { return global }
         let lines = g.stdout.split(separator: "\n").map(String.init)
         guard lines.count == 2 else { return global }
@@ -364,6 +368,9 @@ actor MemoryService {
         byCwd[cwd] = r
         return r
     }
+
+    /// `repo(for: cwd)` fell back to the global store because git could not run, not because `cwd` is outside a repo.
+    func gitFailed(_ cwd: String) -> Bool { gitFailures.contains(cwd) }
 
     /// The store of lot `id`: `<root>/lots/<id>/memory` (0700, like the work registry); the lot's memories outlive the lot.
     /// Nothing is created on disk until the first memory is saved.

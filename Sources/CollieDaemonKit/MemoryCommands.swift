@@ -80,6 +80,11 @@ extension CommandRouter {
             guard let scope = MemoryScope(rawValue: str(r, "scope") ?? (lot != nil ? "lot" : "project")) else {
                 throw invalid("scope must be lot|project|paddock|global")
             }
+            // `git rev-parse` that could not run is not "outside a repo": a project save would land in the global store
+            if scope == .project, project === memory.global, let cwd = caller?.cwd ?? r.cwd, await memory.gitFailed(cwd) {
+                throw ProtocolError(code: .unavailable, message: tr("não consegui identificar o repositório de \(cwd) (o git falhou); nada foi gravado, tente de novo",
+                                                                    "could not identify the repository of \(cwd) (git failed); nothing was saved, try again"))
+            }
             let origin = caller.map { "\($0.name) (\($0.preset.rawValue))" } ?? "app"
             // validated before anything is written: a bad link saves nothing
             let links = try await saveLinks(r.args["links"], among: stores)

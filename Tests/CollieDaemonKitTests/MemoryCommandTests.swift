@@ -345,6 +345,22 @@ private func commitAll(_ repo: URL) async throws {
         }
     }
 
+    /// Context hardening, task 5: `git rev-parse` that cannot even run (here: the terminal's folder is gone) is not "outside
+    /// a repo": a project save is refused instead of landing in the global store; reads keep the global fallback.
+    @Test func saveDuringGitFailureIsRefused() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let t = try await term(d, p, "T", cwd: repo)
+            try FileManager.default.removeItem(at: repo)   // after the spawn: the daemon's git has no folder to run in
+            let r = try await call(p, t, "memory.save", ["kind": "pitfall", "subject": "flaky", "title": "Tests flake on CI"])
+            #expect(r.error?.code == .unavailable, "\(r)")
+            let global = p.root.appendingPathComponent("memory")
+            let listed = rows(obj(try await admin(d, p, "memory.list", ["repo": .string(global.path)]))["records"])
+            #expect(listed.isEmpty)   // nothing reached the global store
+            #expect(try await call(p, t, "memory.search", ["query": "flake"]).ok)   // reads still fall back to global
+        }
+    }
+
     @Test func paddockScopeNeedsPaddockTerminal() async throws {
         let repo = try await makeRepo()
         try await withDaemon { d, p in

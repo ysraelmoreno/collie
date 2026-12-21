@@ -254,14 +254,62 @@ extension MemoryHookTests {
         }
     }
 
+    /// The previous commit's logic rebuilt from the pieces it was made of (invented data): the orientation, the work's recall,
+    /// then the memory index, each after a blank line. `startup` carries the orientation and the same index.
     @Test func compactWithoutStateIsUnchanged() async throws {
-        try await withDaemon { d, p in
-            let t = try await setup(d, p, state: nil)
-            #expect(!has(try await hook(p, t, source: "compact")))
+        for state in [nil, AgentState()] as [AgentState?] {   // no file, and a file with nothing in it
+            try await withDaemon { d, p in
+                let t = try await setup(d, p, state: state)
+                let saved = try await UnixSocketClient.send(Request(id: "s", terminalId: t.id, token: t.token, command: "memory.save",
+                    args: ["kind": .string("decision"), "subject": .string("database"), "title": .string("Use quokka storage"), "body": .string("chosen")]),
+                                                            to: p.socket, timeoutSeconds: 60)
+                #expect(saved.ok, "\(saved)")
+                let start = try await hook(p, t, source: "startup")
+                let split = try #require(start.range(of: "\n\n"))
+                let (orientation, index) = (String(start[..<split.lowerBound]), String(start[split.upperBound...]))
+                let w = try #require(try await d.router.work.active(terminal: UUID(uuidString: t.id)!))
+                let golden = orientation + "\n\n" + WorkStatusText.recall(w) + "\n\n" + index
+                #expect(index.contains("quokka"))
+                #expect(try await hook(p, t, source: "compact") == golden)
+            }
         }
+    }
+
+    /// state 2048 + recall 1200 + board 1200 (each at its own cap) and a full memory index: the block stays in 4096 B, the
+    /// state is cut by whole lines from the end, the recall and the board come whole.
+    @Test func headNeverPassesTheTotal() async throws {
+        let repo = try await makeRepo()
         try await withDaemon { d, p in
-            let t = try await setup(d, p, state: AgentState())   // a state file with nothing in it
-            #expect(!has(try await hook(p, t, source: "compact")))
+            func send(_ t: Term, _ cmd: String, _ args: [String: String]) async throws {
+                let r = try await UnixSocketClient.send(Request(id: "x", terminalId: t.id, token: t.token, command: cmd, args: args.mapValues { .string($0) }),
+                                                        to: p.socket, timeoutSeconds: 60)
+                #expect(r.ok, "\(cmd) \(r)")
+            }
+            let a = try await term(d, p, "A", cwd: repo), b = try await term(d, p, "B", cwd: repo)
+            #expect(try await admin(d, p, "lot.create", ["name": "Login", "members": "A,B"]).ok)
+            try await send(a, "work.start", ["title": "Tela de login"])
+            for i in 1...12 { try await send(a, "work.task.add", ["title": "tarefa \(i) " + String(repeating: "t", count: 100)]) }
+            for i in 1...3 { try await send(a, "work.note", ["text": "nota \(i) " + String(repeating: "n", count: 270)]) }
+            try await send(b, "lot.post", ["kind": "handoff", "to": "A", "text": String(repeating: "h", count: 3000)])
+            for i in 0..<40 {
+                try await send(a, "memory.save", ["kind": "decision", "subject": "s\(i)", "title": String(repeating: "x", count: 150) + "\(i)", "body": "b", "scope": "lot"])
+            }
+            let w = try #require(try await d.router.work.active(terminal: UUID(uuidString: a.id)!))
+            let decisions = (0..<8).map { "decision \($0) " + String(repeating: "d", count: 140) }   // the store keeps 8, ≤ 160 B each
+            let written = AgentState(goal: String(repeating: "g", count: 290), decisions: decisions, failed: (0..<6).map { .init(what: "build \($0)", why: String(repeating: "w", count: 190)) }, next: "run")
+            #expect(StateStore(root: p.root).update(work: w.id) { $0 = written })
+            let recall = WorkStatusText.recall(w)
+            #expect(recall.utf8.count > 1_000, "the recall must be near its cap: \(recall.utf8.count)")
+            let out = try await hook(p, a, source: "compact")
+            let from = try #require(out.range(of: marker) ?? out.range(of: marcador))   // the state leads the block, after the orientation
+            #expect(out[from.lowerBound...].utf8.count <= 4096, "\(out[from.lowerBound...].utf8.count)")
+            #expect(out.contains(recall) && out.contains("hhhhhhhh"))
+            let end = try #require(out.range(of: recall))
+            let shown = ("## " + out[from.lowerBound..<end.lowerBound]).split(separator: "\n").map(String.init)
+            let whole = Set(written.render(lang: L10n.current).split(separator: "\n").map(String.init))
+            #expect(shown.contains("- " + decisions[0]) && !out.contains("Next: run") && !out.contains("Próximo: run"), "cut from the end: next goes first")
+            #expect(written.render(lang: L10n.current).utf8.count > 2_048, "the state alone passes its 2048")
+            #expect(shown.allSatisfy(whole.contains), "a line of the state was cut in the middle")
         }
     }
 

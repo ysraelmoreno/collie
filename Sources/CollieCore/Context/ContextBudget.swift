@@ -34,6 +34,19 @@ public enum ContextBudget {
         return out
     }
 
+    /// `s` cut to whole lines: the lines that fit in `maxBytes` (a non-positive budget: nothing), never half of one.
+    public static func cutLines(_ s: String, maxBytes: Int) -> String {
+        guard s.utf8.count > maxBytes else { return s }
+        guard maxBytes > 0 else { return "" }
+        var out = ""
+        for l in s.split(separator: "\n") {
+            let add = l + "\n"
+            if out.utf8.count + add.utf8.count > maxBytes { break }
+            out += add
+        }
+        return out
+    }
+
     /// Cleaning function a caller passes in (`RerailText.clean` lives in CollieDaemonKit, which CollieCore can't import):
     /// (text, max bytes) -> clean text. The type's own byte cap is enforced after it either way.
     public typealias Cleaner = @Sendable (String, Int) -> String

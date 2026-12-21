@@ -285,7 +285,7 @@ extension CommandRouter {
                 // compact/resume: the work state (first), the board's handoff and status posts, then the memory index, in one 4096-byte budget
                 let recall = ["compact", "resume"].contains(str(r, "source") ?? "")
                 if !recall { engineSessions[me.id] = nil }   // a new session: the last one's edited files are not its (e4)
-                var head: [String] = []
+                var stateText = "", rest0: [String] = []   // the state is sized below, once the budget is known; the others have their own caps
                 if recall {
                     if let w = try? await work.active(terminal: me.id) {
                         // a native compact drops the agent's own notes: its decisions and failed attempts come back first (≤ 2048 B,
@@ -294,14 +294,13 @@ extension CommandRouter {
                            let loaded = StateStore(root: config.paths.root).load(work: w.id),
                            case let st = { var t = loaded; t.done = []; t.refs = []; return t }(),   // the board has the done list; a compact loses decisions and failed attempts
                            st != AgentState(updatedAt: st.updatedAt) {
-                            head.append(ContextBudget.cut(st.render(lang: L10n.current), maxBytes: 2048))
+                            stateText = st.render(lang: L10n.current)
                         }
-                        head.append(WorkStatusText.recall(w))
+                        rest0.append(WorkStatusText.recall(w))
                     }
-                    if let myLot { head.append(await boards.recall(to: me.id, lot: myLot, limit: 1_200)) }
-                    head = head.filter { !$0.isEmpty }
+                    if let myLot { rest0.append(await boards.recall(to: me.id, lot: myLot, limit: 1_200)) }
+                    rest0 = rest0.filter { !$0.isEmpty }
                 }
-                let used = head.reduce(0) { $0 + $1.utf8.count + 2 }
                 // only Claude and Cursor run this hook
                 let cursor = Self.agentName(me) == "cursor"
                 if cursor { await Debug.span("hook.cursor") { await cursorSessionStarted(me.id, transcript: str(r, "transcript"), session: str(r, "session")) } }
@@ -326,21 +325,32 @@ extension CommandRouter {
                 var total = Self.cursorCap - orientation.utf8.count - 2 - (stamp.isEmpty ? 0 : stamp.utf8.count + 2)
                 // M1 T9: the memory block never gets more than the channel budget (6000 B); Claude's 4096 B is already under it
                 if budgetOn { total = Swift.min(total, ContextBudget.bytes(.memory)) }
+                // the head is the state, the work's recall and the board's recall, then the memory index and the docs line: all in `cap`.
+                // The index shrinks first (it takes what is left); only then is the state cut, by whole lines (its goal, decisions and
+                // failed attempts come before `next`; the done list is not in it), never below what the recall and board (≤ 1200 B each) leave.
+                let cap = Swift.min(4096, total)
+                let fixed = rest0.reduce(0) { $0 + $1.utf8.count + 2 }
+                stateText = ContextBudget.cutLines(stateText, maxBytes: Swift.min(2048, cap - fixed - 2))
+                let head = ([stateText] + rest0).filter { !$0.isEmpty }
+                let used = head.reduce(0) { $0 + $1.utf8.count + 2 }
+                let room = cap - used   // ≥ 0: used ≤ cap by the cuts above (fixed ≤ 2 × 1204 B, far under cap)
                 await Debug.span("hook.skills") { await refreshSkills(me.id) }   // a session (re)starts: its skills as the stores are now (a hand edit, a pull)
                 let w = await Debug.span("hook.work") { try? await work.active(terminal: me.id) }
                 await Debug.span("hook.resetDocs") { await memory.resetDocs(me.id) }
                 let docs = await Debug.span("hook.docs") { await memory.docsLine(cwd: me.cwd, paddock: paddockName, lot: myLot?.id) }
                 let docsRoom = docs.isEmpty ? 0 : docs.utf8.count + 2
+                let docsKept = docsRoom <= room ? docs : ""   // no room for the line after the head: it goes, not the head
+                let docsTaken = docsKept.isEmpty ? 0 : docsRoom
                 let rest = await Debug.span("memory.context") {
                     await memory.context(for: me.id, cwd: me.cwd, paddock: paddockName, lot: myLot?.id, work: w?.id,
-                                         limit: Swift.max(0, Swift.min(4096, total) - used - docsRoom),
+                                         limit: room - docsTaken,
                                          source: str(r, "source"), workTitle: w?.title,
                                          openTasks: (w?.tasks ?? []).filter { [.open, .inProgress].contains($0.state) }.map(\.title),
                                          lotGoal: myLot?.goal,
-                                         focusBlock: mode == .full && cursor ? (Self.focusBudget, Self.focusMax, total - used - docsRoom) : nil)
+                                         focusBlock: mode == .full && cursor ? (Self.focusBudget, Self.focusMax, total - used - docsTaken) : nil)
                 }
                 let secrets = await Debug.span("hook.secrets") { await auth.secrets() }
-                let mem = (head + [rest == MemoryService.header ? "" : rest, docs]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+                let mem = (head + [rest == MemoryService.header ? "" : rest, docsKept]).filter { !$0.isEmpty }.joined(separator: "\n\n")
                     // P2: a secret in a memory (a hand-written file skips `memory.save`'s hiding) never reaches the agent
                     .scrubbed(secrets)
                 // ponytail: the bare header (no memories) counts as empty

@@ -37,7 +37,15 @@ expect "model is settable"                0 "claude --model haiku" -- $good -- A
 expect "A uses the nestjs briefing"       0 "briefing: $here/briefing.md" -- $good -- A t5nest-a $D
 expect "A runs the brake on"              0 "COLLIE_CONTEXT unset" -- $good -- A t5nest-a $D
 expect "B runs the brake off"             0 "COLLIE_CONTEXT=off" -- $good -- B t5nest-b $D
-expect "A work block has --parallel 3"    0 "collie work run --max 9 --tries 3 --parallel 3 --model sonnet" -- $good -- A t5nest-a $D
+expect "A work block has --parallel 3"    0 "collie work run --max 18 --tries 3 --parallel 3 --model sonnet" -- $good -- A t5nest-a $D
+expect "A has the scope instruction after the split line" 0 "so up to three are built at the same time. Give every task its own --scope with the folder globs it touches (for example src/projects/** and test/projects*)" -- $good -- A t5nest-a $D
+expect "A tells it never to re-add without scope" 0 "never re-add a task without its scope." -- $good -- A t5nest-a $D
+expect "B has --max 18 and the scope line"  0 "Give every task its own --scope" -- $good -- B t5nest-b $D
+expect "B has --max 18"                     0 "--max 18 --tries 3 --parallel 3" -- $good -- B t5nest-b $D
+reject "A has no --max 9"                   "--max 9" -- $good -- A t5nest-a $D
+a_p=$(env $good "$RUN" A t5nest-a $D | sed -n '/^prompt:/,$p' | sed 's/^prompt: [0-9]* bytes/prompt/'); b_p=$(env $good "$RUN" B t5nest-b $D | sed -n '/^prompt:/,$p' | sed 's/^prompt: [0-9]* bytes/prompt/')
+[ "$a_p" = "$b_p" ] && ok "A and B prompts are identical" || bad "A and B prompts differ"
+reject "C has no scope line"                "--scope" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
 expect "B work block has --parallel 3"    0 "--parallel 3 --model sonnet and wait" -- $good -- B t5nest-b $D
 reject "A has no --parallel 1"            "--parallel 1" -- $good -- A t5nest-a $D
 expect "A has the split line"             0 "Split the independent modules among helpers" -- $good -- A t5nest-a $D

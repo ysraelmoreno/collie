@@ -139,8 +139,8 @@ SHEP=shepherd
 if [ $nest = 1 ]; then
   # A and B: the work block with three at a time, and the line that tells the Shepherd to split the independent modules.
   # C: the briefing and the neutral marker only, no Collie word anywhere.
-  WORKBLK=$(printf %s "$WORKBLK" | sed 's/--parallel 1/--parallel 3/')
-  SPLIT="Split the independent modules among helpers, one task per module, so up to three are built at the same time."
+  WORKBLK=$(printf %s "$WORKBLK" | sed 's/--parallel 1/--parallel 3/; s/--max 9/--max 18/')
+  SPLIT="Split the independent modules among helpers, one task per module, so up to three are built at the same time. Give every task its own --scope with the folder globs it touches (for example src/projects/** and test/projects*), because with --parallel only tasks whose scopes do not overlap run at the same time, and never re-add a task without its scope."
   if [ $plain = 1 ]; then prompt=$(cat "$briefing"; printf '\n%s\n' "$MARK")
   else prompt=$(cat "$briefing"; printf '\n%s\n%s\n%s\n%s\n' "$MARK" "$HELP" "$WORKBLK" "$SPLIT"); fi
   [ $plain = 0 ] || SHEP=solo

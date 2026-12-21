@@ -238,7 +238,7 @@ extension CommandRouter {
                 }
                 guard let (rec, st) = found, caller == nil || MemoryService.visible(rec, paddock: paddockName, lot: s.lotId) else { continue }
                 if caller != nil, !memory.provenance.isVerified(rec) {
-                    throw ProtocolError(code: .notFound, message: "memory \(id.uuidString.lowercased()) is not in the provenance ledger: the owner can review it with `collie memory untrusted`")
+                    throw ProtocolError(code: .notFound, message: tr("a memória \(id.uuidString.lowercased()) não está no registro de procedência: o dono pode revisá-la com `collie memory untrusted`", "memory \(id.uuidString.lowercased()) is not in the provenance ledger: the owner can review it with `collie memory untrusted`"))
                 }
                 var extra: [String: JSONValue] = ["reads": .number(Double(st?.reads ?? 0)), "score": .number(await memory.scores.factor(id))]
                 if let d = st?.lastReadAt { extra["lastReadAt"] = .string(isoString(d)) }

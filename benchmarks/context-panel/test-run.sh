@@ -49,6 +49,26 @@ expect "refuses briefing w/o value"  nz "usage:" -- $good -- on t4test-a --dry -
 
 expect "dry plans a worktree of the trusted repo" 0 "worktree add --orphan -b run-t4test-a /private/tmp/collie-bench/proj/runs/t4test-a" -- $good -- on t4test-a --dry
 
+# score(): metrics from invented data (a fake root, no real run)
+SID=29F6078C-6BAA-4363-96E5-4A783E4B8141
+H=$(python3 -I -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" $SID)
+mkdir -p "$T/sroot/metrics" "$T/sres"
+echo '{"agent":"claude","session":"aaaaaaaa","terminal":"'$H'","input":2,"output":3,"cacheRead":4,"cacheWrite":5}' > "$T/sroot/metrics/tokens.jsonl"
+echo '{"type":"askDelivered","terminal":"'$SID'","ask":"A1","agent":"claude","at":"2026-01-01T00:00:00Z"}' > "$T/sroot/metrics/memory-2026-01-01.jsonl"
+: > "$T/sroot/seen-terminals.txt"
+scored() { ( . "$here/lib.sh"; score "$T/sroot" "$T/norepo" "$T/sres" on sc done 1 1 1 "$1" ) | python3 -I -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$2"; }
+chk() { [ "$2" = "$3" ] && ok "$1" || bad "$1 (got $2, want $3)"; }
+chk "shepherd matches the ledger by the hash of its id" "$(scored $SID "d['tokens']['shepherdInLedger']")" True
+chk "another terminal is not the shepherd"             "$(scored 11111111-2222-3333-4444-555555555555 "d['tokens']['shepherdInLedger']")" False
+chk "asksBack is null: askDelivered has no sender"     "$(scored $SID "d['process']['asksBack']")" None
+chk "no workers seen is 0, not null"                   "$(scored $SID "d['process']['workersSpawned']")" 0
+printf 'w1\nw2\n' > "$T/sroot/seen-terminals.txt"
+chk "two workers seen"                                 "$(scored $SID "d['process']['workersSpawned']")" 2
+touch "$T/sroot/workspace-unreadable"
+chk "workspace.json unreadable is null"                "$(scored $SID "d['process']['workersSpawned']")" None
+rm -f "$T/sroot/workspace-unreadable" "$T/sroot/seen-terminals.txt"
+chk "no poll file is null"                             "$(scored $SID "d['process']['workersSpawned']")" None
+
 # refusals, each with its own message
 expect "refuses arm"            nz "arm must be on or off" -- $good -- maybe t4test-a --dry
 expect "refuses no run id"      nz "usage:" -- $good -- on

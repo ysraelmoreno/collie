@@ -28,11 +28,12 @@
 #    -> stalled. Both are still scored. Daemon dead or Shepherd not spawned -> aborted (not scored). Quota exhaustion has no
 #    verified signal yet, so it is not detected: a run that hits it shows as stalled.
 #  - Metric sources (null when missing, never estimated): see score() in lib.sh.
-#      tokens        <root>/metrics/tokens.jsonl (one line per turn; total = input+output+cacheRead+cacheWrite), sessions =
+#      tokens        <root>/metrics/tokens.jsonl (its ids are sha256(id)[:8], never raw) (one line per turn; total = input+output+cacheRead+cacheWrite), sessions =
 #                    distinct session; orientation = tokensOut of channel "orientation" in <root>/metrics/context*.jsonl
-#      workersSpawned distinct non-Shepherd terminal names in <root>/workspaces/*/workspace.json, polled every tick
-#      asksBack      askDelivered events (<root>/metrics/memory-*.jsonl) whose terminal is the Shepherd's id: an ask that
-#                    arrived at the Shepherd. isShepherd/id come from workspace.json
+#      workersSpawned distinct non-Shepherd terminal names in <root>/workspaces/*/workspace.json, polled every tick;
+#                    0 when none, null only if workspace.json could not be read
+#      asksBack      null: askDelivered (<root>/metrics/memory-*.jsonl) records only the recipient, never the sender, so a
+#                    worker's ask, the initial --prompt and a daemon notice look alike. Needs a sender field in the event
 #      reopened      "[reopen]" notes in `work get` of every work from `work list` (task reopened). Reopening a whole
 #                    closed work leaves no trace and is not counted
 #      commits/branches/uncommittedFiles  git in the repo, only refs the run added (the seed commit and the run branch's
@@ -132,17 +133,23 @@ for f in glob.glob(sys.argv[1] + "/workspaces/*/workspace.json"):
         print(t["id"], t["name"], "1" if t.get("isShepherd") else "0")
 PY
 }
+# record_workers: add the non-Shepherd names now in workspace.json to seen-terminals.txt (no workers = an empty file);
+# an unreadable workspace.json leaves workspace-unreadable, and workersSpawned is then null.
+record_workers() {
+  out=$(terminals 2>/dev/null) || { touch "$ROOT/workspace-unreadable"; return 0; }
+  { cat "$ROOT/seen-terminals.txt" 2>/dev/null; printf '%s\n' "$out" | while read -r id name isshep; do [ "$isshep" = 0 ] && echo "$name"; done; } | sort -u >"$ROOT/seen-terminals.txt.new" || true
+  mv "$ROOT/seen-terminals.txt.new" "$ROOT/seen-terminals.txt"
+}
 fingerprint() {
   { git -C "$REPO" rev-list --all --count; git -C "$REPO" for-each-ref --format='%(objectname)'; git -C "$REPO" status --porcelain; } 2>/dev/null | cksum
 }
 
-stamp=$ROOT/.stamp; touch "$stamp"
+stamp=$ROOT/.stamp; touch "$stamp"; : >"$ROOT/seen-terminals.txt"
 last_fp=$(fingerprint); last_change=$(now)
 while [ "$status" = running ]; do
   sleep "${POLL_SEC:-30}"
   t=$(now)
-  terminals 2>/dev/null | while read -r id name isshep; do [ "$isshep" = 0 ] && echo "$name"; done >>"$ROOT/seen-terminals.txt" || true
-  sort -u "$ROOT/seen-terminals.txt" -o "$ROOT/seen-terminals.txt" 2>/dev/null || true
+  record_workers
   [ -f "$REPO/BENCH_DONE" ] && { status=done; break; }
   "$ISO" status 2>/dev/null | grep -q '^running' || { status=aborted; break; }
   fp=$(fingerprint)
@@ -155,8 +162,7 @@ elapsed=$(( $(now) - started ))
 minutes=$(awk -v s="$elapsed" 'BEGIN { printf "%.1f", s / 60 }')
 
 # stop the agents first: only then does the suite come in. Killed terminals leave workspace.json, so record the workers first.
-terminals 2>/dev/null | while read -r id name isshep; do [ "$isshep" = 0 ] && echo "$name"; done >>"$ROOT/seen-terminals.txt" || true
-sort -u "$ROOT/seen-terminals.txt" -o "$ROOT/seen-terminals.txt" 2>/dev/null || true
+record_workers
 terminals 2>/dev/null | while read -r id name isshep; do cli admin kill "$name" >/dev/null 2>&1 || true; done
 sleep 2
 if [ "$status" != aborted ]; then

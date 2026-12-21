@@ -39,7 +39,7 @@ preflight() {
 # Reads what the run left and writes result.json. A metric with no source is null, never estimated.
 score() {
   python3 -I - "$@" <<'PY'
-import glob, json, os, re, subprocess, sys
+import glob, hashlib, json, os, re, subprocess, sys
 root, repo, res, arm, run_id, status, minutes, load_start, load_end, shep = sys.argv[1:11]
 
 def read(p, default=None):
@@ -78,6 +78,9 @@ if suite_raw:
     except ValueError:
         pass
 
+# the ledger never holds a raw terminal or session id: it stores the first 8 hex of sha256(id) (TokenLedger.terminalKey)
+sha8 = lambda raw: hashlib.sha256(raw.encode()).hexdigest()[:8]
+
 # tokens: the isolated ledger (metrics/tokens.jsonl, one line per turn) and the orientation channel (metrics/context*.jsonl)
 turns = jsonl(f"{root}/metrics/tokens.jsonl")
 tokens = None
@@ -87,7 +90,7 @@ if turns:
     tokens = {"sessions": len({t.get("session") for t in turns}),
               "total": sum(key(t) for t in turns),
               "orientation": sum(c.get("tokensOut", 0) for c in ctx if c.get("channel") == "orientation") if ctx else None,
-              "shepherdInLedger": any(t.get("terminal") == shep[:8].lower() for t in turns) if shep else None}
+              "shepherdInLedger": any(t.get("terminal") == sha8(shep) for t in turns) if shep else None}
 
 # process
 before = [l for l in (read(f"{root}/refs-before.txt", "") or "").splitlines() if l]   # refs the trusted repo had before the run
@@ -95,17 +98,16 @@ now_refs = (git("for-each-ref", "--format=%(refname)") or "").split()
 rev = git("rev-list", "--all", "--count", *(["--not", *before] if before else []))
 branches = "\n".join(r for r in now_refs if r.startswith("refs/heads/") and r not in before) + "\n" if now_refs else None
 porc = git("status", "--porcelain")
-seen = [l for l in (read(f"{root}/seen-terminals.txt", "") or "").splitlines() if l]
-asks = jsonl(f"{root}/metrics/memory-*.jsonl")
-shep_up = shep.upper()
+seen_raw = read(f"{root}/seen-terminals.txt")   # None: the poll never wrote it
+seen = [l for l in (seen_raw or "").splitlines() if l]
 works = read(f"{res}/works.txt")
 process = {
     "commits": max(int(rev) - 1, 0) if rev else None,          # the seed commit is not the agents'
     "branches": len(branches.split("\n")) - 1 if branches else None,
     "uncommittedFiles": len([l for l in porc.split("\n") if l and not l.endswith("BENCH_DONE")]) if porc is not None else None,
-    "workersSpawned": len(seen) if seen else None,               # distinct non-Shepherd terminals seen in workspace.json
+    "workersSpawned": len(seen) if seen_raw is not None and not os.path.exists(f"{root}/workspace-unreadable") else None,   # distinct non-Shepherd terminals in workspace.json; 0 when none, null when it could not be read
     "reopened": len(re.findall(r"\[reopen\]", works)) if works is not None else None,   # task reopen notes on the works
-    "asksBack": sum(1 for e in asks if e.get("type") == "askDelivered" and e.get("terminal", "").upper() == shep_up) if asks and shep else None,
+    "asksBack": None,   # askDelivered records only the recipient, never the sender: a worker's ask, the initial prompt and a notice look alike
 }
 
 # audit: do the agents' transcripts mention the hidden suite? Only a count is kept, never the text.

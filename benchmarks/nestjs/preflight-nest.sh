@@ -11,6 +11,7 @@
 #   suite        the hidden suite's run.sh is there and executable
 #   ports        the ports the API may use are free (NEST_PORTS, default 3000)
 #   also         seed, wrapper, NEST_C_CLAUDE_ARGS set, load below 8, parent repo trusted
+# NEST_C_CLAUDE_ARGS for a real run: "--permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep"
 # Env for tests: BENCH_PRIVATE, NEST_MODULES, NEST_PORTS, NEST_C_CLAUDE_ARGS, LOADFILE, CLAUDE_JSON (trust file),
 # CLAUDE_HOME and CLAUDE_USER_JSON (the user's own config).
 set -u
@@ -64,7 +65,7 @@ cfg=$(user_collie_config)
 if [ -z "$cfg" ]; then ok "arm C: the user's own Claude config does not name Collie"
 else printf '%s\n' "$cfg" | while read -r l; do echo "FAIL arm C: $l (reaches a plain claude; remove it for the run, or change the arm)"; done; fail=1; fi
 [ -x "$here/arm-c-claude.sh" ] && ok "arm C: wrapper is executable" || bad "arm C: $here/arm-c-claude.sh is not executable"
-[ -n "${NEST_C_CLAUDE_ARGS:-}" ] && ok "arm C: NEST_C_CLAUDE_ARGS is set (the permission flags of the plain claude)" || bad "arm C: NEST_C_CLAUDE_ARGS is not set (\"-\" for none)"
+[ -n "${NEST_C_CLAUDE_ARGS:-}" ] && ok "arm C: NEST_C_CLAUDE_ARGS is set (the permission flags of the plain claude)" || bad "arm C: NEST_C_CLAUDE_ARGS is not set: use NEST_C_CLAUDE_ARGS=\"--permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep\" (not --dangerously-skip-permissions: it shows a Bypass Permissions dialog nobody answers); \"-\" for none"
 
 # ---- suite
 [ -x "$PRIV/nestjs/suite/run.sh" ] && ok "suite: $PRIV/nestjs/suite/run.sh" || bad "suite: $PRIV/nestjs/suite/run.sh absent or not executable"

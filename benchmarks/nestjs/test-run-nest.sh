@@ -62,6 +62,9 @@ reject "C prompt names no helpers"        "summon" -- $good NEST_C_CLAUDE_ARGS=-
 reject "C prompt has no split line"       "Split the independent" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
 expect "C keeps the neutral done marker"  0 "BENCH_DONE" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D
 expect "C permission flags go to claude"  0 "arm-c-claude.sh sonnet $T/priv/results/t5nest-c/arm-c-prompt.md $T/priv/results/t5nest-c/arm-c --permission-mode=acceptEdits" -- $good NEST_C_CLAUDE_ARGS=--permission-mode=acceptEdits -- C t5nest-c $D
+# the harness splits env words, so the value with spaces goes in through the environment of a subshell
+out=$(NEST_C_CLAUDE_ARGS="--permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep" env $good "$RUN" C t5nest-c $D 2>&1)
+case $out in *"arm-c-claude.sh sonnet $T/priv/results/t5nest-c/arm-c-prompt.md $T/priv/results/t5nest-c/arm-c --permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep"*) ok "C gets acceptEdits and the tool list";; *) bad "C gets acceptEdits and the tool list: $out";; esac
 # the C prompt is exactly the briefing plus the marker: byte count
 want=$(printf %s "$(cat "$here/briefing.md"; printf '\n%s\n' "When you consider the work delivered, create a file named BENCH_DONE in the repository root.")" | wc -c | tr -d ' ')
 expect "C prompt is the briefing and the marker" 0 "prompt: $want bytes" -- $good NEST_C_CLAUDE_ARGS=- -- C t5nest-c $D

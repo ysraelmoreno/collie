@@ -36,6 +36,12 @@ case $(cat "$T/ev/claude-argv.txt") in *"<prompt: 17 bytes>"*) ok "evidence: arg
 [ -s "$T/ev/session-start-context.txt" ] && ok "evidence: session-start note" || bad "evidence: session-start note"
 case $(cat "$T/ev/env-collie.txt")$(cat "$T/ev/claude-argv.txt") in *secret*) bad "a token value leaked into the evidence";; *) ok "no token value in the evidence";; esac
 
+# the owner's value: separate words, and `--` between them and the prompt (--allowedTools is a list that would eat the prompt)
+out=$(arm sh "$here/arm-c-claude.sh" sonnet "$T/prompt.md" "$T/ev4" --permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep 2>&1)
+chk "allowedTools words are separate args"    "$(printf '%s\n' "$out" | sed -n '/^--allowedTools$/,/^--$/p' | tr '\n' ' ')" "--allowedTools Bash Edit Write Read Glob Grep -- "
+chk "the prompt follows --"                   "$(printf '%s\n' "$out" | tail -2 | tr '\n' '|')" "--|Build the thing.|"
+chk "argv evidence has the words and --"      "$(cat "$T/ev4/claude-argv.txt")" "claude --model sonnet --strict-mcp-config --mcp-config {\"mcpServers\":{}} --permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep -- <prompt: 17 bytes>"
+
 # collie that cannot be scrubbed (claude and collie in one dir): refused, claude never starts
 mkdir -p "$T/same"; cp "$T/bin/claude" "$T/same/claude"; cp "$T/daemonbin/collie" "$T/same/collie"
 out=$(env PATH="$T/same:$SYS" sh "$here/arm-c-claude.sh" sonnet "$T/prompt.md" "$T/ev2" 2>&1); rc=$?

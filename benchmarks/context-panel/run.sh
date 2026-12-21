@@ -123,7 +123,7 @@ if [ $nest = 1 ]; then
     [ -d "$nestdir/seed" ] || die "no seed at $nestdir/seed"
     # claude alone runs without Collie's hooks, which also decide permission questions for A and B; the permission flags of
     # the plain claude are the owner's call, so they are never defaulted: NEST_C_CLAUDE_ARGS="--permission-mode ..." (or "-" for none)
-    [ $plain = 0 ] || [ -n "${NEST_C_CLAUDE_ARGS:-}" ] || die "arm C needs NEST_C_CLAUDE_ARGS (the permission flags of the plain claude, e.g. \"--permission-mode acceptEdits\"; \"-\" for none): it was never run unattended without Collie's hooks"
+    [ $plain = 0 ] || [ -n "${NEST_C_CLAUDE_ARGS:-}" ] || die "arm C needs NEST_C_CLAUDE_ARGS (the permission flags of the plain claude, use exactly \"--permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep\", the autonomy arms A and B have without the dangerous-mode dialog; \"-\" for none): it was never run unattended without Collie's hooks"
     [ $plain = 0 ] || [ -z "$(user_collie_config)" ] || die "arm C is not clean: $(user_collie_config | tr '\n' ';') (see preflight-nest.sh)"
   fi
 fi

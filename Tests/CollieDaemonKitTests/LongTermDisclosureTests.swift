@@ -61,7 +61,6 @@ import CollieProtocol
                     try await store.run { m in try m.store.write(x) }
                     await d.router.memory.lifecycle.update(x.id, now: Date()) { $0.tier = .longTerm; $0.textHash = LifecycleRules.textHash(x) }
                 }
-                await d.router.memory.setDisclosure(on)
                 let text = await d.router.memory.contextText(cwd: repo.path, paddock: nil).text
                 #expect(text.contains("First line here. " + String(repeating: "q", count: 300)), "short body unchanged, on or off")
                 #expect(text.contains("collie memory get \(id8(long))") == on, "\(text)")

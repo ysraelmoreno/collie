@@ -303,7 +303,7 @@ actor CommandRouter {
         let bayHomes = BayHomes(workspace)
         self.bayHomes = bayHomes
         self.memory = MemoryService(globalDir: config.paths.root.appendingPathComponent("memory"), embedder: config.embedder,
-                                    bayHome: { bayHomes.home(of: $0) })
+                                    bayHome: { bayHomes.home(of: $0) }, disclosure: config.contextEngine)
         let events = memory.events
         asks.askEvents.set { events.emit($0) }   // ask delivery/end in the memory event log (memory_task obedience)
         let me = WeakRouter()   // the service's events go through this router, which exists only once init is done

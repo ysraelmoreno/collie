@@ -256,9 +256,8 @@ actor MemoryService {
     /// must not take a `parkedCap` slot. ponytail: capped like `parked`; an attempt a fault drops is forgotten there.
     private var loopTerminals: [UUID] = []
     /// Phase 2, task 3: long-term bodies over `longBodyMax` show a first line and a pointer at session start. The daemon's
-    /// brake (`COLLIE_CONTEXT=off`) turns it off (`setDisclosure`).
-    private var disclosure = true
-    func setDisclosure(_ on: Bool) { disclosure = on }
+    /// brake (`COLLIE_CONTEXT=off`) turns it off: set once, at the service's creation, from the same switch.
+    private let disclosure: Bool
     /// w3-10: `lot`/`project` place the `loopTask` event as the terminal's `searched` ones are, so `memory stats --project`
     /// (or `--lot`) keeps it beside them (`CommandRouter.noteLoopTerminal` reads them from the terminal).
     func noteLoopTerminal(_ terminal: UUID, lot: UUID? = nil, project: String? = nil) {
@@ -306,9 +305,9 @@ actor MemoryService {
 
     /// `refreshEvery`/`now`: how long each store trusts an unchanged folder, and its clock (`RepoMemory.index`).
     init(globalDir: URL, embedder: (any MemoryEmbedder)? = nil, bayHome: @escaping @Sendable (_ toplevel: String) -> String? = { _ in nil },
-         refreshEvery: Duration = .seconds(5), now: @escaping @Sendable () -> Date = Date.init) {
+         refreshEvery: Duration = .seconds(5), now: @escaping @Sendable () -> Date = Date.init, disclosure: Bool = ContextEngine.enabled) {
         self.globalDir = globalDir; self.embedder = embedder; self.bayHome = bayHome
-        self.refreshEvery = refreshEvery; self.now = now
+        self.refreshEvery = refreshEvery; self.now = now; self.disclosure = disclosure
         scores = ScoreStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/scores.json"))
         lifecycle = LifecycleStore(file: globalDir.deletingLastPathComponent().appendingPathComponent("learning/lifecycle.json"))
         events = MemoryEventLog(dir: globalDir.deletingLastPathComponent().appendingPathComponent("metrics"))

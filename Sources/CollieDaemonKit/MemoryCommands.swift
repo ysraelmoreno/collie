@@ -258,7 +258,6 @@ extension CommandRouter {
 
         case "memory.context":
             let cwd = caller?.cwd ?? project.root?.path ?? memory.global.path
-            await memory.setDisclosure(config.contextEngine)
             return .object(["output": .string(await memory.contextText(cwd: cwd, paddock: paddockName, lot: (lotArg ?? myLot)?.id).text)])
 
         case "memory.checklist":
@@ -346,7 +345,6 @@ extension CommandRouter {
                 let docsRoom = docs.isEmpty ? 0 : docs.utf8.count + 2
                 let docsKept = docsRoom <= room ? docs : ""   // no room for the line after the head: it goes, not the head
                 let docsTaken = docsKept.isEmpty ? 0 : docsRoom
-                await memory.setDisclosure(config.contextEngine)   // phase 2: the brake leaves long-term bodies whole
                 let rest = await Debug.span("memory.context") {
                     await memory.context(for: me.id, cwd: me.cwd, paddock: paddockName, lot: myLot?.id, work: w?.id,
                                          limit: Swift.max(0, room - docsTaken),
@@ -988,24 +986,24 @@ extension CommandRouter {
         return SignedAppCheck.realPath(URL(fileURLWithPath: t.cwd)).hasPrefix(root + "/")
     }
 
-    /// One 2048-byte budget: retractions, the rules pushed to the caller (`pull`: also the user's rules changed since its
-    /// session started), board posts addressed to it (newest first), the user's comments on its pages, then memories
-    /// relevant to `query` and document chunks; scrubbed. `pull`: `memory.task` (relevance leaves the pending uses alone).
     /// `prefix` (8+ hex characters, or a UUID's start) → the one visible memory's id in `stores`; refuses none or several.
     func memoryId(prefix raw: String, stores: [RepoMemory], caller: TerminalRecord?, paddock: String?) async throws(ProtocolError) -> UUID {
-        let p = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        guard p.count >= 8, p.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { throw ProtocolError(code: .invalidArgs, message: "'id' must be a memory id") }
+        let shown = raw.trimmingCharacters(in: .whitespaces).lowercased(), p = shown.replacingOccurrences(of: "-", with: "")
+        guard p.count >= 8, shown.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { throw ProtocolError(code: .invalidArgs, message: "'id' must be a memory id") }
+        let prov = memory.provenance
         var found: Set<UUID> = []
         for s in stores {
             found.formUnion((try? await s.run { m in
                 m.store.all().records.filter {
-                    $0.id.uuidString.lowercased().hasPrefix(p) && (caller == nil || MemoryService.visible($0, paddock: paddock, lot: m.lotId))
+                    $0.id.uuidString.lowercased().replacingOccurrences(of: "-", with: "").hasPrefix(p)
+                        // an agent never probes ids the ledger does not vouch for: unverified, hidden and unknown all look alike
+                        && (caller == nil || (MemoryService.visible($0, paddock: paddock, lot: m.lotId) && prov.isVerified($0)))
                 }.map(\.id)
             }) ?? [])
         }
         guard found.count == 1, let id = found.first else {
             throw ProtocolError(code: found.isEmpty ? .notFound : .invalidArgs,
-                                message: found.isEmpty ? "memory \(p) not found" : tr("id ambíguo: use mais caracteres", "ambiguous id: use more characters"))
+                                message: found.isEmpty ? "memory \(shown) not found" : tr("id ambíguo: use mais caracteres", "ambiguous id: use more characters"))
         }
         return id
     }
@@ -1017,6 +1015,9 @@ extension CommandRouter {
         return q
     }
 
+    /// One 2048-byte budget: retractions, the rules pushed to the caller (`pull`: also the user's rules changed since its
+    /// session started), board posts addressed to it (newest first), the user's comments on its pages, then memories
+    /// relevant to `query` and document chunks; scrubbed. `pull`: `memory.task` (relevance leaves the pending uses alone).
     fileprivate func promptBlock(_ me: TerminalRecord, paddock: String?, lot myLot: Lot?, query: String, pull: Bool) async -> String {
         if reviewerHooksBare(me) { return "" }   // F2 Z1: `memory.task` too (the hook of an agent with no prompt hook)
         var left = 2048, parts: [String] = []

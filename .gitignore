@@ -27,3 +27,6 @@ vendor/
 # generated and local-only video sources/renders (HyperFrames)
 docs/videos/
 Resources/*.idsig
+
+# nestjs benchmark: hidden suite and reference live here only until moved to the private dir; never committed
+benchmarks/nestjs/.private/

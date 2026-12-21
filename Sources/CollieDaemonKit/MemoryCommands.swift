@@ -281,7 +281,17 @@ extension CommandRouter {
                 if !recall { engineSessions[me.id] = nil }   // a new session: the last one's edited files are not its (e4)
                 var head: [String] = []
                 if recall {
-                    if let w = try? await work.active(terminal: me.id) { head.append(WorkStatusText.recall(w)) }
+                    if let w = try? await work.active(terminal: me.id) {
+                        // a native compact drops the agent's own notes: its decisions and failed attempts come back first (≤ 2048 B,
+                        // `state.show`'s guard: the brake and no folder paddock). ponytail: fixed share, the memory index takes the rest
+                        if budgetOn, ws.paddocks.first(where: { $0.id == me.paddockId })?.isFolder != true,
+                           let loaded = StateStore(root: config.paths.root).load(work: w.id),
+                           case let st = { var t = loaded; t.done = []; t.refs = []; return t }(),   // the board has the done list; a compact loses decisions and failed attempts
+                           st != AgentState(updatedAt: st.updatedAt) {
+                            head.append(ContextBudget.cut(st.render(lang: L10n.current), maxBytes: 2048))
+                        }
+                        head.append(WorkStatusText.recall(w))
+                    }
                     if let myLot { head.append(await boards.recall(to: me.id, lot: myLot, limit: 1_200)) }
                     head = head.filter { !$0.isEmpty }
                 }
@@ -317,7 +327,7 @@ extension CommandRouter {
                 let docsRoom = docs.isEmpty ? 0 : docs.utf8.count + 2
                 let rest = await Debug.span("memory.context") {
                     await memory.context(for: me.id, cwd: me.cwd, paddock: paddockName, lot: myLot?.id, work: w?.id,
-                                         limit: Swift.min(4096, total) - used - docsRoom,
+                                         limit: Swift.max(0, Swift.min(4096, total) - used - docsRoom),
                                          source: str(r, "source"), workTitle: w?.title,
                                          openTasks: (w?.tasks ?? []).filter { [.open, .inProgress].contains($0.state) }.map(\.title),
                                          lotGoal: myLot?.goal,

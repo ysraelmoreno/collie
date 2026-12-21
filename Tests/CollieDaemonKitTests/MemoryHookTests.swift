@@ -210,3 +210,72 @@ extension MemoryHookTests {
         }
     }
 }
+
+/// Context hardening, task 4: the work state comes back after a native compact or resume.
+@Suite(.serialized, .memoryPT) struct CompactStateTests {
+    private func hook(_ p: Paths, _ t: Term, source: String) async throws -> String {
+        let r = try await UnixSocketClient.send(Request(id: "h", terminalId: t.id, token: t.token, command: "memory.hookContext",
+                                                        args: ["source": .string(source)]), to: p.socket, timeoutSeconds: 60)
+        guard case .object(let o)? = r.result, case .string(let s)? = o["output"] else { throw ProtocolError(code: .internal, message: "\(r)") }
+        return s
+    }
+    /// An active work for the terminal and `state` on disk for it (written by the store: the brake does not stop a file).
+    private func setup(_ d: Daemon, _ p: Paths, state: AgentState?) async throws -> Term {
+        let repo = try await makeRepo()
+        let t = try await term(d, p, "T", cwd: repo)
+        let started = try await UnixSocketClient.send(Request(id: "w", terminalId: t.id, token: t.token, command: "work.start",
+                                                              args: ["title": .string("W")]), to: p.socket, timeoutSeconds: 60)
+        #expect(started.ok, "\(started)")
+        let w = try #require(try await d.router.work.active(terminal: UUID(uuidString: t.id)!))
+        if let state { #expect(StateStore(root: p.root).update(work: w.id) { $0 = state }) }
+        return t
+    }
+    private let marker = "Work state", marcador = "Estado do trabalho"
+    private func has(_ s: String) -> Bool { s.contains(marker) || s.contains(marcador) }
+    private var sample: AgentState {
+        AgentState(goal: "ship the widget", decisions: ["use the quokka cache", "keep the API flat", "no new deps"],
+                   done: ["wired the cache"], failed: [.init(what: "build widget", why: "no linker")], next: "run the tests")
+    }
+
+    @Test func compactInjectsAgentState() async throws {
+        try await withDaemon { d, p in
+            let t = try await setup(d, p, state: sample)
+            let out = try await hook(p, t, source: "compact")
+            #expect(out.contains("use the quokka cache") && out.contains("build widget") && has(out), "\(out)")
+            let from = try #require(out.range(of: marker) ?? out.range(of: marcador))
+            #expect(out[from.lowerBound...].utf8.count <= 4096)
+        }
+    }
+
+    @Test func resumeInjectsAgentStateToo() async throws {
+        try await withDaemon { d, p in
+            let t = try await setup(d, p, state: sample)
+            #expect(try await hook(p, t, source: "resume").contains("use the quokka cache"))
+        }
+    }
+
+    @Test func compactWithoutStateIsUnchanged() async throws {
+        try await withDaemon { d, p in
+            let t = try await setup(d, p, state: nil)
+            #expect(!has(try await hook(p, t, source: "compact")))
+        }
+        try await withDaemon { d, p in
+            let t = try await setup(d, p, state: AgentState())   // a state file with nothing in it
+            #expect(!has(try await hook(p, t, source: "compact")))
+        }
+    }
+
+    @Test func compactWithBrakeOffHasNoState() async throws {
+        try await withDaemon(configure: { $0.contextEngine = false }) { d, p in
+            let t = try await setup(d, p, state: sample)
+            #expect(!(try await hook(p, t, source: "compact")).contains("quokka"))
+        }
+    }
+
+    @Test func startDoesNotInjectState() async throws {
+        try await withDaemon { d, p in
+            let t = try await setup(d, p, state: sample)
+            #expect(!(try await hook(p, t, source: "startup")).contains("quokka"))
+        }
+    }
+}

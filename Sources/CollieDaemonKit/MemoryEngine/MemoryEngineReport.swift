@@ -57,7 +57,11 @@ enum MemoryEngineReport {
                 if e.where == "get" { looked.append((s, e.at, Set(ev))) }
             }
         }
-        let oldMoment = { (e: MemoryEvent) in e.moment ?? MemoryEvent.moment(forPlace: e.where ?? "") }
+        // the new engine's `start` fires per prompt; the old one's per-prompt delivery is moment `prompt`, its checklist `start`
+        let oldMoment = { (e: MemoryEvent) -> String in
+            let m = e.moment ?? MemoryEvent.moment(forPlace: e.where ?? "")
+            return m == "prompt" ? "start" : m
+        }
         let olds = es.filter { $0.type == .injected && ($0.engine ?? "old") == "old" && $0.session != nil }
 
         func row(_ ms: [String]) -> Row {

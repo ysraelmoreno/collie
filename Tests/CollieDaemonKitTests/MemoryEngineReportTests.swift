@@ -80,6 +80,20 @@ import CollieProtocol
         #expect(r.start.overlap == 1 && r.start.newOnly == 0)
     }
 
+    @Test func theNewStartPairsWithTheOldPromptDelivery() {
+        // the new engine's `start` fires per prompt; the old one's per-prompt delivery has moment `prompt`
+        let es = [old("prompt", [a, b]), engine("start", [a])]
+        let r = MemoryEngineReport.compute(es)
+        #expect(r.start.overlap == 0.5 && r.total.overlap == 0.5, "\(r.start) \(r.total)")
+    }
+
+    @Test func theNewStartStillPairsWithTheOldChecklistAndBytesCountBoth() {
+        let es = [old("checklist", [a, b]), old("prompt", [c]), engine("start", [a, c], bytes: 50)]
+        let r = MemoryEngineReport.compute(es)
+        #expect(r.start.overlap == 2.0 / 3, "\(r.start)")
+        #expect(r.start.oldBytes == 200, "checklist 100 + prompt 100 against one request: \(String(describing: r.start.oldBytes))")
+    }
+
     @Test func overlapWithoutOldDeliveryIsNoData() {
         let r = MemoryEngineReport.compute([engine("edit", [a])])
         #expect(r.edit.overlap == nil && r.edit.newOnly == 1)

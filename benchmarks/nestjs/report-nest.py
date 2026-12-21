@@ -2,7 +2,7 @@
 """Side-by-side markdown report of the NestJS benchmark arms: report-nest.py <resultsDir>.
 
 Reads <resultsDir>/<runId>/result.json (run.sh --target nestjs) and, beside it, suite.json, statics.json, attempts/*.jsonl and
-arm-c-audit.json. One row per measure, one column per arm (A, B, C); several runs in an arm show as min / median / max (n=k).
+arm-c-audit.json. One row per measure, one column per arm (A, B, C, S); several runs in an arm show as min / median / max (n=k).
 A missing source prints n/a, never 0. No money and no composite score: the columns are the result. Standard library only.
 """
 import json, re, statistics, sys
@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 NA = "n/a"
-ARMS = ("A", "B", "C")
+ARMS = ("A", "B", "C", "S")
 NOT_SCORED = {"aborted"}   # capped and stalled runs are still scored, as run.sh says
 
 
@@ -119,6 +119,16 @@ def measures(rdir, r):
     ivs = intervals(rdir / "attempts") if (rdir / "attempts").is_dir() else None
     m["real concurrency (min with 2+ attempts)"] = concurrent_minutes(ivs) if ivs else None
     m["Collie mentions in the transcript"] = num(get(read_json(rdir / "arm-c-audit.json"), "collieMentions"))
+    # arm S (result.json "delegation", from arm_s.py); n/a in the loop arms
+    d = r.get("delegation") if isinstance(r.get("delegation"), dict) else {}
+    for name, key in SHEPHERD_ROWS:
+        m[name] = num(d.get(key))
+    v = d.get("helperCapExceeded")
+    m["cap of 6 exceeded (1 = yes)"] = None if v is None else int(bool(v))
+    b = d.get("helperBranchCommits")
+    m["helper branches"] = len(b) if isinstance(b, dict) else None
+    m["commits on helper branches"] = sum(b.values()) if isinstance(b, dict) else None
+    m["tokens total, daemon ledger"] = num(get(r, "ledgerTokens", "total"))
     return m
 
 
@@ -130,6 +140,15 @@ def cell(vals, ndigits=1):
     if len(vals) == 1:
         return f(vals[0])
     return f"{f(min(vals))} / {f(statistics.median(vals))} / {f(max(vals))} (n={len(vals)})"
+
+
+SHEPHERD_ROWS = [("helpers summoned", "helpersSummoned"), ("peak concurrent helpers", "peakConcurrentHelpers"),
+                 ("first summon to last helper end (min)", "helperSpanMinutes"), ("typed asks sent", "asksTyped"),
+                 ("asks delivered to helpers", "asksDelivered"), ("merges", "merges"), ("merges with conflicts", "mergeConflicts")]
+SHEPHERD_GROUP = ("Delegation by the Shepherd (arm S)", [
+    "helpers summoned", "peak concurrent helpers", "cap of 6 exceeded (1 = yes)", "first summon to last helper end (min)",
+    "typed asks sent", "asks delivered to helpers", "helper branches", "commits on helper branches", "merges",
+    "merges with conflicts", "tokens total, daemon ledger"])
 
 
 GROUPS = [
@@ -182,7 +201,7 @@ def main(results):
     out.append(line("runs scored", lambda a: str(len(per[a]))))
     out.append(line("status", lambda a: ", ".join(f"{s} {n}" for s, n in sorted(Counter(r.get("status") for r in rows_of[a]).items())) or NA))
     out.append(line("run ids", lambda a: ", ".join(str(r.get("runId")) for r in rows_of[a]) or NA))
-    for title, names in GROUPS:
+    for title, names in GROUPS + ([SHEPHERD_GROUP] if "S" in arms else []):
         out += ["", f"## {title}", "", *head]
         if names is None:
             mods = sorted({k[6:] for a in arms for m in per[a] for k in m if k.startswith("suite ") and not k.endswith(" total")
@@ -207,6 +226,11 @@ def main(results):
             f"- Delegation was not tested (under 1 minute of real concurrency) in: {', '.join(flagged) if flagged else 'none'}.",
             f"- The hidden suite was audited for agent reads: found in {sum(audited)} of {len(audited)} audited runs.",
             "- A value shown n/a had no source in that run (a tool missing, a file not written)."]
+    if "S" in arms:
+        few = [str(r.get("runId")) for r, m in zip(rows_of["S"], per["S"]) if (m["peak concurrent helpers"] or 0) < 2]
+        out += ["- Arm S delegates to summoned terminals, not through the loop: its tasks, attempts and loop concurrency are n/a.",
+                "- Tokens of arms C and S are summed from the transcripts of every session; arms A and B are the daemon ledger's. The ledger total of arm S is shown beside its own.",
+                f"- Arm S had fewer than 2 helpers at once in: {', '.join(few) if few else 'none'}."]
     unscored = [(r.get("runId"), r.get("status")) for _, r in runs if r.get("status") in NOT_SCORED]
     if unscored:
         out += ["", "Not scored: " + ", ".join(f"{i} ({s})" for i, s in unscored)]

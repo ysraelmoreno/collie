@@ -124,6 +124,37 @@ class Report(unittest.TestCase):
         (run / "arm-c-audit.json").write_text(json.dumps({"collieMentions": 0}))
         self.assertEqual(row(render(d).stdout, "Collie mentions in the transcript"), ["0"])
 
+    def test_arm_s_sits_beside_a_and_c_with_its_delegation_rows(self):
+        d = tempfile.mkdtemp()
+        make(d, "a1", "A")
+        make(d, "c1", "C", process={"workersSpawned": 0})
+        make(d, "s1", "S", tokens=800_000, process={"workersSpawned": 4}, extra={
+            "ledgerTokens": {"total": 790_000, "sessions": 5},
+            "delegation": {"helpersSummoned": 4, "peakConcurrentHelpers": 3, "helperCapExceeded": False, "helperSpanMinutes": 21.5,
+                           "asksTyped": 4, "asksDelivered": 5, "helperBranchCommits": {"helper/a": 3, "helper/b": 2},
+                           "merges": 2, "mergeConflicts": 1}})
+        out = render(d).stdout
+        self.assertIn("| measure | arm A | arm C | arm S |", out)
+        self.assertEqual(row(out, "tokens total"), ["1000000", "1000000", "800000"])
+        for name, want in (("helpers summoned", "4"), ("peak concurrent helpers", "3"), ("cap of 6 exceeded (1 = yes)", "0"),
+                           ("first summon to last helper end (min)", "21.5"), ("typed asks sent", "4"),
+                           ("asks delivered to helpers", "5"), ("helper branches", "2"), ("commits on helper branches", "5"),
+                           ("merges", "2"), ("merges with conflicts", "1"), ("tokens total, daemon ledger", "790000")):
+            self.assertEqual(row(out, name), ["n/a", "n/a", want], name)
+        self.assertIn("Arm S had fewer than 2 helpers at once in: none.", out)
+
+    def test_an_arm_s_run_that_never_had_two_helpers_is_flagged(self):
+        d = tempfile.mkdtemp()
+        make(d, "s1", "S", extra={"delegation": {"helpersSummoned": 1, "peakConcurrentHelpers": 1}})
+        self.assertIn("Arm S had fewer than 2 helpers at once in: s1.", render(d).stdout)
+
+    def test_without_arm_s_nothing_of_it_is_printed(self):
+        d = tempfile.mkdtemp()
+        make(d, "a1", "A")
+        out = render(d).stdout
+        self.assertNotIn("Arm S", out)
+        self.assertNotIn("helpers summoned", out)
+
     def test_no_money_and_no_composite(self):
         d = tempfile.mkdtemp()
         make(d, "a1", "A")

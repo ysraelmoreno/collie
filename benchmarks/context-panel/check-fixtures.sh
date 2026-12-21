@@ -1,0 +1,43 @@
+#!/bin/sh
+# Checks that make-fixtures.py is deterministic and the fixtures have the agreed shape.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+a=$(mktemp -d); b=$(mktemp -d)
+trap 'rm -rf "$a" "$b"' EXIT
+python3 "$here/make-fixtures.py" --seed 7 --out "$a"
+python3 "$here/make-fixtures.py" --seed 7 --out "$b"
+for f in terminals works tokens; do
+  cmp -s "$a/$f.json" "$b/$f.json" || { echo "FAIL: $f.json differs between two runs with the same seed"; exit 1; }
+done
+if [ -d "$here/fixtures" ]; then
+  for f in terminals works tokens; do
+    cmp -s "$a/$f.json" "$here/fixtures/$f.json" || { echo "FAIL: committed fixtures/$f.json is not what --seed 7 produces"; exit 1; }
+  done
+fi
+python3 -I - "$a" <<'PY'
+import json, re, sys
+d = sys.argv[1]
+load = lambda n: json.load(open(f"{d}/{n}.json", encoding="utf-8"))
+t, w, k = load("terminals"), load("works"), load("tokens")
+iso = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+def fail(m): print("FAIL:", m); sys.exit(1)
+if len(t) != 60: fail(f"terminals {len(t)} != 60")
+if len(w) != 25: fail(f"works {len(w)} != 25")
+if len(k) != 90: fail(f"token days {len(k)} != 90")
+dates = []
+def walk(o):
+    if isinstance(o, dict):
+        for key, v in o.items():
+            if key in ("createdAt", "updatedAt", "date"):
+                if not (isinstance(v, str) and iso.match(v)): fail(f"{key}={v!r} is not ISO 8601 UTC")
+                dates.append(v)
+            walk(v)
+    elif isinstance(o, list):
+        for v in o: walk(v)
+walk(t); walk(w); walk(k)
+if len({x["id"] for x in t}) != 60: fail("terminal ids not unique")
+if len({x["date"] for x in k}) != 90: fail("token days not unique")
+if {x["status"] for x in t} != {"running", "idle", "stopped", "failed"}: fail("terminal statuses incomplete")
+if {x["state"] for x in w} != {"planned", "active", "done", "blocked"}: fail("work states incomplete")
+print(f"OK terminals=60 works=25 tokenDays=90 isoDates={len(dates)} deterministic")
+PY

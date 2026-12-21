@@ -1,0 +1,731 @@
+[
+  {
+    "id": "w-001",
+    "title": "Review the nightly digest",
+    "state": "active",
+    "createdAt": "2026-11-03T18:20:30Z",
+    "updatedAt": "2026-12-18T08:31:40Z",
+    "tasks": [
+      {
+        "id": "w-001-k1",
+        "title": "Measure the audit trail",
+        "state": "done",
+        "terminalId": "t-033",
+        "updatedAt": "2026-12-20T09:43:31Z"
+      }
+    ]
+  },
+  {
+    "id": "w-002",
+    "title": "Measure the sync worker",
+    "state": "done",
+    "createdAt": "2026-12-07T13:01:08Z",
+    "updatedAt": "2026-12-20T13:36:37Z",
+    "tasks": [
+      {
+        "id": "w-002-k1",
+        "title": "Review the nightly digest",
+        "state": "doing",
+        "terminalId": "t-058",
+        "updatedAt": "2026-12-11T22:46:48Z"
+      },
+      {
+        "id": "w-002-k2",
+        "title": "Split the sync worker",
+        "state": "doing",
+        "terminalId": null,
+        "updatedAt": "2026-12-13T19:40:10Z"
+      }
+    ]
+  },
+  {
+    "id": "w-003",
+    "title": "Review the sync worker",
+    "state": "blocked",
+    "createdAt": "2026-11-10T23:31:49Z",
+    "updatedAt": "2026-11-23T16:39:37Z",
+    "tasks": [
+      {
+        "id": "w-003-k1",
+        "title": "Sketch the audit trail",
+        "state": "todo",
+        "terminalId": "t-052",
+        "updatedAt": "2026-12-14T09:20:52Z"
+      },
+      {
+        "id": "w-003-k2",
+        "title": "Wire up the search box",
+        "state": "todo",
+        "terminalId": "t-002",
+        "updatedAt": "2026-12-11T18:42:21Z"
+      },
+      {
+        "id": "w-003-k3",
+        "title": "Review the invite flow",
+        "state": "todo",
+        "terminalId": "t-015",
+        "updatedAt": "2026-11-14T05:09:04Z"
+      },
+      {
+        "id": "w-003-k4",
+        "title": "Split the nightly digest",
+        "state": "doing",
+        "terminalId": "t-036",
+        "updatedAt": "2026-12-01T06:15:22Z"
+      },
+      {
+        "id": "w-003-k5",
+        "title": "Split the status badge",
+        "state": "todo",
+        "terminalId": "t-046",
+        "updatedAt": "2026-11-22T13:19:42Z"
+      }
+    ]
+  },
+  {
+    "id": "w-004",
+    "title": "Draft the invite flow",
+    "state": "planned",
+    "createdAt": "2026-09-26T21:23:35Z",
+    "updatedAt": "2026-09-30T11:29:28Z",
+    "tasks": [
+      {
+        "id": "w-004-k1",
+        "title": "Polish the invite flow",
+        "state": "done",
+        "terminalId": "t-049",
+        "updatedAt": "2026-10-16T21:06:30Z"
+      },
+      {
+        "id": "w-004-k2",
+        "title": "Split the import step",
+        "state": "done",
+        "terminalId": "t-018",
+        "updatedAt": "2026-10-30T13:57:50Z"
+      }
+    ]
+  },
+  {
+    "id": "w-005",
+    "title": "Review the search box",
+    "state": "active",
+    "createdAt": "2026-09-23T11:45:32Z",
+    "updatedAt": "2026-11-26T05:32:12Z",
+    "tasks": [
+      {
+        "id": "w-005-k1",
+        "title": "Verify the retry policy",
+        "state": "todo",
+        "terminalId": "t-016",
+        "updatedAt": "2026-11-05T21:28:25Z"
+      }
+    ]
+  },
+  {
+    "id": "w-006",
+    "title": "Sketch the sync worker",
+    "state": "done",
+    "createdAt": "2026-11-09T01:26:14Z",
+    "updatedAt": "2026-11-16T16:58:35Z",
+    "tasks": [
+      {
+        "id": "w-006-k1",
+        "title": "Measure the retry policy",
+        "state": "doing",
+        "terminalId": "t-015",
+        "updatedAt": "2026-11-25T16:43:01Z"
+      },
+      {
+        "id": "w-006-k2",
+        "title": "Polish the sync worker",
+        "state": "doing",
+        "terminalId": null,
+        "updatedAt": "2026-11-11T16:48:16Z"
+      },
+      {
+        "id": "w-006-k3",
+        "title": "Wire up the intake form",
+        "state": "todo",
+        "terminalId": "t-057",
+        "updatedAt": "2026-11-21T11:13:32Z"
+      },
+      {
+        "id": "w-006-k4",
+        "title": "Measure the sync worker",
+        "state": "todo",
+        "terminalId": "t-054",
+        "updatedAt": "2026-11-27T13:11:47Z"
+      },
+      {
+        "id": "w-006-k5",
+        "title": "Verify the invite flow",
+        "state": "done",
+        "terminalId": "t-019",
+        "updatedAt": "2026-11-11T06:08:33Z"
+      }
+    ]
+  },
+  {
+    "id": "w-007",
+    "title": "Draft the nightly digest",
+    "state": "blocked",
+    "createdAt": "2026-10-18T02:54:03Z",
+    "updatedAt": "2026-11-12T18:27:30Z",
+    "tasks": [
+      {
+        "id": "w-007-k1",
+        "title": "Draft the invite flow",
+        "state": "doing",
+        "terminalId": null,
+        "updatedAt": "2026-12-10T05:40:27Z"
+      },
+      {
+        "id": "w-007-k2",
+        "title": "Document the usage report",
+        "state": "todo",
+        "terminalId": null,
+        "updatedAt": "2026-11-17T04:11:59Z"
+      },
+      {
+        "id": "w-007-k3",
+        "title": "Polish the audit trail",
+        "state": "todo",
+        "terminalId": "t-025",
+        "updatedAt": "2026-10-26T06:22:48Z"
+      },
+      {
+        "id": "w-007-k4",
+        "title": "Sketch the invite flow",
+        "state": "done",
+        "terminalId": "t-016",
+        "updatedAt": "2026-12-06T03:01:12Z"
+      }
+    ]
+  },
+  {
+    "id": "w-008",
+    "title": "Split the usage report",
+    "state": "planned",
+    "createdAt": "2026-12-10T07:51:04Z",
+    "updatedAt": "2026-12-11T08:27:30Z",
+    "tasks": [
+      {
+        "id": "w-008-k1",
+        "title": "Wire up the search box",
+        "state": "done",
+        "terminalId": "t-002",
+        "updatedAt": "2026-12-13T23:07:45Z"
+      }
+    ]
+  },
+  {
+    "id": "w-009",
+    "title": "Document the nightly digest",
+    "state": "blocked",
+    "createdAt": "2026-11-17T20:30:28Z",
+    "updatedAt": "2026-12-09T18:24:38Z",
+    "tasks": [
+      {
+        "id": "w-009-k1",
+        "title": "Wire up the status badge",
+        "state": "doing",
+        "terminalId": null,
+        "updatedAt": "2026-12-11T20:16:54Z"
+      },
+      {
+        "id": "w-009-k2",
+        "title": "Wire up the invite flow",
+        "state": "done",
+        "terminalId": "t-010",
+        "updatedAt": "2026-11-19T23:31:28Z"
+      },
+      {
+        "id": "w-009-k3",
+        "title": "Verify the search box",
+        "state": "done",
+        "terminalId": null,
+        "updatedAt": "2026-12-12T09:30:20Z"
+      },
+      {
+        "id": "w-009-k4",
+        "title": "Wire up the retry policy",
+        "state": "done",
+        "terminalId": "t-053",
+        "updatedAt": "2026-11-18T15:14:31Z"
+      },
+      {
+        "id": "w-009-k5",
+        "title": "Tidy the usage report",
+        "state": "todo",
+        "terminalId": "t-009",
+        "updatedAt": "2026-12-18T18:48:22Z"
+      }
+    ]
+  },
+  {
+    "id": "w-010",
+    "title": "Sketch the nightly digest",
+    "state": "planned",
+    "createdAt": "2026-11-15T05:27:46Z",
+    "updatedAt": "2026-12-17T05:36:08Z",
+    "tasks": [
+      {
+        "id": "w-010-k1",
+        "title": "Draft the retry policy",
+        "state": "done",
+        "terminalId": "t-017",
+        "updatedAt": "2026-11-15T09:19:27Z"
+      }
+    ]
+  },
+  {
+    "id": "w-011",
+    "title": "Polish the usage report",
+    "state": "blocked",
+    "createdAt": "2026-11-12T01:38:45Z",
+    "updatedAt": "2026-12-06T01:08:16Z",
+    "tasks": [
+      {
+        "id": "w-011-k1",
+        "title": "Sketch the invite flow",
+        "state": "todo",
+        "terminalId": null,
+        "updatedAt": "2026-11-23T11:11:27Z"
+      }
+    ]
+  },
+  {
+    "id": "w-012",
+    "title": "Verify the invite flow",
+    "state": "blocked",
+    "createdAt": "2026-12-13T02:13:50Z",
+    "updatedAt": "2026-12-18T17:55:59Z",
+    "tasks": [
+      {
+        "id": "w-012-k1",
+        "title": "Review the import step",
+        "state": "done",
+        "terminalId": "t-003",
+        "updatedAt": "2026-12-20T13:56:14Z"
+      },
+      {
+        "id": "w-012-k2",
+        "title": "Polish the nightly digest",
+        "state": "done",
+        "terminalId": "t-017",
+        "updatedAt": "2026-12-16T18:53:54Z"
+      },
+      {
+        "id": "w-012-k3",
+        "title": "Tidy the status badge",
+        "state": "todo",
+        "terminalId": "t-004",
+        "updatedAt": "2026-12-18T23:43:46Z"
+      },
+      {
+        "id": "w-012-k4",
+        "title": "Split the nightly digest",
+        "state": "done",
+        "terminalId": "t-032",
+        "updatedAt": "2026-12-16T14:56:55Z"
+      }
+    ]
+  },
+  {
+    "id": "w-013",
+    "title": "Draft the invite flow",
+    "state": "blocked",
+    "createdAt": "2026-11-06T06:38:56Z",
+    "updatedAt": "2026-11-09T23:44:10Z",
+    "tasks": [
+      {
+        "id": "w-013-k1",
+        "title": "Verify the usage report",
+        "state": "doing",
+        "terminalId": null,
+        "updatedAt": "2026-11-29T05:40:11Z"
+      }
+    ]
+  },
+  {
+    "id": "w-014",
+    "title": "Sketch the search box",
+    "state": "done",
+    "createdAt": "2026-12-10T14:30:00Z",
+    "updatedAt": "2026-12-19T10:18:26Z",
+    "tasks": [
+      {
+        "id": "w-014-k1",
+        "title": "Sketch the invite flow",
+        "state": "doing",
+        "terminalId": "t-060",
+        "updatedAt": "2026-12-13T03:52:24Z"
+      },
+      {
+        "id": "w-014-k2",
+        "title": "Review the status badge",
+        "state": "todo",
+        "terminalId": "t-034",
+        "updatedAt": "2026-12-13T18:45:26Z"
+      },
+      {
+        "id": "w-014-k3",
+        "title": "Document the sync worker",
+        "state": "done",
+        "terminalId": null,
+        "updatedAt": "2026-12-16T18:40:57Z"
+      },
+      {
+        "id": "w-014-k4",
+        "title": "Split the nightly digest",
+        "state": "done",
+        "terminalId": "t-032",
+        "updatedAt": "2026-12-16T12:05:55Z"
+      },
+      {
+        "id": "w-014-k5",
+        "title": "Measure the intake form",
+        "state": "todo",
+        "terminalId": "t-032",
+        "updatedAt": "2026-12-18T21:01:36Z"
+      }
+    ]
+  },
+  {
+    "id": "w-015",
+    "title": "Split the intake form",
+    "state": "done",
+    "createdAt": "2026-10-05T15:52:17Z",
+    "updatedAt": "2026-10-15T12:52:21Z",
+    "tasks": [
+      {
+        "id": "w-015-k1",
+        "title": "Document the search box",
+        "state": "doing",
+        "terminalId": "t-022",
+        "updatedAt": "2026-10-05T19:55:44Z"
+      },
+      {
+        "id": "w-015-k2",
+        "title": "Document the audit trail",
+        "state": "doing",
+        "terminalId": "t-060",
+        "updatedAt": "2026-10-24T15:58:52Z"
+      },
+      {
+        "id": "w-015-k3",
+        "title": "Draft the invite flow",
+        "state": "doing",
+        "terminalId": "t-026",
+        "updatedAt": "2026-11-12T13:00:45Z"
+      },
+      {
+        "id": "w-015-k4",
+        "title": "Tidy the nightly digest",
+        "state": "doing",
+        "terminalId": null,
+        "updatedAt": "2026-12-18T00:40:42Z"
+      }
+    ]
+  },
+  {
+    "id": "w-016",
+    "title": "Measure the import step",
+    "state": "active",
+    "createdAt": "2026-09-27T00:16:39Z",
+    "updatedAt": "2026-11-28T14:02:58Z",
+    "tasks": [
+      {
+        "id": "w-016-k1",
+        "title": "Wire up the usage report",
+        "state": "doing",
+        "terminalId": "t-021",
+        "updatedAt": "2026-10-15T10:39:28Z"
+      },
+      {
+        "id": "w-016-k2",
+        "title": "Document the search box",
+        "state": "todo",
+        "terminalId": null,
+        "updatedAt": "2026-11-27T06:22:16Z"
+      },
+      {
+        "id": "w-016-k3",
+        "title": "Measure the retry policy",
+        "state": "done",
+        "terminalId": "t-006",
+        "updatedAt": "2026-10-01T19:33:54Z"
+      }
+    ]
+  },
+  {
+    "id": "w-017",
+    "title": "Measure the nightly digest",
+    "state": "active",
+    "createdAt": "2026-12-15T10:01:57Z",
+    "updatedAt": "2026-12-19T07:42:21Z",
+    "tasks": [
+      {
+        "id": "w-017-k1",
+        "title": "Sketch the intake form",
+        "state": "done",
+        "terminalId": "t-031",
+        "updatedAt": "2026-12-17T22:27:06Z"
+      },
+      {
+        "id": "w-017-k2",
+        "title": "Document the invite flow",
+        "state": "doing",
+        "terminalId": "t-048",
+        "updatedAt": "2026-12-19T09:06:21Z"
+      },
+      {
+        "id": "w-017-k3",
+        "title": "Split the search box",
+        "state": "done",
+        "terminalId": "t-031",
+        "updatedAt": "2026-12-18T19:11:54Z"
+      }
+    ]
+  },
+  {
+    "id": "w-018",
+    "title": "Sketch the search box",
+    "state": "active",
+    "createdAt": "2026-10-07T16:41:16Z",
+    "updatedAt": "2026-11-29T21:07:12Z",
+    "tasks": [
+      {
+        "id": "w-018-k1",
+        "title": "Polish the retry policy",
+        "state": "doing",
+        "terminalId": "t-029",
+        "updatedAt": "2026-11-09T00:14:52Z"
+      }
+    ]
+  },
+  {
+    "id": "w-019",
+    "title": "Measure the search box",
+    "state": "active",
+    "createdAt": "2026-10-10T16:20:27Z",
+    "updatedAt": "2026-11-16T06:30:06Z",
+    "tasks": [
+      {
+        "id": "w-019-k1",
+        "title": "Review the sync worker",
+        "state": "doing",
+        "terminalId": "t-021",
+        "updatedAt": "2026-11-02T21:32:46Z"
+      },
+      {
+        "id": "w-019-k2",
+        "title": "Document the invite flow",
+        "state": "done",
+        "terminalId": "t-002",
+        "updatedAt": "2026-11-19T18:11:30Z"
+      }
+    ]
+  },
+  {
+    "id": "w-020",
+    "title": "Measure the invite flow",
+    "state": "planned",
+    "createdAt": "2026-10-18T05:42:16Z",
+    "updatedAt": "2026-10-30T14:12:41Z",
+    "tasks": [
+      {
+        "id": "w-020-k1",
+        "title": "Draft the import step",
+        "state": "doing",
+        "terminalId": "t-024",
+        "updatedAt": "2026-10-30T11:00:41Z"
+      },
+      {
+        "id": "w-020-k2",
+        "title": "Verify the retry policy",
+        "state": "done",
+        "terminalId": null,
+        "updatedAt": "2026-11-08T04:56:06Z"
+      },
+      {
+        "id": "w-020-k3",
+        "title": "Review the invite flow",
+        "state": "todo",
+        "terminalId": "t-042",
+        "updatedAt": "2026-11-30T12:37:47Z"
+      }
+    ]
+  },
+  {
+    "id": "w-021",
+    "title": "Wire up the usage report",
+    "state": "planned",
+    "createdAt": "2026-09-25T03:07:58Z",
+    "updatedAt": "2026-11-26T19:16:12Z",
+    "tasks": [
+      {
+        "id": "w-021-k1",
+        "title": "Sketch the status badge",
+        "state": "doing",
+        "terminalId": "t-026",
+        "updatedAt": "2026-12-14T06:53:42Z"
+      },
+      {
+        "id": "w-021-k2",
+        "title": "Verify the import step",
+        "state": "doing",
+        "terminalId": "t-007",
+        "updatedAt": "2026-10-16T20:37:31Z"
+      },
+      {
+        "id": "w-021-k3",
+        "title": "Wire up the sync worker",
+        "state": "done",
+        "terminalId": null,
+        "updatedAt": "2026-10-05T16:51:56Z"
+      },
+      {
+        "id": "w-021-k4",
+        "title": "Sketch the nightly digest",
+        "state": "done",
+        "terminalId": null,
+        "updatedAt": "2026-09-25T06:18:57Z"
+      }
+    ]
+  },
+  {
+    "id": "w-022",
+    "title": "Draft the retry policy",
+    "state": "done",
+    "createdAt": "2026-11-30T10:07:16Z",
+    "updatedAt": "2026-12-11T14:29:34Z",
+    "tasks": [
+      {
+        "id": "w-022-k1",
+        "title": "Wire up the invite flow",
+        "state": "done",
+        "terminalId": "t-045",
+        "updatedAt": "2026-12-18T23:05:33Z"
+      },
+      {
+        "id": "w-022-k2",
+        "title": "Review the nightly digest",
+        "state": "todo",
+        "terminalId": "t-038",
+        "updatedAt": "2026-12-05T01:47:43Z"
+      },
+      {
+        "id": "w-022-k3",
+        "title": "Measure the invite flow",
+        "state": "todo",
+        "terminalId": null,
+        "updatedAt": "2026-11-30T10:47:31Z"
+      }
+    ]
+  },
+  {
+    "id": "w-023",
+    "title": "Polish the import step",
+    "state": "planned",
+    "createdAt": "2026-10-19T01:11:36Z",
+    "updatedAt": "2026-11-20T20:54:38Z",
+    "tasks": [
+      {
+        "id": "w-023-k1",
+        "title": "Polish the import step",
+        "state": "done",
+        "terminalId": "t-016",
+        "updatedAt": "2026-10-21T21:25:21Z"
+      },
+      {
+        "id": "w-023-k2",
+        "title": "Measure the invite flow",
+        "state": "todo",
+        "terminalId": "t-032",
+        "updatedAt": "2026-12-20T21:12:17Z"
+      },
+      {
+        "id": "w-023-k3",
+        "title": "Measure the nightly digest",
+        "state": "doing",
+        "terminalId": "t-028",
+        "updatedAt": "2026-11-23T23:51:49Z"
+      }
+    ]
+  },
+  {
+    "id": "w-024",
+    "title": "Sketch the search box",
+    "state": "planned",
+    "createdAt": "2026-11-30T17:50:07Z",
+    "updatedAt": "2026-12-15T04:19:57Z",
+    "tasks": [
+      {
+        "id": "w-024-k1",
+        "title": "Document the search box",
+        "state": "todo",
+        "terminalId": "t-019",
+        "updatedAt": "2026-12-18T16:24:33Z"
+      },
+      {
+        "id": "w-024-k2",
+        "title": "Verify the nightly digest",
+        "state": "todo",
+        "terminalId": "t-013",
+        "updatedAt": "2026-12-08T07:25:22Z"
+      },
+      {
+        "id": "w-024-k3",
+        "title": "Polish the usage report",
+        "state": "doing",
+        "terminalId": "t-049",
+        "updatedAt": "2026-12-07T21:38:46Z"
+      },
+      {
+        "id": "w-024-k4",
+        "title": "Review the status badge",
+        "state": "doing",
+        "terminalId": "t-058",
+        "updatedAt": "2026-12-06T03:55:51Z"
+      }
+    ]
+  },
+  {
+    "id": "w-025",
+    "title": "Sketch the intake form",
+    "state": "done",
+    "createdAt": "2026-10-06T05:05:50Z",
+    "updatedAt": "2026-12-09T17:19:51Z",
+    "tasks": [
+      {
+        "id": "w-025-k1",
+        "title": "Draft the usage report",
+        "state": "todo",
+        "terminalId": null,
+        "updatedAt": "2026-10-19T23:46:26Z"
+      },
+      {
+        "id": "w-025-k2",
+        "title": "Measure the intake form",
+        "state": "done",
+        "terminalId": "t-026",
+        "updatedAt": "2026-11-18T20:50:20Z"
+      },
+      {
+        "id": "w-025-k3",
+        "title": "Document the nightly digest",
+        "state": "todo",
+        "terminalId": null,
+        "updatedAt": "2026-11-07T04:17:18Z"
+      },
+      {
+        "id": "w-025-k4",
+        "title": "Polish the sync worker",
+        "state": "done",
+        "terminalId": null,
+        "updatedAt": "2026-12-17T16:07:18Z"
+      }
+    ]
+  }
+]

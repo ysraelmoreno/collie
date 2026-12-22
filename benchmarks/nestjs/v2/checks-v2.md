@@ -169,6 +169,7 @@ N-ROL-02-admin-granting-owner-403 | ROL | admin granting owner 403 | tenancy
 N-ROL-02-admin-acting-on-owner-403 | ROL | admin acting on owner 403 | tenancy
 N-ROL-02-admin-patching-shared-account-name-or-password-403 | ROL | admin patching shared account name or password 403 | tenancy
 N-ROL-02-admin-changes-role-of-shared-account-200 | ROL | admin changes role of shared account 200 | tenancy
+N-ROL-02-admin-patching-account-with-removed-membership-403 | ROL | admin patching account with removed membership 403 | tenancy
 N-ROL-03-admin-elsewhere-is-member-here | ROL | admin elsewhere is member here | tenancy
 N-TEN-01-user-routes-404 | TEN | user routes 404 | tenancy
 N-TEN-01-member-routes-404 | TEN | member routes 404 | tenancy

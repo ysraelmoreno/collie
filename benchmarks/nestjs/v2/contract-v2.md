@@ -508,6 +508,7 @@ Settled (tested): `ownerId` as a `GET /projects` filter is open to every authent
   - Whether a `PATCH` or transition that changes no value records an audit entry; `changes` keys for fields that are `null` on create; keys in `changes` beyond the listed fields.
   - `from` later than `to`, an empty `entityId=` or `actorId=`.
   - Case-insensitive matching of non-ASCII letters in search.
+- Whether a removed member who is the creator or the assignee of a task still gets a `comment_added` notification after being restored.
 - Organizations (none is tested):
   - What happens to a database file written by the earlier, single-organization server.
   - Which `updatedAt` a `User` shows after a change made in another organization.

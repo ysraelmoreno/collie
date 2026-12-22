@@ -102,6 +102,12 @@ expect "S is seeded"                      0 "seed.sh" -- $good -- S t5nest-s $D
 expect "S spawns a shepherd in a paddock" 0 "--shepherd --preset claude --paddock b-t5nest-s" -- $good -- S t5nest-s $D
 expect "S is told it is the Shepherd"     0 "You are the Shepherd of this job" -- $good -- S t5nest-s $D
 expect "S summons without --paddock"      0 "collie summon <name> --model sonnet (no --paddock)" -- $good -- S t5nest-s $D
+expect "S launches all helpers at once"   0 "Then, in the same turn, summon all the helpers and send all their asks" -- $good -- S t5nest-s $D
+expect "S commits the interfaces first"   0 "First, you fix the shared interfaces in one short commit on your branch" -- $good -- S t5nest-s $D
+expect "S helpers do not wait for each other" 0 "Do not make helpers wait for each other." -- $good -- S t5nest-s $D
+expect "S runs up to 6 at once"           0 "as many helpers at the same time as makes sense, at most 6 alive at once" -- $good -- S t5nest-s $D
+reject "S is not told foundation first"   "foundation first" -- $good -- S t5nest-s $D
+reject "S leaves no helper count to taste" "is your choice" -- $good -- S t5nest-s $D
 expect "S has the cap of 6"               0 "never more than 6 in total unless you dismiss one first" -- $good -- S t5nest-s $D
 expect "S asks typed and without waiting" 0 "collie ask <name> --no-wait --objective" -- $good -- S t5nest-s $D
 expect "S helpers get their own worktree" 0 "git worktree add .worktrees/<name> -b helper/<name>" -- $good -- S t5nest-s $D

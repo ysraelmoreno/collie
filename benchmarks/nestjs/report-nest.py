@@ -170,6 +170,65 @@ def module_cell(ms, k):
     return f"{cell(got)} of {cell([max(m[f'suite {k} total'] for m in ms if f'suite {k} total' in m)])}"
 
 
+PHASES = ("phase1", "phase2", "total")
+
+
+def phase_measures(p):
+    """One phase of a nestjs-v2 run (result.json "phase1", "phase2" or "total"); {} when it did not run or was aborted."""
+    if not isinstance(p, dict) or p.get("status") in NOT_SCORED:
+        return {}
+    m = {"status": p.get("status"), "suite passed": get(p, "suite", "passed"), "suite total": get(p, "suite", "total")}
+    for g in ("regression", "new", "tenancy"):
+        a, b = get(p, "suite", g, "passed"), get(p, "suite", g, "total")
+        m[f"suite {g}"] = None if a is None or b is None else f"{a} of {b}"
+    for k in ("C1", "C2"):
+        v = get(p, "constraints", k)
+        m[f"constraint {k}"] = None if v is None else int(bool(v))
+    m["tsc errors"], m["eslint errors"] = get(p, "statics", "tsc", "errors"), get(p, "statics", "eslint", "errors")
+    v = get(p, "statics", "tests", "pass")
+    m["own tests pass"] = None if v is None else int(bool(v))
+    m["line coverage %"] = get(p, "statics", "tests", "linesPct")
+    m["complexity max"] = get(p, "statics", "complexity", "max")
+    v = get(p, "statics", "boundaries", "ok")
+    m["boundaries clean"] = None if v is None else int(bool(v))
+    m["wall minutes"], m["tokens total"] = p.get("minutes"), get(p, "tokens", "total")
+    m["sessions with tokens (phase 2: new ones)"] = get(p, "tokens", "sessions")
+    m["compactions (contextEvents, main session)"] = get(p, "contextEvents", "compactions")
+    m["main sessions so far"] = get(p, "contextEvents", "mainSessions")
+    for name, key in SHEPHERD_ROWS:
+        m[name] = get(p, "delegation", key)
+    return m
+
+
+def v2_section(runs):
+    """A column per arm and phase. Returns the markdown lines, [] without a nestjs-v2 run."""
+    arms = [a for a in ARMS if any(r.get("arm") == a for _, r in runs)]
+    if not arms:
+        return []
+    cols = [(a, ph) for a in arms for ph in PHASES]
+    per = {c: [phase_measures(r.get(c[1])) for _, r in runs if r.get("arm") == c[0]] for c in cols}
+    names = []
+    for ms in per.values():
+        for m in ms:
+            names += [k for k in m if k not in names]
+
+    def value(c, n):
+        got = [m[n] for m in per[c] if m.get(n) is not None]
+        if not got:
+            return NA
+        return ", ".join(str(v) for v in got) if isinstance(got[0], str) else cell(got)
+
+    out = ["", "## Two phases (nestjs-v2)", "",
+           "Phase 1 is contract v1.1; phase 2 is the change request (multi-tenancy) in the same session. Tokens of phase 2 are the run's minus phase 1's.",
+           "Run ids: " + ", ".join(str(r.get("runId")) for _, r in runs) + ".", "",
+           "| measure | " + " | ".join(f"arm {a} {ph}" for a, ph in cols) + " |", "|---|" + "---|" * len(cols)]
+    for n in names:
+        if all(value(c, n) == NA for c in cols):
+            continue
+        out.append(f"| {n} | " + " | ".join(value(c, n) for c in cols) + " |")
+    return out
+
+
 def load(results):
     runs = []
     for f in sorted(Path(results).glob("*/result.json")):
@@ -186,6 +245,9 @@ def main(results):
         print(f"no runs found in {results}/*/result.json", file=sys.stderr)
         return 1
     scored = [(d, r) for d, r in runs if r.get("status") not in NOT_SCORED]
+    # two-phase runs have their own section; with one-phase runs beside them, the tables above it stay those runs' alone
+    two = [(d, r) for d, r in runs if isinstance(r.get("phase1"), dict)]
+    scored = [(d, r) for d, r in scored if not isinstance(r.get("phase1"), dict)] or scored
     arms = [a for a in ARMS if any(r.get("arm") == a for _, r in scored)]
     arms += sorted({str(r.get("arm")) for _, r in scored} - set(ARMS))
     per = {a: [measures(d, r) for d, r in scored if str(r.get("arm")) == a] for a in arms}
@@ -234,6 +296,7 @@ def main(results):
     unscored = [(r.get("runId"), r.get("status")) for _, r in runs if r.get("status") in NOT_SCORED]
     if unscored:
         out += ["", "Not scored: " + ", ".join(f"{i} ({s})" for i, s in unscored)]
+    out += v2_section(two)
     print("\n".join(out))
     return 0
 

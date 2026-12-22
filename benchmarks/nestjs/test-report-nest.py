@@ -65,6 +65,27 @@ class Report(unittest.TestCase):
         self.assertAlmostEqual(rn.when("2026-01-01T00:00:00.123456789Z") - rn.when("2026-01-01T00:00:00Z"), 0.123456, places=4)
         self.assertIsNone(rn.when("not a date"))
 
+    def test_two_phase_runs_get_a_column_per_phase_and_leave_the_others_alone(self):
+        d = tempfile.mkdtemp()
+        make(d, "c1", "C", minutes=60, tokens=900_000)
+        before = render(d).stdout
+
+        def phase(minutes, tokens, compactions):
+            return {"status": "done", "minutes": minutes, "tokens": {"total": tokens, "sessions": 1},
+                    "suite": {"passed": 5, "total": 6, "regression": {"passed": 3, "total": 3}, "new": None,
+                              "tenancy": {"passed": 2, "total": 3}},
+                    "contextEvents": {"compactions": compactions, "mainSessions": 1}}
+        make(d, "v2c", "C", minutes=30, tokens=300,
+             extra={"phase1": phase(10, 100, 0), "phase2": phase(20, 200, 2), "total": phase(30, 300, 2)})
+        out = render(d).stdout
+        self.assertTrue(out.startswith(before.rstrip("\n")), out)   # the one-phase tables did not move
+        self.assertIn("| measure | arm C phase1 | arm C phase2 | arm C total |", out)
+        v2 = out[out.index("## Two phases"):]
+        self.assertEqual(row(v2, "tokens total"), ["100", "200", "300"])
+        self.assertEqual(row(v2, "suite tenancy"), ["2 of 3"] * 3)
+        self.assertEqual(row(v2, "compactions (contextEvents, main session)"), ["0", "2", "2"])
+        self.assertNotIn("| suite new |", v2)
+
     def test_columns_side_by_side_and_values(self):
         d = tempfile.mkdtemp()
         make(d, "a1", "A", minutes=40, tokens=2_000_000,

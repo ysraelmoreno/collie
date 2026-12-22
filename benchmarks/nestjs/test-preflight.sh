@@ -80,4 +80,17 @@ pf LOADFILE=$T/load-high --;          want "load 9 fails"                       
 echo '{}' >"$T/trusted.json"; pf --;  want "untrusted parent fails"             1 "FAIL trust"
 pf -- --bogus;                         want "usage on a bad option"              2 "usage:"
 
+# nestjs-v2
+echo '{"projects":{"/private/tmp/collie-bench/proj":{"hasTrustDialogAccepted":true}}}' >"$T/trusted.json"
+pf -- --target nestjs-v2;              want "v2 without its suite and references" 1 "FAIL v2 suite"
+want "v2 wants the reference tags"     1 "FAIL v2 reference: no tag p1"
+mkdir -p "$P/nestjs/v2/suite"; printf '#!/bin/sh\necho "usage: run.sh <repo-dir> <1|2>" >&2; exit 2\n' >"$P/nestjs/v2/suite/run.sh"; chmod +x "$P/nestjs/v2/suite/run.sh"
+for p in 1 2; do r=$P/nestjs/v2/reference-p$p; git init -q "$r"; git -C "$r" -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m r; git -C "$r" tag "p$p"; done
+pf -- --target nestjs-v2;              want "a complete v2 setup passes"         0 "ok   v2: change-request.md"
+printf '#!/bin/sh\nexit 0\n' >"$P/nestjs/v2/suite/run.sh"
+pf -- --target nestjs-v2;              want "a suite that does not answer fails" 1 "does not answer with its usage"
+echo "1:30  up 1 day, 1 user, load averages: 5.00 2.00 3.00" >"$T/load-five"
+pf LOADFILE=$T/load-five -- --target nestjs-v2; want "v2 refuses load 5"          1 "v2 load: 5.00 is not under 4"
+pf LOADFILE=$T/load-five --;           want "nestjs still takes load 5"          0 "preflight passed"
+
 [ $fail -eq 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }

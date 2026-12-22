@@ -24,10 +24,15 @@ fail=0
 ok()   { echo "ok   $1"; }
 warn() { echo "warn $1"; }
 bad()  { echo "FAIL $1"; fail=1; }
-trees=""
+usage() { echo "usage: preflight-nest.sh [--target nestjs-v2] [--tree <dir>]..." >&2; exit 2; }
+trees="" v2=0
 while [ $# -gt 0 ]; do
-  case $1 in --tree) [ $# -ge 2 ] || { echo "usage: preflight-nest.sh [--tree <dir>]..." >&2; exit 2; }; trees="$trees
-$2"; shift 2;; *) echo "usage: preflight-nest.sh [--tree <dir>]..." >&2; exit 2;; esac
+  case $1 in
+    --tree) [ $# -ge 2 ] || usage; trees="$trees
+$2"; shift 2;;
+    --target) [ "${2:-}" = nestjs-v2 ] || usage; v2=1; shift 2;;
+    *) usage;;
+  esac
 done
 
 # ---- modules
@@ -87,5 +92,22 @@ done
 l=$(load1); if [ -z "$l" ]; then bad "load: cannot read the 1-minute load"
 elif awk -v l="$l" 'BEGIN { exit !(l >= 8) }'; then bad "load: $l is not below 8"; else ok "load: $l"; fi
 trusted /private/tmp/collie-bench/proj && ok "trust: /private/tmp/collie-bench/proj accepted" || bad "trust: /private/tmp/collie-bench/proj lacks hasTrustDialogAccepted in ${CLAUDE_JSON:-$HOME/.claude.json}"
+
+# ---- nestjs-v2
+if [ $v2 = 1 ]; then
+  s=$PRIV/nestjs/v2/suite/run.sh
+  if [ ! -x "$s" ]; then bad "v2 suite: $s absent or not executable"
+  else
+    out=$("$s" 2>&1); rc=$?
+    case $rc:$out in 2:*usage*) ok "v2 suite: $s answers";; *) bad "v2 suite: $s does not answer with its usage (exit $rc)";; esac
+  fi
+  for p in 1 2; do
+    git -C "$PRIV/nestjs/v2/reference-p$p" rev-parse -q --verify "refs/tags/p$p" >/dev/null 2>&1 && ok "v2 reference: tag p$p" || bad "v2 reference: no tag p$p in $PRIV/nestjs/v2/reference-p$p"
+  done
+  for f in contract-v1.1.md contract-v2.md change-request.md briefing-p1.md; do
+    [ -f "$here/v2/$f" ] && ok "v2: $f" || bad "v2: $here/v2/$f missing"
+  done
+  l=$(load1); awk -v l="${l:-99}" 'BEGIN { exit !(l < 4) }' && ok "v2 load: $l is under 4" || bad "v2 load: $l is not under 4 (the design's quiet machine)"
+fi
 
 [ $fail -eq 0 ] && echo "preflight passed" || { echo "preflight FAILED"; exit 1; }

@@ -150,7 +150,7 @@ if os.path.exists(f"{wd}/work.json") or found:
 process = {
     "commits": max(int(rev) - 1, 0) if rev else None,          # the seed commit is not the agents'
     "branches": len(branches.split("\n")) - 1 if branches else None,
-    "uncommittedFiles": len([l for l in porc.split("\n") if l and not l.endswith("BENCH_DONE") and not l[3:].startswith(".collie/")]) if porc is not None else None,
+    "uncommittedFiles": len([l for l in porc.split("\n") if l and not l.endswith(("BENCH_DONE", "BENCH_DONE2")) and not l[3:].startswith(".collie/")]) if porc is not None else None,
     "workersSpawned": len(seen) if seen_raw is not None and not os.path.exists(f"{root}/workspace-unreadable") else None,   # distinct non-Shepherd terminals in workspace.json; 0 when none, null when it could not be read
     "reopened": reopened,   # "[reopen]" notes on the works
     "workTasksTotal": tasks_total, "workTasksDone": tasks_done, "attemptsPerTask": attempts,   # from work/work.json and work/work-archive/; null when neither exists

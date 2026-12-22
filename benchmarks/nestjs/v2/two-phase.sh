@@ -31,7 +31,7 @@ commit_contract() {
 # send_change <terminalName>: 0 once the daemon queued it. A refusal (approval prompt, not running) comes back as
 # queued=false with nothing typed, so it is tried again.
 send_change() {
-  msg=$(cat "$nestdir/v2/change-request.md") tries=0
+  msg=$(cat "${CHANGE:-$nestdir/v2/change-request.md}") tries=0
   while [ $tries -lt "${SEND_TRIES:-10}" ]; do
     out=$(cli --json work chat send "@$1 $msg" 2>&1) || true
     printf '%s\n' "$out" >>"$RES/delivery.txt"
@@ -42,4 +42,4 @@ send_change() {
 }
 
 # change_arrived: the message is in a transcript as something the agent was told
-change_arrived() { python3 -I "$nestdir/v2/phase.py" delivered "$REPO" "$WORKDIR" "$nestdir/v2/change-request.md"; }
+change_arrived() { python3 -I "$nestdir/v2/phase.py" delivered "$REPO" "$WORKDIR" "${CHANGE:-$nestdir/v2/change-request.md}"; }

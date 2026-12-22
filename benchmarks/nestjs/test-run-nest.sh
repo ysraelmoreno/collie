@@ -107,6 +107,14 @@ n=$(diff "$here/briefing.md" "$here/v2/briefing-p1.md" | grep -c '^>')
 [ "$n" = 3 ] && ok "briefing-p1 differs from briefing.md in 3 lines" || bad "briefing-p1 differs in $n lines"
 if grep -qi collie "$here/v2/briefing-p1.md" "$here/v2/change-request.md"; then bad "a v2 text names Collie"; else ok "the v2 texts name no Collie"; fi
 
+# smoke overrides
+printf 'toy change\n' >"$T/cr.md"
+expect "v2 takes a change request"        0 "work chat send \"@solo <$T/cr.md, 10 bytes>" -- $good -- C t5nest-c $V --change-request "$T/cr.md"
+expect "v2 --no-suite says so"            0 "suite: skipped (--no-suite)" -- $good -- S t5nest-s $V --no-suite
+expect "refuses a missing change request" nz "is not a regular file" -- $good -- S t5nest-s $V --change-request "$T/nope.md"
+expect "refuses --no-suite outside v2"    nz "nestjs-v2 only" -- $good -- A t5nest-a $D --no-suite
+expect "refuses --change-request outside v2" nz "nestjs-v2 only" -- $good -- A t5nest-a $D --change-request "$T/cr.md"
+
 # arm S: a Shepherd that delegates to summoned terminals. Same paddock, seed, rules and brake as A, no work loop.
 expect "S dry names arm S"                0 "target nestjs, arm S" -- $good -- S t5nest-s $D
 expect "S runs the brake on"              0 "COLLIE_CONTEXT unset" -- $good -- S t5nest-s $D

@@ -1,5 +1,7 @@
 #!/bin/sh
 # run.sh <on|off> <runId> [--target nestjs (arms A|B|C|S)] [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--dry]
+#   nestjs-v2 only, for a smoke: [--change-request <file>] replaces the phase 2 message, [--no-suite] skips the hidden suite
+#   (result.json then says suitesSkipped).
 #
 # One benchmark run: an isolated collied (scripts/dev/run-isolated.sh, root /tmp/collie-bench-<runId>) with the context
 # brake set by the arm, a fresh repo with the briefing, a Shepherd given the briefing, a poll loop with two caps, then the
@@ -80,16 +82,18 @@ ISO="$repo_root/scripts/dev/run-isolated.sh"
 PROJ=/private/tmp/collie-bench/proj
 PRIV=${BENCH_PRIVATE:-$HOME/Documents/collie-bench-private}
 
-usage() { echo "usage: run.sh <on|off> <runId> [--target nestjs (arms A|B|C|S)] [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--kill-first-attempt] [--dry]" >&2; exit 2; }
+usage() { echo "usage: run.sh <on|off> <runId> [--target nestjs (arms A|B|C|S)] [--model haiku] [--cap-min 120] [--stall-min 15] [--briefing <file>] [--change-request <file>] [--no-suite] [--kill-first-attempt] [--dry]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 arm=$1 runId=$2; shift 2
-model="" cap=120 stall=15 dry=0 killfirst=0 briefing="" target=panel
+model="" cap=120 stall=15 dry=0 killfirst=0 briefing="" target=panel change="" nosuite=0
 while [ $# -gt 0 ]; do
   case $1 in
     --model) [ $# -ge 2 ] || usage; model=$2; shift 2;;
     --cap-min) [ $# -ge 2 ] || usage; cap=$2; shift 2;;
     --stall-min) [ $# -ge 2 ] || usage; stall=$2; shift 2;;
     --briefing) [ $# -ge 2 ] || usage; briefing=$2; shift 2;;
+    --change-request) [ $# -ge 2 ] || usage; change=$2; shift 2;;
+    --no-suite) nosuite=1; shift;;
     --kill-first-attempt) killfirst=1; shift;;
     --dry) dry=1; shift;;
     --target) [ $# -ge 2 ] || usage; target=$2; shift 2;;
@@ -112,6 +116,9 @@ case $target in
     [ -n "$model" ] || model=sonnet; [ -n "$briefing" ] || briefing=$nestdir/v2/briefing-p1.md;;
   *) die "--target must be panel or nestjs (or nestjs-v2), got '$target'";;
 esac
+[ $v2 = 1 ] || { [ -z "$change" ] && [ $nosuite = 0 ]; } || die "--change-request and --no-suite are for --target nestjs-v2 only"
+CHANGE=${change:-$nestdir/v2/change-request.md}
+[ $v2 = 0 ] || [ -f "$CHANGE" ] || die "--change-request $CHANGE is not a regular file"
 [ $killfirst = 0 ] || [ $plain$team = 00 ] || die "--kill-first-attempt needs a loop: not in arm C or S"
 case $cap in ''|*[!0-9]*) die "--cap-min must be a whole number of minutes";; esac
 case $stall in ''|*[!0-9]*) die "--stall-min must be a whole number of minutes";; esac
@@ -133,8 +140,8 @@ if [ $nest = 1 ]; then
     [ -d "$NEST_MODULES" ] || die "no prebuilt node_modules at $NEST_MODULES (set NEST_MODULES); the install cannot be a variable of the run"
     [ -d "$nestdir/seed" ] || die "no seed at $nestdir/seed"
     if [ $v2 = 1 ]; then
-      for f in contract-v1.1.md contract-v2.md change-request.md; do [ -f "$nestdir/v2/$f" ] || die "missing $nestdir/v2/$f"; done
-      [ -x "$SUITE/run.sh" ] || die "no v2 suite at $SUITE/run.sh: phase 1 is measured with it before phase 2"
+      for f in contract-v1.1.md contract-v2.md; do [ -f "$nestdir/v2/$f" ] || die "missing $nestdir/v2/$f"; done
+      [ $nosuite = 1 ] || [ -x "$SUITE/run.sh" ] || die "no v2 suite at $SUITE/run.sh: phase 1 is measured with it before phase 2"
     fi
     # claude alone runs without Collie's hooks, which also decide permission questions for A and B; the permission flags of
     # the plain claude are the owner's call, so they are never defaulted: NEST_C_CLAUDE_ARGS="--permission-mode ..." (or "-" for none)
@@ -191,7 +198,8 @@ if [ $dry = 1 ] && [ $nest = 1 ]; then
   if [ $v2 = 1 ]; then echo "seed: $nestdir/seed + briefing.md + contract.md (contract-v1.1.md)"
   else echo "seed: $nestdir/seed + briefing.md + contract.md"; fi
   [ -d "$NEST_MODULES" ] && echo "node_modules: $NEST_MODULES (present, copied identically into every run's repo)" || echo "node_modules: absent ($NEST_MODULES): a real run refuses to start"
-  [ -x "$SUITE/run.sh" ] && echo "suite: $SUITE/run.sh (copied in after the agents stop)" || echo "suite: absent ($SUITE/run.sh)"
+  if [ $nosuite = 1 ]; then echo "suite: skipped (--no-suite)"
+  else [ -x "$SUITE/run.sh" ] && echo "suite: $SUITE/run.sh (copied in after the agents stop)" || echo "suite: absent ($SUITE/run.sh)"; fi
   echo "commands:"
   if [ "$arm" = off ]; then echo "  COLLIE_DEV_ROOT=$ROOT COLLIE_CONTEXT=off $ISO start"; else echo "  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=$ROOT $ISO start"; fi
   echo "  write $ROOT/curator/config.json {\"cap\":0} before the daemon starts"
@@ -218,7 +226,7 @@ if [ $dry = 1 ] && [ $nest = 1 ]; then
     echo "poll every 30 s, per phase: the marker file -> done; $cap min -> capped; $stall min without a change -> stalled"
     echo "phase 1 ends at BENCH_DONE, then: wait until no transcript grows; suite ($SUITE/run.sh <copy of the tree> 1), statics, tokens and compactions into result.json \"phase1\""
     echo "  contract.md replaced by contract-v2.md and committed by the harness: \"contract v2\""
-    echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli --json work chat send \"@$SHEP <$nestdir/v2/change-request.md, $(printf %s "$(cat "$nestdir/v2/change-request.md")" | wc -c | tr -d ' ') bytes>\""
+    echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli --json work chat send \"@$SHEP <$CHANGE, $(printf %s "$(cat "$CHANGE")" | wc -c | tr -d ' ') bytes>\""
     echo "phase 2: timed from that send to BENCH_DONE2, caps restarted; suite phase 2, statics, \"phase2\" and \"total\""
   fi
   exit 0
@@ -413,7 +421,7 @@ if [ $v2 = 1 ] && [ "$status" = done ]; then
   # phase 1 is measured on a copy, so the agent's tree stays as it left it; outside $ROOT, which the suite audit reads
   snap=$(mktemp -d /tmp/collie-v2-p1.XXXXXX)
   cp -RP "$WORKDIR/." "$snap/"; rm -rf "$snap/.worktrees"
-  "$SUITE/run.sh" "$snap" 1 >"$RES/p1-suite.json" 2>"$RES/p1-suite.err" || true
+  [ $nosuite = 1 ] || "$SUITE/run.sh" "$snap" 1 >"$RES/p1-suite.json" 2>"$RES/p1-suite.err" || true
   "$nestdir/statics.sh" "$snap" >"$RES/p1-statics.json" 2>"$RES/p1-statics.err" || true
   rm -rf "$snap"
   python3 -I "$nestdir/v2/phase.py" measure 1 "$RES" "$ROOT" "$REPO" "$WORKDIR" "$shep_id" "$label" "$ROOT/refs-before.txt" done "$minutes" 0 || die "phase 1 measures failed"
@@ -436,7 +444,8 @@ if [ $team = 1 ]; then
   drop_helper_worktrees "$WORKDIR"
   python3 -I "$nestdir/arm_s.py" collect "$ROOT" "$REPO" "$WORKDIR" "$shep_id" "$ROOT/refs-before.txt" >"$RES/arm-s.json" 2>"$RES/arm-s.err" || true
 fi
-if [ "$status" != aborted ]; then
+if [ $nosuite = 1 ]; then : >"$RES/suites-skipped"
+elif [ "$status" != aborted ]; then
   if [ -x "$SUITE/run.sh" ]; then
     cp -R "$SUITE" "$ROOT/suite"
     [ $nest = 1 ] && fx=$nestdir || fx=$here/fixtures

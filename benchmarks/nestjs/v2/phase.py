@@ -126,6 +126,8 @@ def merge(res):
     total = {"status": last["status"], "minutes": round(p1["minutes"] + (p2["minutes"] if p2 else 0), 1),
              "suite": last["suite"], "statics": last["statics"], "constraints": last["constraints"],
              "tokens": last["tokens"], "contextEvents": last["contextEvents"]}
+    if os.path.exists(f"{res}/suites-skipped"):
+        r["suitesSkipped"] = True
     if "delegation" in last:
         total["delegation"] = r.get("delegation")   # the final collect's, over the whole run
     r.update(target="nestjs-v2", phase1=p1, phase2=phase2_of(p1, p2) if p2 else None, total=total, minutes=total["minutes"])

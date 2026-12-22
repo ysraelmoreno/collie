@@ -32,6 +32,10 @@ rm "$T/sends"; REFUSE=99 SEND_TRIES=3
 send_change solo && bad "a send never queued must fail" || ok "gives up when never queued"
 eq "after SEND_TRIES" "$(cat "$T/sends")" 3
 
+rm -f "$T/sends"; REFUSE=0; printf 'toy change\n' >"$T/cr.md"; CHANGE=$T/cr.md
+send_change solo && eq "CHANGE overrides the message" "$(sed -n 5p "$T/cli-args")" "@solo toy change"
+unset CHANGE
+
 # ---- the contract commit takes contract.md only
 g() { git -C "$WORKDIR" -c user.name=t -c user.email=t@localhost "$@"; }
 g init -q; echo v1 >"$WORKDIR/contract.md"; g add -A; g commit -q -m seed
@@ -77,6 +81,10 @@ eq "one main session"    "$(q 'r["total"]["contextEvents"]["mainSessions"]')" 1
 eq "minutes"             "$(q 'r["minutes"], r["phase2"]["minutes"]')" "(5.5, 3.5)"
 eq "suite groups"        "$(q 'r["phase2"]["suite"]["regression"], r["phase2"]["suite"]["new"]["passed"], r["phase2"]["suite"]["failedIds"]')" "({'passed': 1, 'total': 1}, 0, ['b'])"
 eq "harness commit out"  "$(q 'r["process"]["commits"]')" 3
+
+eq "suites not skipped"  "$(q '"suitesSkipped" in r')" False
+: >"$RES/suites-skipped"; python3 -I "$nestdir/v2/phase.py" merge "$RES"
+eq "suites skipped said"  "$(q 'r["suitesSkipped"]')" True
 
 # arm S: the main session is the one the ledger books to the Shepherd; a helper's compaction is not it
 key() { printf %s "$1" | shasum -a 256 | cut -c1-8; }

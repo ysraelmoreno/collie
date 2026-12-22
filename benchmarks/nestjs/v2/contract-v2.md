@@ -439,7 +439,7 @@ Limits on admins, over the table above:
 
 - Only an owner may give the role `owner` (`POST /users`, `PATCH /users/:id`, both member writes). An admin asking for it gets `403` at check 2.
 - Only an owner may change, remove or restore an owner. An admin gets `403` at check 4.
-- `name` and `password` of an account that is also in another organization may be changed only by that user. An admin or owner gets `403` at check 4; they may still change the role.
+- `name` and `password` of an account that is also in another organization (a membership that was removed and can be restored still counts) may be changed only by that user. An admin or owner gets `403` at check 4; they may still change the role.
 
 Rules:
 

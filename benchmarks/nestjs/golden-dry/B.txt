@@ -16,6 +16,7 @@ commands:
   @REPO/benchmarks/context-panel/seed.sh @REPO/scripts/dev/run-isolated.sh @T/priv/results/t5nest-b/seed.txt   (right after the daemon starts)
   git -C /private/tmp/collie-bench/proj worktree add --orphan -b run-t5nest-b /private/tmp/collie-bench/proj/runs/t5nest-b; seed commit; node_modules copied into the paddock
   COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-b @REPO/scripts/dev/run-isolated.sh cli paddock create b-t5nest-b --repo /private/tmp/collie-bench/proj/runs/t5nest-b
+  git -C <paddock> reset --hard run-t5nest-b
   COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-b @REPO/scripts/dev/run-isolated.sh cli admin paddock trust-loops --paddock <paddock id> --on
   COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-b @REPO/scripts/dev/run-isolated.sh cli admin spawn shepherd --shepherd --preset claude --paddock b-t5nest-b --command "claude --model sonnet" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + work block>
 prompt: 4551 bytes, the briefing then these lines:

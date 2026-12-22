@@ -211,6 +211,7 @@ if [ $dry = 1 ] && [ $nest = 1 ]; then
     echo "  $here/seed.sh $ISO $RES/seed.txt   (right after the daemon starts)"
     echo "  git -C $PROJ worktree add --orphan -b run-$runId $REPO; seed commit; node_modules copied into the paddock"
     echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli paddock create $PADDOCK --repo $REPO"
+    echo "  git -C <paddock> reset --hard run-$runId"
     echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli admin paddock trust-loops --paddock <paddock id> --on"
   fi
   echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
@@ -249,6 +250,7 @@ if [ $dry = 1 ]; then
   echo "  $here/seed.sh $ISO $RES/seed.txt   (right after the daemon starts)"
   echo "  git -C $PROJ worktree add --orphan -b run-$runId $REPO; seed commit with briefing.md, contract.md, fixtures/"
   echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli paddock create $PADDOCK --repo $REPO"
+  echo "  git -C <paddock> reset --hard run-$runId"
   echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli admin paddock trust-loops --paddock <paddock id> --on"
   echo "  COLLIE_DEV_ROOT=$ROOT $spawn_cmd"
   echo "prompt: $(printf %s "$prompt" | wc -c | tr -d ' ') bytes, the briefing then these lines:"
@@ -339,6 +341,8 @@ else
 (cd "$REPO" && cli --json paddock create "$PADDOCK" --repo "$REPO") >"$RES/paddock.json" 2>&1 || die "paddock create failed (see $RES/paddock.json)"
 WORKDIR=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["path"])' "$RES/paddock.json") || die "no path in $RES/paddock.json"
 pid=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RES/paddock.json") || die "no id in $RES/paddock.json"
+# the daemon bases a paddock on the branch of the repo's root ($PROJ's), not on the run repo's: move the fresh one to the seed
+git -C "$WORKDIR" reset -q --hard "run-$runId" || die "could not move the paddock to the seed (run-$runId)"
 cli admin paddock trust-loops --paddock "$pid" --on >"$RES/trust.txt" 2>&1 || die "trust-loops failed (see $RES/trust.txt)"
 fi
 [ $nest = 0 ] || install_modules "$WORKDIR"

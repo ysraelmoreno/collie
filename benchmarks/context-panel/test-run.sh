@@ -52,6 +52,7 @@ expect "dry paddock named per run, a"  0 "paddock create b-t4test-a --repo" -- $
 expect "dry paddock named per run, b"  0 "paddock create b-t4test-b --repo" -- $good -- off t4test-b --dry
 expect "dry spawn uses the run's paddock" 0 "--paddock b-t4test-b" -- $good -- off t4test-b --dry
 expect "dry plans trust-loops"        0 "admin paddock trust-loops" -- $good -- on t4test-a --dry
+expect "dry moves paddock to the seed" 0 "reset --hard run-t4test-a" -- $good -- on t4test-a --dry
 expect "dry plans the curator off"    0 "curator/config.json" -- $good -- on t4test-a --dry
 expect "dry plans the rules"          0 "--rules" -- $good -- off t4test-b --dry
 # the helper-model line: same in both arms, follows --model

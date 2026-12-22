@@ -1,0 +1,26 @@
+run t5nest-c, target nestjs-v2, arm C (dry: nothing is started)
+root: /tmp/collie-bench-t5nest-c
+repo: /private/tmp/collie-bench/proj/runs/t5nest-c
+results: @T/priv/results/t5nest-c
+daemon env: COLLIE_CONTEXT unset (arm C: no loop, memory or seed)
+briefing: @REPO/benchmarks/nestjs/v2/briefing-p1.md
+model: claude --model sonnet
+cap-min: 120
+stall-min: 15
+seed: @REPO/benchmarks/nestjs/seed + briefing.md + contract.md (contract-v1.1.md)
+node_modules: @T/mods (present, copied identically into every run's repo)
+suite: absent (@T/priv/nestjs/v2/suite/run.sh)
+commands:
+  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-c @REPO/scripts/dev/run-isolated.sh start
+  write /tmp/collie-bench-t5nest-c/curator/config.json {"cap":0} before the daemon starts
+  no seed.sh: arm C gets no memory
+  git -C /private/tmp/collie-bench/proj worktree add --orphan -b run-t5nest-c /private/tmp/collie-bench/proj/runs/t5nest-c; seed commit; node_modules copied into /private/tmp/collie-bench/proj/runs/t5nest-c
+  write @T/priv/results/t5nest-c/arm-c-prompt.md (the prompt below); the spawn runs from /private/tmp/collie-bench/proj/runs/t5nest-c
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-c @REPO/scripts/dev/run-isolated.sh cli admin spawn solo --preset custom --command "sh @REPO/benchmarks/nestjs/arm-c-claude.sh sonnet @T/priv/results/t5nest-c/arm-c-prompt.md @T/priv/results/t5nest-c/arm-c " (from the run repo; a plain terminal: not a shepherd, no paddock, no rules, no prompt from the daemon)
+prompt: 3954 bytes, the briefing then these lines:
+  When you consider the work delivered, create a file named BENCH_DONE in the repository root.
+poll every 30 s, per phase: the marker file -> done; 120 min -> capped; 15 min without a change -> stalled
+phase 1 ends at BENCH_DONE, then: wait until no transcript grows; suite (@T/priv/nestjs/v2/suite/run.sh <copy of the tree> 1), statics, tokens and compactions into result.json "phase1"
+  contract.md replaced by contract-v2.md and committed by the harness: "contract v2"
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-c @REPO/scripts/dev/run-isolated.sh cli --json work chat send "@solo <@REPO/benchmarks/nestjs/v2/change-request.md, 1652 bytes>"
+phase 2: timed from that send to BENCH_DONE2, caps restarted; suite phase 2, statics, "phase2" and "total"

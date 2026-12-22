@@ -95,6 +95,18 @@ golden C C t5nest-c $D
 golden panel-on on t5nest-p --dry
 golden panel-off off t5nest-q --dry
 
+# nestjs-v2: the two-phase target, arms C and S
+V="--target nestjs-v2 --dry"
+golden v2-C C t5nest-c $V
+golden v2-S S t5nest-s $V
+expect "v2 refuses arm A"                 nz "arms C and S only" -- $good -- A t5nest-a $V
+expect "v2 refuses arm B"                 nz "arms C and S only" -- $good -- B t5nest-b $V
+expect "v2 refuses a real run without the v2 suite" nz "no v2 suite at $T/priv/nestjs/v2/suite/run.sh" -- $good -- S t5nest-s --target nestjs-v2
+# phase 1's briefing is v1's but for the lines that name what there is to build
+n=$(diff "$here/briefing.md" "$here/v2/briefing-p1.md" | grep -c '^>')
+[ "$n" = 3 ] && ok "briefing-p1 differs from briefing.md in 3 lines" || bad "briefing-p1 differs in $n lines"
+if grep -qi collie "$here/v2/briefing-p1.md" "$here/v2/change-request.md"; then bad "a v2 text names Collie"; else ok "the v2 texts name no Collie"; fi
+
 # arm S: a Shepherd that delegates to summoned terminals. Same paddock, seed, rules and brake as A, no work loop.
 expect "S dry names arm S"                0 "target nestjs, arm S" -- $good -- S t5nest-s $D
 expect "S runs the brake on"              0 "COLLIE_CONTEXT unset" -- $good -- S t5nest-s $D

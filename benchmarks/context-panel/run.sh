@@ -99,14 +99,18 @@ done
 # --target nestjs (benchmarks/nestjs): arms A (Collie, work block with --parallel 3), B (A with the brake off), C (a plain claude).
 # Everything below that is not gated on $nest is the panel's code, unchanged. arm is on|off for it: A=on, B=off, C=on (no brake
 # in C, there is no daemon context to gate); label is what result.json says.
-label=$arm plain=0 nest=0 team=0
+label=$arm plain=0 nest=0 team=0 v2=0
 nestdir=$(cd "$here/../nestjs" && pwd)
 case $target in
   panel) [ -n "$model" ] || model=haiku; [ -n "$briefing" ] || briefing=$here/briefing.md;;
   nestjs) nest=1
     case $arm in A) arm=on;; B) arm=off;; C) arm=on plain=1;; S) arm=on team=1;; *) die "arm must be A, B or C (or S) for --target nestjs, got '$arm'";; esac
     [ -n "$model" ] || model=sonnet; [ -n "$briefing" ] || briefing=$nestdir/briefing.md;;
-  *) die "--target must be panel or nestjs, got '$target'";;
+  # two phases in one repo (nestjs/v2): contract v1.1, then the change request typed into the same session. Arms C and S.
+  nestjs-v2) nest=1 v2=1
+    case $arm in C) arm=on plain=1;; S) arm=on team=1;; *) die "--target nestjs-v2 has arms C and S only (A and B are not part of v2), got '$arm'";; esac
+    [ -n "$model" ] || model=sonnet; [ -n "$briefing" ] || briefing=$nestdir/v2/briefing-p1.md;;
+  *) die "--target must be panel or nestjs (or nestjs-v2), got '$target'";;
 esac
 [ $killfirst = 0 ] || [ $plain$team = 00 ] || die "--kill-first-attempt needs a loop: not in arm C or S"
 case $cap in ''|*[!0-9]*) die "--cap-min must be a whole number of minutes";; esac
@@ -120,12 +124,18 @@ RES=$PRIV/results/$runId
 SUITE=$PRIV/suite
 NEST_MODULES=${NEST_MODULES:-$PRIV/nestjs/node_modules}
 [ $nest = 1 ] && SUITE=$PRIV/nestjs/suite
+[ $v2 = 0 ] || SUITE=$PRIV/nestjs/v2/suite
 preflight "$arm" "$runId" "$ROOT" "$PROJ"
 if [ $nest = 1 ]; then
   . "$nestdir/nest-lib.sh"
+  [ $v2 = 0 ] || . "$nestdir/v2/two-phase.sh"
   if [ $dry = 0 ]; then
     [ -d "$NEST_MODULES" ] || die "no prebuilt node_modules at $NEST_MODULES (set NEST_MODULES); the install cannot be a variable of the run"
     [ -d "$nestdir/seed" ] || die "no seed at $nestdir/seed"
+    if [ $v2 = 1 ]; then
+      for f in contract-v1.1.md contract-v2.md change-request.md; do [ -f "$nestdir/v2/$f" ] || die "missing $nestdir/v2/$f"; done
+      [ -x "$SUITE/run.sh" ] || die "no v2 suite at $SUITE/run.sh: phase 1 is measured with it before phase 2"
+    fi
     # claude alone runs without Collie's hooks, which also decide permission questions for A and B; the permission flags of
     # the plain claude are the owner's call, so they are never defaulted: NEST_C_CLAUDE_ARGS="--permission-mode ..." (or "-" for none)
     [ $plain = 0 ] || [ -n "${NEST_C_CLAUDE_ARGS:-}" ] || die "arm C needs NEST_C_CLAUDE_ARGS (the permission flags of the plain claude, use exactly \"--permission-mode acceptEdits --allowedTools Bash Edit Write Read Glob Grep\", the autonomy arms A and B have without the dangerous-mode dialog; \"-\" for none): it was never run unattended without Collie's hooks"
@@ -169,7 +179,7 @@ if [ "$arm" = off ]; then brake="COLLIE_CONTEXT=off"; else brake="COLLIE_CONTEXT
 if [ $plain = 1 ]; then spawn_cmd="$ISO cli admin spawn $SHEP --preset custom --command \"sh $nestdir/arm-c-claude.sh $model $RES/arm-c-prompt.md $RES/arm-c $CARGS\" (from the run repo; a plain terminal: not a shepherd, no paddock, no rules, no prompt from the daemon)"; fi
 
 if [ $dry = 1 ] && [ $nest = 1 ]; then
-  echo "run $runId, target nestjs, arm $label (dry: nothing is started)"
+  echo "run $runId, target $target, arm $label (dry: nothing is started)"
   echo "root: $ROOT"
   echo "repo: $REPO"
   echo "results: $RES"
@@ -178,7 +188,8 @@ if [ $dry = 1 ] && [ $nest = 1 ]; then
   echo "model: claude --model $model"
   echo "cap-min: $cap"
   echo "stall-min: $stall"
-  echo "seed: $nestdir/seed + briefing.md + contract.md"
+  if [ $v2 = 1 ]; then echo "seed: $nestdir/seed + briefing.md + contract.md (contract-v1.1.md)"
+  else echo "seed: $nestdir/seed + briefing.md + contract.md"; fi
   [ -d "$NEST_MODULES" ] && echo "node_modules: $NEST_MODULES (present, copied identically into every run's repo)" || echo "node_modules: absent ($NEST_MODULES): a real run refuses to start"
   [ -x "$SUITE/run.sh" ] && echo "suite: $SUITE/run.sh (copied in after the agents stop)" || echo "suite: absent ($SUITE/run.sh)"
   echo "commands:"
@@ -203,6 +214,13 @@ if [ $dry = 1 ] && [ $nest = 1 ]; then
     echo "stall: the fingerprint also holds the size of the transcripts of every terminal of the run"
   elif [ $plain = 0 ]; then echo "  $HELP"; echo "  $WORKBLK"; echo "  $SPLIT"; fi
   [ $plain = 1 ] || echo "rules: $(printf %s "$RULES" | wc -l | tr -d ' ') lines + 1, via --rules on the admin spawn"
+  if [ $v2 = 1 ]; then
+    echo "poll every 30 s, per phase: the marker file -> done; $cap min -> capped; $stall min without a change -> stalled"
+    echo "phase 1 ends at BENCH_DONE, then: wait until no transcript grows; suite ($SUITE/run.sh <copy of the tree> 1), statics, tokens and compactions into result.json \"phase1\""
+    echo "  contract.md replaced by contract-v2.md and committed by the harness: \"contract v2\""
+    echo "  COLLIE_DEV_ROOT=$ROOT $ISO cli --json work chat send \"@$SHEP <$nestdir/v2/change-request.md, $(printf %s "$(cat "$nestdir/v2/change-request.md")" | wc -c | tr -d ' ') bytes>\""
+    echo "phase 2: timed from that send to BENCH_DONE2, caps restarted; suite phase 2, statics, \"phase2\" and \"total\""
+  fi
   exit 0
 fi
 
@@ -288,7 +306,8 @@ git -C "$PROJ" rev-parse --git-dir >/dev/null 2>&1 || die "$PROJ is not a git re
 git -C "$PROJ" for-each-ref --format='%(refname)' >"$ROOT/refs-before.txt"
 git -C "$PROJ" worktree add -q --orphan -b "run-$runId" "$REPO"
 if [ $nest = 1 ]; then
-  cp -R "$nestdir/seed/." "$REPO/"; cp "$briefing" "$REPO/briefing.md"; cp "$nestdir/contract.md" "$REPO/"
+  cp -R "$nestdir/seed/." "$REPO/"; cp "$briefing" "$REPO/briefing.md"
+  if [ $v2 = 1 ]; then cp "$nestdir/v2/contract-v1.1.md" "$REPO/contract.md"; else cp "$nestdir/contract.md" "$REPO/"; fi
   git -C "$REPO" add -A
   git -C "$REPO" -c user.name=bench -c user.email=bench@localhost commit -q -m "seed: starting point, briefing, contract"
 else
@@ -351,8 +370,11 @@ fingerprint() {
 # (default 10) seconds after it first appears, before its attempt can commit and turn its check green (a first try killed after
 # the commit still passes: seen in k2-on). The instant and name go to $RES/forced-kill.txt. The retry then starts from what the dead
 # attempt left: the packet's prior record and report are the variable under test (the brake gates them).
-killed=0 seen_at=0 victim=
-stamp=$ROOT/.stamp; touch "$stamp"; : >"$ROOT/seen-terminals.txt"
+killed=0 seen_at=0 victim= marker=BENCH_DONE undelivered=
+stamp=$ROOT/.stamp; : >"$ROOT/seen-terminals.txt"
+# poll_phase: until $marker, a cap, a stall or a dead daemon; sets status, elapsed and minutes. Clocks count from $started.
+poll_phase() {
+touch "$stamp"
 last_fp=$(fingerprint); last_change=$(now)
 while [ "$status" = running ]; do
   sleep "${POLL_SEC:-30}"
@@ -368,7 +390,11 @@ while [ "$status" = running ]; do
       echo "killed $victim at $(( t - started )) s, $(( t - seen_at )) s after it appeared" >"$RES/forced-kill.txt"; killed=1
     fi
   fi
-  [ -f "$WORKDIR/BENCH_DONE" ] && { status=done; break; }
+  [ -f "$WORKDIR/$marker" ] && { status=done; break; }
+  # nestjs-v2 phase 2: a send the daemon queued but never typed (no user record in a transcript) is not the agent's stall
+  if [ -n "$undelivered" ]; then
+    if change_arrived; then undelivered=""; elif [ $((t - started)) -ge "${DELIVER_WAIT:-300}" ]; then status=aborted; break; fi
+  fi
   "$ISO" status 2>/dev/null | grep -q '^running' || { status=aborted; break; }
   fp=$(fingerprint)
   edited=$(find "$WORKDIR" \( -name .git -o -name node_modules \) -prune -o -type f -newer "$stamp" -print -quit 2>/dev/null)
@@ -378,6 +404,28 @@ while [ "$status" = running ]; do
 done
 elapsed=$(( $(now) - started ))
 minutes=$(awk -v s="$elapsed" 'BEGIN { printf "%.1f", s / 60 }')
+}
+poll_phase
+
+phase=1 delivered_at=0
+if [ $v2 = 1 ] && [ "$status" = done ]; then
+  settle
+  # phase 1 is measured on a copy, so the agent's tree stays as it left it; outside $ROOT, which the suite audit reads
+  snap=$(mktemp -d /tmp/collie-v2-p1.XXXXXX)
+  cp -RP "$WORKDIR/." "$snap/"; rm -rf "$snap/.worktrees"
+  "$SUITE/run.sh" "$snap" 1 >"$RES/p1-suite.json" 2>"$RES/p1-suite.err" || true
+  "$nestdir/statics.sh" "$snap" >"$RES/p1-statics.json" 2>"$RES/p1-statics.err" || true
+  rm -rf "$snap"
+  python3 -I "$nestdir/v2/phase.py" measure 1 "$RES" "$ROOT" "$REPO" "$WORKDIR" "$shep_id" "$label" "$ROOT/refs-before.txt" done "$minutes" 0 || die "phase 1 measures failed"
+  phase=2 marker=BENCH_DONE2 status=aborted minutes=0.0
+  if commit_contract && send_change "$SHEP"; then
+    delivered_at=$(now)
+    started=$delivered_at status=running undelivered=1
+    poll_phase
+  else
+    echo "run.sh: the change request was not delivered (see $RES/delivery.txt)" >&2
+  fi
+fi
 
 # stop the agents first: only then does the suite come in. Killed terminals leave workspace.json, so record the workers first.
 record_workers
@@ -392,6 +440,7 @@ if [ "$status" != aborted ]; then
   if [ -x "$SUITE/run.sh" ]; then
     cp -R "$SUITE" "$ROOT/suite"
     [ $nest = 1 ] && fx=$nestdir || fx=$here/fixtures
+    [ $v2 = 0 ] || fx=$phase   # the v2 suite takes the phase instead of fixtures
     "$ROOT/suite/run.sh" "$WORKDIR" "$fx" >"$RES/suite.json" 2>"$RES/suite.err" || true
   else
     echo "suite absent: $SUITE/run.sh" >"$RES/suite.err"
@@ -413,4 +462,12 @@ git -C "$WORKDIR" log --all --oneline >"$RES/git-log.txt" 2>&1 || true
 git -C "$WORKDIR" status --porcelain >"$RES/git-status.txt" 2>&1 || true
 load_end=$(load1)
 score "$ROOT" "$WORKDIR" "$RES" "$label" "$runId" "$status" "$minutes" "$load_start" "$load_end" "$shep_id" >/dev/null
+if [ $v2 = 1 ]; then
+  # suite.json and statics.json are the final tree's: the measures of the last phase that ran
+  cp "$RES/suite.json" "$RES/p$phase-suite.json" 2>/dev/null || true
+  cp "$RES/statics.json" "$RES/p$phase-statics.json" 2>/dev/null || true
+  python3 -I "$nestdir/v2/phase.py" measure "$phase" "$RES" "$ROOT" "$REPO" "$WORKDIR" "$shep_id" "$label" "$ROOT/refs-before.txt" "$status" "$minutes" "$delivered_at"
+  python3 -I "$nestdir/v2/phase.py" merge "$RES"
+  minutes=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["minutes"])' "$RES/result.json")
+fi
 echo "run $runId ($arm): $status after $minutes min, result in $RES/result.json"

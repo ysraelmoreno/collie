@@ -1,0 +1,39 @@
+run t5nest-s, target nestjs-v2, arm S (dry: nothing is started)
+root: /tmp/collie-bench-t5nest-s
+repo: /private/tmp/collie-bench/proj/runs/t5nest-s
+results: @T/priv/results/t5nest-s
+daemon env: COLLIE_CONTEXT unset
+briefing: @REPO/benchmarks/nestjs/v2/briefing-p1.md
+model: claude --model sonnet
+cap-min: 120
+stall-min: 15
+seed: @REPO/benchmarks/nestjs/seed + briefing.md + contract.md (contract-v1.1.md)
+node_modules: @T/mods (present, copied identically into every run's repo)
+suite: absent (@T/priv/nestjs/v2/suite/run.sh)
+commands:
+  env -u COLLIE_CONTEXT COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-s @REPO/scripts/dev/run-isolated.sh start
+  write /tmp/collie-bench-t5nest-s/curator/config.json {"cap":0} before the daemon starts
+  @REPO/benchmarks/context-panel/seed.sh @REPO/scripts/dev/run-isolated.sh @T/priv/results/t5nest-s/seed.txt   (right after the daemon starts)
+  git -C /private/tmp/collie-bench/proj worktree add --orphan -b run-t5nest-s /private/tmp/collie-bench/proj/runs/t5nest-s; seed commit; node_modules copied into the paddock
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-s @REPO/scripts/dev/run-isolated.sh cli paddock create b-t5nest-s --repo /private/tmp/collie-bench/proj/runs/t5nest-s
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-s @REPO/scripts/dev/run-isolated.sh cli admin paddock trust-loops --paddock <paddock id> --on
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-s @REPO/scripts/dev/run-isolated.sh cli admin spawn shepherd --shepherd --preset claude --paddock b-t5nest-s --command "claude --model sonnet" --rules <3 neutral lines> --prompt <briefing.md + marker + helper-model line + shepherd block>
+prompt: 6679 bytes, the briefing then these lines:
+  When you consider the work delivered, create a file named BENCH_DONE in the repository root.
+  When you delegate, start helpers with collie summon <name> --model sonnet.
+  You are the Shepherd of this job: you coordinate, and you do not write module code. The only code you write is the shared interfaces below and the glue needed to integrate the helpers' work. Keep your own context small: read a helper's code only when an integration problem makes you.
+  The goal is to finish as fast as possible by running as many helpers at the same time as makes sense, at most 6 alive at once. Starting 1 or 2 helpers and waiting for them is the wrong shape for this job.
+  Do not make helpers wait for each other. First, you fix the shared interfaces in one short commit on your branch: the error shape and filter, the signatures of the auth guard and the roles decorator, the pagination helper, the record and id helpers, the module registration pattern, and the types the modules import from each other. Read contract.md for that, take only a few minutes, and write signatures and stubs, not module logic. Then, in the same turn, summon all the helpers and send all their asks, one per module or per coherent group of modules, each branching from that commit.
+  Modules are the unit of work. All the real work goes to helpers, the foundation implementations (such as auth and users) included, in parallel with the other modules, with file scopes that never overlap. A module that needs another module's code uses the shared interface and a stub or the behaviour contract.md describes, and integration reconciles them.
+  Start each helper with collie summon <name> --model sonnet (no --paddock). At most 6 helpers alive at once, and never more than 6 in total unless you dismiss one first (collie dismiss <name>).
+  Give each helper one ask: collie ask <name> --no-wait --objective "<what to deliver>" --constraints "<its limits>" --ref "contract.md <section>". In the constraints give it its own file scope (folder globs that no other helper has), and tell it to work in its own worktree (git worktree add .worktrees/<name> -b helper/<name> <the interfaces commit>, then ln -s ../../node_modules .worktrees/<name>/node_modules), to run its module's tests there, to commit early and often, and to report the branch and the commit as soon as its own module's tests pass.
+  While the helpers work you may wait with collie wait or poll. Start merging as soon as the first reports arrive; do not wait for all of them.
+  Integrate by merging the helper branches in dependency order and resolving any conflicts. Then remove the helper worktrees (git worktree remove .worktrees/<name>) but keep their branches, run npm test and npm run check, check the result against contract.md, dismiss the helpers, and only then create BENCH_DONE as said above.
+measure: tokens from the transcripts of every terminal of the run (ledger total beside them); helpers sampled every poll, cap 6 flagged in result.json
+stall: the fingerprint also holds the size of the transcripts of every terminal of the run
+rules: 2 lines + 1, via --rules on the admin spawn
+poll every 30 s, per phase: the marker file -> done; 120 min -> capped; 15 min without a change -> stalled
+phase 1 ends at BENCH_DONE, then: wait until no transcript grows; suite (@T/priv/nestjs/v2/suite/run.sh <copy of the tree> 1), statics, tokens and compactions into result.json "phase1"
+  contract.md replaced by contract-v2.md and committed by the harness: "contract v2"
+  COLLIE_DEV_ROOT=/tmp/collie-bench-t5nest-s @REPO/scripts/dev/run-isolated.sh cli --json work chat send "@shepherd <@REPO/benchmarks/nestjs/v2/change-request.md, 1652 bytes>"
+phase 2: timed from that send to BENCH_DONE2, caps restarted; suite phase 2, statics, "phase2" and "total"

@@ -132,7 +132,7 @@ def git_facts(workdir, before, own):
             "mergeConflicts": codes.count(1) if all(c in (0, 1) for c in codes) else None}
 
 
-def collect(root, repo, workdir, shep, before, own=()):
+def collect(root, repo, workdir, shep, before, own=(), since=0):
     files = run_transcripts([repo, workdir])
     turns = [t for f in sorted(glob.glob(glob.escape(root) + "/metrics/tokens.jsonl*")) for t in _rows(f)]
     samples = []
@@ -144,12 +144,15 @@ def collect(root, repo, workdir, shep, before, own=()):
                     samples.append((int(p[0]), p[1]))
     except OSError:
         pass
+    # a phase's helper counts (nestjs-v2); the ledger total below stays the run's
+    mine = [t for t in turns if not since or (t.get("at") or 0) >= since]
+    samples = [s for s in samples if s[0] >= since]
     delivered = sum(1 for f in glob.glob(glob.escape(root) + "/metrics/memory-*.jsonl") for e in _rows(f)
                     if e.get("type") == "askDelivered" and e.get("terminal") != shep)
     ledger = {"total": sum(t.get(k, 0) for t in turns for k in ("input", "output", "cacheRead", "cacheWrite")),
               "sessions": len({t.get("session") for t in turns})} if turns else None
     return {"tokens": transcript_usage.usage(files), "ledgerTokens": ledger,
-            "delegation": {**helpers(samples, turns, shep), "asksTyped": typed_asks(files), "asksDelivered": delivered,
+            "delegation": {**helpers(samples, mine, shep), "asksTyped": typed_asks(files), "asksDelivered": delivered,
                            **git_facts(workdir, before, own)},
             "transcriptPaths": files}
 

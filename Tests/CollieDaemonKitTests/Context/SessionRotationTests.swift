@@ -72,6 +72,25 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         }
     }
 
+    @Test func theSummonerIsToldItsHelperWasRestartedAndOnlyThen() async throws {
+        let repo = try await makeRepo()
+        try await withDaemon { d, p in
+            let s = try await spawn(d, p, "S", cwd: repo, shepherd: true)
+            let w = try await summon(p, by: s, "W")
+            let told = Box()
+            let o = await d.router.summonRotation(w, now: t0, decide: due, restart: { _, _ in true }, notify: { to, line in
+                told.set(line, wrote: to == s.id)
+            })
+            #expect(o == .rotated(.toolCallCount))
+            #expect(told.wrote && told.packet.hasPrefix("[collie] W "), "\(told.packet)")
+            // a restart that fails tells nobody
+            let w2 = try await summon(p, by: s, "W2")
+            let quiet = Box()
+            _ = await d.router.summonRotation(w2, now: t0, decide: due, restart: { _, _ in false }, notify: { _, line in quiet.set(line, wrote: true) })
+            #expect(!quiet.wrote)
+        }
+    }
+
     @Test func aFailedStateWriteNeverRestarts() async throws {
         let repo = try await makeRepo()
         try await withDaemon { d, p in

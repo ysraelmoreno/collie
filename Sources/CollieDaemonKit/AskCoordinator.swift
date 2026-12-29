@@ -894,6 +894,12 @@ public actor AskCoordinator {
         pump(w.to)
     }
 
+    /// The text of the last ask typed into each terminal (an agent's request, not a reply or an injected notice), cut. A
+    /// rotation hands it to the fresh session, which would otherwise not know what it was last asked.
+    private var lastRequest: [UUID: String] = [:]
+    static let lastRequestMax = 600
+    func lastRequestText(_ to: UUID) -> String? { lastRequest[to] }
+
     /// Starts the next queued ask for `to` if it is ready for injection and its slot is free.
     private func pump(_ to: UUID) {
         guard let t = targets[to], t.ready, t.inflight == nil, t.captureHold == nil, let id = t.queue.first, let w = waiters[id] else { return }
@@ -916,6 +922,7 @@ public actor AskCoordinator {
             return
         }
         targets[to]?.queue.removeFirst()
+        if !w.inject, !w.raw { lastRequest[to] = String(w.prompt.prefix(Self.lastRequestMax)) }
         let mark = t.scrollback.mark()
         targets[to]?.inflight = (id, mark)
         targets[to]?.swallowedFor = nil

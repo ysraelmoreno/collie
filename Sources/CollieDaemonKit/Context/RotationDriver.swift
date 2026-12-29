@@ -62,19 +62,36 @@ enum RotationDriver {
         return await restart() ? .rotated(reason) : .skipped(reason, .restartFailed)
     }
 
-    /// C5 before module 3 covers a summon: the first prompt of the fresh session is the rendered state plus a fixed line.
-    /// The summoner's next message carries the work on.
-    static func summonPacket(reason: RotationReason, state: String?) -> String {
-        let why: String = switch reason {
+    /// C5 before module 3 covers a summon: the first prompt of the fresh session. The previous session is gone, so the packet
+    /// says why, what it was last asked and what it last said (both scrubbed and cut by the caller), then the rendered state.
+    /// The summoner does not remember to resend anything (`summonerNotice` tells it), so this has to be enough to go on.
+    static func summonPacket(reason: RotationReason, state: String?, lastRequest: String? = nil, lastReply: String? = nil) -> String {
+        let why = reasonText(reason)
+        var parts = [tr("[collie] Sessão nova (rotação: \(why)): a anterior foi encerrada, você continua o mesmo trabalho sem a conversa dela.",
+                        "[collie] New session (rotation: \(why)): the previous one was closed, you carry on the same work without its conversation.")]
+        if let r = lastRequest, !r.isEmpty { parts.append(tr("Último pedido que você recebeu: «\(r)»", "The last request you got: «\(r)»")) }
+        if let r = lastReply, !r.isEmpty { parts.append(tr("O fim da sua última resposta: «\(r)»", "The end of your last reply: «\(r)»")) }
+        parts.append(tr("O estado salvo está abaixo; a passagem de turno completa: collie work handoff. Quem pediu não sabe do reinício: se a próxima mensagem depender de algo que você não tem, diga o que falta em vez de supor. Agora responda só \"ok\".",
+                        "The saved state is below; the full handoff: collie work handoff. Whoever asked does not know about the restart: if the next message depends on something you do not have, say what is missing instead of guessing. Now reply only \"ok\"."))
+        let base = parts.joined(separator: "\n")
+        guard let state, !state.isEmpty else { return base }
+        return base + "\n\n" + state
+    }
+
+    /// The line typed to the summoner once its helper was restarted: data, not an instruction to change course.
+    static func summonerNotice(name: String, reason: RotationReason) -> String {
+        let why = reasonText(reason)
+        return tr("[collie] \(name) foi reiniciado (rotação: \(why)): sessão nova, sem a conversa anterior. Ele recebeu o estado, o último pedido e o fim da última resposta. Se o próximo pedido depender de mais contexto, inclua esse contexto na mensagem.",
+                  "[collie] \(name) was restarted (rotation: \(why)): a new session without the earlier conversation. It got the state, the last request and the end of its last reply. If the next request depends on more context, put that context in the message.")
+    }
+
+    private static func reasonText(_ reason: RotationReason) -> String {
+        switch reason {
         case .contextSize: tr("contexto grande", "large context")
         case .toolCallCount: tr("muitas chamadas de ferramenta", "many tool calls")
         case .turnCount: tr("muitos turnos", "many turns")
         case .manual: tr("pedido", "requested")
         }
-        let base = tr("[collie] Sessão nova (rotação: \(why)). O estado da sessão anterior está abaixo; a passagem de turno completa: collie work handoff. Responda só \"ok\" e espere a próxima mensagem.",
-                      "[collie] New session (rotation: \(why)). The previous session's state is below; the full handoff: collie work handoff. Reply only \"ok\" and wait for the next message.")
-        guard let state, !state.isEmpty else { return base }
-        return base + "\n\n" + state
     }
 }
 
@@ -118,7 +135,8 @@ extension CommandRouter {
     /// `decide`/`restart`: tests.
     @discardableResult
     func summonRotation(_ tid: UUID, now: Date = Date(), decide: RotationDecision? = nil,
-                        restart: ((TerminalRecord, String) async -> Bool)? = nil) async -> RotationDriver.Outcome {
+                        restart: ((TerminalRecord, String) async -> Bool)? = nil,
+                        notify: (@Sendable (UUID, String) async -> Void)? = nil) async -> RotationDriver.Outcome {
         guard let me = ws.terminals.first(where: { $0.id == tid }),
               RotationDriver.session(isShepherd: me.isShepherd, summonedBy: me.summonedBy, loop: loopTerminalIds.contains(tid)) == .summon else { return .none }
         var s = await rotationSignals(me)
@@ -131,17 +149,32 @@ extension CommandRouter {
         let key = tid.uuidString, work = (try? await work.active(terminal: tid))?.id
         let store = StateStore(root: config.paths.root), stateKey = work ?? tid
         let last = lastTurn[tid]
+        let secrets = await auth.secrets()
+        func clean(_ t: String?) -> String? {
+            guard let t else { return nil }
+            let c = LotBoards.scrub(t, secrets: secrets).split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            return c.isEmpty ? nil : c
+        }
+        let request = clean(await asks.lastRequestText(tid)), reply = clean(last.map { String($0.suffix(300)) })
         let o = await RotationDriver.execute(s.decision, session: .summon, turnsSinceStart: s.turns, rotations: counters.rotations(key), engineOn: config.contextEngine,
                                              saveState: {
             store.update(work: stateKey, now: now) { st in
                 if st.next.isEmpty, let last, !last.isEmpty { st.next = tr("continuar de: ", "continue from: ") + String(last.suffix(160)) }
             }
         }, restart: {
-            let packet = RotationDriver.summonPacket(reason: s.decision.reason ?? .manual, state: store.load(work: stateKey)?.render(lang: L10n.current))
+            let packet = RotationDriver.summonPacket(reason: s.decision.reason ?? .manual, state: store.load(work: stateKey)?.render(lang: L10n.current),
+                                                     lastRequest: request, lastReply: reply)
             if let restart { return await restart(me, packet) }
             return await self.relaunchFresh(me, packet: packet)
         })
-        if case .rotated = o { counters.rotated(key) }
+        if case .rotated(let reason) = o {
+            counters.rotated(key)
+            // the summoner knows nothing of the restart: tell it, off this call (the line waits for the summoner to be quiet)
+            if let by = me.summonedBy, ws.terminals.contains(where: { $0.id == by }) {
+                let line = RotationDriver.summonerNotice(name: me.name, reason: reason)
+                if let notify { await notify(by, line) } else { Task { [asks] in try? await asks.inject(to: by, prompt: line, afterQuiet: true) } }
+            }
+        }
         Debug.mark("ctx.rotation", ["outcome": Debug.caseName(o), "session": "summon", "terminal": tid.uuidString])   // #27
         return record(o, me, s, session: .summon, work: work)
     }

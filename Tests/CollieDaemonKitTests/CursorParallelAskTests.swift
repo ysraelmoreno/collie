@@ -92,6 +92,18 @@ import CollieTerminal
         #expect(s < 3.5, "still held after \(s) s")
     }
 
+    /// A rotation hands the fresh session the last request it was asked: the coordinator keeps it. A notice typed into
+    /// the terminal (an injected line) is not a request and never replaces it.
+    @Test func theLastAskIsKeptForARotationAndAnInjectedLineDoesNotReplaceIt() async throws {
+        let asks = AskCoordinator(limits: limits(), screenRenderer: ScreenRenderer.render)
+        let id = try await attach(asks, name: "h", boot: 0.2)
+        #expect(await asks.lastRequestText(id) == nil)
+        _ = try await asks.ask(from: UUID(), to: id, prompt: "review the router", raw: false, timeout: .seconds(60))
+        #expect(await asks.lastRequestText(id)?.hasPrefix("review the router") == true)
+        try await asks.inject(to: id, prompt: "[collie] a notice", afterQuiet: true)
+        #expect(await asks.lastRequestText(id)?.hasPrefix("review the router") == true)
+    }
+
     /// One TUI, three asks queued at once, then a fourth after they ended: each answered, none left in flight.
     @Test func threeQueuedAsksOnOneCursorAnswerInOrder() async throws {
         let asks = AskCoordinator(limits: limits(), screenRenderer: ScreenRenderer.render)

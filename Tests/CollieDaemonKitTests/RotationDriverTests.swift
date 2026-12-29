@@ -92,6 +92,19 @@ import CollieCore
         #expect(p.contains("## Work state") && p.contains("collie work handoff"))
         #expect(!RotationDriver.summonPacket(reason: .contextSize, state: nil).isEmpty)
     }
+
+    @Test func packetSaysWhatTheSessionWasLastAskedAndLastSaidAndNoLongerOnlyWaits() {
+        let p = RotationDriver.summonPacket(reason: .contextSize, state: nil, lastRequest: "review the router", lastReply: "found 2 issues")
+        #expect(p.contains("«review the router»") && p.contains("«found 2 issues»"))
+        #expect(p.contains("Quem pediu não sabe do reinício") || p.contains("Whoever asked does not know"))
+        let bare = RotationDriver.summonPacket(reason: .contextSize, state: nil)
+        #expect(!bare.contains("«"))   // nothing known: no empty quotes
+    }
+
+    @Test func theSummonerNoticeNamesTheHelperAndTheReasonAndAsksForNoActionOfItsOwn() {
+        let n = RotationDriver.summonerNotice(name: "W", reason: .contextSize)
+        #expect(n.hasPrefix("[collie] W ") && (n.contains("contexto grande") || n.contains("large context")))
+    }
 }
 
 private final class RotLog: @unchecked Sendable {

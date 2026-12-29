@@ -62,7 +62,7 @@ enum Config {
              PluginViews.register("diagram", DiagramPanel.self); PluginViews.register("preview", PreviewPanel.self)
              PluginViews.register("designsystems", DesignSystemsPanel.self)
              PluginViews.register("artifacts", ArtifactsPanel.self); PluginViews.register("work", WorkPanel.self)   // before any panel view is made
-             PluginViews.register("tokens", TokensPanel.self)
+             PluginViews.register("tokens", TokensPanel.self); PluginViews.register("chat", ChatPanel.self)
              ThemeGalleryModel.shared.start()   // before the first window: the saved theme is on screen from the start
              #if DEBUG
              // Unbundled `.build/debug/CollieApp` from a shell: no Dock icon and the window stays behind; make it a regular app.
@@ -140,6 +140,7 @@ enum Config {
                 Button(tr("Rebanhos…", "Herds…")) { if !NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) { herdsOpen = true } }
                 // the Tokens panel, docked in the main window (ContentView opens or brings it forward)
                 Button(tr("Tokens", "Tokens")) { NotificationCenter.default.post(name: .collieOpenTokens, object: nil) }.keyboardShortcut("t", modifiers: [.command, .shift])
+                Button(tr("Conversa", "Conversation")) { NotificationCenter.default.post(name: .collieOpenChat, object: nil) }
             }
             CommandGroup(after: .appTermination) {
                 Button(tr("Parar serviço", "Stop service")) { stopService() }
@@ -692,12 +693,14 @@ struct ContentView: View {
         }
         .frame(minWidth: 480, minHeight: 320)
         .onReceive(NotificationCenter.default.publisher(for: .collieOpenTokens)) { _ in showPanel("tokens") }
+        .onReceive(NotificationCenter.default.publisher(for: .collieOpenChat)) { _ in showPanel("chat") }
     }
 }
 
 extension Notification.Name {
     /// ⌘⇧T: open the Tokens panel in the main window, or bring it forward.
     static let collieOpenTokens = Notification.Name("collie.openTokens")
+    static let collieOpenChat = Notification.Name("collie.openChat")
 }
 
 /// Arquivo ▸ Exportar / Importar dados do Collie (`admin.data.export` / `admin.data.import`, app only). An import is

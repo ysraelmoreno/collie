@@ -95,6 +95,14 @@ A fatia 4 pode ser cortada se a 3 já bastar.
 - `terminal.chat` (app apenas, fora do MCP): `{entries, settled, next, now, reset, sidechain}`. `settled` traz o fim de ferramentas cuja linha uma leitura anterior já devolveu, para o painel atualizar a linha que já tem.
 - Não feito: `chatChanged` (fatia 2), resultado de ferramenta, Cursor e Codex.
 
+## Fatia 2, como foi feita
+
+- Painel `chat` ("Conversa"), embutido, aberto sob demanda: menu Janela/Visualizar ao lado de Tokens ("Conversa"), ou `panel.open` com `plugin: chat`. Somente leitura.
+- O aviso de mudança não virou caso novo de `StreamFrame`: é o evento de plugin `chat.changed {terminal}`, declarado em `PluginSpec.events` e emitido por `pluginEmitted` aos painéis `chat` abertos. Quem emite: o hook do Claude (`claudeHook`, que guarda o caminho da transcrição, e o hook de plugin). Evita mexer nos decodificadores do app e do remoto.
+- `terminal.chat.list` (só o app) devolve `[{id, name}]` dos terminais Claude (agente `claude` ou com transcrição conhecida).
+- `ChatPanelModel` (puro, testado): lê por `since`, junta entradas por id sem duplicar, aplica `settled` às ferramentas, recomeça em `reset`, limita a 1000 entradas, descarta a leitura que chega depois de trocar de terminal, junta rajadas de `chat.changed` em uma janela de 300 ms (`RefreshCoalescer`).
+- Não há cartões no painel ainda (renderização real vive no `CollieApp`): fica para a fatia de cartões.
+
 ## Cursor e Codex (não verificado; precisa de spike)
 
 - **Cursor:** os hooks nomeiam um arquivo de transcrição e o `TranscriptChunk` já lê o formato (`role` no topo, texto das mensagens). Não se sabe se traz chamadas de ferramenta nem se é gravado durante o turno. Os hooks `preToolUse`/`postToolUse` dão o início e o fim das ferramentas ao vivo. Sem hook de fim de turno: a fila do compositor seria menos confiável que no Claude.

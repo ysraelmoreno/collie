@@ -9,9 +9,9 @@ import CollieProtocol
 
     // MARK: table
 
-    @Test func eighteenCardsWithDistinctIds() {
-        #expect(FeatureTour.cards.count == 18)
-        #expect(Set(ids).count == 18)
+    @Test func nineteenCardsWithDistinctIds() {
+        #expect(FeatureTour.cards.count == 19)
+        #expect(Set(ids).count == 19)
     }
 
     @Test func fourGroupsInOrderEachContiguous() {
@@ -21,7 +21,7 @@ import CollieProtocol
         for c in FeatureTour.cards where runs.last != c.group { runs.append(c.group) }
         #expect(runs == [.trabalhar, .paineis, .controle, .personalizar])
         let sizes = FeatureTour.Group.allCases.map { g in FeatureTour.cards.filter { $0.group == g }.count }
-        #expect(sizes == [6, 6, 4, 2])
+        #expect(sizes == [6, 6, 5, 2])
     }
 
     @Test func everyCardHasItsTexts() {
@@ -71,10 +71,10 @@ import CollieProtocol
         m.previous()
         #expect(m.index == 0)
         for _ in 0..<40 { m.next() }
-        #expect(m.index == 17)
+        #expect(m.index == 18)
         #expect(!m.canGoForward && m.canGoBack)
         m.previous()
-        #expect(m.index == 16)
+        #expect(m.index == 17)
     }
 
     @Test func jumpGoesToTheFirstCardOfTheGroup() {
@@ -82,7 +82,7 @@ import CollieProtocol
         m.jump(to: .paineis)
         #expect(m.index == 6 && m.current.id == "browser" && m.group == .paineis)
         m.jump(to: .personalizar)
-        #expect(m.index == 16 && m.current.id == "plugins")
+        #expect(m.index == 17 && m.current.id == "plugins")
         m.jump(to: .controle)
         #expect(m.index == 12 && m.current.id == "memory")
         m.next(); m.jump(to: .controle)   // from inside the group it still goes to its first card
@@ -117,7 +117,7 @@ import CollieProtocol
         m.jump(to: .controle)
         #expect(m.seen.contains("memory") && m.seen.count == 3)
         m.show(99)   // clamped to the last card, which is then shown
-        #expect(m.index == 17 && m.seen.contains("themes"))
+        #expect(m.index == 18 && m.seen.contains("themes"))
         #expect(m.hasUnseen)
     }
 

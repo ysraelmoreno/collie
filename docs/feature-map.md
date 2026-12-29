@@ -190,6 +190,18 @@ Títulos de `Sources/CollieProtocol/Plugins.swift` (o que aparece em "Abrir pain
   `Sources/CollieDaemonKit/Tokens/`.
 - **Como verificar:** `collie tokens`, `collie tokens list`; o painel, à mão, ao lado de uma sessão do Claude.
 
+### Conversa (`ChatPanel`)
+
+- **Nome na UI:** "Conversa" (menu "Canvas" → "Conversa"). Seletor de terminal no cabeçalho; mensagens suas à direita,
+  do agente à esquerda, linhas de ferramenta com o estado (rodando, ok, erro) e o estado do terminal no rodapé.
+- **Para que serve:** ler a conversa de um terminal Claude como mensagens, lida da transcrição (`terminal.chat`), e
+  atualizar quando o agente age (evento `chat.changed`). Só leitura; o compositor e os cartões são as próximas fatias.
+  Só terminais Claude (Cursor e Codex dependem de um spike).
+- **Arquivos:** `Sources/ColliePlugins/ChatPanel.swift`, `Sources/CollieDaemonKit/Context/ClaudeChat.swift`,
+  `Sources/CollieDaemonKit/Context/ClaudeChatCommands.swift`, `Sources/CollieCore/ChatEntry.swift`.
+- **Como verificar:** `ChatPanelTests`, `ClaudeChatTests`, `TerminalChatRouteTests`; o painel, à mão, ao lado de uma
+  sessão do Claude em andamento.
+
 ### Trabalho (`WorkPanel`)
 
 - **Nome na UI:** "Trabalho" (subtítulo "N ativos"). Selo "em laço: <tarefa> (tentativa n/m)"; seção "Fechados (N)".

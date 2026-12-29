@@ -49,6 +49,7 @@ extension CommandRouter {
         }
         guard let transcript, let me = ws.terminals.first(where: { $0.id == tid }), Self.agentName(me) != "cursor" else { return }
         claudeKeep(tid, TranscriptChunk.allowed(transcript, projectsDir: await claudeProjectsDir(me)))
+        await chatTouched(tid)
     }
 
     private func claudeKeep(_ tid: UUID, _ url: URL?) {

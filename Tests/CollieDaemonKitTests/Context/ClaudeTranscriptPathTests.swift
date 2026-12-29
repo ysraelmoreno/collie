@@ -249,4 +249,27 @@ private func withEnv(_ body: (Env) async throws -> Void) async throws {
             #expect(try await chat(e, "dev", since: "nope").error?.code == .invalidArgs)
         }
     }
+
+    @Test func aHookTellsTheOpenChatPanelAndTheListNamesTheClaudeTerminals() async throws {
+        try await withEnv { e in
+            let dev = try await e.spawn("dev"), f = try e.file("s.jsonl")
+            let open = try await send(e.p, Request(id: "o", token: e.d.adminToken, command: "panel.open",
+                                                   args: ["plugin": .string("chat"), "name": .string("chat")]), timeoutSeconds: 30)
+            #expect(open.ok, "\(open)")
+            let ev = try await StreamClient.open(Request(id: "e", token: e.d.adminToken, command: "ui.events"), path: e.p.socket)
+            defer { ev.close() }
+            try await e.start(dev, f.path)   // SessionStart names the transcript: the panel hears of it
+            var told: JSONValue?
+            for _ in 0..<20 {
+                guard let fr = try await ev.next(timeoutSeconds: 30) else { break }
+                if case .event(.pluginEvent(_, "chat.changed", let payload)) = fr { told = payload; break }
+            }
+            #expect(told == .object(["terminal": .string(dev.0.uuidString.lowercased())]))
+            let list = try await send(e.p, Request(id: "l", token: e.d.adminToken, command: "terminal.chat.list"), timeoutSeconds: 30)
+            guard case .array(let rows)? = list.result else { Issue.record("\(list)"); return }
+            #expect(rows == [.object(["id": .string(dev.0.uuidString.lowercased()), "name": .string("dev")])])
+            let mine = try await send(e.p, Request(id: "l", terminalId: dev.0.uuidString, token: dev.1, command: "terminal.chat.list"), timeoutSeconds: 30)
+            #expect(mine.error?.code == .unauthorized)
+        }
+    }
 }

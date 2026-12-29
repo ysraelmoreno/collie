@@ -647,7 +647,7 @@ actor CommandRouter {
             if req.command.hasPrefix("plugin."), req.command != "plugin.hook" {   // install/uninstall/enable/disable: admin only; list/specs: terminals too
                 return Response(id: req.id, ok: true, result: try await pluginAdminCommand(req, peer: peer))
             }
-            if req.command == "terminal.chat" {   // the app reads a Claude terminal's conversation (chat panel, slice 1)
+            if req.command == "terminal.chat" || req.command == "terminal.chat.list" {   // the app reads a Claude terminal's conversation (chat panel, slice 1)
                 return Response(id: req.id, ok: true, result: try await terminalChatCommand(req, peer: peer))
             }
             if req.command.hasPrefix("card.") {   // cd2-1: a terminal's own cards; the user (admin) sees and closes all

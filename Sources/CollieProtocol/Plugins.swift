@@ -41,7 +41,7 @@ public struct PluginSpec: Sendable, Equatable {
 
 public enum PluginRegistry {
     /// The plug-ins compiled into Collie, in palette order.
-    public static let builtIn: [PluginSpec] = [browser, memory, device, network, design, diagram, preview, designsystems, artifacts, work, tokens]
+    public static let builtIn: [PluginSpec] = [browser, memory, device, network, design, diagram, preview, designsystems, artifacts, work, tokens, chat]
     /// Built-ins, then the external plug-ins this process knows (`setExternal`).
     public static var all: [PluginSpec] { builtIn + external.withLock { $0.specs } }
     public static var externalSpecs: [PluginSpec] { external.withLock { $0.specs } }
@@ -462,6 +462,15 @@ extension PluginRegistry {
         id: "work", title: "Trabalho",
         placements: [.dockRight, .dockLeft, .dockBottom], defaultPlacement: .dockRight,
         commands: [], events: ["work.changed", "work.chat", "work.approval"])
+}
+
+extension PluginRegistry {
+    /// The Conversa panel (terminal chat, slice 2): a Claude terminal's conversation beside its TUI. The app view reads
+    /// `terminal.chat` and `terminal.chat.list` directly; no agent commands. `chat.changed` `{terminal}`: its transcript grew.
+    static let chat = PluginSpec(
+        id: "chat", title: "Conversa",
+        placements: [.dockRight, .dockLeft, .dockBottom], defaultPlacement: .dockRight,
+        commands: [], events: ["chat.changed"])
 }
 
 extension PluginRegistry {

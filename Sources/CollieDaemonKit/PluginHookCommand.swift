@@ -14,6 +14,7 @@ extension CommandRouter {
               let payload = str(r, "payload").map({ Data($0.utf8) }), payload.count <= PluginHooks.maxInput else { return none }
         let files: [String]
         if me.preset == .claude {
+            await chatTouched(tid)   // a tool ended or the turn did: the transcript has more
             switch event {
             case .edit:
                 guard let project = try? await projectRoot(of: me) else { return none }

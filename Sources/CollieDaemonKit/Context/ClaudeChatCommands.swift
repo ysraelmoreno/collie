@@ -9,6 +9,11 @@ extension CommandRouter {
         guard try await principal(r, peer: peer) == nil else {
             throw ProtocolError(code: .unauthorized, message: tr("só o app lê a conversa de um terminal", "only the app reads a terminal's conversation"))
         }
+        if r.command == "terminal.chat.list" {
+            // ponytail: a terminal counts once its agent is claude or a Claude transcript was named by a hook
+            return .array(ws.terminals.filter { Self.agentName($0) == "claude" || claudeChecks.path[$0.id] != nil }
+                .map { .object(["id": .string($0.id.uuidString.lowercased()), "name": .string($0.name)]) })
+        }
         let key = try need(r, "terminal")
         guard let t = ws.terminals.first(where: { $0.id.uuidString.caseInsensitiveCompare(key) == .orderedSame })
                 ?? ws.terminals.first(where: { $0.name == key }) else {
@@ -50,5 +55,13 @@ extension CommandRouter {
             "reset": .bool(read.reset),
             "sidechain": .number(Double(read.chat.sidechain)),
         ])
+    }
+
+    /// `tid`'s transcript may have grown: tell the open chat panels (`chat.changed {terminal}`), which re-read by `since`.
+    /// Cheap with no chat panel open: one scan of the panel list.
+    func chatTouched(_ tid: UUID) async {
+        for p in ws.panels where p.pluginId == "chat" {
+            await pluginEmitted(panel: p.id, name: "chat.changed", payload: .object(["terminal": .string(tid.uuidString.lowercased())]))
+        }
     }
 }

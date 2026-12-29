@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat do terminal: compositor</title>
+<link rel="stylesheet" href="collie-lib://fonts/css?family=Space%20Grotesk&family=DM%20Mono">
+<style>
+:root {
+  --bg: #FAFAF7;
+  --surface: #FFFFFF;
+  --text: #16181D;
+  --muted: #5B616E;
+  --accent: #2F6F4F;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 32px;
+  --space-xl: 64px;
+  --radius-card: 12px;
+  --type-body: 16px;
+  --type-h3: 20px;
+  --type-h2: 28px;
+  --type-h1: 48px;
+  --color-accent: #6E9BFF;
+  --color-ink: #15171C;
+  --color-paper: #F4F2ED;
+  --color-accent-soft: #93A4FF;
+  --color-muted: #8C95B8;
+  --color-surface: #1F232B;
+  --color-surface-2: #262A33;
+  --color-border: #2E323B;
+  --color-memory: #1E2647;
+  --color-memory-2: #262E52;
+  --color-success: #6EE7B7;
+  --color-warn: #A14A06;
+  --color-bg: #15171C;
+  --color-fg: #F4F2ED;
+  --color-text-secondary: #8C95B8;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-icon: 38px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --space-96: 96px;
+  --color-on-accent: #15171C;
+  --color-accent-text: #6E9BFF;
+  --color-warn-text: #FFB86B;
+}
+[data-theme="light"] {
+  --bg: #FAFAF7;
+  --surface: #FFFFFF;
+  --text: #16181D;
+  --muted: #5B616E;
+  --accent: #2F6F4F;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 32px;
+  --space-xl: 64px;
+  --radius-card: 12px;
+  --type-body: 16px;
+  --type-h3: 20px;
+  --type-h2: 28px;
+  --type-h1: 48px;
+  --color-accent: #2D69FD;
+  --color-ink: #15171C;
+  --color-paper: #F4F2ED;
+  --color-accent-soft: #4A5BD6;
+  --color-muted: #646B86;
+  --color-surface: #FFFFFF;
+  --color-surface-2: #ECE9E2;
+  --color-border: #DCD8CF;
+  --color-memory: #E3E8FF;
+  --color-memory-2: #D3DBFF;
+  --color-success: #0F7A55;
+  --color-warn: #A14A06;
+  --color-bg: #F4F2ED;
+  --color-fg: #15171C;
+  --color-text-secondary: #5A5D66;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-icon: 38px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --space-96: 96px;
+  --color-on-accent: #FFFFFF;
+  --color-accent-text: #4A5BD6;
+  --color-warn-text: #A14A06;
+}
+[data-theme="dark"] {
+  --bg: #111317;
+  --surface: #1B1E24;
+  --text: #ECEDEF;
+  --muted: #9AA1AD;
+  --accent: #7BD3A2;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 32px;
+  --space-xl: 64px;
+  --radius-card: 12px;
+  --type-body: 16px;
+  --type-h3: 20px;
+  --type-h2: 28px;
+  --type-h1: 48px;
+  --color-accent: #6E9BFF;
+  --color-ink: #15171C;
+  --color-paper: #F4F2ED;
+  --color-accent-soft: #93A4FF;
+  --color-muted: #8C95B8;
+  --color-surface: #1F232B;
+  --color-surface-2: #262A33;
+  --color-border: #2E323B;
+  --color-memory: #1E2647;
+  --color-memory-2: #262E52;
+  --color-success: #6EE7B7;
+  --color-warn: #A14A06;
+  --color-bg: #15171C;
+  --color-fg: #F4F2ED;
+  --color-text-secondary: #8C95B8;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-icon: 38px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --space-96: 96px;
+  --color-on-accent: #15171C;
+  --color-accent-text: #6E9BFF;
+  --color-warn-text: #FFB86B;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #111317;
+    --surface: #1B1E24;
+    --text: #ECEDEF;
+    --muted: #9AA1AD;
+    --accent: #7BD3A2;
+    --space-s: 8px;
+    --space-m: 16px;
+    --space-l: 32px;
+    --space-xl: 64px;
+    --radius-card: 12px;
+    --type-body: 16px;
+    --type-h3: 20px;
+    --type-h2: 28px;
+    --type-h1: 48px;
+    --color-accent: #6E9BFF;
+    --color-ink: #15171C;
+    --color-paper: #F4F2ED;
+    --color-accent-soft: #93A4FF;
+    --color-muted: #8C95B8;
+    --color-surface: #1F232B;
+    --color-surface-2: #262A33;
+    --color-border: #2E323B;
+    --color-memory: #1E2647;
+    --color-memory-2: #262E52;
+    --color-success: #6EE7B7;
+    --color-warn: #A14A06;
+    --color-bg: #15171C;
+    --color-fg: #F4F2ED;
+    --color-text-secondary: #8C95B8;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 20px;
+    --radius-icon: 38px;
+    --space-4: 4px;
+    --space-8: 8px;
+    --space-12: 12px;
+    --space-16: 16px;
+    --space-24: 24px;
+    --space-32: 32px;
+    --space-48: 48px;
+    --space-64: 64px;
+    --space-96: 96px;
+    --color-on-accent: #15171C;
+    --color-accent-text: #6E9BFF;
+    --color-warn-text: #FFB86B;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--color-bg); color: var(--color-fg); font-family: "Space Grotesk", system-ui, -apple-system, sans-serif; font-size: 14px; line-height: 1.45; }
+code, pre, kbd, samp { font-family: "DM Mono", ui-monospace, Menlo, monospace; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+.top { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--color-border); background: var(--color-surface); flex-wrap: wrap; }
+.top b { font-size: 15px; }
+.seg { display: inline-flex; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
+.seg button { background: none; border: 0; padding: 5px 12px; color: var(--color-text-secondary); }
+.seg button.on { background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
+.hint { color: var(--color-text-secondary); font-size: 12px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+.pane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--color-border); }
+.pane:last-child { border-right: 0; }
+.pane-h { padding: 8px 14px; font-size: 12px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); display: flex; gap: 8px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+.dot.work { background: var(--color-accent); animation: pulse 1.2s infinite; }
+.dot.att { background: var(--color-warn-text); }
+@keyframes pulse { 50% { opacity: .35; } }
+/* terminal mock */
+.tui { flex: 1; overflow: auto; padding: 14px; background: #0f1115; color: #d7dae0; font-family: "DM Mono", monospace; font-size: 12.5px; white-space: pre-wrap; }
+.tui .dim { color: #7b8190; } .tui .ok { color: #6EE7B7; } .tui .ask { color: #FFB86B; }
+.tui .dlg { border: 1px solid #FFB86B; border-radius: 6px; padding: 8px 10px; margin-top: 10px; }
+/* chat */
+.chat { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 88%; padding: 9px 12px; border-radius: 12px; background: var(--color-surface); border: 1px solid var(--color-border); }
+.msg.me { align-self: flex-end; background: var(--color-accent); color: var(--color-on-accent); border-color: transparent; }
+.msg.sys { align-self: center; max-width: 100%; background: none; border: 0; color: var(--color-text-secondary); font-size: 12px; }
+.tool { align-self: stretch; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-2); font-size: 12px; }
+.tool summary { padding: 6px 10px; cursor: pointer; color: var(--color-text-secondary); }
+.tool pre { margin: 0; padding: 8px 10px; border-top: 1px solid var(--color-border); overflow: auto; font-size: 11.5px; }
+.gcard { align-self: stretch; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); overflow: hidden; }
+.gcard header { padding: 8px 12px; display: flex; justify-content: space-between; font-size: 12px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
+.gcard .body { padding: 10px 12px; display: grid; gap: 8px; }
+.bars { display: grid; gap: 5px; }
+.bar { display: grid; grid-template-columns: 90px 1fr 46px; gap: 8px; align-items: center; font-size: 12px; }
+.bar i { display: block; height: 8px; border-radius: 4px; background: var(--color-accent); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { border: 1px solid var(--color-border); background: var(--color-surface-2); border-radius: 8px; padding: 5px 12px; }
+.btn.pri { background: var(--color-accent); color: var(--color-on-accent); border-color: transparent; font-weight: 600; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.approval { align-self: stretch; border: 1px solid var(--color-warn-text); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; }
+.approval.stale { border-color: var(--color-border); opacity: .7; }
+/* composer */
+.composer { border-top: 1px solid var(--color-border); padding: 10px 14px 12px; display: grid; gap: 8px; background: var(--color-surface); }
+.queue { display: grid; gap: 5px; }
+.q { display: flex; align-items: center; gap: 8px; background: var(--color-memory); border-radius: 8px; padding: 5px 10px; font-size: 12.5px; }
+.q span { flex: 1; } .q button { background: none; border: 0; color: var(--color-text-secondary); }
+.banner { font-size: 12px; padding: 6px 10px; border-radius: 8px; background: var(--color-memory); color: var(--color-accent-text); }
+.banner.att { background: color-mix(in srgb, var(--color-warn-text) 18%, transparent); color: var(--color-warn-text); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--color-surface-2); border: 1px solid var(--color-border); font-family: "DM Mono", monospace; }
+.chip button { background: none; border: 0; padding: 0 0 0 4px; color: var(--color-text-secondary); }
+.input { display: flex; gap: 8px; align-items: flex-end; }
+.input textarea { flex: 1; resize: none; font: inherit; color: inherit; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 10px; padding: 8px 10px; min-height: 40px; max-height: 120px; }
+.input textarea:focus { outline: 2px solid var(--color-accent); outline-offset: -1px; }
+.send { background: var(--color-accent); color: var(--color-on-accent); border: 0; border-radius: 10px; padding: 9px 14px; font-weight: 600; }
+.foot { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--color-text-secondary); }
+.pop { position: absolute; background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: 10px; padding: 4px; box-shadow: 0 8px 24px #0006; z-index: 5; min-width: 260px; }
+.pop div { padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 12.5px; display: flex; justify-content: space-between; gap: 12px; }
+.pop div:hover, .pop div.sel { background: var(--color-memory-2); }
+.pop small { color: var(--color-text-secondary); }
+.rel { position: relative; }
+kbd { border: 1px solid var(--color-border); border-radius: 4px; padding: 0 4px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <b>Chat do terminal · compositor</b>
+    <span class="hint">Estado do agente:</span>
+    <div class="seg" id="state">
+      <button data-s="idle" class="on">Ocioso</button>
+      <button data-s="work">Trabalhando</button>
+      <button data-s="dialog">Diálogo na tela</button>
+    </div>
+    <span class="hint">Escreva abaixo e use <kbd>Enter</kbd>. Teste <kbd>@</kbd> e <kbd>/</kbd>. Protótipo: nada aqui fala com o daemon.</span>
+  </div>
+  <div class="split">
+    <section class="pane">
+      <div class="pane-h"><span class="dot" id="dot"></span><span>Terminal real (TUI) · api-refactor · claude</span></div>
+      <div class="tui" id="tui"></div>
+    </section>
+    <section class="pane">
+      <div class="pane-h"><span>Conversa · lida da transcrição</span><span style="margin-left:auto">somente Claude na v1</span></div>
+      <div class="chat" id="chat"></div>
+      <div class="composer">
+        <div class="queue" id="queue"></div>
+        <div class="banner" id="banner" hidden></div>
+        <div class="chips" id="chips"></div>
+        <div class="rel">
+          <div class="input">
+            <textarea id="ta" rows="1" placeholder="Mensagem para api-refactor…"></textarea>
+            <button class="send" id="send">Enviar</button>
+          </div>
+          <div class="pop" id="pop" hidden></div>
+        </div>
+        <div class="foot"><span id="mode">Destino: <b>api-refactor</b> · digitado como o usuário</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> quebra linha · <kbd>Esc</kbd> limpa</span></div>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let state = 'idle', queue = [], chips = [], approvalLive = true, approvalEl = null;
+const AGENTS = [['reviewer', 'revisa o diff'], ['tests', 'roda a suíte'], ['docs', 'escreve a doc']];
+const FILES = ['Sources/API/Router.swift', 'Sources/API/Handlers.swift', 'Tests/RouterTests.swift', 'docs/api.md'];
+const MEMS = [['a1f3c9d2', 'Rotas v1 ficam congeladas'], ['77be0412', 'Erros usam o envelope JSON']];
+const SLASH = [['/status', 'onde estamos, sem gastar tokens'], ['/ask', 'perguntar a outro terminal (collie ask)'], ['/interrupt', 'Esc no agente'], ['/limpar', 'limpar a conversa daqui']];
+
+function scroll() { const c = $('chat'); c.scrollTop = c.scrollHeight; }
+function say(text, who) { const m = el('div', 'msg ' + who, text); $('chat').append(m); scroll(); return m; }
+function sys(text) { $('chat').append(el('div', 'msg sys', text)); scroll(); }
+
+function tui(lines) { $('tui').replaceChildren(...lines.map(([c, t]) => el('div', c, t))); }
+function paintTui() {
+  const base = [['dim', '● Lendo Sources/API/Router.swift'], ['dim', '● Edit Sources/API/Handlers.swift (+14 -3)'], ['ok', '✓ swift build'], ['', ''], ['', 'Plano: mover a validação para o middleware e atualizar os testes.']];
+  if (state === 'work') base.push(['dim', '✻ Rodando testes… (esc para interromper)']);
+  if (state === 'idle') base.push(['', ''], ['dim', '> ']);
+  if (state === 'dialog') {
+    const d = el('div', 'dlg'); d.append(el('div', 'ask', 'Permitir editar Tests/RouterTests.swift?'), el('div', '', '❯ 1. Sim   2. Sim, sempre   3. Não'));
+    tui(base); $('tui').append(d); return;
+  }
+  tui(base);
+}
+
+function paintState() {
+  $('dot').className = 'dot ' + (state === 'work' ? 'work' : state === 'dialog' ? 'att' : '');
+  document.querySelectorAll('#state button').forEach(b => b.classList.toggle('on', b.dataset.s === state));
+  const b = $('banner');
+  b.hidden = state === 'idle';
+  b.className = 'banner' + (state === 'dialog' ? ' att' : '');
+  b.textContent = state === 'work' ? 'O agente está no meio de um turno: o que você enviar entra na fila e é digitado quando ele ficar ocioso.'
+    : state === 'dialog' ? 'Há um diálogo na tela do terminal. Texto nunca é digitado nele: fica na fila até o diálogo fechar.' : '';
+  $('send').textContent = state === 'idle' ? 'Enviar' : 'Enfileirar';
+  paintTui(); paintQueue(); paintApproval();
+}
+
+function paintQueue() {
+  $('queue').replaceChildren(...queue.map((q, i) => {
+    const r = el('div', 'q'); r.append(el('span', '', '⏳ ' + q.text));
+    const edit = el('button', '', 'editar'), del = el('button', '', '✕');
+    edit.onclick = () => { $('ta').value = q.text; chips = q.chips; queue.splice(i, 1); paintQueue(); paintChips(); $('ta').focus(); };
+    del.onclick = () => { queue.splice(i, 1); paintQueue(); };
+    r.append(edit, del); return r;
+  }));
+}
+function paintChips() {
+  $('chips').replaceChildren(...chips.map((c, i) => {
+    const s = el('span', 'chip', c); const x = el('button', '', '×'); x.onclick = () => { chips.splice(i, 1); paintChips(); }; s.append(x); return s;
+  }));
+}
+
+function deliver(q) {
+  const refs = q.chips.length ? '  [refs: ' + q.chips.join(', ') + ']' : '';
+  const m = say(q.text + refs, 'me');
+  if (q.ask) sys('→ collie ask ' + q.ask + ' --no-wait' + (q.chips.length ? ' ' + q.chips.map(c => '--ref ' + c).join(' ') : '') + ' · a resposta volta aqui');
+  else sys('digitado no terminal como o usuário' + (q.chips.length ? ' (refs viram texto da mensagem)' : ''));
+  return m;
+}
+function flush() {
+  if (state !== 'idle') return;
+  while (queue.length) deliver(queue.shift());
+  paintQueue();
+}
+
+function parseTarget(t) {
+  const m = t.match(/^@(\w+)\s+([\s\S]+)/);
+  if (m && AGENTS.some(a => a[0] === m[1])) return { ask: m[1], text: m[2] };
+  return { text: t };
+}
+function submit() {
+  const t = $('ta').value.trim(); if (!t) return;
+  if (t === '/status') { say('/status', 'me'); sys('Pelo registro, sem tokens: 1 tarefa em andamento (api-refactor), 0 travadas, 3 de 5 passos prontos.'); clear(); return; }
+  if (t === '/limpar') { $('chat').replaceChildren(); clear(); return; }
+  if (t === '/interrupt') { sys('Esc enviado ao agente'); clear(); return; }
+  const q = { ...parseTarget(t.replace(/^\/ask\s+/, '@')), chips: [...chips] };
+  clear();
+  if (state === 'idle' || q.ask) { deliver(q); }   // an ask to ANOTHER terminal is not blocked by this one's dialog
+  else { queue.push(q); paintQueue(); sys('Na fila (' + queue.length + '): ' + (state === 'dialog' ? 'espera o diálogo fechar' : 'espera o fim do turno')); }
+}
+function clear() { $('ta').value = ''; chips = []; paintChips(); $('pop').hidden = true; autosize(); }
+function autosize() { const t = $('ta'); t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; }
+
+/* popup for @ and / */
+let popItems = [], popSel = 0, popKind = '';
+function showPop(kind, items) {
+  popKind = kind; popItems = items; popSel = 0;
+  const p = $('pop'); p.hidden = !items.length; p.style.bottom = '48px'; p.style.left = '0';
+  p.replaceChildren(...items.map((it, i) => { const d = el('div', i === 0 ? 'sel' : ''); d.append(el('span', '', it.label), el('small', '', it.hint)); d.onmousedown = e => { e.preventDefault(); pick(i); }; return d; }));
+}
+function pick(i) {
+  const it = popItems[i], ta = $('ta'), v = ta.value;
+  const cut = v.search(/[@/][^\s]*$/);
+  if (it.chip) { chips.push(it.chip); paintChips(); ta.value = v.slice(0, cut); }
+  else ta.value = v.slice(0, cut) + it.insert + ' ';
+  $('pop').hidden = true; ta.focus(); autosize(); updateMode();
+}
+function updateMode() {
+  const m = $('ta').value.match(/^@(\w+)\s/);
+  const ag = m && AGENTS.some(a => a[0] === m[1]) ? m[1] : null;
+  $('mode').replaceChildren('Destino: ', Object.assign(el('b', '', ag || 'api-refactor')), ag ? ' · pergunta com collie ask, a resposta volta aqui' : ' · digitado como o usuário');
+}
+$('ta').addEventListener('input', () => {
+  autosize(); updateMode();
+  const v = $('ta').value, tok = v.match(/(^|\s)([@/][^\s]*)$/);
+  if (!tok) { $('pop').hidden = true; return; }
+  const w = tok[2], q = w.slice(1).toLowerCase();
+  if (w[0] === '/' && v.trim() === w) showPop('slash', SLASH.filter(s => s[0].slice(1).startsWith(q)).map(s => ({ label: s[0], hint: s[1], insert: s[0] })));
+  else if (w[0] === '@') {
+    const items = [
+      ...AGENTS.filter(a => a[0].startsWith(q)).map(a => ({ label: '@' + a[0], hint: 'agente · ' + a[1], insert: '@' + a[0] })),
+      ...FILES.filter(f => f.toLowerCase().includes(q)).map(f => ({ label: f, hint: 'arquivo → --ref', chip: f })),
+      ...MEMS.filter(m => m[1].toLowerCase().includes(q) || m[0].startsWith(q)).map(m => ({ label: m[0], hint: m[1] + ' · memória', chip: m[0] })),
+    ];
+    showPop('at', items.slice(0, 7));
+  } else $('pop').hidden = true;
+});
+$('ta').addEventListener('keydown', e => {
+  const open = !$('pop').hidden;
+  if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); popSel = (popSel + (e.key === 'ArrowDown' ? 1 : -1) + popItems.length) % popItems.length; [...$('pop').children].forEach((c, i) => c.classList.toggle('sel', i === popSel)); return; }
+  if (open && (e.key === 'Enter' || e.key === 'Tab')) { e.preventDefault(); pick(popSel); return; }
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+  if (e.key === 'Escape') clear();
+});
+$('send').onclick = submit;
+
+/* the agent side of the conversation */
+function seed() {
+  say('Mova a validação das rotas para o middleware e atualize os testes.', 'me');
+  say('Vou começar lendo o roteador e os handlers para ver onde a validação mora hoje.', 'a');
+  const t = el('details', 'tool'); t.append(el('summary', '', '🔧 Read · Sources/API/Router.swift'), el('pre', '', 'func route(_ req: Request) throws -> Response {\n  try validate(req)   // ← validação aqui hoje\n  …'));
+  $('chat').append(t);
+  const t2 = el('details', 'tool'); t2.append(el('summary', '', '🔧 Edit · Sources/API/Handlers.swift (+14 −3)'), el('pre', '', '- try validate(req)\n+ // validado no middleware'));
+  $('chat').append(t2);
+  /* generative UI: a card the agent emitted through the cards channel, not parsed from the text */
+  const c = el('div', 'gcard'), h = el('header'); h.append(el('span', '', '▦ Cobertura por módulo'), el('span', '', 'card · gerado por api-refactor'));
+  const b = el('div', 'body'), bars = el('div', 'bars');
+  for (const [n, v] of [['Router', 92], ['Handlers', 74], ['Middleware', 41]]) {
+    const r = el('div', 'bar'), i = el('i'); i.style.width = v + '%'; const w = el('div'); w.append(i); r.append(el('span', '', n), w, el('span', '', v + '%')); bars.append(r);
+  }
+  const row = el('div', 'row'), go = el('button', 'btn pri', 'Cobrir Middleware'), skip = el('button', 'btn', 'Ignorar');
+  go.onclick = () => { go.disabled = skip.disabled = true; say('Cobrir o Middleware', 'me'); sys('ação do card → aviso de dado ao agente (nunca instrução)'); };
+  skip.onclick = () => { go.disabled = skip.disabled = true; sys('card dispensado'); };
+  row.append(go, skip); b.append(bars, row); c.append(h, b); $('chat').append(c);
+  paintApproval();
+}
+function paintApproval() {
+  if (approvalEl) { approvalEl.remove(); approvalEl = null; }
+  if (state !== 'dialog' && approvalLive) return;
+  if (state === 'dialog') approvalLive = true;
+  const a = el('div', 'approval' + (approvalLive ? '' : ' stale'));
+  a.append(el('strong', '', 'Pedido de permissão: editar Tests/RouterTests.swift'));
+  const row = el('div', 'row'), yes = el('button', 'btn pri', 'Permitir'), no = el('button', 'btn', 'Negar'), gone = el('button', 'btn', '(simular: respondi no terminal)');
+  yes.disabled = no.disabled = !approvalLive;
+  yes.onclick = () => resolve('Permitido pelo chat → escrito "1" no terminal');
+  no.onclick = () => resolve('Negado pelo chat → escrito "3" no terminal');
+  gone.onclick = () => { approvalLive = false; state = 'idle'; paintState(); sys('A tela mudou antes do clique: o card não envia nada (“pedido não está mais pendente”).'); flush(); };
+  if (!approvalLive) a.append(el('div', 'hint', 'pedido não está mais pendente'));
+  row.append(yes, no); if (approvalLive) row.append(gone); a.append(row);
+  approvalEl = a; $('chat').append(a); scroll();
+}
+function resolve(msg) { sys(msg); approvalLive = false; state = 'work'; paintState(); setTimeout(() => { state = 'idle'; paintState(); flush(); }, 1400); }
+
+document.querySelectorAll('#state button').forEach(b => b.onclick = () => {
+  const was = state; state = b.dataset.s; if (state === 'dialog') approvalLive = true; paintState();
+  if (was !== 'idle' && state === 'idle') flush();
+  if (state === 'idle' && was === 'dialog') approvalLive = false;
+});
+seed(); paintState();
+</script>
+</body>
+</html>

@@ -29,6 +29,24 @@ enum CursorScreen {
         return l.joined(separator: "\n")
     }
 
+    /// The reply an agent wrote as text instead of running it: the last line of `answer` that starts with
+    /// `collie reply "`, up to its closing quote (rows the terminal wrapped are joined with a space). A command that
+    /// ran is shown as `$ collie reply …` and is not this. nil: no such line, or its quote never closes.
+    static func unexecutedReply(in answer: String) -> String? {
+        let lines = answer.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let prefix = "collie reply \""
+        guard let start = lines.lastIndex(where: { $0.hasPrefix(prefix) }) else { return nil }
+        let text = lines[start...].joined(separator: " ").dropFirst(prefix.count)
+        var out = "", escaped = false
+        for c in text {
+            if escaped { out.append(c); escaped = false }
+            else if c == "\\" { escaped = true }
+            else if c == "\"" { let r = out.trimmingCharacters(in: .whitespaces); return r.isEmpty ? nil : r }
+            else { out.append(c) }
+        }
+        return nil
+    }
+
     /// The screen shows only the end of the answer: the echo of the prompt scrolled off.
     static func isCut(_ screen: String) -> Bool {
         let p = parts(screen)

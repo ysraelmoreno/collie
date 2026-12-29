@@ -1338,7 +1338,10 @@ public actor AskCoordinator {
             let size = t.process.size ?? (120, 40)
             let screen = render(t.scrollback.snapshot().data, size.cols, size.rows)
             let answer = CursorScreen.answer(screen)
-            if !answer.isEmpty {
+            if let reply = CursorScreen.unexecutedReply(in: answer) {
+                // the agent wrote `collie reply "…"` instead of running it: its text is the reply, without the tool noise
+                result = AskResult(output: reply, source: .idle, truncated: false)
+            } else if !answer.isEmpty {
                 let cut = CursorScreen.isCut(screen)
                 result = AskResult(output: cut ? answer + "\n(resposta cortada na altura da tela: collie check \(t.name) --screen)" : answer,
                                    source: .idle, truncated: cut)

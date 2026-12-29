@@ -192,3 +192,61 @@ private func withEnv(_ body: (Env) async throws -> Void) async throws {
         }
     }
 }
+
+/// Slice 1 of the terminal chat panel: `terminal.chat` is the app's read of a Claude terminal's conversation.
+@Suite(.serialized, .memoryPT) struct TerminalChatRouteTests {
+    private func chat(_ e: Env, _ key: String, since: String? = nil, as t: (UUID, String)? = nil) async throws -> Response {
+        var args: [String: JSONValue] = ["terminal": .string(key)]
+        if let since { args["since"] = .string(since) }
+        let req = t.map { Request(id: "c", terminalId: $0.0.uuidString, token: $0.1, command: "terminal.chat", args: args) }
+            ?? Request(id: "c", token: e.d.adminToken, command: "terminal.chat", args: args)
+        return try await send(e.p, req, timeoutSeconds: 60)
+    }
+    private func append(_ u: URL, _ text: String) throws {
+        let h = try FileHandle(forWritingTo: u)
+        try h.seekToEnd()
+        try h.write(contentsOf: Data((#"{"type":"user","message":{"role":"user","content":"\#(text)"}}"# + "\n").utf8))
+        try h.close()
+    }
+    private func obj(_ r: Response) throws -> [String: JSONValue] {
+        guard r.ok, case .object(let o)? = r.result else { throw ProtocolError(code: .internal, message: "\(r)") }
+        return o
+    }
+    private func texts(_ o: [String: JSONValue]) -> [String] {
+        guard case .array(let a)? = o["entries"] else { return [] }
+        return a.compactMap { if case .object(let e) = $0, case .string(let t)? = e["text"] { return t } else { return nil } }
+    }
+
+    @Test func theAppReadsTheConversationAndResumesBySince() async throws {
+        try await withEnv { e in
+            let dev = try await e.spawn("dev"), f = try e.file("s.jsonl")
+            try append(f, "Lorem prompt?")
+            try await e.start(dev, f.path)
+            let one = try obj(try await chat(e, "dev"))
+            #expect(texts(one) == ["Lorem prompt?"])
+            guard case .string(let next)? = one["next"] else { throw ProtocolError(code: .internal, message: "no next") }
+            try append(f, "Second one")
+            let two = try obj(try await chat(e, dev.0.uuidString, since: next))   // by id too
+            #expect(texts(two) == ["Second one"])
+        }
+    }
+
+    @Test func aTerminalNeverReadsAConversation() async throws {
+        try await withEnv { e in
+            let dev = try await e.spawn("dev"), f = try e.file("s.jsonl")
+            try await e.start(dev, f.path)
+            let r = try await chat(e, "dev", as: dev)
+            #expect(!r.ok && r.error?.code == .unauthorized)
+        }
+    }
+
+    @Test func unknownTerminalAndNonClaudeAndBadSinceAreRefused() async throws {
+        try await withEnv { e in
+            let dev = try await e.spawn("dev"), f = try e.file("s.jsonl")
+            #expect(try await chat(e, "ghost").error?.code == .notFound)
+            #expect(try await chat(e, "dev").error?.code == .invalidArgs)   // a shell with no transcript named yet
+            try await e.start(dev, f.path)
+            #expect(try await chat(e, "dev", since: "nope").error?.code == .invalidArgs)
+        }
+    }
+}

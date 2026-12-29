@@ -123,7 +123,7 @@ enum ClaudeCheck {
 
     /// A line that renders an output line (cheap sniff, before parsing). ponytail: a meta or empty user line counts too,
     /// so a window can come out a few lines short; parse the line here if that matters.
-    private static func relevant(_ line: Data) -> Bool {
+    static func relevant(_ line: Data) -> Bool {
         let head = line.prefix(2048)
         guard !skip.contains(where: { head.range(of: $0) != nil }) else { return false }
         return shown.contains { head.range(of: $0) != nil }
@@ -191,17 +191,23 @@ enum ClaudeCheck {
         return View(lines: out, open: open, sidechain: side)
 
         func user(_ s: String, _ items: inout [Item]) {
-            if let st = s.firstMatch(of: /<task-notification>(?s).*?<status>([^<]{1,40})<\/status>/)?.1 {
-                items.append(.text("› [task \(LotBoards.scrub(String(st), secrets: secrets))]")); return
-            }
-            if let cmd = s.firstMatch(of: /<command-name>([^<]{1,200})<\/command-name>/)?.1 {
-                items.append(.text("› " + LotBoards.scrub(String(cmd), secrets: secrets))); return
-            }
-            let t = LotBoards.scrub(TranscriptChunk.clean(s), secrets: secrets).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty else { return }
+            guard let t = userBody(s, secrets: secrets) else { return }
             items.append(.text(t.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
                 .map { ($0.offset == 0 ? "› " : "  ") + $0.element }.joined(separator: "\n")))
         }
+    }
+
+    /// What a user line says, scrubbed and with no marker: a task notice as `[task <status>]`, a slash command by its
+    /// name, any other text cleaned. nil when nothing is left. Shared by `check`'s renderer and the chat entries.
+    static func userBody(_ s: String, secrets: Set<String>) -> String? {
+        if let st = s.firstMatch(of: /<task-notification>(?s).*?<status>([^<]{1,40})<\/status>/)?.1 {
+            return "[task \(LotBoards.scrub(String(st), secrets: secrets))]"
+        }
+        if let cmd = s.firstMatch(of: /<command-name>([^<]{1,200})<\/command-name>/)?.1 {
+            return LotBoards.scrub(String(cmd), secrets: secrets)
+        }
+        let t = LotBoards.scrub(TranscriptChunk.clean(s), secrets: secrets).trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     /// `mcp__server__tool` → `tool`.
@@ -210,16 +216,16 @@ enum ClaudeCheck {
     }
 
     /// The input field a tool call is known by, on one line (scrubbed by the caller, then cut).
-    private static func label(_ name: String, _ input: [String: Any]?) -> String {
+    static func label(_ name: String, _ input: [String: Any]?) -> String {
         guard let input else { return "" }
         let keys = name == "Bash" ? ["command", "description"] : ["description", "file_path", "path", "pattern", "url", "query", "command"]
         let v = keys.lazy.compactMap { input[$0] as? String }.first ?? ""
         return v.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
     }
 
-    private static func cut(_ s: String) -> String { s.count > labelMax ? String(s.prefix(labelMax)) + "…" : s }
+    static func cut(_ s: String) -> String { s.count > labelMax ? String(s.prefix(labelMax)) + "…" : s }
 
-    private static func stamp(_ s: String) -> Date? {
+    static func stamp(_ s: String) -> Date? {
         try? Date(s, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     }
 }

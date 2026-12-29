@@ -8,6 +8,8 @@ Every release section starts with `### Highlights`: a few lines for users, `- **
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-28
+
 ### Highlights
 - **Fábrica de software** [art: factory]: Um fluxo de agentes num arquivo YAML: raias, passos, checks, um juiz isolado e a sua aprovação antes do land. Abra pela paleta: ⌘K Fábrica de software…. | en: **Software factory**: A flow of agents in a YAML file: lanes, steps, checks, an isolated judge and your approval before land. Open it from the palette: ⌘K Software factory….
 - **Itens de fora, sob controle**: A fábrica puxa tarefas do GitHub, de um comando, de um MCP ou de uma pasta, filtra pelo autor antes de qualquer agente e só liga quando você permite. | en: **Outside items, under control**: The factory pulls tasks from GitHub, a command, an MCP server or a folder, filters them by author before any agent and turns on only when you allow it.
@@ -16,6 +18,8 @@ Every release section starts with `### Highlights`: a few lines for users, `- **
 - **Camada de contexto** [art: context]: Orçamento de tokens por saída, um estado curto de cada agente e um pacote de tarefa com tentativas e armadilhas anteriores. Vem ligada em todo projeto; COLLIE_CONTEXT=off é o freio de emergência. | en: **Context layer**: A token budget per output, a short state per agent and a task packet with earlier attempts and pitfalls. It is on in every project; COLLIE_CONTEXT=off is the emergency brake.
 - **Saídas grandes viram referência** [art: refs]: Uma saída acima do orçamento chega cortada ao agente, com uma referência. Ele busca o resto só se precisar, e o contexto não enche de log. | en: **Large outputs become a reference**: An output over budget reaches the agent cut, with a reference. It fetches the rest only if needed, and the context does not fill up with logs.
 - **Uso de tokens** [art: tokens]: Quantos tokens cada sessão gastou e em quais turnos, se é muito perto do seu próprio histórico e se o Collie se pagou, com o medido separado do estimado. Tudo fica na máquina: só contagens, nunca texto nem dinheiro. | en: **Token usage**: How many tokens each session spent and on which turns, whether that is a lot next to your own history and whether Collie paid for itself, measured kept apart from estimated. Everything stays on the machine: counts only, never text or money.
+- **Asks para Cursor mais confiáveis**: O agente Cursor agora recebe a ordem de executar `collie reply` (escrever o comando no texto não responde), e uma resposta escrita como texto ainda fecha o ask com o texto limpo. | en: **More reliable asks to Cursor**: A Cursor agent is now told to run `collie reply` (writing the command as text does not answer), and a reply written as text still closes the ask with the clean text.
+- **`collie diagnose`**: Um comando que diz por que um agente parece ocupado ou travado: badge, ask em voo e na fila, ferramenta em andamento, asks enviados a ele, tamanho das regras e o fim da tela. | en: **`collie diagnose`**: A command that says why an agent looks busy or stuck: badge, ask in flight and queued, running tool, asks sent to it, rules size and the end of the screen.
 
 ### Added
 - **Software factory ("Fábrica de software"):** a flow of agents written as YAML or JSON in `<project>/.collie/factories/` (lanes, steps with `needs`, checks, an isolated judge, review rounds, your approval and `land`, and `on.fail` loops). Everything but `name` is optional: a missing budget, loop `max`, daily cap or delegation limit is a warning, never a refusal.
@@ -28,10 +32,16 @@ Every release section starts with `### Highlights`: a few lines for users, `- **
 - **Examples:** `Examples/factories/` has one factory per source, with a script for `command`, a `.mcp.json` for `mcp` and sample files for `folder`; a test reads each one and validates it.
 - **Token usage ("Tokens"):** a panel docked in the main window (⌘⇧T, the sidebar footer or Canvas › Tokens) and `collie tokens [--session] [--since] [--json]`, `collie tokens list`, `collie tokens pause on|off`, `collie tokens clear` and the MCP tool `token_usage`. Three cards: Spent (new input, output, cache read, cache write and a relative index marked "aproximação"), Window (the last call's context against the model limit) and Collie's balance (injected and cut, measured; avoided by rotation, always marked "estimado"), then the heaviest calls and a comparison with the median of your own earlier sessions of the same agent and model (from the fifth). Only Claude reports real usage; other agents show "sem dados de uso do agente" and Collie's own numbers. The ledger stays on the machine, counts only, never text or money.
 
+- **`collie diagnose <agent> [--lines N] [--rules]`:** prints the badge and how long it has held, the ask state (in flight, queued, prompt written and not confirmed, a Cursor tool running with no `postToolUse` after it, working footer), the asks the caller sent it, the size of its rules (their text with `--rules`) and the last N screen lines.
+
 ### Changed
 - **Cursor terminals:** a Cursor terminal is ready only once its input bar is drawn, and a prompt that never lands fails loudly instead of reporting "submitted"; the delegation instruction now reaches a Cursor Shepherd through the MCP orientation.
 - **`check` of a Claude terminal reads the conversation transcript:** a `now:` line (idle, running a tool, thinking or unknown), the conversation and a `next:` cursor; `--since <cursor>` prints only what came after it. `check --screen` stays the raw screen. Codex and Cursor terminals are unchanged.
 - **Idle MCP polling is much lighter on the service:** each terminal's `collie mcp` checks its tool list every 30 s, backing off to 120 s while nothing changes, with one `plugin.specs --since <version>` call that brings the manifests only when they changed (it was `plugin.specs` plus `panel.list` every 10 s: ~500 calls/min with 40 terminals, now a few dozen).
+
+### Fixed
+- **A Cursor reply written as text did not answer the ask:** the ask now tells a Cursor target to run `collie reply`, and when the agent only printed the `collie reply "…"` line, the idle close takes that text as the answer instead of scraping the screen.
+- **Asks to several Cursor agents at once could close with a noisy screen scrape:** the close came from the idle fallback with tool output in it; with the reply reminder and the written-reply fallback, six asks sent while six agents were still in their first turn closed by hook with a clean one-line answer.
 
 ### Security
 - A factory never turns itself on and a Shepherd can't turn it on (only ask), stop it, approve or land for it; a factory card in a terminal's request row opens the full card instead of allowing inline; third-party item text is data, and source commands run outside the agent with a clean environment.

@@ -728,6 +728,10 @@ actor CommandRouter {
                 }
                 let s = await checkTail(t.id, lines: n)
                 return Response(id: req.id, ok: true, result: .object(model.merging(["output": .string(s.text), "truncated": .bool(s.truncated)]) { $1 }))
+            case "diagnose":   // same reach as `check`: an agent you are leashed to
+                let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
+                let n = Int(try num(req, "lines", max: 1_000) ?? 30)
+                return Response(id: req.id, ok: true, result: .object(["output": .string(await diagnosis(t, from: tid, screenLines: n, rules: flag(req, "rules")))]))
             case "wait":
                 let t = try ConnectionGraph.resolve(name: try need(req, "target"), from: tid, in: ws)
                 return Response(id: req.id, ok: true, result: try await waitTurn(t, from: tid, timeout: .seconds(try num(req, "timeout", min: asks.limits.minTimeoutSeconds, max: 86_400) ?? 1800)))
@@ -893,6 +897,29 @@ actor CommandRouter {
     static func checkTail(_ raw: Data, evicted: Bool, lines: Int, rendered: [String]? = nil) -> (text: String, truncated: Bool) {
         let all = rendered.map(CheckText.clean) ?? CheckText.lines(raw), n = max(0, lines)
         return (all.suffix(n).joined(separator: "\n"), evicted && all.count <= n)
+    }
+
+    /// `diagnose`: the facts that say why `t` looks busy or stuck, in one text: badge and since when, the ask coordinator's
+    /// state, the asks `from` sent it, the rules it got (size; the text with `rules`) and the end of its screen.
+    func diagnosis(_ t: TerminalRecord, from: UUID, screenLines: Int, rules: Bool) async -> String {
+        var out = ["terminal: \(t.name), \(t.preset)\(t.model.map { ", model \($0)" } ?? ""), cwd \(t.cwd)"]
+        let badge = await hub.currentBadges[t.id], since = await hub.since(t.id)
+        out.append("badge: \((badge ?? .stopped).rawValue) for \(Int(Date().timeIntervalSince(since))) s")
+        out += await asks.diagnosis(t.id)
+        let mine = await inbox.recent(from: from).filter { $0.target == t.name }
+        out.append("asks you sent it: \(mine.count)")
+        for e in mine.suffix(8) {
+            func secs(_ d: Date?) -> String { d.map { "\(Int($0.timeIntervalSince(e.askedAt))) s" } ?? "-" }
+            out.append("  \(e.id) \(e.status.rawValue), via \(e.source.map { "\($0)" } ?? "-"), delivered after \(secs(e.deliveredAt)), closed after \(secs(e.completedAt))")
+        }
+        let r = rulesText(t)
+        out.append("rules: \(r.utf8.count) B, \(r.split(separator: "\n", omittingEmptySubsequences: false).count) lines" + (r.isEmpty ? " (none)" : ""))
+        if rules, !r.isEmpty { out.append(r) }
+        let shown = ((try? await screen(t)) ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            .filter { !$0.allSatisfy { $0 == " " } }.suffix(max(0, screenLines))
+        out.append("screen (last \(shown.count) non-empty lines):")
+        out += shown
+        return out.joined(separator: "\n")
     }
 
     /// `check --screen`: the terminal's screen as drawn now (its output replayed into an emulator of its size).

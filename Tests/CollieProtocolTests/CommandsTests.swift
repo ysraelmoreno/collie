@@ -210,7 +210,7 @@ import Foundation
         let names = tools.compactMap { t -> String? in
             if case .object(let o) = t, case .string(let n)? = o["name"] { return n } else { return nil }
         }.filter(builtInTool)
-        #expect(names == ["list", "ask", "wait", "model", "ask_result", "reply", "check", "harness_check", "paddock_list", "paddock_status", "panel_open", "panel_close", "panel_move", "panel_list", "events",
+        #expect(names == ["list", "ask", "wait", "model", "ask_result", "reply", "check", "diagnose", "harness_check", "paddock_list", "paddock_status", "panel_open", "panel_close", "panel_move", "panel_list", "events",
                          "memory_save", "memory_search", "memory_doc-search", "memory_list", "memory_get", "result_get", "memory_context", "memory_checklist", "memory_promote", "memory_stats", "token_usage", "memory_supersede", "memory_enforce", "memory_flag", "memory_task", "memory_dream",
                          "work_start", "work_done", "work_reopen", "work_task_add", "work_task_done", "work_task_defer", "work_task_drop", "work_task_reopen", "work_note", "work_status", "work_wait", "work_summary", "work_list", "work_get", "work_usage", "work_history", "work_handoff", "state_set", "state_show", "report", "harness_explain", "work_prd_show", "work_plan_lint",
                          "item_note", "item_block", "item_ask", "lot_leave", "lot_list", "lot_get", "lot_post", "lot_board", "comment_reply", "comment_list", "access_request", "access_list", "font_add", "font_list", "device_flow", "device_run", "app_list", "app_attach", "app_event", "app_context", "app_snapshot", "app_new", "app_adopt", "app_logs", "card_show", "card_update", "card_close", "card_list", "card_event",
@@ -238,7 +238,7 @@ import Foundation
         func names(_ m: Bool) -> [String] {
             MCPSchema.tools(shepherd: m).compactMap { if case .object(let o) = $0, case .string(let n)? = o["name"] { n } else { nil } }.filter(builtInTool)
         }
-        #expect(names(true) == ["list", "ask", "wait", "model", "ask_result", "reply", "check", "harness_check", "summon", "dismiss", "leash", "leash_request", "unleash", "notify",
+        #expect(names(true) == ["list", "ask", "wait", "model", "ask_result", "reply", "check", "diagnose", "harness_check", "summon", "dismiss", "leash", "leash_request", "unleash", "notify",
                                 "paddock_create", "paddock_list", "paddock_status", "paddock_land", "paddock_delete", "panel_open", "panel_close", "panel_move", "panel_list", "events",
                                 "memory_save", "memory_search", "memory_doc-search", "memory_list", "memory_get", "result_get", "memory_context", "memory_checklist", "memory_promote", "memory_stats", "token_usage", "memory_supersede", "memory_enforce", "memory_flag", "memory_task", "memory_dream",
                          "work_start", "work_done", "work_reopen", "work_task_add", "work_task_done", "work_task_defer", "work_task_drop", "work_task_reopen", "work_note", "work_status", "work_wait", "work_summary", "work_list", "work_get", "work_usage", "work_history", "work_handoff", "state_set", "state_show", "report", "harness_explain", "work_run", "work_stop", "work_rerail", "work_prd_show", "work_plan_lint",

@@ -1319,6 +1319,22 @@ public actor AskCoordinator {
         return Self.backgroundShells(ApprovalTracker.lines(t.scrollback, 10))
     }
 
+    /// `collie diagnose`: why `terminal` is, or is not, busy for the asks. One line each; never any prompt text.
+    func diagnosis(_ terminal: UUID) -> [String] {
+        guard let t = targets[terminal] else { return ["asks: this terminal is not attached to the ask coordinator"] }
+        let now = ContinuousClock.now
+        func ago(_ i: ContinuousClock.Instant?) -> String { i.map { "\(Int((now - $0).components.seconds)) s ago" } ?? "never" }
+        var l = ["kind: \(t.claudeTUI ? "claude TUI" : t.cursorTUI ? "cursor TUI" : "other"), turn hook: \(t.hookCapable), ready for a prompt: \(t.ready)"]
+        l.append("in flight: \(t.inflight.map { waiters[$0.id]?.askId ?? String($0.id.uuidString.prefix(8)).lowercased() } ?? "none"), queued: \(t.queue.count)")
+        l.append("prompt written, not confirmed: \(t.awaitingSubmit != nil), in a turn: \(t.inTurn), approval prompt pending: \(t.approval.pending != nil)")
+        l.append("last output: \(ago(t.process.lastOutputAt))")
+        if t.cursorTUI {
+            l.append("working footer on screen: \(Self.cursorIsWorking(t.scrollback))")
+            l.append("tools running: \(toolDepth[terminal] ?? 0), last started: \(ago(toolSince[terminal])) (held at most \(heldMax.components.seconds) s)")
+        }
+        return l
+    }
+
     private func pollIdle(_ to: UUID, _ id: UUID) -> Bool {
         guard let t = targets[to], let (cur, mark) = t.inflight, cur == id, !t.hookCapable else { return false }
         guard t.scrollback.mark() > mark, let last = t.process.lastOutputAt,

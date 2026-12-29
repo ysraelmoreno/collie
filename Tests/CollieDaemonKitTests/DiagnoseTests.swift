@@ -21,14 +21,16 @@ import CollieTerminal
         let l = await asks.diagnosis(try await cursor(asks))
         #expect(l.contains { $0.hasPrefix("kind: cursor TUI") }, "\(l)")
         #expect(l.contains("in flight: none, queued: 0"), "\(l)")
-        #expect(l.contains { $0.hasPrefix("tools running: 0, last started: never") }, "\(l)")
+        #expect(l.contains { $0.hasPrefix("tool running") && $0.contains("): false, started: never") }, "\(l)")
     }
 
-    @Test func runningToolsAreCountedAndAnUnknownTerminalSaysSo() async throws {
+    @Test func aToolWithoutItsPostShowsAsRunningAndAnUnknownTerminalSaysSo() async throws {
         let asks = AskCoordinator(idleQuietSeconds: 1)
         let id = try await cursor(asks)
-        await asks.cursorTool(id, running: true); await asks.cursorTool(id, running: true); await asks.cursorTool(id, running: false)
-        #expect(await asks.diagnosis(id).contains { $0.hasPrefix("tools running: 1,") })
+        await asks.cursorTool(id, running: true)
+        #expect(await asks.diagnosis(id).contains { $0.hasPrefix("tool running") && $0.contains("): true, started:") })
+        await asks.cursorTool(id, running: false)
+        #expect(await asks.diagnosis(id).contains { $0.hasPrefix("tool running") && $0.contains("): false, started: never") })
         #expect(await asks.diagnosis(UUID()).first?.contains("not attached") == true)
     }
 }

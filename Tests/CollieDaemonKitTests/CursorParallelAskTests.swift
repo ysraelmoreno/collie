@@ -82,14 +82,14 @@ import CollieTerminal
         #expect(s >= 3.5 && s < 15, "\(s)")
     }
 
-    /// Two tools started in parallel, one post: the other still runs, so the turn must stay held. A single `toolSince`
-    /// slot clears on the first post.
-    @Test func twoParallelToolsOnePostKeepsTheTurnHeld() async throws {
+    /// Real Cursor turns send more `preToolUse` than `postToolUse` (parallel reads). Counting them held a turn for 10
+    /// minutes with the screen idle (seen live: `collie diagnose` showed one tool running 165 s after the last output).
+    /// The last event wins: a `post` after unbalanced pres releases the turn.
+    @Test func unbalancedPresAndOnePostDoNotHoldTheTurn() async throws {
         let s = try await timed { a, id in
             await a.cursorTool(id, running: true); await a.cursorTool(id, running: true); await a.cursorTool(id, running: false)
         }
-        print("HOOKTEST two-pre-one-post elapsed=\(s)")
-        #expect(s >= 3.5, "released after \(s) s with a tool still running")
+        #expect(s < 3.5, "still held after \(s) s")
     }
 
     /// One TUI, three asks queued at once, then a fourth after they ended: each answered, none left in flight.

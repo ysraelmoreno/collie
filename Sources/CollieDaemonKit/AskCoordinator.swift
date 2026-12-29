@@ -385,20 +385,11 @@ public actor AskCoordinator {
     /// D1: Cursor's `preToolUse` seen, its `postToolUse` not yet (since when): the terminal is mid-turn even with a quiet screen.
     /// Capped by `heldMax`, so a tool whose post never came (cancelled) does not hold an ask for ever.
     private var toolSince: [UUID: ContinuousClock.Instant] = [:]
-    /// Tools of a Cursor turn started and not ended (parallel tools: one `post` must not release the others).
-    private var toolDepth: [UUID: Int] = [:]
+    // ponytail: the last event wins (a `post` clears the mark). Counting the tools in flight was tried and held real Cursor
+    // turns for 10 minutes: a Cursor turn sends more `preToolUse` than `postToolUse` (parallel reads), so the count never
+    // came back to zero. The ceiling: two parallel tools with one `post` release the turn early.
     func cursorTool(_ t: UUID, running: Bool) {
-        if running {
-            // a `pre` older than `heldMax` never got its `post` (cancelled tool, lost hook): forget it, it must not
-            // keep later tools counted
-            if let s = toolSince[t], ContinuousClock.now - s >= heldMax { toolDepth[t] = nil }
-            toolDepth[t, default: 0] += 1
-            toolSince[t] = .now
-        } else {
-            let left = max(0, (toolDepth[t] ?? 0) - 1)
-            toolDepth[t] = left == 0 ? nil : left
-            if left == 0 { toolSince[t] = nil }
-        }
+        toolSince[t] = running ? .now : nil
         // hb6 m7: a turn the user typed (no ask in flight) ends by idle too, so the router's `cursorStop` hears it
         guard !running, let tg = targets[t], tg.cursorTUI, tg.inflight == nil, !userTurnWatch.contains(t) else { return }
         userTurnWatch.insert(t)
@@ -1330,7 +1321,7 @@ public actor AskCoordinator {
         l.append("last output: \(ago(t.process.lastOutputAt))")
         if t.cursorTUI {
             l.append("working footer on screen: \(Self.cursorIsWorking(t.scrollback))")
-            l.append("tools running: \(toolDepth[terminal] ?? 0), last started: \(ago(toolSince[terminal])) (held at most \(heldMax.components.seconds) s)")
+            l.append("tool running (a preToolUse with no postToolUse after it): \(toolSince[terminal] != nil), started: \(ago(toolSince[terminal])) (held at most \(heldMax.components.seconds) s)")
         }
         return l
     }

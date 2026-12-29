@@ -216,7 +216,7 @@ import CollieTerminal
 
     // MARK: - reply instruction (agent-comms Task 3)
 
-    static let replyLine = "\n(Ao terminar, responda com: collie reply \"<resposta curta>\")"
+    static let replyLine = AskCoordinator.replyHintLine
 
     @Test func cursorAskGetsReplyInstruction() async throws {
         let asks = AskCoordinator(idleQuietSeconds: 15)

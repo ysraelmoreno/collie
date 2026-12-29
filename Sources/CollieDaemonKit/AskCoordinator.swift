@@ -525,7 +525,7 @@ public actor AskCoordinator {
     }
 
     static let replyMax = 8192
-    static let replyHintLine = "\n(Ao terminar, responda com: collie reply \"<resposta curta>\")"
+    static let replyHintLine = "\n(Ao terminar, EXECUTE no shell: collie reply \"<resposta curta>\". Escrever o comando no texto nao envia a resposta.)"
 
     /// `collie reply`: completes the in-flight ask addressed to `terminal` with `message`. Throws `.notFound` when none is
     /// waiting for it (an inject's or the user's turn is not an ask to answer). Changes nothing else: the turn still ends
